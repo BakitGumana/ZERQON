@@ -19,21 +19,85 @@ Use it only on systems you own or have explicit written permission to test. Unau
 > ## **Disclaimer**
 > **This tool is for educational use and authorised security testing only.** The author is not responsible or liable for any misuse, damage, or illegal activity caused by this tool. Users are solely responsible for ensuring they have proper authorization before scanning any system. This tool is provided "as is" without warranty of any kind.
 
-## Overview
+## What is Roast My Website?
 
-- **Version:** 0.4.0
-- **Language:** Python 3.10–3.12 (do not use 3.13+)
-- **Primary platform:** Linux
-- **Entry points:** `roastmywebsite` or `rmw`
-- **Storage:** SQLite at `~/.local/share/roastmywebsite/roastmywebsite.db`
-- **Reports:** `~/.local/share/roastmywebsite/reports/`
+Roast My Website is a command-line tool for developers and security teams to assess the security posture of a website before and during deployment. It combines OSINT reconnaissance, passive and active vulnerability checks, template-based detection, and optional browser and out-of-band testing into a single workflow.
 
-## Requirements
+Use cases:
 
-- Python 3.10+ (3.10 to 3.12 recommended)
-- pip
-- venv
-- git
+- Pre-deployment review: Find exposed files, weak headers, and misconfigurations before launch
+- Dependency/asset discovery: Map subdomains, ports, technologies, and endpoints
+- Vulnerability triage: Run injection, XSS, SSRF, and IDOR checks on authorized targets
+- Compliance reporting: Export findings as HTML, JSON, Markdown, or SARIF
+- Incident response: Quickly assess what a public-facing site exposes
+
+## Table of Contents
+
+- [Quick Start](#quick-start)
+- [Installation](#installation)
+- [Commands](#commands)
+- [Flags Reference](#flags-reference)
+- [Output Formats](#output-formats)
+- [What Gets Scanned](#what-gets-scanned)
+- [Understanding the Modes](#understanding-the-modes)
+- [Interactive Mode](#interactive-mode)
+- [Stealth & WAF Evasion](#stealth--waf-evasion)
+- [Hiding DNS & IP Leaks](#hiding-dns--ip-leaks)
+- [Templates](#templates)
+- [Out-of-Band (OOB) Testing](#out-of-band-oob-testing)
+- [Project Structure](#project-structure)
+- [Configuration Files](#configuration-files)
+- [Examples](#examples)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
+
+## Quick Start
+
+```bash
+# 1. Clone and install
+git clone https://github.com/IloveSinigang666/roastmywebsite.git
+cd roastmywebsite
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+
+# 2. Check your environment
+roastmywebsite doctor
+
+# 3. Recon a target
+roastmywebsite recon example.com
+
+# 4. Safe scan at a low request rate
+roastmywebsite scan example.com --mode safe --rate 2 --timeout 10
+
+# 5. Export a report
+roastmywebsite report --format html
+```
+
+## Installation
+
+From source (recommended):
+
+```bash
+git clone https://github.com/IloveSinigang666/roastmywebsite.git
+cd roastmywebsite
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+```
+
+Optional extras:
+
+```bash
+pip install -e ".[browser]"   # Playwright
+pip install -e ".[waf]"       # curl_cffi for TLS rotation
+pip install -e ".[dev]"       # pytest, ruff, mypy
+```
+
+Requirements:
+
+- Python 3.10+ (3.10 to 3.12 recommended; do not use 3.13+)
+- pip, venv, git
 - Build tools (`lxml` and `cryptography` compile C extensions)
 - Do not run as root
 
@@ -51,9 +115,7 @@ If `python3 -m venv` fails with "ensurepip is not available":
 sudo apt install python3-venv
 ```
 
-### Optional
-
-The tool runs without these. Modules that need a missing tool are skipped, and the reason is printed during the scan.
+Optional external tools (modules that need a missing tool are skipped, and the reason is printed during the scan):
 
 | Requirement | Enables | Typical duration |
 |---|---|---|
@@ -80,25 +142,128 @@ pip install playwright
 playwright install chromium
 ```
 
-## Installation
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `doctor` | Check Python, configuration paths, and external tools. |
+| `config` | Create or show the local configuration file. |
+| `interactive` | Launch the interactive numbered menu. |
+| `recon` | Run reconnaissance modules only. |
+| `scan` | Run a scan in `safe`, `active`, or `aggressive` mode. |
+| `roast` | Run the full recon plus aggressive pipeline. |
+| `report` | Export the latest scan, or a specific `--scan-id`, as HTML, JSON, Markdown, or SARIF. |
+| `templates` | List, validate, update, or run YAML templates. |
+| `callback` | Start HTTP and DNS callback servers for out-of-band testing. |
+
+Entry points: `roastmywebsite` or `rmw`.
+
+## Flags Reference
+
+### Scan / Recon / Roast Common Flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--mode` | `safe` | `safe`, `active`, or `aggressive` |
+| `--rate` | `5.0` | Requests per second |
+| `--concurrency` | `20` | Concurrent requests |
+| `--timeout` | `10.0` | Request timeout in seconds |
+| `--proxy` | none | Optional HTTP proxy for HTTP traffic only |
+| `--i-have-permission` | off | Acknowledge authorisation and skip the prompt |
+| `--output` | none | Write the scan result to a JSON file |
+| `--ports-tool` | `auto` | Port scanner: `auto`, `nmap`, or `naabu` |
+| `--subdomain-tool` | `auto` | Subdomain tool: `auto`, `subfinder`, `amass`, or `both` |
+| `--nuclei-templates` | none | Custom nuclei template path or directory |
+| `--nuclei-tags` | none | Comma-separated tags (e.g. `cve,rce,sqli`) |
+| `--nuclei-severity` | none | Comma-separated severities (e.g. `critical,high`) |
+| `--nuclei-exclude-tags` | none | Comma-separated excluded tags |
+| `--modules` | none | Comma-separated module names to run (overrides mode) |
+| `--stealth` | off | Use a browser User-Agent to blend in |
+| `--waf-evasion` | off | Enable all WAF evasion techniques (preset bundle) |
+| `--jitter` | `0.0` | Random delay per request (seconds) |
+| `--rotate-ua` | off | Rotate User-Agent per request |
+| `--proxy-pool` | none | Comma-separated proxy URLs for IP rotation |
+| `--randomize-headers` | off | Randomize request headers |
+| `--payload-encoding` | none | Payload encoding: url, case, double_url, comments, unicode, hex, all |
+| `--auto-backoff` | off | Auto-pause on block detection |
+| `--tls-rotate` | off | Rotate TLS/JA3 fingerprints (requires curl_cffi) |
+| `--doh` | none | DNS-over-HTTPS resolver URL |
+
+`recon` and `roast` accept the same tuning options. Run `roastmywebsite --help` to see everything.
+
+### Templates / Report Flags
+
+| Command | Flags |
+|---|---|
+| `templates list` | List built-in and custom templates |
+| `templates validate --path ./my-template.yaml` | Validate a template file |
+| `templates run <target> --id <id>` | Run a single template |
+| `templates update` | Update built-in templates |
+| `report --format html` | Export latest scan |
+| `report --scan-id <id> --format html` | Export a specific scan |
+| `report --format html --output ~/report.html` | Write to a file |
+
+## Output Formats
+
+Text (default) is a human-readable summary. Reports can be exported in `html`, `json`, `markdown`, and `sarif`.
 
 ```bash
-git clone https://github.com/IloveSinigang666/roastmywebsite.git
-cd roastmywebsite
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e .
+roastmywebsite report --format html
+roastmywebsite report --scan-id <id> --format json
+roastmywebsite report --format sarif --output results.sarif
 ```
 
-Optional extras:
+Default report location: `~/.local/share/roastmywebsite/reports/`
 
-```bash
-pip install -e ".[browser]"   # Playwright
-pip install -e ".[waf]"       # curl_cffi for TLS rotation
-pip install -e ".[dev]"       # pytest, ruff, mypy
-```
+JSON includes the full scan result (findings, assets, metadata). SARIF is compatible with GitHub Code Scanning and other tools.
 
-## Use
+## What Gets Scanned
+
+### Reconnaissance modules
+
+`dns`, `subdomains`, `ct`, `wayback`, `tech`, `ports`, `crawl`, `js`, `secrets`
+
+### Vulnerability checks
+
+`headers`, `exposed_files`, `tls`, `cve`, `nuclei`, `templates`, `injection`, `xss`, `ssrf`, `idor`, `api`, `cloud`, `email_security`, `auth`, `browser`, `dom_xss`, `oob`, `dns_oob`
+
+The `auth`, `browser`, `dom_xss`, `oob`, and `dns_oob` modules only run in `aggressive` or `roast` mode.
+
+### Detection capabilities
+
+| Module | Techniques | Parameters/Paths tested |
+|---|---|---|
+| `injection` | Error-based, boolean-based blind, time-based blind, union-based, NoSQL, LDAP, XML/XXE, cookie/header/JSON body, second-order | 40+ params × 7+ payloads |
+| `xss` | Reflected XSS across HTML, attribute, JS, URL contexts + filter bypass + polyglots + mXSS + header-based + stored | 30+ params × 40+ payloads |
+| `ssrf` | Multi-cloud metadata (AWS, GCP, Azure, Alibaba, DO, Oracle, IBM, Tencent, Huawei) + internal services + protocol smuggling + URL parser bypasses + header-based | 30+ params × 30+ targets |
+| `idor` | Sequential path probing + parameter tampering + mass assignment + UUID enumeration + API version differences | 32 paths + 17 params × 6 values |
+| `exposed_files` | 60+ sensitive paths with soft 404 detection + backup patterns | 60+ paths |
+| `secrets` | 50+ secret patterns (AWS, GCP, Azure, Stripe, GitHub, JWT, DB URIs, OpenAI, Anthropic, etc.) | 18 paths |
+| `nuclei` | Template-based checks with tag/severity filtering | Configurable |
+| `tls` | Weak protocol, weak cipher, certificate expiry, self-signed, PFS, SAN | Port 443 |
+| `headers` | 7 active security headers + CORS + HSTS preload + server version + cookie flags | 1 root response (HTTPS, HTTP fallback) |
+| `cloud` | S3, Azure Blob, GCP Storage, Firebase, DigitalOcean Spaces | 28 bucket names |
+| `email_security` | SPF, DMARC, DKIM, MTA-STS, TLS-RPT, SPF/DMARC policy analysis | 12 DKIM selectors |
+| `auth` | 25 default credential pairs, JWT analysis (none alg, symmetric, sensitive data, weak secret brute force) + OAuth misconfig | 13 endpoints |
+| `api` | 20 spec paths, 12 API bases, 13 endpoints, OpenAPI parsing, GraphQL introspection, CORS, dangerous method testing | 45 paths + GraphQL POST + CORS + method checks |
+| `js` | Endpoint extraction, secret detection, source maps, framework detection | 20 scripts |
+| `crawl` | Link crawling, forms, comments, params, backup files, ffuf | 100 pages |
+| `tech` | 40+ signatures for CMS, frameworks, servers, and CDN/WAF (verified: Next.js, React, Vercel) | 1 page (HTML + response headers) |
+| `dom_xss` | DOM sinks, template injection (SSTI), 15 params | 15 params × 5 templates |
+| `browser` | Browser console errors | 1 browser-rendered page |
+| `dns` | 7 record types, reverse DNS (PTR), zone transfer (AXFR) | 7 record types + PTR + AXFR + DNSKEY |
+
+## Understanding the Modes
+
+| Mode | Command | What runs |
+|---|---|---|
+| `recon` | `roastmywebsite recon example.com` | DNS, subdomains, certificate transparency, Wayback, tech, ports, crawl, JS, secrets |
+| `safe` | `roastmywebsite scan example.com --mode safe` | Recon plus headers, exposed files, TLS, CVEs, API, cloud, email security, templates |
+| `active` | `roastmywebsite scan example.com --mode active --i-have-permission` | Safe plus injection, XSS, SSRF, IDOR |
+| `aggressive` | `roastmywebsite scan example.com --mode aggressive --i-have-permission` | Active plus auth, browser, DOM XSS, HTTP OOB, DNS OOB |
+| `roast` | `roastmywebsite roast example.com --i-have-permission` | Full aggressive pipeline |
+
+For `active`, `aggressive`, and `roast`, the tool asks you to confirm you have permission unless you pass `--i-have-permission`.
 
 Pass the hostname or IP address only. Do not include a scheme or path.
 
@@ -125,19 +290,7 @@ Run only specific modules (e.g. just injection, XSS, SSRF, and IDOR):
 roastmywebsite scan example.com --modules injection,xss,ssrf,idor --mode active --i-have-permission
 ```
 
-## Modes
-
-| Mode | Command | What runs |
-|---|---|---|
-| `recon` | `roastmywebsite recon example.com` | DNS, subdomains, certificate transparency, Wayback, tech, ports, crawl, JS, secrets |
-| `safe` | `roastmywebsite scan example.com --mode safe` | Recon plus headers, exposed files, TLS, CVEs, API, cloud, email security, templates |
-| `active` | `roastmywebsite scan example.com --mode active --i-have-permission` | Safe plus injection, XSS, SSRF, IDOR |
-| `aggressive` | `roastmywebsite scan example.com --mode aggressive --i-have-permission` | Active plus auth, browser, DOM XSS, HTTP OOB, DNS OOB |
-| `roast` | `roastmywebsite roast example.com --i-have-permission` | Full aggressive pipeline |
-
-For `active`, `aggressive`, and `roast`, the tool asks you to confirm you have permission unless you pass `--i-have-permission`.
-
-## Interactive mode
+## Interactive Mode
 
 Run the tool with no arguments to launch an interactive numbered menu:
 
@@ -153,38 +306,7 @@ roastmywebsite interactive
 
 The menu lets you pick scan type, modules, port scanner, subdomain tool, nuclei filters, rate limit, concurrency, proxy, stealth mode, and WAF evasion settings by entering numbers. All existing CLI flags still work for scripting.
 
-## Scan options
-
-| Option | Default | Notes |
-|---|---|---|
-| `--mode` | `safe` | `safe`, `active`, or `aggressive` |
-| `--rate` | `5.0` | Requests per second |
-| `--concurrency` | `20` | Concurrent requests |
-| `--timeout` | `10.0` | Request timeout in seconds |
-| `--proxy` | none | Optional HTTP proxy for HTTP traffic only |
-| `--i-have-permission` | off | Acknowledge authorisation and skip the prompt |
-| `--output` | none | Write the scan result to a JSON file |
-| `--ports-tool` | `auto` | Port scanner: `auto`, `nmap`, or `naabu` |
-| `--subdomain-tool` | `auto` | Subdomain tool: `auto`, `subfinder`, `amass`, or `both` |
-| `--nuclei-templates` | none | Custom nuclei template path or directory |
-| `--nuclei-tags` | none | Comma-separated tags (e.g. `cve,rce,sqli`) |
-| `--nuclei-severity` | none | Comma-separated severities (e.g. `critical,high`) |
-| `--nuclei-exclude-tags` | none | Comma-separated excluded tags |
-| `--modules` | none | Comma-separated module names to run (overrides mode) |
-| `--stealth` | off | Use a browser User-Agent to blend in |
-| `--waf-evasion` | off | Enable all WAF evasion techniques (preset bundle) |
-| `--jitter` | 0.0 | Random delay per request (seconds) |
-| `--rotate-ua` | off | Rotate User-Agent per request |
-| `--proxy-pool` | none | Comma-separated proxy URLs for IP rotation |
-| `--randomize-headers` | off | Randomize request headers |
-| `--payload-encoding` | none | Payload encoding: url, case, double_url, comments, unicode, hex, all |
-| `--auto-backoff` | off | Auto-pause on block detection |
-| `--tls-rotate` | off | Rotate TLS/JA3 fingerprints (requires curl_cffi) |
-| `--doh` | none | DNS-over-HTTPS resolver URL |
-
-`recon` and `roast` accept the same tuning options. Run `roastmywebsite --help` to see everything.
-
-## Stealth mode
+## Stealth & WAF Evasion
 
 `--stealth` replaces the identifiable `RoastMyWebsite/0.4` User-Agent with a common desktop browser User-Agent. The User-Agent is chosen once per scan and stays the same for the whole run. Interactive mode enables stealth by default.
 
@@ -207,8 +329,6 @@ Important: stealth mode only changes the User-Agent header. It does not hide req
 ```bash
 roastmywebsite scan example.com --stealth --rate 1 --concurrency 5
 ```
-
-## WAF evasion
 
 `--waf-evasion` enables a bundle of techniques that make scanning traffic look more like a real browser and vary request signatures so rule-based WAFs (Cloudflare, AWS WAF, ModSecurity, Imperva) are harder to trigger. All techniques are individually configurable.
 
@@ -304,53 +424,6 @@ To reduce the chance of being blocked or rate-limited by the target, running thr
    - External tools (nmap, nuclei, etc.) may still leak or behave oddly under proxychains.
    - Performance will be slower; consider lowering `--rate` and `--concurrency`.
 
-## Commands
-
-| Command | Purpose |
-|---|---|
-| `doctor` | Check Python, configuration paths, and external tools. |
-| `config` | Create or show the local configuration file. |
-| `interactive` | Launch the interactive numbered menu. |
-| `recon` | Run reconnaissance modules only. |
-| `scan` | Run a scan in `safe`, `active`, or `aggressive` mode. |
-| `roast` | Run the full recon plus aggressive pipeline. |
-| `report` | Export the latest scan, or a specific `--scan-id`, as HTML, JSON, Markdown, or SARIF. |
-| `templates` | List, validate, update, or run YAML templates. |
-| `callback` | Start HTTP and DNS callback servers for out-of-band testing. |
-
-## Modules
-
-Reconnaissance: `dns`, `subdomains`, `ct`, `wayback`, `tech`, `ports`, `crawl`, `js`, `secrets`
-
-Vulnerability checks: `headers`, `exposed_files`, `tls`, `cve`, `nuclei`, `templates`, `injection`, `xss`, `ssrf`, `idor`, `api`, `cloud`, `email_security`, `auth`, `browser`, `dom_xss`, `oob`, `dns_oob`
-
-The `auth`, `browser`, `dom_xss`, `oob`, and `dns_oob` modules only run in `aggressive` or `roast` mode.
-
-### Detection capabilities
-
-| Module | Techniques | Parameters/Paths tested |
-|---|---|---|
-| `injection` | Error-based, boolean-based blind, time-based blind, union-based, NoSQL, LDAP, XML/XXE, cookie/header/JSON body, second-order | 40+ params × 7+ payloads |
-| `xss` | Reflected XSS across HTML, attribute, JS, URL contexts + filter bypass + polyglots + mXSS + header-based + stored | 30+ params × 40+ payloads |
-| `ssrf` | Multi-cloud metadata (AWS, GCP, Azure, Alibaba, DO, Oracle, IBM, Tencent, Huawei) + internal services + protocol smuggling + URL parser bypasses + header-based | 30+ params × 30+ targets |
-| `idor` | Sequential path probing + parameter tampering + mass assignment + UUID enumeration + API version differences | 32 paths + 17 params × 6 values |
-| `exposed_files` | 60+ sensitive paths with soft 404 detection + backup patterns | 60+ paths |
-| `secrets` | 50+ secret patterns (AWS, GCP, Azure, Stripe, GitHub, JWT, DB URIs, OpenAI, Anthropic, etc.) | 18 paths |
-| `nuclei` | Template-based checks with tag/severity filtering | Configurable |
-| `tls` | Weak protocol, weak cipher, certificate expiry, self-signed, PFS, SAN | Port 443 |
-| `headers` | 7 active security headers + CORS + HSTS preload + server version + cookie flags | 1 root response (HTTPS, HTTP fallback) |
-| `cloud` | S3, Azure Blob, GCP Storage, Firebase, DigitalOcean Spaces | 28 bucket names |
-| `email_security` | SPF, DMARC, DKIM, MTA-STS, TLS-RPT, SPF/DMARC policy analysis | 12 DKIM selectors |
-| `auth` | 25 default credential pairs, JWT analysis (none alg, symmetric, sensitive data, weak secret brute force) + OAuth misconfig | 13 endpoints |
-| `api` | 20 spec paths, 12 API bases, 13 endpoints, OpenAPI parsing, GraphQL introspection, CORS, dangerous method testing | 45 paths + GraphQL POST + CORS + method checks |
-| `js` | Endpoint extraction, secret detection, source maps, framework detection | 20 scripts |
-| `crawl` | Link crawling, forms, comments, params, backup files, ffuf | 100 pages |
-| `tech` | 40+ signatures for CMS, frameworks, servers, and CDN/WAF (verified: Next.js, React, Vercel) | 1 page (HTML + response headers) |
-| `dom_xss` | DOM sinks, template injection (SSTI), 15 params | 15 params × 5 templates |
-| `browser` | Browser console errors | 1 browser-rendered page |
-| `dns` | 7 record types, reverse DNS (PTR), zone transfer (AXFR) | 7 record types + PTR + AXFR + DNSKEY |
-| `tls` | Weak protocol, weak cipher, expiry, self-signed, SAN, PFS | Port 443 |
-
 ## Templates
 
 Built-in YAML checks for exposed `.git`, `.env`, `phpinfo()`, admin panels, backup archives, SQL dumps, Swagger/OpenAPI, Spring Boot actuator, and server status pages.
@@ -362,7 +435,7 @@ roastmywebsite templates run example.com --id exposed-git-directory
 roastmywebsite templates update
 ```
 
-## Out-of-band (OOB) testing
+## Out-of-Band (OOB) Testing
 
 ```bash
 roastmywebsite callback --http-port 8989 --dns-port 5353
@@ -376,19 +449,28 @@ oob_http_port: 8989
 oob_dns_port: 5353
 ```
 
-## Reporting
+## Project Structure
 
-```bash
-roastmywebsite report --format html      # latest scan
-roastmywebsite report --scan-id <id> --format html
-roastmywebsite report --format html --output ~/report.html
+```
+roastmywebsite/
+├── pyproject.toml
+├── src/
+│   └── roastmywebsite/
+│       ├── cli.py                  # CLI entry point
+│       ├── config.py               # Configuration
+│       ├── interactive.py          # Interactive menu
+│       ├── core/                   # Engine, HTTP, scope, storage, models
+│       ├── recon/                  # Reconnaissance modules
+│       ├── vuln/                   # Vulnerability checks
+│       ├── modules/                # Module registry
+│       ├── reporting/              # HTML/JSON/Markdown/SARIF reports
+│       └── data/templates/         # Built-in YAML templates
+├── tests/
+├── docs/
+└── README.md
 ```
 
-Formats: `html`, `json`, `markdown`, `sarif`.
-
-Default location: `~/.local/share/roastmywebsite/reports/`
-
-## Configuration
+## Configuration Files
 
 Stored at `~/.config/roastmywebsite/config.yaml`. Create it with `roastmywebsite config --init`.
 
@@ -435,6 +517,64 @@ nuclei_exclude_tags: null
 
 See `config.example.yaml` in this repo for the full list of options.
 
+## Examples
+
+Daily developer workflow:
+
+```bash
+# Before running a scan in a new project context
+roastmywebsite recon example.com
+
+# Before committing changes to a target
+roastmywebsite scan example.com --mode safe --rate 2 --timeout 10
+
+# Export results to JSON
+roastmywebsite scan example.com --mode safe --output results.json
+```
+
+Security review of a target:
+
+```bash
+# Deep active scan with permission
+roastmywebsite scan example.com --mode active --i-have-permission
+
+# Generate an HTML report
+roastmywebsite report --format html --output ~/report.html
+```
+
+Malware/asset triage:
+
+```bash
+# Recon only
+roastmywebsite recon example.com
+
+# Full aggressive pipeline
+roastmywebsite roast example.com --i-have-permission
+```
+
+CI/CD integration:
+
+```yaml
+# .github/workflows/security.yml
+name: Security Scan
+on: [push, pull_request]
+jobs:
+  roast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install -e ".[dev]"
+      - name: Run scan
+        run: |
+          roastmywebsite scan example.com --mode safe --output results.json
+```
+
 ## Troubleshooting
 
 ### `roastmywebsite: command not found`
@@ -464,10 +604,22 @@ Or run through proxychains (see above) to avoid IP blocks.
 
 The config lives at `~/.config/roastmywebsite/config.yaml`.
 
+### Too many false positives
+
+Use the soft-404 check in the important notice above, and scope your scan with `--modules` to limit noise.
+
+### Scan takes too long
+
+- Skip heavy external tools or run only needed modules with `--modules`
+- Lower concurrency: `--concurrency 5`
+- Use a lower mode: `--mode safe`
+
 ## License
 
 MIT — see LICENSE.
-```
 
-Then commit/push.<|end|><|start|>start_of_turn<|message|>assistant to=write<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="path">
-C:\Users\Tristan\Desktop\Project\Vulnerability finder\README.md
+## Links
+
+- Repository: https://github.com/IloveSinigang666/roastmywebsite
+- Issues: https://github.com/IloveSinigang666/roastmywebsite/issues
+- Documentation: See `roastmywebsite --help` and this README
