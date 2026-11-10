@@ -32,8 +32,17 @@
 !internal/**
 !mockups/
 !mockups/**
+!web/
+!web/**
+!web/dist/
+!web/dist/**
 !.github/
 !.github/**
+
+# node_modules and build output are never tracked; run `npm install` +
+# `npm run build` inside web/ to produce web/dist for `rmw web --static`.
+web/node_modules/
+web/dist/
 
 # --- Not needed to run the tool (kept out of the clone) ----------------------
 # These are ignored so a fresh clone only contains what is required to run.

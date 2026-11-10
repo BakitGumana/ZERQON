@@ -1,0 +1,65 @@
+export type Scan = {
+  id: string;
+  target: string;
+  mode: string;
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+export type Finding = {
+  id: string;
+  scan_id: string;
+  title: string;
+  severity: "critical" | "high" | "medium" | "low" | "info";
+  verdict: "vulnerable" | "suspected" | "inconclusive" | "filtered";
+  confidence: number;
+  asset: string;
+  module: string;
+  description: string;
+  remediation: string;
+  fingerprint: string;
+};
+
+export type Asset = {
+  value: string;
+  asset_type: string;
+  source: string;
+  metadata?: Record<string, string>;
+};
+
+export type ScanEvent = {
+  kind: string;
+  module: string;
+  scan_id: string;
+  message: string;
+  timestamp: string;
+};
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, init);
+  if (!r.ok) {
+    const body = await r.text();
+    throw new Error(`${r.status}: ${body}`);
+  }
+  return r.json() as Promise<T>;
+}
+
+export const api = {
+  listScans: () => req<Scan[]>("/api/scans"),
+  getScan: (id: string) => req<{ scan: Scan; counts: Record<string, number> }>(`/api/scans/${id}`),
+  listFindings: (id: string) => req<Finding[]>(`/api/scans/${id}/findings`),
+  listAssets: (id: string) => req<Asset[]>(`/api/scans/${id}/assets`),
+  triage: (fingerprint: string, status: string) =>
+    req<{ ok: boolean }>("/api/triage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fingerprint, status, note: "" }),
+    }),
+  startScan: (target: string, mode: string, permission: boolean) =>
+    req<{ scan_id: string }>("/api/scans", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target, mode, permission }),
+    }),
+};
