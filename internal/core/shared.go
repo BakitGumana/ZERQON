@@ -12,6 +12,17 @@ type ScanShared struct {
 	pages    map[string]bool
 	params   map[string][]string // url path -> parameter names
 	requests int64               // atomic: total budgeted requests across modules
+	encLevel int32               // atomic: waf-adapt escalation ladder index
+}
+
+// EscalateEncoding bumps the waf-adapt ladder after a blocked probe.
+func (s *ScanShared) EscalateEncoding() {
+	atomic.AddInt32(&s.encLevel, 1)
+}
+
+// CurEncodingLevel returns the current ladder index.
+func (s *ScanShared) CurEncodingLevel() int {
+	return int(atomic.LoadInt32(&s.encLevel))
 }
 
 // IncRequests bumps the scan-wide request counter and returns the new total.

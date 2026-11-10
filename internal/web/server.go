@@ -220,6 +220,10 @@ type startScanBody struct {
 	RandomizeHeaders bool     `json:"randomize_headers"`
 	RotateReferer    bool     `json:"rotate_referer"`
 	HumanTiming      bool     `json:"human_timing"`
+	PayloadEncoding  string   `json:"payload_encoding"`
+	WAFAdapt         bool     `json:"waf_adapt"`
+	ParamPollution   bool     `json:"param_pollution"`
+	NormalizePaths   bool     `json:"normalize_paths"`
 }
 
 func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
@@ -260,6 +264,10 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	settings.RandomizeHeaders = body.RandomizeHeaders
 	settings.RotateReferer = body.RotateReferer
 	settings.HumanTiming = body.HumanTiming
+	settings.PayloadEncoding = body.PayloadEncoding
+	settings.WAFAdapt = body.WAFAdapt
+	settings.ParamPollution = body.ParamPollution
+	settings.NormalizePaths = body.NormalizePaths
 	if err := settings.Valid(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

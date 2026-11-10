@@ -3,7 +3,6 @@ package vuln
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -74,11 +73,12 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 		if !mc.CanRequest(ctx) {
 			return nil
 		}
-		probeURL := setParamX(p.u, p.name, pl.body)
+		probeURL := setParamX(mc.NextPathVariant(p.u), p.name, mc.EncodePayload(pl.body))
 		resp, err := mc.FetchScoped(ctx, probeURL)
 		if err != nil {
 			return nil
 		}
+		noteWAF(mc, resp)
 		if !strings.Contains(resp.Body, pl.body) {
 			continue // encoded or stripped
 		}
@@ -99,12 +99,5 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 }
 
 func setParamX(rawURL, name, value string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-	q := u.Query()
-	q.Set(name, value)
-	u.RawQuery = q.Encode()
-	return u.String()
+	return setParam(rawURL, name, value)
 }

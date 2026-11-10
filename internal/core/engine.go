@@ -33,7 +33,9 @@ type ModuleContext struct {
 	Finder   FindingSink
 	Assets   AssetSink
 
-	requests int64
+	requests  int64
+	encCycle  int32 // atomic: payload-encoding=all cycle
+	pathCycle int32 // atomic: normalize-paths variant cycle
 }
 
 // AssetSink receives discovered assets.
@@ -95,6 +97,46 @@ func (mc *ModuleContext) AddFinding(ctx context.Context, cand *Candidate) error 
 		return mc.Finder.AddFinding(ctx, mc, cand)
 	}
 	return nil
+}
+
+// EncodePayload applies the scan's payload encoding (--payload-encoding).
+// With --waf-adapt, an escalated ladder level (raised when a WAF blocks a
+// probe) overrides the configured encoding. "all" cycles every technique
+// across successive calls so each probe goes out shaped differently.
+func (mc *ModuleContext) EncodePayload(s string) string {
+	if mc.Settings.WAFAdapt && mc.Shared != nil {
+		if lvl := mc.Shared.CurEncodingLevel(); lvl > 0 {
+			return EncodePayload(s, EncodingForLevel(lvl))
+		}
+	}
+	mode := mc.Settings.PayloadEncoding
+	switch mode {
+	case EncNone, EncAll:
+		if mode == EncAll {
+			i := int(atomic.AddInt32(&mc.encCycle, 1)-1) % len(EncodeAllList)
+			return EncodePayload(s, EncodeAllList[i])
+		}
+		return s
+	default:
+		return EncodePayload(s, mode)
+	}
+}
+
+// ReportWAFBlock escalates the scan encoding ladder (waf-adapt).
+func (mc *ModuleContext) ReportWAFBlock() {
+	if mc.Shared != nil {
+		mc.Shared.EscalateEncoding()
+	}
+}
+
+// NextPathVariant cycles through --normalize-paths URL shapes.
+func (mc *ModuleContext) NextPathVariant(rawURL string) string {
+	if !mc.Settings.NormalizePaths {
+		return rawURL
+	}
+	variants := PathVariants(rawURL)
+	i := int(atomic.AddInt32(&mc.pathCycle, 1)-1) % len(variants)
+	return variants[i]
 }
 
 // FetchScoped fetches a URL after checking scope. Use for target-host

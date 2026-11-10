@@ -102,6 +102,8 @@ func (in Injection) targets(mc *core.ModuleContext) []param {
 }
 
 // setParam returns u with `name` set to `value`, preserving other params.
+// A value that is already percent-encoded (from --payload-encoding) is
+// appended raw so it is not double-encoded.
 func setParam(rawURL, name, value string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -109,8 +111,60 @@ func setParam(rawURL, name, value string) string {
 	}
 	q := u.Query()
 	q.Set(name, value)
+	if strings.Contains(value, "%") && !strings.Contains(value, "%25") {
+		// pre-encoded: rebuild the raw query without re-encoding the value
+		var parts []string
+		for k, vs := range q {
+			for _, v := range vs {
+				if k == name {
+					continue
+				}
+				parts = append(parts, url.QueryEscape(k)+"="+v)
+			}
+		}
+		parts = append(parts, url.QueryEscape(name)+"="+value)
+		u.RawQuery = strings.Join(parts, "&")
+		return u.String()
+	}
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// setParamHPP builds an HTTP-parameter-pollution probe: the same parameter
+// appears twice — a benign value first, then the payload.
+func setParamHPP(rawURL, name, benign, value string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	var parts []string
+	for k, vs := range u.Query() {
+		for _, v := range vs {
+			if k == name {
+				continue
+			}
+			parts = append(parts, url.QueryEscape(k)+"="+url.QueryEscape(v))
+		}
+	}
+	parts = append(parts, url.QueryEscape(name)+"="+url.QueryEscape(benign))
+	if strings.Contains(value, "%") && !strings.Contains(value, "%25") {
+		parts = append(parts, url.QueryEscape(name)+"="+value)
+	} else {
+		parts = append(parts, url.QueryEscape(name)+"="+url.QueryEscape(value))
+	}
+	u.RawQuery = strings.Join(parts, "&")
+	return u.String()
+}
+
+// noteWAF escalates the scan's encoding ladder when a WAF blocked a probe
+// (--waf-adapt).
+func noteWAF(mc *core.ModuleContext, resp *core.Probe) {
+	if resp == nil || !mc.Settings.WAFAdapt {
+		return
+	}
+	if w := detection.DetectWAF(resp); w != nil && w.Blocked {
+		mc.ReportWAFBlock()
+	}
 }
 
 func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) error {
@@ -122,7 +176,12 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 		if !mc.CanRequest(ctx) {
 			return nil, fmt.Errorf("budget")
 		}
-		return mc.FetchScoped(ctx, setParam(p.u, p.name, val))
+		v := mc.EncodePayload(val)
+		u := mc.NextPathVariant(p.u)
+		if mc.Settings.ParamPollution {
+			return mc.FetchScoped(ctx, setParamHPP(u, p.name, "1", v))
+		}
+		return mc.FetchScoped(ctx, setParam(u, p.name, v))
 	}
 
 	baseline, err := get("1")
@@ -136,6 +195,7 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 		if err != nil {
 			return nil
 		}
+		noteWAF(mc, resp)
 		if sigRe.MatchString(strings.ToLower(resp.Body)) && !sigRe.MatchString(strings.ToLower(baseline.Body)) {
 			payloadURL := setParam(p.u, p.name, mark)
 			return mc.AddFinding(ctx, &core.Candidate{

@@ -41,6 +41,8 @@ type ScanSettings struct {
 	RandomizeHeaders bool `json:"randomize_headers"` // browser-realistic noise headers
 	RotateReferer    bool `json:"rotate_referer"`    // search-engine Referer rotation
 	HumanTiming      bool `json:"human_timing"`      // occasional 2-5s reading pauses
+	ParamPollution   bool `json:"param_pollution"`   // HPP: duplicate params (benign + payload)
+	NormalizePaths   bool `json:"normalize_paths"`   // vary path shapes per probe
 
 	// Stealth / WAF (Phase 2 wiring)
 	WAFEvasion      bool   `json:"waf_evasion"`
@@ -101,6 +103,9 @@ func (s *ScanSettings) Valid() error {
 	case "", "skip", "pause", "abort":
 	default:
 		return ErrBadMode // reuse: invalid enum
+	}
+	if s.PayloadEncoding != "" && !ValidEncoding(s.PayloadEncoding) {
+		return ErrBadMode
 	}
 	return nil
 }

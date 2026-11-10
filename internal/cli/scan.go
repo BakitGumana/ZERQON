@@ -33,6 +33,10 @@ type scanOptions struct {
 	randomizeHeaders bool
 	rotateReferer    bool
 	humanTiming      bool
+	payloadEncoding  string
+	wafAdapt         bool
+	paramPollution   bool
+	normalizePaths   bool
 }
 
 var scanCmd = &cobra.Command{
@@ -100,6 +104,10 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.RandomizeHeaders = opts.randomizeHeaders
 	settings.RotateReferer = opts.rotateReferer
 	settings.HumanTiming = opts.humanTiming
+	settings.PayloadEncoding = opts.payloadEncoding
+	settings.WAFAdapt = opts.wafAdapt
+	settings.ParamPollution = opts.paramPollution
+	settings.NormalizePaths = opts.normalizePaths
 	settings.Modules = opts.modules
 	if err := settings.Valid(); err != nil {
 		return err
