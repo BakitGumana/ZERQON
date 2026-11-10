@@ -25,6 +25,7 @@ const (
 // Client is the shared scan HTTP client.
 type Client struct {
 	hc       *http.Client
+	hcnr     *http.Client // no-redirect variant for raw 3xx evidence
 	bucket   *core.TokenBucket
 	ua       string
 	rotateUA bool
@@ -61,6 +62,13 @@ func New(settings *core.ScanSettings) (*Client, error) {
 				return nil
 			},
 		},
+		hcnr: &http.Client{
+			Transport: transport,
+			Timeout:   time.Duration(settings.Timeout * float64(time.Second)),
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse // never follow: raw 3xx evidence
+			},
+		},
 		bucket:   core.NewTokenBucket(settings.Rate, 1, time.Duration(settings.Jitter*float64(time.Second))),
 		ua:       ua,
 		rotateUA: settings.RotateUA,
@@ -83,7 +91,7 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, hea
 		if err := c.bucket.Wait(ctx); err != nil {
 			return nil, err
 		}
-		resp, err := c.send(ctx, method, rawURL, body, headers)
+		resp, err := c.sendWith(c.hc, ctx, method, rawURL, body, headers)
 		if err != nil {
 			lastErr = err
 			continue // network error: retry
@@ -102,7 +110,29 @@ func (c *Client) Get(ctx context.Context, rawURL string, headers map[string]stri
 	return c.Do(ctx, http.MethodGet, rawURL, nil, headers)
 }
 
+// GetNoRedirect fetches without following redirects, so 3xx Location
+// headers are visible as evidence.
+func (c *Client) GetNoRedirect(ctx context.Context, rawURL string, headers map[string]string) (*core.Probe, error) {
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if err := c.bucket.Wait(ctx); err != nil {
+			return nil, err
+		}
+		resp, err := c.sendWith(c.hcnr, ctx, http.MethodGet, rawURL, nil, headers)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		return resp, nil
+	}
+	return nil, lastErr
+}
+
 func (c *Client) send(ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*core.Probe, error) {
+	return c.sendWith(c.hc, ctx, method, rawURL, body, headers)
+}
+
+func (c *Client) sendWith(hc *http.Client, ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*core.Probe, error) {
 	var rdr io.Reader
 	if body != nil {
 		rdr = bytes.NewReader(body)
@@ -116,7 +146,7 @@ func (c *Client) send(ctx context.Context, method, rawURL string, body []byte, h
 		req.Header.Set(k, v)
 	}
 	start := time.Now()
-	resp, err := c.hc.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}

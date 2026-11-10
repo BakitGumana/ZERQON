@@ -49,6 +49,10 @@ type Candidate struct {
 	// detection method, blended with the pipeline's request signals.
 	// 0 = neutral default.
 	Prior float64
+
+	// SimilarOK marks checks where the payload matching the baseline body
+	// is itself the signal (cache deception), disabling soft-404 suppression.
+	SimilarOK bool
 }
 
 // Fingerprint returns a stable hash identifying this issue class.

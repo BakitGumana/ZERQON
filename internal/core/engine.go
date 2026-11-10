@@ -94,6 +94,39 @@ func (mc *ModuleContext) FetchScoped(ctx context.Context, url string) (*Probe, e
 	return mc.Client.Get(ctx, url, nil)
 }
 
+// FetchScopedHeaders fetches a URL with extra request headers after checking
+// scope. Use for probes that need Origin, Host, or similar header control.
+func (mc *ModuleContext) FetchScopedHeaders(ctx context.Context, url string, headers map[string]string) (*Probe, error) {
+	if !mc.Scope.InScope(url) {
+		return nil, ErrOutOfScope
+	}
+	if !mc.CanRequest(ctx) {
+		return nil, fmt.Errorf("request budget exhausted")
+	}
+	return mc.Client.Get(ctx, url, headers)
+}
+
+// NoRedirectDoer is optionally implemented by clients that can fetch without
+// following redirects. Open-redirect checks need the raw 3xx response.
+type NoRedirectDoer interface {
+	GetNoRedirect(ctx context.Context, rawURL string, headers map[string]string) (*Probe, error)
+}
+
+// FetchNoRedirect fetches a URL in scope without following redirects.
+// Falls back to a normal fetch if the client can't disable redirects.
+func (mc *ModuleContext) FetchNoRedirect(ctx context.Context, url string, headers map[string]string) (*Probe, error) {
+	if !mc.Scope.InScope(url) {
+		return nil, ErrOutOfScope
+	}
+	if !mc.CanRequest(ctx) {
+		return nil, fmt.Errorf("request budget exhausted")
+	}
+	if nrd, ok := mc.Client.(NoRedirectDoer); ok {
+		return nrd.GetNoRedirect(ctx, url, headers)
+	}
+	return mc.Client.Get(ctx, url, headers)
+}
+
 // Engine orchestrates a scan: registry lookup, mode filtering, parallel
 // execution, and event publication.
 type Engine struct {

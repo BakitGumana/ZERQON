@@ -28,6 +28,10 @@ func DefaultRegistry() []core.Module {
 		vuln.SSRF{},
 		vuln.IDOR{},
 		vuln.Auth{},
+		vuln.OpenRedirect{},
+		vuln.CORS{},
+		vuln.HostHeader{},
+		vuln.CacheDeception{},
 		vuln.ExposedFiles{},
 	}
 }

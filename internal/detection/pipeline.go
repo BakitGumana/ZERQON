@@ -117,9 +117,10 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	pay := Normalize(cand.Payload.Body)
 	sim := Similarity(base, pay)
 	sameStatus := cand.Payload.Status == cand.Baseline.Status
-	if sim > fpSimilarity {
+	if sim > fpSimilarity && !cand.SimilarOK {
 		// Payload indistinguishable from baseline: soft-404 / custom 404
 		// served for a missing path, regardless of status code.
+		// SimilarOK opts out: for cache deception the identical body IS the signal.
 		s.suppressReason = "soft-404: payload indistinguishable from baseline"
 		return nil, true, nil
 	}
