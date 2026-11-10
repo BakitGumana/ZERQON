@@ -113,16 +113,25 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	}
 
 	// 3. Baseline vs payload similarity on normalized bodies.
-	base := Normalize(cand.Baseline.Body)
-	pay := Normalize(cand.Payload.Body)
-	sim := Similarity(base, pay)
-	sameStatus := cand.Payload.Status == cand.Baseline.Status
-	if sim > fpSimilarity && !cand.SimilarOK {
-		// Payload indistinguishable from baseline: soft-404 / custom 404
-		// served for a missing path, regardless of status code.
-		// SimilarOK opts out: for cache deception the identical body IS the signal.
-		s.suppressReason = "soft-404: payload indistinguishable from baseline"
-		return nil, true, nil
+	// Candidates without a baseline (self-evident responses) skip the
+	// soft-404 comparison; similarity counts as maximal difference.
+	sim := 0.0
+	sameStatus := false
+	var pay string
+	if cand.Baseline != nil {
+		base := Normalize(cand.Baseline.Body)
+		pay = Normalize(cand.Payload.Body)
+		sim = Similarity(base, pay)
+		sameStatus = cand.Payload.Status == cand.Baseline.Status
+		if sim > fpSimilarity && !cand.SimilarOK {
+			// Payload indistinguishable from baseline: soft-404 / custom 404
+			// served for a missing path, regardless of status code.
+			// SimilarOK opts out: for cache deception the identical body IS the signal.
+			s.suppressReason = "soft-404: payload indistinguishable from baseline"
+			return nil, true, nil
+		}
+	} else {
+		pay = Normalize(cand.Payload.Body)
 	}
 
 	// 4. WAF interaction → honest "filtered", never "vulnerable".

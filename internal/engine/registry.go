@@ -32,6 +32,10 @@ func DefaultRegistry() []core.Module {
 		vuln.CORS{},
 		vuln.HostHeader{},
 		vuln.CacheDeception{},
+		vuln.Takeover{},
+		vuln.CSRF{},
+		vuln.GraphQL{},
+		vuln.Session{},
 		vuln.ExposedFiles{},
 	}
 }
