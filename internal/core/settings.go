@@ -27,14 +27,20 @@ type ScanSettings struct {
 	MaxPages    int     `json:"max_pages"`    // crawler page cap
 
 	// Network
-	Proxy string `json:"proxy,omitempty"`
-	DoH   bool   `json:"doh"` // DNS-over-HTTPS resolution
+	Proxy     string   `json:"proxy,omitempty"`
+	ProxyPool []string `json:"proxy_pool,omitempty"` // per-request proxy rotation
+	DoH       bool     `json:"doh"`                  // DNS-over-HTTPS resolution
 
 	// HTTP client
 	UserAgent    string  `json:"user_agent,omitempty"`
 	RotateUA     bool    `json:"rotate_ua"`
 	Jitter       float64 `json:"jitter"` // random delay 0..jitter seconds after each request
 	MaxRedirects int     `json:"max_redirects"`
+
+	// Stealth extras (Stage: client plumbing)
+	RandomizeHeaders bool `json:"randomize_headers"` // browser-realistic noise headers
+	RotateReferer    bool `json:"rotate_referer"`    // search-engine Referer rotation
+	HumanTiming      bool `json:"human_timing"`      // occasional 2-5s reading pauses
 
 	// Stealth / WAF (Phase 2 wiring)
 	WAFEvasion      bool   `json:"waf_evasion"`
@@ -65,6 +71,19 @@ func DefaultSettings() ScanSettings {
 	}
 }
 
+// ApplyWAFEvasionPreset turns on the full stealth bundle: --waf-evasion
+// enables every client-side technique with sensible defaults.
+func (s *ScanSettings) ApplyWAFEvasionPreset() {
+	if s.Jitter < 0.3 {
+		s.Jitter = 0.3
+	}
+	s.RotateUA = true
+	s.RandomizeHeaders = true
+	s.RotateReferer = true
+	s.HumanTiming = true
+	s.AutoBackoff = true
+}
+
 // Valid validates settings ranges.
 func (s *ScanSettings) Valid() error {
 	if s.Target == "" {
@@ -77,6 +96,11 @@ func (s *ScanSettings) Valid() error {
 	case ModePassive, ModeSafe, ModeActive, ModeAggressive, ModeRoast:
 	default:
 		return ErrBadMode
+	}
+	switch s.CaptchaAction {
+	case "", "skip", "pause", "abort":
+	default:
+		return ErrBadMode // reuse: invalid enum
 	}
 	return nil
 }

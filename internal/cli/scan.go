@@ -16,16 +16,23 @@ import (
 )
 
 type scanOptions struct {
-	mode        string
-	rate        float64
-	concurrency int
-	timeout     float64
-	maxRequests int
-	proxy       string
-	modules     []string
-	output      string
-	format      string
-	permission  bool
+	mode             string
+	rate             float64
+	concurrency      int
+	timeout          float64
+	maxRequests      int
+	proxy            string
+	proxyPool        []string
+	modules          []string
+	output           string
+	format           string
+	permission       bool
+	wafEvasion       bool
+	autoBackoff      bool
+	captchaAction    string
+	randomizeHeaders bool
+	rotateReferer    bool
+	humanTiming      bool
 }
 
 var scanCmd = &cobra.Command{
@@ -86,6 +93,13 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.Timeout = opts.timeout
 	settings.MaxRequests = opts.maxRequests
 	settings.Proxy = opts.proxy
+	settings.ProxyPool = opts.proxyPool
+	settings.WAFEvasion = opts.wafEvasion
+	settings.AutoBackoff = opts.autoBackoff
+	settings.CaptchaAction = opts.captchaAction
+	settings.RandomizeHeaders = opts.randomizeHeaders
+	settings.RotateReferer = opts.rotateReferer
+	settings.HumanTiming = opts.humanTiming
 	settings.Modules = opts.modules
 	if err := settings.Valid(); err != nil {
 		return err

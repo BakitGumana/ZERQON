@@ -1,6 +1,7 @@
 // Package httpclient provides the shared rate-limited HTTP client used by
 // every module. It wraps net/http with the scan token bucket, retries,
-// UA handling, and a bounded response body read.
+// stealth techniques (UA/referer rotation, header noise, human timing,
+// auto-backoff, CAPTCHA actions, proxy pool), and a bounded body read.
 package httpclient
 
 import (
@@ -11,6 +12,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
@@ -22,62 +24,131 @@ const (
 	retryBackoff = 300 * time.Millisecond
 )
 
-// Client is the shared scan HTTP client.
-type Client struct {
-	hc       *http.Client
-	hcnr     *http.Client // no-redirect variant for raw 3xx evidence
-	bucket   *core.TokenBucket
-	ua       string
-	rotateUA bool
-	rng      *rand.Rand
+// proxyEntry is one egress path: its own transport + clients so a pool of
+// proxies gives real per-request IP rotation.
+type proxyEntry struct {
+	hc   *http.Client
+	hcnr *http.Client // no-redirect variant for raw 3xx evidence
+	url  string       // "" = direct
+	bad  bool         // marked during auto-backoff; rotated away from
 }
 
-// New builds a client from scan settings.
-func New(settings *core.ScanSettings) (*Client, error) {
-	transport := &http.Transport{
+// Client is the shared scan HTTP client.
+type Client struct {
+	bucket *core.TokenBucket
+	st     *core.ScanSettings
+
+	mu      sync.Mutex
+	entries []*proxyEntry
+	pIdx    int
+	rng     *rand.Rand
+}
+
+// newTransport builds an http.Transport for one proxy URL ("" = direct).
+func newTransport(settings *core.ScanSettings, proxyURL string) (*http.Transport, error) {
+	t := &http.Transport{
 		MaxIdleConns:        settings.Concurrency * 2,
 		MaxConnsPerHost:     settings.Concurrency,
 		IdleConnTimeout:     30 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
 	}
-	if settings.Proxy != "" {
-		u, err := url.Parse(settings.Proxy)
+	if proxyURL != "" {
+		u, err := url.Parse(proxyURL)
 		if err != nil {
-			return nil, fmt.Errorf("httpclient: bad proxy: %w", err)
+			return nil, fmt.Errorf("httpclient: bad proxy %q: %w", proxyURL, err)
 		}
-		transport.Proxy = http.ProxyURL(u)
+		t.Proxy = http.ProxyURL(u)
 	}
-	ua := settings.UserAgent
-	if ua == "" {
-		ua = DefaultUA
-	}
-	return &Client{
-		hc: &http.Client{
-			Transport: transport,
-			Timeout:   time.Duration(settings.Timeout * float64(time.Second)),
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= settings.MaxRedirects {
-					return http.ErrUseLastResponse
-				}
-				return nil
-			},
-		},
-		hcnr: &http.Client{
-			Transport: transport,
-			Timeout:   time.Duration(settings.Timeout * float64(time.Second)),
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse // never follow: raw 3xx evidence
-			},
-		},
-		bucket:   core.NewTokenBucket(settings.Rate, 1, time.Duration(settings.Jitter*float64(time.Second))),
-		ua:       ua,
-		rotateUA: settings.RotateUA,
-		rng:      rand.New(rand.NewSource(time.Now().UnixNano())),
-	}, nil
+	return t, nil
 }
 
-// Do performs one request: rate-limit, send, capture, retry on transient
-// failures. Returned probe is always non-nil when err is nil.
+// New builds a client from scan settings.
+func New(settings *core.ScanSettings) (*Client, error) {
+	st := *settings // client owns its copy; the preset may mutate it
+	if st.WAFEvasion {
+		st.ApplyWAFEvasionPreset()
+	}
+	c := &Client{
+		bucket: core.NewTokenBucket(st.Rate, 1, time.Duration(st.Jitter*float64(time.Second))),
+		st:     &st,
+		rng:    rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
+	if st.UserAgent == "" {
+		st.UserAgent = DefaultUA
+	}
+
+	pool := st.ProxyPool
+	if len(pool) == 0 {
+		pool = []string{st.Proxy} // single entry: "" (direct) or the configured proxy
+	}
+	for _, p := range pool {
+		t, err := newTransport(&st, p)
+		if err != nil {
+			return nil, err
+		}
+		c.entries = append(c.entries, &proxyEntry{
+			hc: &http.Client{
+				Transport: t,
+				Timeout:   time.Duration(st.Timeout * float64(time.Second)),
+				CheckRedirect: func(req *http.Request, via []*http.Request) error {
+					if len(via) >= st.MaxRedirects {
+						return http.ErrUseLastResponse
+					}
+					return nil
+				},
+			},
+			hcnr: &http.Client{
+				Transport: t,
+				Timeout:   time.Duration(st.Timeout * float64(time.Second)),
+				CheckRedirect: func(*http.Request, []*http.Request) error {
+					return http.ErrUseLastResponse // never follow: raw 3xx evidence
+				},
+			},
+			url: p,
+		})
+	}
+	return c, nil
+}
+
+// pick returns the next healthy proxy entry (round-robin). If every entry
+// is marked bad, the marks are cleared — a fully bad pool degrades to
+// retrying rather than refusing.
+func (c *Client) pick() *proxyEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := len(c.entries)
+	for i := 0; i < n; i++ {
+		e := c.entries[c.pIdx%n]
+		c.pIdx++
+		if !e.bad {
+			return e
+		}
+	}
+	for _, e := range c.entries {
+		e.bad = false
+	}
+	return c.entries[0]
+}
+
+// markBad flags the entry a failing request used (auto-backoff).
+func (c *Client) markBad(e *proxyEntry) {
+	if len(c.entries) <= 1 {
+		return
+	}
+	c.mu.Lock()
+	e.bad = true
+	c.mu.Unlock()
+}
+
+// ri is a mutex-guarded random int — requests run concurrently.
+func (c *Client) ri(n int) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rng.Intn(n)
+}
+
+// Do performs one request: rate-limit, stealth pauses, send, capture,
+// retry on transient failures with auto-backoff and CAPTCHA handling.
 func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*core.Probe, error) {
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
@@ -91,11 +162,37 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, hea
 		if err := c.bucket.Wait(ctx); err != nil {
 			return nil, err
 		}
-		resp, err := c.sendWith(c.hc, ctx, method, rawURL, body, headers)
+		if c.st.HumanTiming {
+			c.humanPause(ctx)
+		}
+		e := c.pick()
+		resp, err := c.sendWith(e.hc, e, ctx, method, rawURL, body, headers)
 		if err != nil {
 			lastErr = err
 			continue // network error: retry
 		}
+
+		// Auto-backoff: blocked/rate-limited → pause, reduce rate, rotate away.
+		if c.st.AutoBackoff && attempt < maxRetries &&
+			(resp.Status == 403 || resp.Status == 429 || resp.Status == 503) {
+			c.markBad(e)
+			c.bucket.Reduce(0.5)
+			lastErr = fmt.Errorf("httpclient: backoff on %d", resp.Status)
+			c.backoffPause(ctx)
+			continue
+		}
+
+		// CAPTCHA interstitial handling.
+		if c.st.CaptchaAction != "" && c.st.CaptchaAction != "skip" && hasCaptchaMarker(resp.Body) {
+			if c.st.CaptchaAction == "abort" {
+				return nil, ErrCaptchaAbort
+			}
+			// pause: wait and retry once via the retry loop
+			c.backoffPause(ctx)
+			lastErr = fmt.Errorf("httpclient: captcha challenge (action=pause)")
+			continue
+		}
+
 		if resp.Status >= 500 && attempt < maxRetries {
 			lastErr = fmt.Errorf("httpclient: server error %d", resp.Status)
 			continue
@@ -118,7 +215,8 @@ func (c *Client) GetNoRedirect(ctx context.Context, rawURL string, headers map[s
 		if err := c.bucket.Wait(ctx); err != nil {
 			return nil, err
 		}
-		resp, err := c.sendWith(c.hcnr, ctx, http.MethodGet, rawURL, nil, headers)
+		e := c.pick()
+		resp, err := c.sendWith(e.hcnr, e, ctx, http.MethodGet, rawURL, nil, headers)
 		if err != nil {
 			lastErr = err
 			continue
@@ -128,11 +226,9 @@ func (c *Client) GetNoRedirect(ctx context.Context, rawURL string, headers map[s
 	return nil, lastErr
 }
 
-func (c *Client) send(ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*core.Probe, error) {
-	return c.sendWith(c.hc, ctx, method, rawURL, body, headers)
-}
-
-func (c *Client) sendWith(hc *http.Client, ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*core.Probe, error) {
+// sendWith sends through the given client (hc = following, hcnr = raw 3xx).
+// e carries the transport/proxy used (for auto-backoff marking).
+func (c *Client) sendWith(hc *http.Client, e *proxyEntry, ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*core.Probe, error) {
 	var rdr io.Reader
 	if body != nil {
 		rdr = bytes.NewReader(body)
@@ -142,10 +238,22 @@ func (c *Client) sendWith(hc *http.Client, ctx context.Context, method, rawURL s
 		return nil, err
 	}
 	req.Header.Set("User-Agent", c.userAgent())
+	if c.st.RotateReferer {
+		if ref := c.referer(); ref != "" {
+			req.Header.Set("Referer", ref)
+		}
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	start := time.Now()
+	if c.st.RandomizeHeaders {
+		// noise fills gaps only: explicit module headers always win
+		for k, v := range c.noiseHeaders() {
+			if req.Header.Get(k) == "" {
+				req.Header.Set(k, v)
+			}
+		}
+	}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
@@ -157,23 +265,16 @@ func (c *Client) sendWith(hc *http.Client, ctx context.Context, method, rawURL s
 		// A truncated body is still usable evidence; only bail on hard errors.
 		return nil, fmt.Errorf("httpclient: read body: %w", err)
 	}
-	_ = time.Since(start) // timing retained for future metrics
 	return &core.Probe{Status: resp.StatusCode, Headers: resp.Header, Body: string(b)}, nil
 }
 
 func (c *Client) userAgent() string {
-	if !c.rotateUA {
-		return c.ua
+	if !c.st.RotateUA {
+		return c.st.UserAgent
 	}
-	return userAgents[c.rng.Intn(len(userAgents))]
+	return userAgents[c.ri(len(userAgents))]
 }
 
-// DefaultUA is sent when no explicit UA is configured.
-const DefaultUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
-
-var userAgents = []string{
-	DefaultUA,
-	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
-	"Mozilla/5.0 (X11; Linux x86_64; rv:126.0) Gecko/20100101 Firefox/126.0",
-	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0",
-}
+// ErrCaptchaAbort is returned when captcha-action=abort and a challenge
+// page was detected.
+var ErrCaptchaAbort = fmt.Errorf("httpclient: aborted on captcha challenge")

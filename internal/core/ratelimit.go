@@ -73,6 +73,27 @@ func (b *TokenBucket) Wait(ctx context.Context) error {
 	}
 }
 
+// Reduce lowers the rate (auto-backoff). The rate never drops below 0.5/s
+// so a scan always makes progress.
+func (b *TokenBucket) Reduce(factor float64) {
+	if factor <= 0 || factor >= 1 {
+		factor = 0.5
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.rate *= factor
+	if b.rate < 0.5 {
+		b.rate = 0.5
+	}
+}
+
+// Rate returns the current rate (for tests and diagnostics).
+func (b *TokenBucket) Rate() float64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.rate
+}
+
 // Fingerprint builds a stable string hash input for a candidate finding.
 // Used for cross-scan dedup and triage memory. Deterministic on purpose:
 // the same issue found in two scans must yield the same fingerprint.
