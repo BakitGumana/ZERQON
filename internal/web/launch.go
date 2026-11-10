@@ -1,0 +1,166 @@
+package web
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+)
+
+// LaunchInteractive is the double-click experience on Windows: ask to open
+// the browser, start the console on a free localhost port, print the URL,
+// and serve until Ctrl+C. Static assets are resolved from web/dist relative
+// to the working directory or the executable.
+func LaunchInteractive() error {
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	return runLauncher(os.Stdin, os.Stdout, stop)
+}
+
+// runLauncher is the testable core of the double-click launcher.
+func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error {
+	staticDir := resolveStaticDir()
+
+	port, err := freePort()
+	if err != nil {
+		return fmt.Errorf("no free port: %w", err)
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	st, err := storage.Open()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	fmt.Fprintln(stdout, "Roast My Website — v2 console")
+	fmt.Fprintln(stdout)
+
+	if askYesNo(stdin, stdout, "Open the web console now? [Y/n]") {
+		openBrowser("http://" + addr)
+	}
+
+	lanIP := lanAddress()
+	fmt.Fprintln(stdout)
+	fmt.Fprintf(stdout, "  Console ready:  http://%s\n", addr)
+	if lanIP != "" {
+		fmt.Fprintf(stdout, "  (bound to localhost only — not reachable from other devices as %s)\n", lanIP)
+	}
+	if staticDir == "" {
+		fmt.Fprintln(stdout)
+		fmt.Fprintln(stdout, "  NOTE: web/dist not found — the API works, but the UI is missing.")
+		fmt.Fprintln(stdout, "        Build it with:  npm install && npm run build  (inside web/)")
+	}
+	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, "  Press Ctrl+C (or close this window) to stop.")
+
+	srv := &http.Server{Addr: addr, Handler: New(st, staticDir).Handler()}
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+
+	select {
+	case <-stop:
+		fmt.Fprintln(stdout, "\nstopping…")
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+		return nil
+	case err := <-errCh:
+		if err != nil && err != http.ErrServerClosed {
+			return err
+		}
+		return nil
+	}
+}
+
+// resolveStaticDir finds the built console UI: ./web/dist or <exe dir>/web/dist.
+func resolveStaticDir() string {
+	candidates := []string{
+		filepath.Join("web", "dist"),
+	}
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "web", "dist"))
+	}
+	for _, c := range candidates {
+		if st, err := os.Stat(filepath.Join(c, "index.html")); err == nil && !st.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
+// freePort asks the OS for an available localhost port.
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// lanAddress returns the machine's LAN IP for informational display (best effort).
+func lanAddress() string {
+	conn, err := net.Dial("udp", "8.8.8.8:80")
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	return conn.LocalAddr().(*net.UDPAddr).IP.String()
+}
+
+// askYesNo prompts on stdin; empty answer defaults to yes.
+func askYesNo(stdin io.Reader, stdout io.Writer, prompt string) bool {
+	fmt.Fprintf(stdout, "%s ", prompt)
+	reader := bufio.NewReader(stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return true // non-interactive: default to yes
+	}
+	line = trimSpace(line)
+	return line == "" || line == "y" || line == "yes"
+}
+
+func trimSpace(s string) string {
+	start, end := 0, len(s)
+	for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n') {
+		start++
+	}
+	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\r' || s[end-1] == '\n') {
+		end--
+	}
+	return lower2(s[start:end])
+}
+
+func lower2(s string) string {
+	b := []byte(s)
+	for i := range b {
+		if b[i] >= 'A' && b[i] <= 'Z' {
+			b[i] += 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// openBrowser opens the URL in the default browser.
+func openBrowser(url string) {
+	switch runtime.GOOS {
+	case "windows":
+		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	case "darwin":
+		_ = exec.Command("open", url).Start()
+	default:
+		_ = exec.Command("xdg-open", url).Start()
+	}
+}
