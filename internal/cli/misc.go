@@ -83,6 +83,9 @@ var webCmd = &cobra.Command{
 		}
 		defer st.Close()
 		staticDir, _ := cmd.Flags().GetString("static")
+		if staticDir == "" {
+			staticDir = web.ResolveStaticDir()
+		}
 		return web.New(st, staticDir).ListenAndServe(addr)
 	},
 }

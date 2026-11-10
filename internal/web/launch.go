@@ -84,6 +84,12 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	}
 }
 
+// ResolveStaticDir finds the built console UI. Exported so the CLI can use
+// the same candidates as the double-click launcher.
+func ResolveStaticDir() string {
+	return resolveStaticDir()
+}
+
 // resolveStaticDir finds the built console UI. Candidates, in order:
 // ./web/dist, <exe dir>/web/dist, <exe dir>/../web/dist (the exe lives in
 // dist/, so the project root is one level up when launched from Explorer).

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type Finding, type ModuleInfo, type Scan, type Stats } from "./api";
 import { LiveScan, useScans } from "./live";
+import Landing from "./landing";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -227,7 +228,7 @@ function EvidenceDrawer({
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<"scan" | "live" | "history" | "findings" | "modules" | "templates" | "settings">("scan");
+  const [screen, setScreen] = useState<"landing" | "scan" | "live" | "history" | "findings" | "modules" | "templates" | "settings">("landing");
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -299,6 +300,15 @@ export default function App() {
     { key: "templates", label: "Templates", icon: "▤" },
     { key: "settings", label: "Settings", icon: "✳" },
   ];
+
+  if (screen === "landing") {
+    return (
+      <Landing
+        onLaunch={() => setScreen("scan")}
+        onModules={() => setScreen("modules")}
+      />
+    );
+  }
 
   return (
     <div className="app">
