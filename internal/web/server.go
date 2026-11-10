@@ -21,6 +21,7 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
 	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
 	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
 )
 
 // Server is the console API server.
@@ -51,6 +52,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/scans/{id}/stop", s.stopScan)
 	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("GET /api/modules", s.listModules)
+	mux.HandleFunc("GET /api/templates", s.listTemplates)
 	mux.HandleFunc("POST /api/triage", s.triage)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(mux)
@@ -103,6 +105,22 @@ func (s *Server) listScans(w http.ResponseWriter, r *http.Request) {
 		scans = []storage.ScanRow{}
 	}
 	writeJSON(w, http.StatusOK, scans)
+}
+
+// listTemplates returns loaded user templates plus any load errors.
+func (s *Server) listTemplates(w http.ResponseWriter, r *http.Request) {
+	loaded, errs := templates.Load(templates.DefaultDirs()...)
+	out := struct {
+		Templates []*templates.Template `json:"templates"`
+		Errors    []string              `json:"errors"`
+	}{Templates: loaded}
+	if out.Templates == nil {
+		out.Templates = []*templates.Template{}
+	}
+	for _, e := range errs {
+		out.Errors = append(out.Errors, e.Error())
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // listModules returns metadata for every registered module.
@@ -312,6 +330,13 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	registry := engine.DefaultRegistry()
 	if s.Registry != nil {
 		registry = s.Registry
+	}
+	// user templates from the default dirs join the registry
+	if tmpls, _ := templates.Load(templates.DefaultDirs()...); len(tmpls) > 0 {
+		for _, t := range tmpls {
+			registry = append(registry, templates.TemplateModule{T: t})
+		}
+		bus.Publish(core.Event{Kind: core.EventProgress, Message: fmt.Sprintf("loaded %d user templates", len(tmpls))})
 	}
 
 	eng := &core.Engine{

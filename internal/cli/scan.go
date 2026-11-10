@@ -13,6 +13,7 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
 	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
 )
 
 type scanOptions struct {
@@ -140,8 +141,17 @@ func executeScan(target string, opts *scanOptions) error {
 		return fmt.Errorf("saving scan: %w", err)
 	}
 
+	// user templates from the default dirs join the registry
+	registry := engine.DefaultRegistry()
+	if tmpls, _ := templates.Load(templates.DefaultDirs()...); len(tmpls) > 0 {
+		for _, t := range tmpls {
+			registry = append(registry, templates.TemplateModule{T: t})
+		}
+		fmt.Printf("loaded %d user templates\n", len(tmpls))
+	}
+
 	eng := &core.Engine{
-		Registry: engine.DefaultRegistry(),
+		Registry: registry,
 		Bus:      bus,
 		Client:   httpClient,
 		Finder: &detection.Sink{ // Phase 1: full verification pipeline

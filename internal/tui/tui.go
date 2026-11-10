@@ -18,6 +18,7 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
 	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
 	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
 )
 
 var (
@@ -151,8 +152,16 @@ func (m *model) run(target, mode string) {
 		m.msgs <- doneMsg{err: err.Error()}
 		return
 	}
+	// user templates from the default dirs join the registry
+	registry := engine.DefaultRegistry()
+	if tmpls, _ := templates.Load(templates.DefaultDirs()...); len(tmpls) > 0 {
+		for _, t := range tmpls {
+			registry = append(registry, templates.TemplateModule{T: t})
+		}
+	}
+
 	eng := &core.Engine{
-		Registry: engine.DefaultRegistry(),
+		Registry: registry,
 		Bus:      bus,
 		Client:   client,
 		Finder: &detection.Sink{

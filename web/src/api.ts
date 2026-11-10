@@ -52,6 +52,17 @@ export type Asset = {
   metadata?: Record<string, string>;
 };
 
+export type TemplateT = {
+  id: string;
+  name: string;
+  category: string;
+  mode: string;
+  severity: string;
+  description: string;
+  remediation: string;
+  paths: string[];
+};
+
 export type ModuleInfo = {
   name: string;
   category: "recon" | "vuln";

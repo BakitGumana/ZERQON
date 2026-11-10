@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, defaultScanOptions, type Finding, type ModuleInfo, type Scan, type ScanOptions, type Stats } from "./api";
+import { api, defaultScanOptions, type Finding, type ModuleInfo, type Scan, type ScanOptions, type Stats, type TemplateT } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
 
@@ -58,10 +58,63 @@ async function copyAsCurl(f: Finding) {
 
 const TAB_ORDER = ["request", "response", "diff", "timeline", "note"] as const;
 
+// TemplatesScreen lists loaded user YAML templates and any load errors.
+function TemplatesScreen() {
+  const [data, setData] = useState<{ templates: TemplateT[]; errors: string[] } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/templates")
+      .then((r) => r.json())
+      .then(setData)
+      .catch(() => setData({ templates: [], errors: [] }));
+  }, []);
+
+  if (!data) return <p className="muted">loading templates…</p>;
+
+  return (
+    <>
+      <h2 className="sect">User templates ({data.templates.length})</h2>
+      <p className="muted small" style={{ marginBottom: 14 }}>
+        Drop <span className="mono">*.yaml</span> files into{" "}
+        <span className="mono">templates/</span> next to rmw.exe (or{" "}
+        <span className="mono">%APPDATA%\roastmywebsite\templates</span>) — they run
+        as regular scan modules. See the example in the repo.
+      </p>
+      {data.templates.length === 0 && data.errors.length === 0 && (
+        <div className="panel soon">
+          <p><b>No user templates loaded.</b></p>
+          <p className="muted">The 29 built-in modules cover recon and vulnerability checks; templates add your own path/match checks without code.</p>
+        </div>
+      )}
+      <div className="mgrid">
+        {data.templates.map((t) => (
+          <div key={t.id} className={`mcard ${t.category === "recon" ? "recon" : "vuln"}`}>
+            <div className="row1">
+              <span className="mono name">{t.name}</span>
+              <span className="chip info">{t.mode || "safe"}</span>
+            </div>
+            <p className="muted small">{t.description || t.id}</p>
+            <div className="mchecks mono small muted">
+              {t.paths.length} path{t.paths.length === 1 ? "" : "s"} · {t.severity || "medium"}
+            </div>
+          </div>
+        ))}
+      </div>
+      {data.errors.length > 0 && (
+        <>
+          <h2 className="sect">Load errors</h2>
+          <div className="panel err mono">
+            {data.errors.map((e, i) => <div key={i}>{e}</div>)}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
 // ModulesScreen lists every module as a card; clicking opens a centered
 // modal with the full metadata (checks, how, where, probes, FP guards).
-function ModulesScreen() {
-  const [mods, setMods] = useState<ModuleInfo[]>([]);
+function ModulesScreen() {  const [mods, setMods] = useState<ModuleInfo[]>([]);
   const [open, setOpen] = useState<ModuleInfo | null>(null);
 
   useEffect(() => {
@@ -572,15 +625,7 @@ export default function App() {
 
         {screen === "modules" && <ModulesScreen />}
 
-        {screen === "templates" && (
-          <>
-            <h2 className="sect">Templates</h2>
-            <div className="panel soon">
-              <p><b>Template engine — coming soon.</b></p>
-              <p className="muted">Custom detection templates (YAML checks you can add without code) arrive in a later phase. The 25 built-in modules cover recon and vulnerability checks today.</p>
-            </div>
-          </>
-        )}
+        {screen === "templates" && <TemplatesScreen />}
 
         {screen === "settings" && (
           <>
