@@ -1,0 +1,192 @@
+package storage
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+)
+
+// CreateScan inserts a new scan row.
+func (s *Store) CreateScan(res *core.ScanResult) error {
+	_, err := s.db.Exec(
+		`INSERT INTO scans (id, target, mode, status, started_at, finished_at, metadata)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		res.ID, res.Target, res.Mode, res.Status,
+		timePtr(res.StartedAt), timePtrOpt(res.FinishedAt), mustJSON(res.Settings),
+	)
+	return err
+}
+
+// FinishScan marks a scan completed/failed/cancelled.
+func (s *Store) FinishScan(id, status string) error {
+	_, err := s.db.Exec(`UPDATE scans SET status = ?, finished_at = ? WHERE id = ?`, status, time.Now(), id)
+	return err
+}
+
+// AddAsset records an asset for a scan (idempotent per scan+value+type).
+func (s *Store) AddAsset(scanID string, a core.Asset) error {
+	_, err := s.db.Exec(
+		`INSERT OR IGNORE INTO assets (scan_id, value, asset_type, source, metadata)
+		 VALUES (?, ?, ?, ?, ?)`,
+		scanID, a.Value, a.AssetType, a.Source, mustJSON(a.Metadata),
+	)
+	return err
+}
+
+// AddFinding inserts a finding plus its evidence rows.
+func (s *Store) AddFinding(f *core.Finding) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // read-only after commit
+
+	refs, _ := json.Marshal(f.References)
+	tags, _ := json.Marshal(f.Tags)
+	if f.CreatedAt.IsZero() {
+		f.CreatedAt = time.Now()
+	}
+	_, err = tx.Exec(
+		`INSERT INTO findings (id, scan_id, title, severity, verdict, confidence, asset, module,
+			description, remediation, references_, cve, cwe, tags, fingerprint, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		f.ID, f.ScanID, f.Title, string(f.Severity), string(f.Verdict), f.Confidence,
+		f.Asset, f.Module, f.Description, f.Remediation, string(refs), f.CVE, f.CWE,
+		string(tags), f.Fingerprint, f.CreatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("storage: finding: %w", err)
+	}
+	for _, ev := range f.Evidence {
+		if _, err := tx.Exec(
+			`INSERT INTO evidence (finding_id, kind, content, metadata) VALUES (?, ?, ?, ?)`,
+			f.ID, ev.Kind, ev.Content, mustJSON(ev.Metadata),
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Finding is the hydrated row for reporting.
+type Finding struct {
+	core.Finding
+	EvidenceRows []core.Evidence
+}
+
+// ScanID is required for the findings query filter.
+var _ = uuid.NewString // keep uuid import stable for future scan-id generation helpers
+
+// ListFindings returns all findings for a scan, most severe first.
+func (s *Store) ListFindings(scanID string) ([]Finding, error) {
+	rows, err := s.db.Query(
+		`SELECT id, title, severity, verdict, confidence, asset, module, description,
+		        remediation, references_, cve, cwe, tags, fingerprint, created_at
+		 FROM findings WHERE scan_id = ?
+		 ORDER BY CASE severity
+			WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2
+			WHEN 'low' THEN 3 ELSE 4 END, confidence DESC`, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Finding
+	for rows.Next() {
+		var f Finding
+		var sev, verdict, refs, tags string
+		var rem, asset, module, desc, cve, cwe sql.NullString
+		if err := rows.Scan(&f.ID, &f.Title, &sev, &verdict, &f.Confidence, &asset, &module,
+			&desc, &rem, &refs, &cve, &cwe, &tags, &f.Fingerprint, &f.CreatedAt); err != nil {
+			return nil, err
+		}
+		f.Severity, f.Verdict = core.Severity(sev), core.Verdict(verdict)
+		f.Asset, f.Module, f.Description = asset.String, module.String, desc.String
+		f.Remediation, f.CVE, f.CWE = rem.String, cve.String, cwe.String
+		_ = json.Unmarshal([]byte(refs), &f.References)
+		_ = json.Unmarshal([]byte(tags), &f.Tags)
+
+		evRows, err := s.db.Query(
+			`SELECT kind, content, metadata FROM evidence WHERE finding_id = ? ORDER BY id`, f.ID)
+		if err != nil {
+			return nil, err
+		}
+		for evRows.Next() {
+			var e core.Evidence
+			var meta string
+			if err := evRows.Scan(&e.Kind, &e.Content, &meta); err != nil {
+				evRows.Close()
+				return nil, err
+			}
+			_ = json.Unmarshal([]byte(meta), &e.Metadata)
+			f.EvidenceRows = append(f.EvidenceRows, e)
+		}
+		evRows.Close()
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// CountFindings returns severity counts for a scan.
+func (s *Store) CountFindings(scanID string) (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT severity, COUNT(*) FROM findings WHERE scan_id = ? GROUP BY severity`, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var sev string
+		var n int
+		if err := rows.Scan(&sev, &n); err != nil {
+			return nil, err
+		}
+		counts[sev] = n
+	}
+	return counts, rows.Err()
+}
+
+// Triage records a human decision on a finding fingerprint (triage memory).
+func (s *Store) Triage(fingerprint, status, note string) error {
+	if _, err := s.db.Exec(
+		`INSERT OR IGNORE INTO fingerprints (hash, created_at) VALUES (?, ?)`,
+		fingerprint, time.Now(),
+	); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(
+		`INSERT INTO triage (fingerprint, status, note, decided_at) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(fingerprint) DO UPDATE SET status = excluded.status, note = excluded.note, decided_at = excluded.decided_at`,
+		fingerprint, status, note, time.Now(),
+	)
+	return err
+}
+
+// TriageStatus looks up a previously decided fingerprint. Returns "" when unknown.
+func (s *Store) TriageStatus(fingerprint string) (string, error) {
+	var status string
+	err := s.db.QueryRow(`SELECT status FROM triage WHERE fingerprint = ?`, fingerprint).Scan(&status)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return status, err
+}
+
+func timePtr(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
+}
+
+func timePtrOpt(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
+}

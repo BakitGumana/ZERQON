@@ -1,0 +1,122 @@
+package recon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+)
+
+// Subdomains combines certificate-transparency lookup with a DNS brute of
+// common names, then verifies each candidate resolves.
+type Subdomains struct{}
+
+func (Subdomains) Name() string       { return "subdomains" }
+func (Subdomains) MinMode() core.Mode { return core.ModePassive }
+
+var commonSubs = []string{
+	"www", "mail", "api", "dev", "staging", "stage", "test", "beta", "demo",
+	"blog", "shop", "store", "admin", "portal", "vpn", "cdn", "static",
+	"assets", "img", "images", "docs", "git", "gitlab", "jenkins", "ci",
+	"app", "mobile", "m", "login", "dashboard", "panel", "ns1", "ns2",
+	"smtp", "pop", "imap", "ftp", "remote", "gateway", "edge", "status",
+	"support", "news", "internal", "intranet", "backup", "old", "new",
+}
+
+func (Subdomains) Run(ctx context.Context, mc *core.ModuleContext) error {
+	host, err := core.NormalizeHost(mc.Settings.Target)
+	if err != nil {
+		return err
+	}
+
+	found := map[string]bool{}
+
+	// 1. crt.sh certificate transparency
+	if entries, err := crtshSubs(ctx, mc, host); err == nil {
+		for _, s := range entries {
+			found[s] = true
+		}
+		mc.Logf("crt.sh: %d names", len(entries))
+	} else {
+		mc.Logf("crt.sh unavailable: %v", err)
+	}
+
+	// 2. DNS brute of common names
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(mc.Settings.Concurrency)
+	var mu = make(chan struct{}, 1) // lightweight lock
+	for _, sub := range commonSubs {
+		sub := sub
+		g.Go(func() error {
+			name := sub + "." + host
+			ips, err := net.DefaultResolver.LookupHost(gctx, name)
+			if err == nil && len(ips) > 0 {
+				mu <- struct{}{}
+				found[strings.ToLower(name)] = true
+				<-mu
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
+
+	// 3. Verify and record
+	n := 0
+	for name := range found {
+		if name == host || !strings.HasSuffix(name, host) {
+			continue
+		}
+		if _, err := net.LookupHost(name); err != nil {
+			continue // from crt.sh but no longer resolving
+		}
+		_ = mc.AddAsset(ctx, core.Asset{Value: name, AssetType: "subdomain"})
+		n++
+	}
+	mc.Logf("subdomains: %d resolving", n)
+	return nil
+}
+
+func crtshSubs(ctx context.Context, mc *core.ModuleContext, host string) ([]string, error) {
+	if !mc.CanRequest(ctx) {
+		return nil, fmt.Errorf("budget")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		"https://crt.sh/?q=%25."+host+"&output=json", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("crt.sh status %d", resp.StatusCode)
+	}
+	var entries []struct {
+		NameValue string `json:"name_value"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&entries); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, e := range entries {
+		for _, n := range strings.Split(e.NameValue, "\n") {
+			n = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(n, "*.")))
+			if strings.HasSuffix(n, host) {
+				out[n] = true
+			}
+		}
+	}
+	res := make([]string, 0, len(out))
+	for n := range out {
+		res = append(res, n)
+	}
+	return res, nil
+}

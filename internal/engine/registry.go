@@ -1,0 +1,33 @@
+// Package engine assembles the module registry.
+package engine
+
+import (
+	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/roastmywebsite/internal/modules/recon"
+	"github.com/IloveSinigang666/roastmywebsite/internal/modules/vuln"
+)
+
+// DefaultRegistry returns every available module.
+func DefaultRegistry() []core.Module {
+	return []core.Module{
+		// recon
+		recon.DNS{},
+		recon.Subdomains{},
+		recon.CT{},
+		recon.Wayback{},
+		recon.Crawl{},
+		recon.Tech{},
+		recon.Ports{},
+		recon.Secrets{},
+		// vuln
+		vuln.Headers{},
+		vuln.CVE{},
+		vuln.TLS{},
+		vuln.Injection{},
+		vuln.XSS{},
+		vuln.SSRF{},
+		vuln.IDOR{},
+		vuln.Auth{},
+		vuln.ExposedFiles{},
+	}
+}

@@ -23,6 +23,18 @@
 !tests/
 !tests/**
 
+# --- Go v2 implementation (side-by-side rebuild) ------------------------------
+!go.mod
+!go.sum
+!cmd/
+!cmd/**
+!internal/
+!internal/**
+!mockups/
+!mockups/**
+!.github/
+!.github/**
+
 # --- Not needed to run the tool (kept out of the clone) ----------------------
 # These are ignored so a fresh clone only contains what is required to run.
 # Re-add any of them with `git add -f <path>` if you want them back.
@@ -187,6 +199,12 @@ templates-custom/
 *.stackdump
 
 # =============================================================================
+# Go v2 build artefacts
+# =============================================================================
+dist/rmw
+dist/rmw.exe
+
+# =============================================================================
 # Editor, IDE, notebook and OS files
 # =============================================================================
 .vscode/
@@ -211,3 +229,7 @@ $RECYCLE.BIN/
 # Re-include files that are required for the tool to work
 # =============================================================================
 !wordlists/.gitkeep
+!.github/
+!.github/**
+!mockups/
+!mockups/**

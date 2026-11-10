@@ -1,0 +1,136 @@
+// Package storage implements the v2 SQLite persistence layer.
+//
+// Replaces the v1 design where an entire scan was saved as one JSON blob
+// in a single-row table. Findings, assets, evidence, and triage memory
+// are now first-class, indexed, and queryable.
+package storage
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite" // pure-Go SQLite driver: keeps the build CGo-free
+)
+
+// Store wraps the SQLite handle.
+type Store struct {
+	db *sql.DB
+}
+
+// Open creates (or opens) the scan database inside
+// os.UserConfigDir()/roastmywebsite/rmw.db and applies the schema.
+func Open() (*Store, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		dir = "."
+	}
+	dir = filepath.Join(dir, "roastmywebsite")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("storage: mkdir: %w", err)
+	}
+	return OpenFile(filepath.Join(dir, "rmw.db"))
+}
+
+// OpenFile opens a specific database file (used by tests).
+func OpenFile(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, fmt.Errorf("storage: open: %w", err)
+	}
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close releases the database handle.
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate() error {
+	const schema = `
+CREATE TABLE IF NOT EXISTS scans (
+	id          TEXT PRIMARY KEY,
+	target      TEXT NOT NULL,
+	mode        TEXT NOT NULL,
+	status      TEXT NOT NULL DEFAULT 'pending',
+	started_at  DATETIME,
+	finished_at DATETIME,
+	metadata    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_scans_target ON scans(target, started_at);
+
+CREATE TABLE IF NOT EXISTS assets (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	scan_id    TEXT NOT NULL REFERENCES scans(id),
+	value      TEXT NOT NULL,
+	asset_type TEXT NOT NULL,
+	source     TEXT,
+	metadata   TEXT,
+	UNIQUE(scan_id, value, asset_type)
+);
+CREATE INDEX IF NOT EXISTS idx_assets_scan ON assets(scan_id);
+
+CREATE TABLE IF NOT EXISTS findings (
+	id          TEXT PRIMARY KEY,
+	scan_id     TEXT NOT NULL REFERENCES scans(id),
+	title       TEXT NOT NULL,
+	severity    TEXT NOT NULL,
+	verdict     TEXT NOT NULL,
+	confidence  REAL NOT NULL DEFAULT 0,
+	asset       TEXT,
+	module      TEXT,
+	description TEXT,
+	remediation TEXT,
+	references_ TEXT,
+	cve         TEXT,
+	cwe         TEXT,
+	tags        TEXT,
+	fingerprint TEXT NOT NULL,
+	created_at  DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_findings_scan ON findings(scan_id, severity);
+CREATE INDEX IF NOT EXISTS idx_findings_fp   ON findings(fingerprint);
+
+CREATE TABLE IF NOT EXISTS evidence (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	finding_id TEXT NOT NULL REFERENCES findings(id),
+	kind       TEXT NOT NULL,
+	content    TEXT NOT NULL,
+	metadata   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_evidence_finding ON evidence(finding_id);
+
+CREATE TABLE IF NOT EXISTS fingerprints (
+	hash      TEXT PRIMARY KEY,
+	sample_id TEXT,
+	reason    TEXT,
+	created_at DATETIME
+);
+
+CREATE TABLE IF NOT EXISTS triage (
+	fingerprint TEXT PRIMARY KEY REFERENCES fingerprints(hash),
+	status      TEXT NOT NULL, -- confirmed | false_positive | ignored
+	note        TEXT,
+	decided_at  DATETIME
+);
+`
+	_, err := s.db.Exec(schema)
+	if err != nil {
+		return fmt.Errorf("storage: migrate: %w", err)
+	}
+	return nil
+}
+
+// mustJSON marshals v or returns "{}" on failure (metadata must never fail a scan).
+func mustJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}

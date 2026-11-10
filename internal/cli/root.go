@@ -1,0 +1,51 @@
+// Package cli wires the cobra command tree. Shared flags live here once —
+// the v1 Python CLI copy-pasted ~40 flags across three commands.
+package cli
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+)
+
+// Version is overridden at build time via -ldflags.
+var Version = "2.0.0-dev"
+
+var rootCmd = &cobra.Command{
+	Use:   "rmw",
+	Short: "Roast My Website — authorised website vulnerability assessment",
+	Long: `Roast My Website v2 (Go).
+
+Reconnaissance and vulnerability checks for targets you own or have
+explicit written permission to test. Run with no arguments for the
+interactive console.`,
+	SilenceUsage: true,
+}
+
+func init() {
+	rootCmd.Version = Version
+	rootCmd.CompletionOptions.DisableDefaultCmd = true
+}
+
+// Execute runs the CLI tree.
+func Execute() {
+	if err := rootCmd.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+// addCommonScanFlags registers the flags shared by scan/recon/roast.
+func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
+	cmd.Flags().StringVarP(&opts.mode, "mode", "m", "safe", "scan mode: passive|safe|active|aggressive")
+	cmd.Flags().Float64Var(&opts.rate, "rate", 2, "requests per second")
+	cmd.Flags().IntVar(&opts.concurrency, "concurrency", 5, "per-module concurrency limit")
+	cmd.Flags().Float64Var(&opts.timeout, "timeout", 10, "per-request timeout (seconds)")
+	cmd.Flags().IntVar(&opts.maxRequests, "max-requests", 5000, "hard request budget for the scan")
+	cmd.Flags().StringVar(&opts.proxy, "proxy", "", "HTTP(S) proxy URL")
+	cmd.Flags().StringSliceVar(&opts.modules, "modules", nil, "run only these modules (comma-separated)")
+	cmd.Flags().StringVar(&opts.output, "output", "", "save report to file")
+	cmd.Flags().StringVarP(&opts.format, "format", "f", "table", "report format: table|json|markdown|html|sarif")
+	cmd.Flags().BoolVar(&opts.permission, "i-have-permission", false, "confirm you are authorised to test the target")
+}

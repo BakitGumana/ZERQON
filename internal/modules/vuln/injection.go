@@ -1,0 +1,246 @@
+package vuln
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
+)
+
+// Injection probes discovered parameters for SQL injection using three
+// techniques: error signatures, boolean differential, and time delay.
+// All candidates go through the verification pipeline.
+type Injection struct {
+	SleepSeconds int // delay used by time-based payloads (default 4)
+	MaxParams    int // cap on param/endpoint combinations (default 40)
+}
+
+func (Injection) Name() string       { return "injection" }
+func (Injection) MinMode() core.Mode { return core.ModeActive }
+
+type param struct {
+	u    string
+	name string
+}
+
+var sqlErrorSigs = []string{
+	"you have an error in your sql syntax", "warning: mysql", "unclosed quotation mark",
+	"quoted string not properly terminated", "mysql_fetch", "mysqli_", "sqlite3.",
+	"sqlstate", "psql:", "pg_query", "syntax error at or near",
+	"ora-[0-9]{5}", "ora-", "microsoft ole db provider", "odbc sql server driver",
+	"sqlite_exception", "pdoexception", "unterminated",
+}
+
+var sigRe = regexp.MustCompile(`(?i)(` + strings.Join([]string{
+	"you have an error in your sql syntax", "warning: mysql", "unclosed quotation mark",
+	"quoted string not properly terminated", "mysql_fetch", "mysqli_", "sqlite3\\.",
+	"sqlstate", "psql:", "pg_query", "syntax error at or near", "ora-\\d{5}",
+	"microsoft ole db provider", "odbc sql server driver", "sqlite_exception",
+	"pdoexception", "unterminated", "system\\.data\\.sqlclient",
+}, "|") + `)`)
+
+func (in Injection) Run(ctx context.Context, mc *core.ModuleContext) error {
+	params := in.targets(mc)
+	if len(params) == 0 {
+		return nil
+	}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(mc.Settings.Concurrency)
+	for _, p := range params {
+		p := p
+		g.Go(func() error { return in.probe(gctx, mc, p) })
+	}
+	return g.Wait()
+}
+
+// targets flattens crawl-discovered params into a bounded list, with a
+// small fallback when the crawl found nothing.
+func (in Injection) targets(mc *core.ModuleContext) []param {
+	max := in.MaxParams
+	if max <= 0 {
+		max = 40
+	}
+	var out []param
+	seen := map[string]bool{}
+	all := mc.Shared.Params()
+	keys := make([]string, 0, len(all))
+	for k := range all {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, u := range keys {
+		for _, name := range all[u] {
+			key := u + "|" + name
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, param{u: u, name: name})
+			}
+		}
+		if len(out) >= max {
+			break
+		}
+	}
+	if len(out) == 0 {
+		base, err := core.BaseURL(mc.Settings.Target)
+		if err != nil {
+			return nil
+		}
+		out = []param{{u: base, name: "id"}}
+	}
+	if len(out) > max {
+		out = out[:max]
+	}
+	return out
+}
+
+// setParam returns u with `name` set to `value`, preserving other params.
+func setParam(rawURL, name, value string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	q := u.Query()
+	q.Set(name, value)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) error {
+	sleep := in.SleepSeconds
+	if sleep <= 0 {
+		sleep = 4
+	}
+	get := func(val string) (*core.Probe, error) {
+		if !mc.CanRequest(ctx) {
+			return nil, fmt.Errorf("budget")
+		}
+		return mc.FetchScoped(ctx, setParam(p.u, p.name, val))
+	}
+
+	baseline, err := get("1")
+	if err != nil {
+		return nil
+	}
+
+	// 1. Error-based
+	for _, mark := range []string{"'", "\""} {
+		resp, err := get(mark)
+		if err != nil {
+			return nil
+		}
+		if sigRe.MatchString(strings.ToLower(resp.Body)) && !sigRe.MatchString(strings.ToLower(baseline.Body)) {
+			payloadURL := setParam(p.u, p.name, mark)
+			return mc.AddFinding(ctx, &core.Candidate{
+				Title:    fmt.Sprintf("SQL injection (error-based) — %s", p.name),
+				Severity: core.SevCritical,
+				Asset:    p.u, URL: payloadURL, Kind: "sqli-error:" + p.name,
+				Description: "A single " + mark + " triggered a database error not present in the normal response, indicating unescaped input reaches SQL.",
+				Remediation: "Use parameterized queries; never interpolate user input into SQL.",
+				Prior:       0.85,
+				Baseline:    baseline, Payload: resp,
+				Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, payloadURL) },
+			})
+		}
+	}
+
+	// 2. Boolean-based: true and false payloads must behave differently,
+	//    true must resemble baseline, and the split must reproduce on a
+	//    second round before the module asserts.
+	trueResp, err := get("' OR '1'='1")
+	if err != nil {
+		return nil
+	}
+	falseResp, err := get("' OR '1'='2")
+	if err != nil {
+		return nil
+	}
+	trueSimBaseline := detection.Similarity(detection.Normalize(trueResp.Body), detection.Normalize(baseline.Body))
+	trueFalseDiff := 1 - detection.Similarity(detection.Normalize(trueResp.Body), detection.Normalize(falseResp.Body))
+	if trueSimBaseline > 0.55 && trueFalseDiff > 0.3 && trueResp.Status == falseResp.Status {
+		// confirm once more before asserting
+		trueResp2, err1 := get("' OR '1'='1")
+		falseResp2, err2 := get("' OR '1'='2")
+		if err1 == nil && err2 == nil {
+			diff2 := 1 - detection.Similarity(detection.Normalize(trueResp2.Body), detection.Normalize(falseResp2.Body))
+			if diff2 > 0.3 {
+				payloadURL := setParam(p.u, p.name, "' OR '1'='1")
+				return mc.AddFinding(ctx, &core.Candidate{
+					Title:    fmt.Sprintf("SQL injection (boolean-based) — %s", p.name),
+					Severity: core.SevCritical,
+					Asset:    p.u, URL: payloadURL, Kind: "sqli-boolean:" + p.name,
+					Description: "The server returns different content for a true vs false SQL condition (confirmed twice), and the true response matches the normal page.",
+					Remediation: "Use parameterized queries; never interpolate user input into SQL.",
+					Baseline:    baseline, Payload: trueResp,
+					Deterministic: true, Prior: 0.85,
+				})
+			}
+		}
+	}
+
+	// 3. Time-based: statistical baseline then repeated delay confirmation.
+	timePayloads := []string{
+		fmt.Sprintf("1 AND (SELECT SLEEP(%d))", sleep),
+		fmt.Sprintf("1' AND SLEEP(%d) AND 'a'='a", sleep),
+		fmt.Sprintf("1; SELECT pg_sleep(%d)--", sleep),
+		fmt.Sprintf("1 WAITFOR DELAY '0:0:%d'--", sleep),
+	}
+	median := in.baselineTiming(ctx, mc, p)
+	if median <= 0 || median > 2*time.Second {
+		return nil // unstable server: skip honestly
+	}
+	threshold := median + time.Duration(sleep)*time.Second*8/10
+	for _, tp := range timePayloads {
+		start := time.Now()
+		resp, err := get(tp)
+		if err != nil {
+			return nil
+		}
+		first := time.Since(start)
+		if first < threshold {
+			continue
+		}
+		start = time.Now()
+		_, err = get(tp)
+		if err != nil {
+			return nil
+		}
+		second := time.Since(start)
+		if second < threshold {
+			continue // not reproducible: skip
+		}
+		if err := mc.AddFinding(ctx, &core.Candidate{
+			Title:    fmt.Sprintf("SQL injection (time-based) — %s", p.name),
+			Severity: core.SevCritical,
+			Asset:    p.u, URL: setParam(p.u, p.name, tp), Kind: "sqli-time:" + p.name,
+			Description:   fmt.Sprintf("Response delayed %.2fs then %.2fs (baseline median %.2fs) by a sleep payload — input reaches a wait/exec path.", first.Seconds(), second.Seconds(), median.Seconds()),
+			Remediation:   "Use parameterized queries; never interpolate user input into SQL.",
+			Deterministic: true, Prior: 0.9,
+			Baseline: &core.Probe{Status: baseline.Status, Body: fmt.Sprintf("baseline median %.2fs", median.Seconds())},
+			Payload:  &core.Probe{Status: resp.Status, Body: fmt.Sprintf("delayed %.2fs, %.2fs", first.Seconds(), second.Seconds())},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (in Injection) baselineTiming(ctx context.Context, mc *core.ModuleContext, p param) time.Duration {
+	var samples []time.Duration
+	for i := 0; i < 3; i++ {
+		start := time.Now()
+		if _, err := mc.FetchScoped(ctx, setParam(p.u, p.name, "1")); err != nil {
+			return 0
+		}
+		samples = append(samples, time.Since(start))
+	}
+	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+	return samples[1]
+}

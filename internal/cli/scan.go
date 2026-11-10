@@ -1,0 +1,162 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
+	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
+	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+)
+
+type scanOptions struct {
+	mode        string
+	rate        float64
+	concurrency int
+	timeout     float64
+	maxRequests int
+	proxy       string
+	modules     []string
+	output      string
+	format      string
+	permission  bool
+}
+
+var scanCmd = &cobra.Command{
+	Use:   "scan <target>",
+	Short: "Run a vulnerability scan against an authorised target",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runScan,
+}
+
+var reconCmd = &cobra.Command{
+	Use:   "recon <target>",
+	Short: "Passive reconnaissance only (no active probing)",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		opts := scanOptions{mode: "passive", permission: true}
+		bindFlagDefaults(cmd, &opts)
+		return executeScan(args[0], &opts)
+	},
+}
+
+var roastCmd = &cobra.Command{
+	Use:   "roast <target>",
+	Short: "Full recon + aggressive assessment (authorized targets only)",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		opts := scanOptions{mode: "aggressive", permission: true}
+		bindFlagDefaults(cmd, &opts)
+		return executeScan(args[0], &opts)
+	},
+}
+
+func init() {
+	addCommonScanFlags(scanCmd, &scanOpts)
+	rootCmd.AddCommand(scanCmd, reconCmd, roastCmd)
+}
+
+var scanOpts scanOptions
+
+// bindFlagDefaults lets recon/roast reuse scan flags when present.
+func bindFlagDefaults(cmd *cobra.Command, opts *scanOptions) {
+	if f := cmd.Flags().Lookup("rate"); f != nil && f.Changed {
+		fmt.Sscanf(f.Value.String(), "%f", &opts.rate)
+	}
+}
+
+func runScan(cmd *cobra.Command, args []string) error {
+	return executeScan(args[0], &scanOpts)
+}
+
+func executeScan(target string, opts *scanOptions) error {
+	settings := core.DefaultSettings()
+	settings.Target = target
+	settings.Mode = core.Mode(opts.mode)
+	settings.Rate = opts.rate
+	settings.Concurrency = opts.concurrency
+	settings.Timeout = opts.timeout
+	settings.MaxRequests = opts.maxRequests
+	settings.Proxy = opts.proxy
+	settings.Modules = opts.modules
+	if err := settings.Valid(); err != nil {
+		return err
+	}
+
+	if settings.Mode != core.ModePassive && settings.Mode != core.ModeSafe && !opts.permission {
+		return fmt.Errorf("mode %q performs active testing — pass --i-have-permission to confirm you are authorized to test %s", settings.Mode, target)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	bus := &core.EventBus{}
+	go drainProgress(bus)
+
+	httpClient, err := httpclient.New(&settings)
+	if err != nil {
+		return err
+	}
+
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	// Persist the scan row first so module assets have a parent row.
+	pre := &core.ScanResult{ID: newScanID(), Target: settings.Target, Mode: string(settings.Mode), Status: "running"}
+	if err := st.CreateScan(pre); err != nil {
+		return fmt.Errorf("saving scan: %w", err)
+	}
+
+	eng := &core.Engine{
+		Registry: engine.DefaultRegistry(),
+		Bus:      bus,
+		Client:   httpClient,
+		Finder: &detection.Sink{ // Phase 1: full verification pipeline
+			Store:        st,
+			ScanID:       pre.ID,
+			Bus:          bus,
+			VerifyRounds: settings.VerifyRounds,
+			Triage:       st,
+		},
+		Assets: &storeAssetSink{store: st, scanID: pre.ID},
+	}
+	eng.ScanID = pre.ID
+
+	result, err := eng.Run(ctx, &settings)
+	if err != nil {
+		_ = st.FinishScan(pre.ID, "failed")
+		return err
+	}
+	if err := st.FinishScan(result.ID, result.Status); err != nil {
+		return err
+	}
+
+	printSummary(result, st)
+	return nil
+}
+
+// drainProgress prints live module events to stderr until the bus closes.
+func drainProgress(bus *core.EventBus) {
+	ch := bus.Subscribe(256)
+	for ev := range ch {
+		switch ev.Kind {
+		case core.EventModuleStart:
+			fmt.Fprintf(os.Stderr, "  ▶ %-16s running\n", ev.Module)
+		case core.EventModuleDone:
+			fmt.Fprintf(os.Stderr, "  ✔ %-16s done\n", ev.Module)
+		case core.EventModuleError:
+			fmt.Fprintf(os.Stderr, "  ✖ %-16s error: %s\n", ev.Module, ev.Message)
+		case core.EventProgress:
+			fmt.Fprintf(os.Stderr, "  · %s\n", ev.Message)
+		}
+	}
+}

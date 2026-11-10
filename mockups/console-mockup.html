@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Roast My Website — Console Mockup</title>
+<style>
+  :root {
+    --bg: #0D120E;
+    --surface: #181F19;
+    --border: #2D352E;
+    --text: #EAEDEA;
+    --muted: #AAB4AB;
+    --primary: #69B574;
+    --on-primary: #111111;
+    --accent: #A2E0A9;
+    --crit: #F47067;
+    --high: #F08D3E;
+    --med: #E3B341;
+    --low: #6CB6FF;
+    --info: #AAB4AB;
+    --mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+    --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; }
+
+  /* ---------- screen switcher ---------- */
+  .switcher {
+    display: flex; gap: 8px; justify-content: center; align-items: center;
+    padding: 10px; background: var(--surface); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 50;
+  }
+  .switcher span { color: var(--muted); font-size: 12px; margin-right: 8px; }
+  .switcher button {
+    background: transparent; color: var(--muted); border: 1px solid var(--border);
+    padding: 6px 16px; border-radius: 6px; cursor: pointer; font-family: var(--sans); font-size: 13px;
+  }
+  .switcher button:hover { color: var(--text); border-color: var(--primary); }
+  .switcher button.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600; }
+  .screen { display: none; height: calc(100vh - 45px); overflow: hidden; }
+  .screen.active { display: block; }
+
+  /* ---------- shared bits ---------- */
+  .chip {
+    display: inline-flex; align-items: center; font-size: 10px; font-weight: 700;
+    letter-spacing: .06em; padding: 2px 8px; border-radius: 999px; font-family: var(--mono);
+  }
+  .chip.crit    { background: var(--crit); color: #160907; }
+  .chip.high    { background: var(--high); color: #180f06; }
+  .chip.med     { background: var(--med);  color: #171204; }
+  .chip.low     { background: var(--low);  color: #081019; }
+  .chip.info    { background: transparent; color: var(--info); border: 1px solid var(--border); }
+  .badge { display: inline-flex; align-items: center; font-size: 10px; font-weight: 700; letter-spacing: .05em; padding: 2px 9px; border-radius: 4px; font-family: var(--mono); }
+  .badge.vulnerable   { background: var(--crit); color: #160907; }
+  .badge.suspected    { background: transparent; color: var(--med); border: 1px solid var(--med); }
+  .badge.inconclusive { background: transparent; color: var(--muted); border: 1px dashed var(--border); }
+  .meter { width: 64px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+  .meter i { display: block; height: 100%; background: var(--primary); border-radius: 2px; }
+  .mono { font-family: var(--mono); }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+
+  /* ---------- app frame ---------- */
+  .app { display: grid; grid-template-columns: 224px 1fr; height: 100%; }
+  .sidebar {
+    background: var(--surface); border-right: 1px solid var(--border);
+    padding: 18px 12px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .logo { display: flex; align-items: center; gap: 10px; padding: 6px 10px 20px; }
+  .logo .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 12px var(--primary); }
+  .logo b { font-size: 14px; letter-spacing: .01em; }
+  .logo small { color: var(--muted); display: block; font-size: 10px; font-weight: 400; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 6px;
+    color: var(--muted); cursor: pointer; border-left: 2px solid transparent;
+  }
+  .nav-item:hover { color: var(--text); background: rgba(105,181,116,.06); }
+  .nav-item.active { color: var(--accent); border-left-color: var(--primary); background: rgba(105,181,116,.09); }
+  .nav-item .ic { width: 15px; height: 15px; opacity: .9; }
+  .nav-item .count { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .sidebar .foot { margin-top: auto; color: var(--muted); font-size: 11px; padding: 10px; border-top: 1px solid var(--border); }
+
+  .content { overflow-y: auto; padding: 26px 30px; }
+
+  /* ---------- dashboard ---------- */
+  .scanbar { display: flex; gap: 10px; padding: 14px; }
+  .scanbar input[type=text] {
+    flex: 1; background: var(--bg); border: 1px solid var(--border); color: var(--text);
+    border-radius: 6px; padding: 12px 14px; font-family: var(--mono); font-size: 13px; outline: none;
+  }
+  .scanbar input[type=text]:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(162,224,169,.12); }
+  .scanbar select {
+    background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 6px;
+    padding: 12px; font-family: var(--mono); font-size: 13px;
+  }
+  .btn-go {
+    background: var(--primary); color: var(--on-primary); border: none; border-radius: 6px;
+    padding: 12px 34px; font-weight: 700; font-size: 14px; cursor: pointer; letter-spacing: .02em;
+  }
+  .btn-go:hover { background: var(--accent); }
+  h2.sect { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; margin: 26px 0 12px; font-weight: 600; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .stat { padding: 16px 18px; }
+  .stat .label { color: var(--muted); font-size: 12px; }
+  .stat .num { font-size: 28px; font-weight: 700; font-family: var(--mono); margin: 4px 0 8px; }
+  .stat .num em { color: var(--accent); font-style: normal; }
+  .stat .bar { height: 4px; background: var(--border); border-radius: 2px; }
+  .stat .bar i { display: block; height: 100%; border-radius: 2px; background: var(--primary); }
+  .stat .bar.warn i { background: var(--high); }
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: left; font-size: 11px; color: var(--muted); font-weight: 600;
+    text-transform: uppercase; letter-spacing: .08em; padding: 10px 14px; border-bottom: 1px solid var(--border);
+  }
+  td { padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: rgba(105,181,116,.04); }
+  td.mono { font-size: 12px; }
+  .sev-counts { display: flex; gap: 5px; }
+  .ring {
+    width: 20px; height: 20px; border-radius: 50%;
+    background: conic-gradient(var(--primary) var(--p,70%), var(--border) 0);
+    position: relative;
+  }
+  .ring::after { content: ""; position: absolute; inset: 3px; background: var(--surface); border-radius: 50%; }
+  .ring.done { background: var(--primary); }
+
+  /* ---------- live scan ---------- */
+  .live { display: grid; grid-template-rows: 56px 1fr; height: 100%; }
+  .live-top {
+    display: flex; align-items: center; gap: 22px; padding: 0 22px;
+    background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+  .live-top .dot-live { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  .live-top .kv { font-family: var(--mono); font-size: 13px; }
+  .live-top .kv b { color: var(--accent); font-weight: 600; }
+  .live-top .kv span { color: var(--muted); }
+  .spark { margin-left: auto; }
+  .live-body { display: grid; grid-template-columns: 230px 1fr 330px; overflow: hidden; }
+  .mod-rail { background: var(--surface); border-right: 1px solid var(--border); padding: 14px 10px; overflow-y: auto; }
+  .mod { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 6px; color: var(--muted); font-family: var(--mono); font-size: 12px; }
+  .mod .st { width: 14px; text-align: center; }
+  .mod.done { color: var(--text); }
+  .mod.done .st { color: var(--primary); }
+  .mod.running { color: var(--accent); background: rgba(105,181,116,.1); position: relative; }
+  .mod.running .st { color: var(--accent); animation: pulse 1.2s infinite; }
+  .mod.running .prog { position: absolute; left: 10px; bottom: 3px; width: 60%; height: 2px; background: var(--border); border-radius: 1px; overflow: hidden; }
+  .mod.running .prog i { display: block; height: 100%; width: 55%; background: var(--primary); }
+  .mod.queued { opacity: .55; }
+  .stream { padding: 16px 20px; overflow-y: auto; font-family: var(--mono); font-size: 12.5px; line-height: 2; }
+  .ln { white-space: nowrap; }
+  .ln .t { color: var(--muted); }
+  .ln .m { color: var(--accent); }
+  .ln .ok { color: var(--primary); }
+  .ln .dim { opacity: .45; }
+  .ln .path { color: var(--text); }
+  .feed { background: var(--surface); border-left: 1px solid var(--border); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .feed h3 { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
+  .fcard { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .fcard.crit { border-left: 3px solid var(--crit); }
+  .fcard.high { border-left: 3px solid var(--high); }
+  .fcard .row1 { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .fcard .title { font-weight: 600; font-size: 13px; }
+  .fcard .meta { color: var(--muted); font-size: 11px; font-family: var(--mono); margin-bottom: 8px; }
+  .fcard .row2 { display: flex; align-items: center; gap: 10px; }
+  .fcard .conf { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10px; font-family: var(--mono); }
+
+  /* ---------- evidence ---------- */
+  .ev { display: grid; grid-template-columns: 1fr 460px; height: 100%; }
+  .ev-table-wrap { overflow-y: auto; padding: 20px 24px; }
+  .ev-table-wrap table td { font-size: 12.5px; }
+  tr.selected td { background: rgba(105,181,116,.10) !important; }
+  .drawer { background: var(--surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+  .drawer-head { padding: 18px 20px 14px; border-bottom: 1px solid var(--border); }
+  .drawer-head .row1 { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .drawer-head h3 { font-size: 15px; }
+  .drawer-head .meta { color: var(--muted); font-size: 11px; font-family: var(--mono); }
+  .drawer-body { padding: 16px 20px; overflow-y: auto; flex: 1; }
+  .drawer-body p.desc { color: var(--text); font-size: 13px; line-height: 1.6; margin-bottom: 14px; }
+  .remed { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 18px; }
+  .remed b { color: var(--primary); }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+  .tab { padding: 8px 14px; color: var(--muted); cursor: pointer; font-size: 12.5px; border-bottom: 2px solid transparent; }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--primary); }
+  .tabpane { display: none; }
+  .tabpane.active { display: block; }
+  .diff { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .diff .pane { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .diff .pane h4 { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  .diff pre { font-family: var(--mono); font-size: 11px; line-height: 1.75; padding: 10px 0; overflow-x: auto; }
+  .diff pre div { padding: 0 12px; }
+  .diff .del { background: rgba(244,112,103,.13); color: #f2b3ad; }
+  .diff .add { background: rgba(105,181,116,.13); color: var(--accent); }
+  .btn-curl {
+    margin-top: 12px; background: transparent; color: var(--primary); border: 1px solid var(--primary);
+    border-radius: 6px; padding: 7px 16px; font-family: var(--mono); font-size: 12px; cursor: pointer;
+  }
+  .btn-curl:hover { background: rgba(105,181,116,.12); }
+  .drawer-foot { padding: 14px 20px; border-top: 1px solid var(--border); display: flex; gap: 10px; align-items: center; }
+  .btn-tri { flex: 1; padding: 9px 0; border-radius: 6px; font-weight: 600; font-size: 13px; cursor: pointer; border: 1px solid var(--border); background: transparent; color: var(--muted); }
+  .btn-tri.confirm { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  .btn-tri.fp { color: var(--med); border-color: var(--med); }
+  .btn-tri.fp:hover { background: rgba(227,179,65,.1); }
+  .btn-tri.ignore:hover { color: var(--text); }
+  .kbd-hints { margin-left: 8px; display: flex; gap: 5px; }
+  kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; background: var(--bg); }
+</style>
+</head>
+<body>
+
+<div class="switcher">
+  <span>MOCKUP</span>
+  <button class="active" data-scr="dashboard">Dashboard</button>
+  <button data-scr="live">Live Scan</button>
+  <button data-scr="ev">Evidence Viewer</button>
+</div>
+
+<!-- ================= DASHBOARD ================= -->
+<div class="screen active" id="screen-dashboard">
+  <div class="app">
+    <aside class="sidebar">
+      <div class="logo"><span class="dot"></span><div><b>Roast My Website</b><small>local console</small></div></div>
+      <div class="nav-item active"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/></svg>Scan</div>
+      <div class="nav-item"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3h8l6 9-6 9H8l-6-9z"/></svg>Findings<span class="count">18</span></div>
+      <div class="nav-item"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>History</div>
+      <div class="nav-item"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v5H4zM4 13h16v7H4z"/></svg>Templates</div>
+      <div class="nav-item"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>Settings</div>
+      <div class="foot">v2.0.0-dev · engine ready<br>127.0.0.1:8477</div>
+    </aside>
+
+    <main class="content">
+      <div class="panel scanbar">
+        <input type="text" placeholder="https://target.com" spellcheck="false">
+        <select><option>Passive</option><option>Safe</option><option selected>Active</option><option>Aggressive</option><option>Full</option></select>
+        <button class="btn-go">GO</button>
+      </div>
+
+      <h2 class="sect">Overview</h2>
+      <div class="stats">
+        <div class="panel stat"><div class="label">Assets discovered</div><div class="num">342</div><div class="bar"><i style="width:72%"></i></div></div>
+        <div class="panel stat"><div class="label">Requests sent</div><div class="num">1,204</div><div class="bar"><i style="width:38%"></i></div></div>
+        <div class="panel stat"><div class="label">Findings</div><div class="num"><em>18</em></div><div class="bar warn"><i style="width:55%"></i></div></div>
+        <div class="panel stat"><div class="label">Risk score</div><div class="num">64<span style="color:var(--muted);font-size:14px">/100</span></div><div class="bar warn"><i style="width:64%"></i></div></div>
+      </div>
+
+      <h2 class="sect">Recent scans</h2>
+      <div class="panel">
+        <table>
+          <tr><th>Target</th><th>Mode</th><th>Date</th><th>Duration</th><th>Status</th><th>Severity</th></tr>
+          <tr>
+            <td class="mono">scan.testfire.net</td><td>Active</td><td class="mono">today 14:02</td><td class="mono">04:32</td>
+            <td><div class="ring" style="--p:65%"></div></td>
+            <td><div class="sev-counts"><span class="chip crit">1</span><span class="chip high">3</span><span class="chip med">5</span><span class="chip low">9</span></div></td>
+          </tr>
+          <tr>
+            <td class="mono">app.local-lab.dev</td><td>Safe</td><td class="mono">today 09:41</td><td class="mono">01:12</td>
+            <td><div class="ring done"></div></td>
+            <td><div class="sev-counts"><span class="chip high">1</span><span class="chip med">2</span><span class="chip low">4</span></div></td>
+          </tr>
+          <tr>
+            <td class="mono">staging.shop.internal</td><td>Full</td><td class="mono">yesterday</td><td class="mono">11:58</td>
+            <td><div class="ring done"></div></td>
+            <td><div class="sev-counts"><span class="chip crit">2</span><span class="chip high">2</span><span class="chip med">6</span><span class="chip low">7</span></div></td>
+          </tr>
+          <tr>
+            <td class="mono">old-blog.archive.example</td><td>Passive</td><td class="mono">Nov 04</td><td class="mono">00:38</td>
+            <td><div class="ring done"></div></td>
+            <td><div class="sev-counts"><span class="chip med">1</span><span class="chip low">2</span></div></td>
+          </tr>
+        </table>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- ================= LIVE SCAN ================= -->
+<div class="screen" id="screen-live">
+  <div class="live">
+    <div class="live-top">
+      <span class="dot-live"></span>
+      <span class="kv"><b>scan.testfire.net</b> <span>· active mode</span></span>
+      <span class="kv"><span>elapsed</span> <b>00:04:32</b></span>
+      <span class="kv"><span>requests</span> <b>1,204</b></span>
+      <span class="kv"><span>rate</span> <b>4.4/s</b></span>
+      <svg class="spark" width="140" height="30" viewBox="0 0 140 30">
+        <polyline points="0,24 12,20 24,22 36,14 48,17 60,10 72,13 84,7 96,11 108,6 120,9 132,4 140,7"
+          fill="none" stroke="var(--accent)" stroke-width="1.6"/>
+      </svg>
+    </div>
+    <div class="live-body">
+      <aside class="mod-rail">
+        <div class="mod done"><span class="st">✓</span>subdomains</div>
+        <div class="mod done"><span class="st">✓</span>ports</div>
+        <div class="mod done"><span class="st">✓</span>tls</div>
+        <div class="mod done"><span class="st">✓</span>headers</div>
+        <div class="mod done"><span class="st">✓</span>exposed_files</div>
+        <div class="mod done"><span class="st">✓</span>crawl</div>
+        <div class="mod running"><span class="st">●</span>injection<span class="prog"><i></i></span></div>
+        <div class="mod queued"><span class="st">○</span>xss</div>
+        <div class="mod queued"><span class="st">○</span>ssrf</div>
+        <div class="mod queued"><span class="st">○</span>idor</div>
+        <div class="mod queued"><span class="st">○</span>takeover</div>
+        <div class="mod queued"><span class="st">○</span>graphql</div>
+        <div class="mod queued"><span class="st">○</span>jwt_deep</div>
+      </aside>
+
+      <div class="stream">
+        <div class="ln dim"><span class="t">[04:01]</span> <span class="m">subdomains</span> <span class="ok">done</span> — 23 subdomains (crt.sh + permutations)</div>
+        <div class="ln dim"><span class="t">[04:02]</span> <span class="m">ports</span> <span class="ok">done</span> — 4 open (22, 80, 443, 8080)</div>
+        <div class="ln dim"><span class="t">[04:03]</span> <span class="m">tls</span> <span class="ok">done</span> — TLSv1.0 enabled · cert expires in 52d</div>
+        <div class="ln dim"><span class="t">[04:04]</span> <span class="m">exposed_files</span> <span class="ok">done</span> — <span class="path">/.env</span> <span class="chip high">HIGH</span> verified (diff 87%, 3/3 reproducible)</div>
+        <div class="ln"><span class="t">[04:28]</span> <span class="m">crawl</span> <span class="ok">done</span> — 61 URLs · 38 params discovered</div>
+        <div class="ln"><span class="t">[04:31]</span> <span class="m">injection</span> baseline /login.php · median 212ms σ 14ms</div>
+        <div class="ln"><span class="t">[04:33]</span> <span class="m">injection</span> boolean probe <span class="path">/login.php user</span> — diff 1,204B, reproducible 2/2</div>
+        <div class="ln"><span class="t">[04:33]</span> <span class="m">injection</span> <span class="path">/login.php</span> <span class="chip crit">CRITICAL</span> error-based SQLi confirmed · <span class="ok">verdict: vulnerable</span></div>
+        <div class="ln"><span class="t">[04:35]</span> <span class="m">injection</span> time-based probe <span class="path">/search id</span> — delay 2.1s (4σ) reproducible 3/3</div>
+        <div class="ln"><span class="t">[04:36]</span> <span class="m">injection</span> <span class="path">/comment</span> inconclusive — WAF interaction detected (Cloudflare)</div>
+        <div class="ln dim"><span class="t">[04:38]</span> <span class="m">injection</span> union probe <span class="path">/products cat</span> — no column growth, suppressed</div>
+      </div>
+
+      <aside class="feed">
+        <h3>Live findings</h3>
+        <div class="fcard crit">
+          <div class="row1"><span class="chip crit">CRITICAL</span><span class="badge vulnerable">vulnerable</span></div>
+          <div class="title">SQL Injection — /login.php</div>
+          <div class="meta">injection · param: user · error-based</div>
+          <div class="row2">
+            <span class="conf">confidence <span class="meter"><i style="width:96%"></i></span> 0.96</span>
+          </div>
+        </div>
+        <div class="fcard crit">
+          <div class="row1"><span class="chip crit">CRITICAL</span><span class="badge vulnerable">vulnerable</span></div>
+          <div class="title">Time-based Blind SQLi — /search</div>
+          <div class="meta">injection · param: id · 2.1s @ 4σ · 3/3</div>
+          <div class="row2"><span class="conf">confidence <span class="meter"><i style="width:91%"></i></span> 0.91</span></div>
+        </div>
+        <div class="fcard high">
+          <div class="row1"><span class="chip high">HIGH</span><span class="badge vulnerable">vulnerable</span></div>
+          <div class="title">Exposed .env file</div>
+          <div class="meta">exposed_files · /.env · APP_KEY leaked</div>
+          <div class="row2"><span class="conf">confidence <span class="meter"><i style="width:98%"></i></span> 0.98</span></div>
+        </div>
+        <div class="fcard">
+          <div class="row1"><span class="chip info">INFO</span><span class="badge inconclusive">inconclusive</span></div>
+          <div class="title">Possible XSS — /comment</div>
+          <div class="meta">WAF interaction · needs manual review</div>
+          <div class="row2"><span class="conf">confidence <span class="meter"><i style="width:42%"></i></span> 0.42</span></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- ================= EVIDENCE VIEWER ================= -->
+<div class="screen" id="screen-ev">
+  <div class="ev">
+    <div class="ev-table-wrap">
+      <div class="panel">
+        <table>
+          <tr><th>Sev</th><th>Finding</th><th>Module</th><th>Confidence</th><th>Verdict</th><th>Path</th></tr>
+          <tr class="selected">
+            <td><span class="chip crit">CRIT</span></td><td>SQL Injection — /login.php</td><td class="mono">injection</td>
+            <td><span class="meter"><i style="width:96%"></i></span></td><td><span class="badge vulnerable">vulnerable</span></td><td class="mono">/login.php</td>
+          </tr>
+          <tr>
+            <td><span class="chip crit">CRIT</span></td><td>Time-based Blind SQLi — /search</td><td class="mono">injection</td>
+            <td><span class="meter"><i style="width:91%"></i></span></td><td><span class="badge vulnerable">vulnerable</span></td><td class="mono">/search</td>
+          </tr>
+          <tr>
+            <td><span class="chip high">HIGH</span></td><td>Exposed .env file</td><td class="mono">exposed_files</td>
+            <td><span class="meter"><i style="width:98%"></i></span></td><td><span class="badge vulnerable">vulnerable</span></td><td class="mono">/.env</td>
+          </tr>
+          <tr>
+            <td><span class="chip med">MED</span></td><td>Open Redirect — /redirect</td><td class="mono">open_redirect</td>
+            <td><span class="meter"><i style="width:84%"></i></span></td><td><span class="badge suspected">suspected</span></td><td class="mono">/redirect?url=</td>
+          </tr>
+          <tr>
+            <td><span class="chip med">MED</span></td><td>Missing Content-Security-Policy</td><td class="mono">headers</td>
+            <td><span class="meter"><i style="width:100%"></i></span></td><td><span class="badge vulnerable">vulnerable</span></td><td class="mono">/</td>
+          </tr>
+          <tr>
+            <td><span class="chip low">LOW</span></td><td>Possible XSS — /comment</td><td class="mono">xss</td>
+            <td><span class="meter"><i style="width:42%"></i></span></td><td><span class="badge inconclusive">inconclusive</span></td><td class="mono">/search?q=</td>
+          </tr>
+          <tr>
+            <td><span class="chip info">INFO</span></td><td>Directory listing — /backup/</td><td class="mono">exposed_files</td>
+            <td><span class="meter"><i style="width:10%"></i></span></td><td><span class="badge inconclusive">inconclusive</span></td><td class="mono">/backup/</td>
+          </tr>
+        </table>
+      </div>
+    </div>
+
+    <aside class="drawer">
+      <div class="drawer-head">
+        <div class="row1"><span class="chip crit">CRITICAL</span><span class="badge vulnerable">vulnerable</span></div>
+        <h3>SQL Injection — POST /login.php</h3>
+        <div class="meta">injection · param: user · error-based · CWE-89</div>
+      </div>
+      <div class="drawer-body">
+        <p class="desc">The <span class="mono">user</span> parameter is interpolated into a SQL statement without sanitization. A crafted payload triggers a database error containing SQL syntax, confirmed against a normalized baseline with 2/2 reproducible re-sends.</p>
+        <div class="remed"><b>Remediation:</b> use parameterized queries / prepared statements. never interpolate user input. least-privilege DB account.</div>
+
+        <div class="tabs">
+          <div class="tab" data-tab="req">Request</div>
+          <div class="tab" data-tab="res">Response</div>
+          <div class="tab active" data-tab="diff">Diff</div>
+          <div class="tab" data-tab="tl">Timeline</div>
+        </div>
+
+        <div class="tabpane" id="pane-req">
+          <div class="diff"><div class="pane"><h4>payload request</h4><pre><div>POST /login.php HTTP/1.1</div><div>Host: scan.testfire.net</div><div>Content-Type: application/x-www-form-urlencoded</div><div class="add">user=admin' OR 1=1 --&amp;pass=x</div></pre></div></div>
+        </div>
+        <div class="tabpane" id="pane-res">
+          <div class="diff"><div class="pane"><h4>response (excerpt)</h4><pre><div>HTTP/1.1 500 Internal Server Error</div><div class="del">Warning: mysqli_query(): syntax error,</div><div class="del">unexpected 'OR 1=1' in /var/www/login.php:24</div></pre></div></div>
+        </div>
+        <div class="tabpane active" id="pane-diff">
+          <div class="diff">
+            <div class="pane"><h4>baseline (normalized)</h4><pre><div>HTTP/1.1 200 OK</div><div>&lt;h1&gt;Sign in&lt;/h1&gt;</div><div>&lt;form action="/login.php"&gt;</div><div>  &lt;input name="user"&gt;</div><div>  &lt;input name="pass"&gt;</div><div>&lt;/form&gt;</div><div>&lt;p&gt;Invalid credentials&lt;/p&gt;</div></pre></div>
+            <div class="pane"><h4>payload</h4><pre><div>HTTP/1.1 <span class="add">500</span></div><div>&lt;h1&gt;Sign in&lt;/h1&gt;</div><div>&lt;form action="/login.php"&gt;</div><div>  &lt;input name="user"&gt;</div><div>  &lt;input name="pass"&gt;</div><div class="del">&lt;/form&gt;</div><div class="del">&lt;b&gt;Warning: mysqli_query():</div><div class="del">syntax error, unexpected 'OR 1=1'&lt;/b&gt;</div></pre></div>
+          </div>
+          <button class="btn-curl">⧉ Copy as cURL</button>
+        </div>
+        <div class="tabpane" id="pane-tl">
+          <div class="panel remed mono" style="font-size:12px;line-height:2">
+            04:31 baseline · 5 reqs · median 212ms<br>
+            04:32 payload #1 · 500 · diff 1,204B<br>
+            04:33 re-send #1 · 500 · identical ✓<br>
+            04:33 re-send #2 · 500 · identical ✓<br>
+            04:33 <b style="color:var(--primary)">verdict: vulnerable (0.96)</b>
+          </div>
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <button class="btn-tri confirm">Confirm</button>
+        <button class="btn-tri fp">False positive</button>
+        <button class="btn-tri ignore">Ignore</button>
+        <div class="kbd-hints"><kbd>j</kbd><kbd>k</kbd><kbd>e</kbd><kbd>t</kbd></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+  // screen switcher
+  document.querySelectorAll('.switcher button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.switcher button').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.screen').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    document.getElementById('screen-' + b.dataset.scr).classList.add('active');
+  });
+  // evidence tabs
+  document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+    t.parentElement.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    t.parentElement.parentElement.querySelectorAll('.tabpane').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+    document.getElementById('pane-' + t.dataset.tab).classList.add('active');
+  });
+  // findings table row selection
+  document.querySelectorAll('.ev-table-wrap tbody tr:not(:first-child)').forEach(r => r.onclick = () => {
+    document.querySelectorAll('.ev-table-wrap tr').forEach(x => x.classList.remove('selected'));
+    r.classList.add('selected');
+  });
+</script>
+</body>
+</html>

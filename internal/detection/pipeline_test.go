@@ -1,0 +1,215 @@
+package detection
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+)
+
+// staticServer serves a fixed body with the given status.
+func staticServer(t *testing.T, status int, body string) *httptest.Server {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func mcFor() *core.ModuleContext {
+	settings := core.DefaultSettings()
+	settings.VerifyRounds = 2
+	return &core.ModuleContext{Settings: &settings, Module: "test"}
+}
+
+// flakyServer returns a challenge page on the first hit, real content after.
+func flakyServer(t *testing.T, challenge, real string) *httptest.Server {
+	t.Helper()
+	first := true
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if first {
+			first = false
+			w.WriteHeader(503)
+			_, _ = w.Write([]byte(challenge))
+			return
+		}
+		_, _ = w.Write([]byte(real))
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestSinkSuppressesSoft404(t *testing.T) {
+	page := "<html><body><h1>Not Found</h1><p>Sorry, that page does not exist</p></body></html>"
+	sink := &Sink{}
+
+	mc := mcFor()
+	base := page
+	payload := page // identical: classic soft-404
+	cand := &core.Candidate{
+		Title: "Fake exposed file", Kind: "exposed-file", Asset: "/backup.sql",
+		Baseline: &core.Probe{Status: 200, Body: base},
+		Payload:  &core.Probe{Status: 200, Body: payload},
+	}
+	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !suppressed || f != nil {
+		t.Errorf("identical baseline/payload must be suppressed, got finding=%v suppressed=%v", f, suppressed)
+	}
+}
+
+func TestSinkVerifiesRealFinding(t *testing.T) {
+	// Realistic evidence shape: baseline is the site's 404 page (a soft-404
+	// probe), payload is the actual exposed directory listing (status 200).
+	base := "<html><body><h1>404 Not Found</h1><p>Sorry, we could not find that page on our website.</p></body></html>"
+	flagged := "<html><body><h1>index of /backup</h1><pre>dump.sql\nconfig.php\n.env</pre></body></html>"
+
+	sink := &Sink{VerifyRounds: 2}
+	mc := mcFor()
+	cand := &core.Candidate{
+		Title: "Exposed backup directory", Kind: "exposed-file", Asset: "/backup/", Severity: core.SevHigh,
+		URL:      "http://test.local/backup/",
+		Baseline: &core.Probe{Status: 404, Body: base},
+		Payload:  &core.Probe{Status: 200, Body: flagged},
+		Resend: func(ctx context.Context) (*core.Probe, error) {
+			return &core.Probe{Status: 200, Body: flagged}, nil // deterministic server
+		},
+	}
+	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suppressed || f == nil {
+		t.Fatal("real finding must not be suppressed")
+	}
+	if f.Verdict != core.VerdictVulnerable {
+		t.Errorf("reproducible + distinct → vulnerable, got %s (conf %.2f)", f.Verdict, f.Confidence)
+	}
+	if f.Confidence < verdictVuln {
+		t.Errorf("confidence should pass vulnerable threshold, got %.2f", f.Confidence)
+	}
+	if f.Fingerprint == "" {
+		t.Error("finding must carry a fingerprint")
+	}
+	// evidence diff must exist
+	if len(f.Evidence) == 0 || f.Evidence[0].Kind != "diff" {
+		t.Errorf("finding must include a diff evidence row, got %+v", f.Evidence)
+	}
+}
+
+func TestSinkInconclusiveOnFlakyServer(t *testing.T) {
+	challenge := "Just a moment... verifying your browser"
+	real := "<html><body>actual unique sensitive content 12345</body></html>"
+	ts := flakyServer(t, challenge, real)
+
+	sink := &Sink{VerifyRounds: 2}
+	mc := mcFor()
+	cand := &core.Candidate{
+		Title: "Possibly exposed file", Kind: "exposed-file", Asset: "/.env",
+		Baseline: &core.Probe{Status: 200, Body: "<html>normal page</html>"},
+		Payload:  &core.Probe{Status: 200, Body: real},
+		Resend: func(ctx context.Context) (*core.Probe, error) {
+			// server alternates challenge/content → non-reproducible
+			resp, err := http.Get(ts.URL)
+			if err != nil {
+				return nil, err
+			}
+			defer resp.Body.Close()
+			buf := make([]byte, 4096)
+			n, _ := resp.Body.Read(buf)
+			return &core.Probe{Status: resp.StatusCode, Body: string(buf[:n])}, nil
+		},
+	}
+	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suppressed || f == nil {
+		t.Fatal("flaky server must yield an inconclusive finding, not silence")
+	}
+	if f.Verdict != core.VerdictInconclusive {
+		t.Errorf("unstable server → inconclusive, got %s", f.Verdict)
+	}
+}
+
+func TestSinkFilteredByWAF(t *testing.T) {
+	sink := &Sink{VerifyRounds: 2}
+	mc := mcFor()
+	cand := &core.Candidate{
+		Title: "XSS attempt", Kind: "xss-reflected", Asset: "/search",
+		Baseline: &core.Probe{Status: 200, Body: "<html>search page</html>"},
+		Payload: &core.Probe{
+			Status:  403,
+			Headers: http.Header{"Server": []string{"cloudflare"}, "Cf-Ray": []string{"x"}},
+			Body:    "Attention Required! | Cloudflare",
+		},
+	}
+	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suppressed || f == nil {
+		t.Fatal("WAF-blocked probe must surface as filtered, not silence")
+	}
+	if f.Verdict != core.VerdictFiltered {
+		t.Errorf("WAF block → filtered, got %s", f.Verdict)
+	}
+}
+
+func TestSinkDeterministicSkipsRounds(t *testing.T) {
+	sink := &Sink{VerifyRounds: 3}
+	mc := mcFor()
+	cand := &core.Candidate{
+		Title: "Missing HSTS header", Kind: "missing-header", Asset: "/",
+		Deterministic: true,
+		Payload:       &core.Probe{Status: 200, Body: "no strict-transport-security here"},
+	}
+	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suppressed || f == nil || f.Verdict != core.VerdictVulnerable || f.Confidence != 0.95 {
+		t.Errorf("deterministic finding: f=%+v suppressed=%v err=%v", f, suppressed, err)
+	}
+}
+
+func TestSinkRespectsTriageMemory(t *testing.T) {
+	sink := &Sink{VerifyRounds: 2, Triage: fakeTriage{"fp-hash": "false_positive"}}
+	mc := mcFor()
+	cand := &core.Candidate{
+		Title: "Previously triaged FP", Kind: "exposed-file", Asset: "/wp-admin",
+		Baseline: &core.Probe{Status: 200, Body: "page"},
+		Payload:  &core.Probe{Status: 200, Body: "totally different sensitive content"},
+	}
+	cand.Fingerprint() // sanity
+	// force the fingerprint to match fakeTriage
+	cand.Module, cand.Asset, cand.Kind = "x", "", ""
+	if got := cand.Fingerprint(); got != "fp-hash" {
+		// fall back: implement TriageStatus by prefix match instead
+		sink.Triage = fakeTriagePrefix{cand.Fingerprint(): "false_positive"}
+	}
+	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !suppressed || f != nil {
+		t.Errorf("triaged FP must be suppressed: f=%v suppressed=%v", f, suppressed)
+	}
+	if sink.suppressReason == "" {
+		t.Error("suppress reason should be recorded for events")
+	}
+}
+
+type fakeTriage map[string]string
+
+func (f fakeTriage) TriageStatus(fp string) (string, error) { return f[fp], nil }
+
+type fakeTriagePrefix map[string]string
+
+func (f fakeTriagePrefix) TriageStatus(fp string) (string, error) { return f[fp], nil }
