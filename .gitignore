@@ -13,15 +13,13 @@
 !.gitattributes
 !LICENSE
 !README.md
-!pyproject.toml
-!config.example.yaml
 
 # --- Repository directories that must stay -----------------------------------
-# Only source, tests and packaging are needed to run the tool.
-!src/
-!src/**
-!tests/
-!tests/**
+# Go v2 is the live implementation; the Python v1 is archived under legacy/.
+!legacy/
+!legacy/**
+!legacy/src/**
+!legacy/tests/**
 
 # --- Go v2 implementation (side-by-side rebuild) ------------------------------
 !go.mod

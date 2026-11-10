@@ -2,10 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/report"
+	"github.com/IloveSinigang666/roastmywebsite/internal/tui"
 	"github.com/IloveSinigang666/roastmywebsite/internal/web"
 )
 
@@ -16,7 +19,35 @@ var reportCmd = &cobra.Command{
 	Use:   "report",
 	Short: "Generate a report from a stored scan",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return fmt.Errorf("report generation lands with the report package (Phase 7)")
+		scanID, _ := cmd.Flags().GetString("scan-id")
+		format, _ := cmd.Flags().GetString("format")
+		output, _ := cmd.Flags().GetString("output")
+		if scanID == "" {
+			return fmt.Errorf("pass --scan-id (use `rmw web` or check the database for IDs)")
+		}
+		st, err := openStore()
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+
+		d, err := report.Build(st, scanID)
+		if err != nil {
+			return err
+		}
+		out, err := report.Render(d, format)
+		if err != nil {
+			return err
+		}
+		if output == "" {
+			fmt.Println(string(out))
+			return nil
+		}
+		if err := os.WriteFile(output, out, 0o600); err != nil {
+			return err
+		}
+		fmt.Printf("report written: %s\n", output)
+		return nil
 	},
 }
 
@@ -25,6 +56,19 @@ var templatesCmd = &cobra.Command{
 	Short: "Manage detection templates (list/validate/update/run)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("template engine lands in its own phase")
+	},
+}
+
+var tuiCmd = &cobra.Command{
+	Use:   "console",
+	Short: "Terminal console (bubbletea): run scans and watch them live",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		st, err := openStore()
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		return tui.Run(st)
 	},
 }
 
@@ -61,5 +105,5 @@ func init() {
 	reportCmd.Flags().StringP("output", "o", "", "output file")
 	webCmd.Flags().String("addr", "127.0.0.1:8080", "listen address (localhost only by default)")
 	webCmd.Flags().String("static", "", "directory with the built console UI (web/dist)")
-	rootCmd.AddCommand(reportCmd, templatesCmd, webCmd, doctorCmd)
+	rootCmd.AddCommand(reportCmd, templatesCmd, webCmd, tuiCmd, doctorCmd)
 }

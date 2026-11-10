@@ -1,5 +1,17 @@
 # Roast My Website
 
+> **v2 (Go) is now the live implementation.** The Python v1 is archived under `legacy/`.
+>
+> Quick start with v2:
+> ```bash
+> go build -o dist/rmw.exe ./cmd/rmw       # build
+> dist/rmw.exe scan https://target --mode safe   # passive/safe needs no flag; active modes need --i-have-permission
+> dist/rmw.exe web                          # console UI (build web/ with `npm run build` first)
+> dist/rmw.exe console                      # terminal UI
+> dist/rmw.exe report --scan-id <id> --format html
+> ```
+> Every detection goes through a verification pipeline that re-sends probes, suppresses soft-404 false positives, and reports honest verdicts (`vulnerable` / `suspected` / `inconclusive` / `filtered`).
+
 > [!IMPORTANT]
 > This tool only finds *potential* issues. All findings must be verified manually. False positives are possible.
 >
