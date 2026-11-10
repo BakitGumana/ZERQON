@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/roastmywebsite/internal/doh"
 )
 
 // EmailSecurity checks the domain's email spoofing protections via DNS:
@@ -35,6 +36,7 @@ func (m EmailSecurity) mxFn() func(string) ([]*net.MX, error) {
 	return net.LookupMX
 }
 
+// Run uses the --doh resolver when configured, else the system resolver.
 func (m EmailSecurity) Run(ctx context.Context, mc *core.ModuleContext) error {
 	u, err := url.Parse(mc.Settings.Target)
 	if err != nil || u.Host == "" {
@@ -48,7 +50,18 @@ func (m EmailSecurity) Run(ctx context.Context, mc *core.ModuleContext) error {
 		domain = strings.Split(domain, ":")[0]
 	}
 
-	txtFn, mxFn := m.txtFn(), m.mxFn()
+	var txtFn func(string) ([]string, error)
+	var mxFn func(string) ([]*net.MX, error)
+	switch {
+	case m.LookupTXT != nil && m.LookupMX != nil:
+		txtFn, mxFn = m.LookupTXT, m.LookupMX
+	case mc.Settings.DoH != "":
+		d := doh.New(mc.Settings.DoH)
+		txtFn = func(host string) ([]string, error) { return d.LookupTXT(ctx, host) }
+		mxFn = func(host string) ([]*net.MX, error) { return d.LookupMX(ctx, host) }
+	default:
+		txtFn, mxFn = net.LookupTXT, net.LookupMX
+	}
 
 	// SPF: TXT record on the domain itself.
 	spf := false

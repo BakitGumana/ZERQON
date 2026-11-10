@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/roastmywebsite/internal/doh"
 )
 
 // DNS collects A, MX, NS and TXT records for the target host.
@@ -20,7 +21,19 @@ func (DNS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	if err != nil {
 		return err
 	}
-	r := &net.Resolver{}
+
+	// --doh routes every lookup through the DNS-over-HTTPS resolver.
+	var r interface {
+		LookupHost(ctx context.Context, host string) ([]string, error)
+		LookupMX(ctx context.Context, host string) ([]*net.MX, error)
+		LookupNS(ctx context.Context, host string) ([]*net.NS, error)
+		LookupTXT(ctx context.Context, host string) ([]string, error)
+	}
+	if mc.Settings.DoH != "" {
+		r = doh.New(mc.Settings.DoH)
+	} else {
+		r = &net.Resolver{}
+	}
 
 	if ips, err := r.LookupHost(ctx, host); err == nil {
 		for _, ip := range ips {

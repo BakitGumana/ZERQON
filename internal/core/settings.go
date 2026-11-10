@@ -29,7 +29,7 @@ type ScanSettings struct {
 	// Network
 	Proxy     string   `json:"proxy,omitempty"`
 	ProxyPool []string `json:"proxy_pool,omitempty"` // per-request proxy rotation
-	DoH       bool     `json:"doh"`                  // DNS-over-HTTPS resolution
+	DoH       string   `json:"doh,omitempty"`        // DNS-over-HTTPS resolver URL (JSON API)
 
 	// HTTP client
 	UserAgent    string  `json:"user_agent,omitempty"`
@@ -43,6 +43,11 @@ type ScanSettings struct {
 	HumanTiming      bool `json:"human_timing"`      // occasional 2-5s reading pauses
 	ParamPollution   bool `json:"param_pollution"`   // HPP: duplicate params (benign + payload)
 	NormalizePaths   bool `json:"normalize_paths"`   // vary path shapes per probe
+
+	// Transport techniques (Stage: transport level)
+	RotateProtocol bool `json:"rotate_protocol"` // alternate HTTP/1.1 and HTTP/2 per request
+	Chunked        bool `json:"chunked"`         // chunked transfer encoding for request bodies
+	PadRequests    bool `json:"pad_requests"`    // pad urlencoded bodies past WAF inspection
 
 	// Stealth / WAF (Phase 2 wiring)
 	WAFEvasion      bool   `json:"waf_evasion"`

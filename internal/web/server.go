@@ -242,6 +242,10 @@ type startScanBody struct {
 	WAFAdapt         bool     `json:"waf_adapt"`
 	ParamPollution   bool     `json:"param_pollution"`
 	NormalizePaths   bool     `json:"normalize_paths"`
+	RotateProtocol   bool     `json:"rotate_protocol"`
+	Chunked          bool     `json:"chunked"`
+	PadRequests      bool     `json:"pad_requests"`
+	DoH              string   `json:"doh"`
 }
 
 func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
@@ -286,6 +290,12 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	settings.WAFAdapt = body.WAFAdapt
 	settings.ParamPollution = body.ParamPollution
 	settings.NormalizePaths = body.NormalizePaths
+	settings.RotateProtocol = body.RotateProtocol
+	settings.Chunked = body.Chunked
+	settings.PadRequests = body.PadRequests
+	if body.DoH != "" {
+		settings.DoH = body.DoH
+	}
 	if err := settings.Valid(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

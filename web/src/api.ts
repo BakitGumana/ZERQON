@@ -90,6 +90,14 @@ export type ScanOptions = {
   randomize_headers: boolean;
   rotate_referer: boolean;
   human_timing: boolean;
+  payload_encoding: string;
+  waf_adapt: boolean;
+  param_pollution: boolean;
+  normalize_paths: boolean;
+  rotate_protocol: boolean;
+  chunked: boolean;
+  pad_requests: boolean;
+  doh: string;
 };
 
 // defaultScanOptions mirrors the engine defaults.
@@ -107,6 +115,14 @@ export const defaultScanOptions: ScanOptions = {
   randomize_headers: false,
   rotate_referer: false,
   human_timing: false,
+  payload_encoding: "",
+  waf_adapt: false,
+  param_pollution: false,
+  normalize_paths: false,
+  rotate_protocol: false,
+  chunked: false,
+  pad_requests: false,
+  doh: "",
 };
 
 export type ScanEvent = {
@@ -160,6 +176,14 @@ export const api = {
         randomize_headers: o.randomize_headers,
         rotate_referer: o.rotate_referer,
         human_timing: o.human_timing,
+        payload_encoding: o.payload_encoding,
+        waf_adapt: o.waf_adapt,
+        param_pollution: o.param_pollution,
+        normalize_paths: o.normalize_paths,
+        rotate_protocol: o.rotate_protocol,
+        chunked: o.chunked,
+        pad_requests: o.pad_requests,
+        doh: o.doh,
       }),
     });
   },

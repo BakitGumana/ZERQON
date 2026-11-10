@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -106,4 +107,33 @@ func (c *Client) backoffPause(ctx context.Context) {
 	case <-time.After(d):
 	case <-ctx.Done():
 	}
+}
+
+// padBody appends a random harmless field to urlencoded bodies so WAF
+// content-inspection buffers are exceeded (--pad-requests). Non-urlencoded
+// bodies are returned untouched: padding JSON or multipart would break them.
+func (c *Client) padBody(method string, body []byte, headers map[string]string) []byte {
+	if !c.st.PadRequests || body == nil || method != http.MethodPost {
+		return body
+	}
+	ct := headers["Content-Type"]
+	if ct != "" && !strings.Contains(ct, "application/x-www-form-urlencoded") {
+		return body
+	}
+	if ct == "" {
+		// form posts from modules set this; raw unknown bodies are left alone
+		return body
+	}
+	const hexdigits = "0123456789abcdef"
+	n := 16 + c.ri(48)
+	pad := make([]byte, 0, n+9)
+	pad = append(pad, '&')
+	pad = append(pad, "rmwpad="...)
+	for i := 0; i < n; i++ {
+		pad = append(pad, hexdigits[c.ri(16)])
+	}
+	out := make([]byte, 0, len(body)+len(pad))
+	out = append(out, body...)
+	out = append(out, pad...)
+	return out
 }

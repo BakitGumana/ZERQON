@@ -653,6 +653,19 @@ export default function App() {
                     <option value="abort">abort scan</option>
                   </select>
                 </label>
+                <label>Payload encoding
+                  <select value={opts.payload_encoding} onChange={(e) => setOpt("payload_encoding", e.target.value)}>
+                    <option value="">none</option>
+                    <option value="url">url</option>
+                    <option value="double_url">double url</option>
+                    <option value="case">case</option>
+                    <option value="comments">comments</option>
+                    <option value="unicode">unicode</option>
+                    <option value="hex">hex</option>
+                    <option value="all">all (cycle)</option>
+                  </select>
+                </label>
+                <label>DoH resolver <input type="text" placeholder="https://cloudflare-dns.com/dns-query" value={opts.doh} onChange={(e) => setOpt("doh", e.target.value)} /></label>
               </div>
               <div className="panel set-card">
                 <h3>Stealth</h3>
@@ -661,6 +674,12 @@ export default function App() {
                 <label className="set-toggle"><input type="checkbox" checked={opts.rotate_referer} onChange={(e) => setOpt("rotate_referer", e.target.checked)} /> Rotate Referer (search engines)</label>
                 <label className="set-toggle"><input type="checkbox" checked={opts.human_timing} onChange={(e) => setOpt("human_timing", e.target.checked)} /> Human timing (occasional pauses)</label>
                 <label className="set-toggle"><input type="checkbox" checked={opts.auto_backoff} onChange={(e) => setOpt("auto_backoff", e.target.checked)} /> Auto-backoff on 403/429/503</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.waf_adapt} onChange={(e) => setOpt("waf_adapt", e.target.checked)} /> WAF-adapt (escalate encoding when blocked)</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.param_pollution} onChange={(e) => setOpt("param_pollution", e.target.checked)} /> Parameter pollution (HPP)</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.normalize_paths} onChange={(e) => setOpt("normalize_paths", e.target.checked)} /> Normalize paths</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.rotate_protocol} onChange={(e) => setOpt("rotate_protocol", e.target.checked)} /> Rotate HTTP/1.1 / HTTP/2</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.chunked} onChange={(e) => setOpt("chunked", e.target.checked)} /> Chunked transfer encoding</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.pad_requests} onChange={(e) => setOpt("pad_requests", e.target.checked)} /> Pad request bodies</label>
               </div>
               <div className="panel set-card">
                 <h3>Reset</h3>

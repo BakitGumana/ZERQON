@@ -38,6 +38,10 @@ type scanOptions struct {
 	wafAdapt         bool
 	paramPollution   bool
 	normalizePaths   bool
+	rotateProtocol   bool
+	chunked          bool
+	padRequests      bool
+	doh              string
 }
 
 var scanCmd = &cobra.Command{
@@ -109,6 +113,10 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.WAFAdapt = opts.wafAdapt
 	settings.ParamPollution = opts.paramPollution
 	settings.NormalizePaths = opts.normalizePaths
+	settings.RotateProtocol = opts.rotateProtocol
+	settings.Chunked = opts.chunked
+	settings.PadRequests = opts.padRequests
+	settings.DoH = opts.doh
 	settings.Modules = opts.modules
 	if err := settings.Valid(); err != nil {
 		return err

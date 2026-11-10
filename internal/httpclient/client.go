@@ -7,6 +7,7 @@ package httpclient
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"math/rand"
@@ -27,10 +28,12 @@ const (
 // proxyEntry is one egress path: its own transport + clients so a pool of
 // proxies gives real per-request IP rotation.
 type proxyEntry struct {
-	hc   *http.Client
-	hcnr *http.Client // no-redirect variant for raw 3xx evidence
-	url  string       // "" = direct
-	bad  bool         // marked during auto-backoff; rotated away from
+	hc     *http.Client
+	hc11   *http.Client // HTTP/1.1 forced (--rotate-protocol)
+	hcnr   *http.Client // no-redirect variant for raw 3xx evidence
+	hcnr11 *http.Client
+	url    string // "" = direct
+	bad    bool   // marked during auto-backoff; rotated away from
 }
 
 // Client is the shared scan HTTP client.
@@ -86,16 +89,37 @@ func New(settings *core.ScanSettings) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
+		// HTTP/1.1-forced transport: a non-empty TLSNextProto map disables h2
+		t11 := &http.Transport{
+			MaxIdleConns:        st.Concurrency * 2,
+			MaxConnsPerHost:     st.Concurrency,
+			IdleConnTimeout:     30 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
+			TLSNextProto:        map[string]func(string, *tls.Conn) http.RoundTripper{},
+		}
+		if p != "" {
+			u, err := url.Parse(p)
+			if err != nil {
+				return nil, fmt.Errorf("httpclient: bad proxy %q: %w", p, err)
+			}
+			t11.Proxy = http.ProxyURL(u)
+		}
+		redirPolicy := func(req *http.Request, via []*http.Request) error {
+			if len(via) >= st.MaxRedirects {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
 		c.entries = append(c.entries, &proxyEntry{
 			hc: &http.Client{
-				Transport: t,
-				Timeout:   time.Duration(st.Timeout * float64(time.Second)),
-				CheckRedirect: func(req *http.Request, via []*http.Request) error {
-					if len(via) >= st.MaxRedirects {
-						return http.ErrUseLastResponse
-					}
-					return nil
-				},
+				Transport:     t,
+				Timeout:       time.Duration(st.Timeout * float64(time.Second)),
+				CheckRedirect: redirPolicy,
+			},
+			hc11: &http.Client{
+				Transport:     t11,
+				Timeout:       time.Duration(st.Timeout * float64(time.Second)),
+				CheckRedirect: redirPolicy,
 			},
 			hcnr: &http.Client{
 				Transport: t,
@@ -104,10 +128,32 @@ func New(settings *core.ScanSettings) (*Client, error) {
 					return http.ErrUseLastResponse // never follow: raw 3xx evidence
 				},
 			},
+			hcnr11: &http.Client{
+				Transport: t11,
+				Timeout:   time.Duration(st.Timeout * float64(time.Second)),
+				CheckRedirect: func(*http.Request, []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			},
 			url: p,
 		})
 	}
 	return c, nil
+}
+
+// chooseClient alternates the HTTP/1.1 and default (h2-capable) clients
+// when --rotate-protocol is on.
+func (c *Client) chooseClient(e *proxyEntry, noredirect bool) *http.Client {
+	if c.st.RotateProtocol && c.ri(2) == 1 {
+		if noredirect {
+			return e.hcnr11
+		}
+		return e.hc11
+	}
+	if noredirect {
+		return e.hcnr
+	}
+	return e.hc
 }
 
 // pick returns the next healthy proxy entry (round-robin). If every entry
@@ -166,7 +212,8 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, hea
 			c.humanPause(ctx)
 		}
 		e := c.pick()
-		resp, err := c.sendWith(e.hc, e, ctx, method, rawURL, body, headers)
+		body2 := c.padBody(method, body, headers)
+		resp, err := c.sendWith(c.chooseClient(e, false), e, ctx, method, rawURL, body2, headers)
 		if err != nil {
 			lastErr = err
 			continue // network error: retry
@@ -216,7 +263,7 @@ func (c *Client) GetNoRedirect(ctx context.Context, rawURL string, headers map[s
 			return nil, err
 		}
 		e := c.pick()
-		resp, err := c.sendWith(e.hcnr, e, ctx, http.MethodGet, rawURL, nil, headers)
+		resp, err := c.sendWith(c.chooseClient(e, true), e, ctx, http.MethodGet, rawURL, nil, headers)
 		if err != nil {
 			lastErr = err
 			continue
@@ -231,7 +278,13 @@ func (c *Client) GetNoRedirect(ctx context.Context, rawURL string, headers map[s
 func (c *Client) sendWith(hc *http.Client, e *proxyEntry, ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*core.Probe, error) {
 	var rdr io.Reader
 	if body != nil {
-		rdr = bytes.NewReader(body)
+		if c.st.Chunked {
+			// hide the concrete reader type so net/http cannot set
+			// ContentLength and must use chunked transfer encoding
+			rdr = struct{ io.Reader }{bytes.NewReader(body)}
+		} else {
+			rdr = bytes.NewReader(body)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, rdr)
 	if err != nil {
