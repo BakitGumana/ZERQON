@@ -307,6 +307,25 @@ export default function App() {
     setRefresh((n) => n + 1);
   };
 
+  // track scan completion even when the live screen is not open; clears the
+  // running chip and the Live sidebar entry once the scan settles
+  useEffect(() => {
+    if (!runningId) return;
+    const t = setInterval(async () => {
+      try {
+        const d = await api.getScan(runningId);
+        if (d.scan.status !== "running") {
+          setRunningId("");
+          setRefresh((n) => n + 1);
+          if (screen === "live") setScreen("scan");
+        }
+      } catch {
+        /* transient API errors: keep polling */
+      }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [runningId, screen]);
+
   // "Stop it and start new" from the guard modal
   const stopAndStart = async () => {
     setGuard(false);

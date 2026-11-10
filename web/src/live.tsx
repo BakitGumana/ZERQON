@@ -64,8 +64,10 @@ export function LiveScan({
   const [connected, setConnected] = useState(false);
   const [finished, setFinished] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [stopErr, setStopErr] = useState("");
   const [startedAt, setStartedAt] = useState<Date | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const finishedRef = useRef(false);
   const streamRef = useRef<HTMLDivElement | null>(null);
   const lastReq = useRef({ count: 0, at: Date.now() });
 
@@ -88,10 +90,12 @@ export function LiveScan({
 
   const stop = async () => {
     setStopping(true);
+    setStopErr("");
     try {
       await api.stopScan(scanId);
-    } catch {
+    } catch (e) {
       setStopping(false);
+      setStopErr(String(e));
     }
   };
 
@@ -113,7 +117,20 @@ export function LiveScan({
     const ws = new WebSocket(`${proto}://${location.host}/api/scans/${scanId}/events`);
     wsRef.current = ws;
     ws.onopen = () => setConnected(true);
-    ws.onclose = () => setConnected(false);
+    ws.onclose = () => {
+      setConnected(false);
+      // WS dropped without a finish event (rejoined a dead stream, or the
+      // scan ended while we were away): resolve the real status via the API.
+      if (!finishedRef.current) {
+        api.getScan(scanId).then((d) => {
+          if (d.scan.status !== "running") {
+            finishedRef.current = true;
+            setFinished(d.scan.status);
+            onFinish(d.scan.status);
+          }
+        }).catch(() => {});
+      }
+    };
     ws.onmessage = (m) => {
       let ev: ScanEvent;
       try {
@@ -136,6 +153,7 @@ export function LiveScan({
         const f = (ev as ScanEvent & { data?: { finding?: Finding } }).data?.finding;
         if (f) setFindings((prev) => [...prev, f]);
       } else if (ev.kind === "scan_finish" || ev.kind === "scan_error") {
+        finishedRef.current = true;
         setFinished(ev.message || ev.kind);
         onFinish(ev.message || "completed");
       }
@@ -178,6 +196,7 @@ export function LiveScan({
             {stopping ? "stopping…" : "■ Stop"}
           </button>
         )}
+        {stopErr && <span className="small mono" style={{ color: "var(--crit)" }}>stop failed: {stopErr}</span>}
         {!finished && !connected && <span className="muted small mono">connecting…</span>}
       </div>
       <div className="live-body">
