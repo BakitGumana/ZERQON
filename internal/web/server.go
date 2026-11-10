@@ -206,6 +206,20 @@ type startScanBody struct {
 	Mode       string  `json:"mode"`
 	Rate       float64 `json:"rate"`
 	Permission bool    `json:"permission"`
+
+	// Tuning + stealth (all optional; zero = engine defaults)
+	Concurrency      int      `json:"concurrency"`
+	Timeout          float64  `json:"timeout"`
+	MaxRequests      int      `json:"max_requests"`
+	MaxPages         int      `json:"max_pages"`
+	Proxy            string   `json:"proxy"`
+	ProxyPool        []string `json:"proxy_pool"`
+	WAFEvasion       bool     `json:"waf_evasion"`
+	AutoBackoff      bool     `json:"auto_backoff"`
+	CaptchaAction    string   `json:"captcha_action"`
+	RandomizeHeaders bool     `json:"randomize_headers"`
+	RotateReferer    bool     `json:"rotate_referer"`
+	HumanTiming      bool     `json:"human_timing"`
 }
 
 func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
@@ -224,6 +238,28 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	if body.Rate > 0 {
 		settings.Rate = body.Rate
 	}
+	if body.Concurrency > 0 {
+		settings.Concurrency = body.Concurrency
+	}
+	if body.Timeout > 0 {
+		settings.Timeout = body.Timeout
+	}
+	if body.MaxRequests > 0 {
+		settings.MaxRequests = body.MaxRequests
+	}
+	if body.MaxPages > 0 {
+		settings.MaxPages = body.MaxPages
+	}
+	settings.Proxy = body.Proxy
+	settings.ProxyPool = body.ProxyPool
+	settings.WAFEvasion = body.WAFEvasion
+	settings.AutoBackoff = body.AutoBackoff
+	if body.CaptchaAction != "" {
+		settings.CaptchaAction = body.CaptchaAction
+	}
+	settings.RandomizeHeaders = body.RandomizeHeaders
+	settings.RotateReferer = body.RotateReferer
+	settings.HumanTiming = body.HumanTiming
 	if err := settings.Valid(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

@@ -304,6 +304,20 @@ kbd {
 .msec p { font-size: 12.5px; line-height: 1.6; }
 .modal-foot { padding: 12px 22px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; }
 
+/* ---------- settings screen ---------- */
+.set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.set-card { padding: 16px 18px; }
+.set-card h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; margin-bottom: 12px; }
+.set-card label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+.set-card label input[type="text"],
+.set-card label input[type="number"],
+.set-card label select {
+  background: var(--bg); border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 8px 10px; font-family: var(--mono); font-size: 12px; outline: none;
+}
+.set-card label input:focus, .set-card label select:focus { border-color: var(--primary); }
+.set-card label.set-toggle { flex-direction: row; align-items: center; gap: 8px; color: var(--text); cursor: pointer; }
+
 /* ---------- landing ---------- */
 .landing {
   min-height: 100%; display: flex; align-items: center; justify-content: center;

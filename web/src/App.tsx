@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type Finding, type ModuleInfo, type Scan, type Stats } from "./api";
+import { api, defaultScanOptions, type Finding, type ModuleInfo, type Scan, type ScanOptions, type Stats } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
 
@@ -247,6 +247,22 @@ export default function App() {
   const [liveMode, setLiveMode] = useState("safe");
   const [guard, setGuard] = useState(false); // "scan already running" modal
 
+  // per-scan tuning + stealth options (Settings screen), persisted locally
+  const [opts, setOpts] = useState<ScanOptions>(() => {
+    try {
+      const raw = localStorage.getItem("rmw.scanopts");
+      if (raw) return { ...defaultScanOptions, ...JSON.parse(raw) };
+    } catch { /* fall through to defaults */ }
+    return defaultScanOptions;
+  });
+  const setOpt = <K extends keyof ScanOptions>(k: K, v: ScanOptions[K]) => {
+    setOpts((prev) => {
+      const next = { ...prev, [k]: v };
+      try { localStorage.setItem("rmw.scanopts", JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
   // selected scan detail
   const [openScan, setOpenScan] = useState<Scan | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
@@ -277,7 +293,7 @@ export default function App() {
       return;
     }
     try {
-      const { scan_id } = await api.startScan(target.trim(), mode, permission);
+      const { scan_id } = await api.startScan(target.trim(), mode, permission, opts);
       setRunningId(scan_id);
       setLiveTarget(target.trim());
       setLiveMode(mode);
@@ -569,9 +585,46 @@ export default function App() {
         {screen === "settings" && (
           <>
             <h2 className="sect">Settings</h2>
-            <div className="panel soon">
-              <p><b>Settings — coming soon.</b></p>
-              <p className="muted">Per-scan defaults (rate, budget, modules) and triage memory management will live here. Scans currently use safe defaults; every active scan still requires explicit permission.</p>
+            <p className="muted small" style={{ marginBottom: 14 }}>
+              Per-scan defaults used by the GO button. Saved in this browser.
+            </p>
+            <div className="set-grid">
+              <div className="panel set-card">
+                <h3>Tuning</h3>
+                <label>Rate (req/s) <input type="number" min={0.1} step={0.1} value={opts.rate} onChange={(e) => setOpt("rate", Number(e.target.value))} /></label>
+                <label>Concurrency <input type="number" min={1} value={opts.concurrency} onChange={(e) => setOpt("concurrency", Number(e.target.value))} /></label>
+                <label>Timeout (s) <input type="number" min={1} value={opts.timeout} onChange={(e) => setOpt("timeout", Number(e.target.value))} /></label>
+                <label>Max requests <input type="number" min={1} value={opts.max_requests} onChange={(e) => setOpt("max_requests", Number(e.target.value))} /></label>
+                <label>Max pages <input type="number" min={1} value={opts.max_pages} onChange={(e) => setOpt("max_pages", Number(e.target.value))} /></label>
+              </div>
+              <div className="panel set-card">
+                <h3>Network</h3>
+                <label>Proxy URL <input type="text" placeholder="http://127.0.0.1:8080" value={opts.proxy} onChange={(e) => setOpt("proxy", e.target.value)} /></label>
+                <label>Proxy pool <input type="text" placeholder="http://p1:8080, http://p2:8080" value={opts.proxy_pool} onChange={(e) => setOpt("proxy_pool", e.target.value)} /></label>
+                <label>CAPTCHA action
+                  <select value={opts.captcha_action} onChange={(e) => setOpt("captcha_action", e.target.value)}>
+                    <option value="skip">skip (flag & continue)</option>
+                    <option value="pause">pause & retry</option>
+                    <option value="abort">abort scan</option>
+                  </select>
+                </label>
+              </div>
+              <div className="panel set-card">
+                <h3>Stealth</h3>
+                <label className="set-toggle"><input type="checkbox" checked={opts.waf_evasion} onChange={(e) => setOpt("waf_evasion", e.target.checked)} /> WAF evasion preset (enables everything below)</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.randomize_headers} onChange={(e) => setOpt("randomize_headers", e.target.checked)} /> Randomize headers (browser noise)</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.rotate_referer} onChange={(e) => setOpt("rotate_referer", e.target.checked)} /> Rotate Referer (search engines)</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.human_timing} onChange={(e) => setOpt("human_timing", e.target.checked)} /> Human timing (occasional pauses)</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.auto_backoff} onChange={(e) => setOpt("auto_backoff", e.target.checked)} /> Auto-backoff on 403/429/503</label>
+              </div>
+              <div className="panel set-card">
+                <h3>Reset</h3>
+                <p className="muted small">Restore engine defaults for every option.</p>
+                <button className="btn-back" onClick={() => {
+                  setOpts(defaultScanOptions);
+                  try { localStorage.removeItem("rmw.scanopts"); } catch { /* ignore */ }
+                }}>Reset to defaults</button>
+              </div>
             </div>
           </>
         )}

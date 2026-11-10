@@ -64,6 +64,40 @@ export type ModuleInfo = {
   fp_guards: string[];
 };
 
+// ScanOptions are the per-scan tuning + stealth knobs (Settings screen).
+export type ScanOptions = {
+  rate: number;
+  concurrency: number;
+  timeout: number;
+  max_requests: number;
+  max_pages: number;
+  proxy: string;
+  proxy_pool: string; // comma-separated, split before send
+  waf_evasion: boolean;
+  auto_backoff: boolean;
+  captcha_action: string;
+  randomize_headers: boolean;
+  rotate_referer: boolean;
+  human_timing: boolean;
+};
+
+// defaultScanOptions mirrors the engine defaults.
+export const defaultScanOptions: ScanOptions = {
+  rate: 2,
+  concurrency: 5,
+  timeout: 10,
+  max_requests: 5000,
+  max_pages: 100,
+  proxy: "",
+  proxy_pool: "",
+  waf_evasion: false,
+  auto_backoff: false,
+  captcha_action: "skip",
+  randomize_headers: false,
+  rotate_referer: false,
+  human_timing: false,
+};
+
 export type ScanEvent = {
   kind: string;
   module: string;
@@ -93,12 +127,31 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fingerprint, status, note: "" }),
     }),
-  startScan: (target: string, mode: string, permission: boolean) =>
-    req<{ scan_id: string }>("/api/scans", {
+  startScan: (target: string, mode: string, permission: boolean, opts?: Partial<ScanOptions>) => {
+    const o = { ...defaultScanOptions, ...opts };
+    return req<{ scan_id: string }>("/api/scans", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target, mode, permission }),
-    }),
+      body: JSON.stringify({
+        target,
+        mode,
+        permission,
+        rate: o.rate,
+        concurrency: o.concurrency,
+        timeout: o.timeout,
+        max_requests: o.max_requests,
+        max_pages: o.max_pages,
+        proxy: o.proxy,
+        proxy_pool: o.proxy_pool ? o.proxy_pool.split(",").map((s) => s.trim()).filter(Boolean) : [],
+        waf_evasion: o.waf_evasion,
+        auto_backoff: o.auto_backoff,
+        captcha_action: o.captcha_action,
+        randomize_headers: o.randomize_headers,
+        rotate_referer: o.rotate_referer,
+        human_timing: o.human_timing,
+      }),
+    });
+  },
   stats: (scanId?: string) =>
     req<Stats>(scanId ? `/api/stats?scan_id=${scanId}` : "/api/stats"),
   modules: () => req<ModuleInfo[]>("/api/modules"),
