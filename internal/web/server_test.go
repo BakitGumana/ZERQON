@@ -199,3 +199,89 @@ func TestAPITriage(t *testing.T) {
 		t.Fatalf("triage not persisted: %q %v", status, err)
 	}
 }
+
+func TestAPIScanStop(t *testing.T) {
+	// slow target: the scan would take a while without the stop
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(500 * time.Millisecond)
+		_, _ = w.Write([]byte("<html><body>shop</body></html>"))
+	}))
+	defer target.Close()
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "stop.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	srv := New(st, "")
+	srv.Registry = localRegistry()
+	api := httptest.NewServer(srv.Handler())
+	defer api.Close()
+
+	body, _ := json.Marshal(map[string]any{"target": target.URL, "mode": "safe"})
+	resp, err := http.Post(api.URL+"/api/scans", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var started struct {
+		ScanID string `json:"scan_id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&started)
+	resp.Body.Close()
+
+	// wait until the scan is actually running, then stop it
+	deadline := time.Now().Add(5 * time.Second)
+	var stopResp *http.Response
+	for time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		r, err := http.Post(api.URL+"/api/scans/"+started.ScanID+"/stop", "application/json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.StatusCode == http.StatusAccepted {
+			stopResp = r
+			break
+		}
+		r.Body.Close()
+	}
+	if stopResp == nil {
+		t.Fatal("stop never accepted; scan may not have registered as running")
+	}
+	stopResp.Body.Close()
+
+	// the scan must finish as cancelled shortly after
+	deadline = time.Now().Add(10 * time.Second)
+	var got string
+	for time.Now().Before(deadline) {
+		time.Sleep(150 * time.Millisecond)
+		r, err := http.Get(api.URL + "/api/scans/" + started.ScanID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			Scan struct {
+				Status string `json:"status"`
+			} `json:"scan"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&out)
+		r.Body.Close()
+		if s := out.Scan.Status; s != "running" {
+			got = s
+			break
+		}
+	}
+	if got != "cancelled" {
+		t.Fatalf("expected cancelled, got %q", got)
+	}
+
+	// stopping a non-running scan is an honest 409
+	r2, err := http.Post(api.URL+"/api/scans/"+started.ScanID+"/stop", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	if r2.StatusCode != http.StatusConflict {
+		t.Fatalf("stop on finished scan: expected 409, got %d", r2.StatusCode)
+	}
+}

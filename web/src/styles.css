@@ -407,3 +407,22 @@ kbd {
 ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-corner { background: transparent; }
+
+/* ---------- scan control ---------- */
+.badge.status-cancelled { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+.btn-stop {
+  background: transparent; color: var(--crit); border: 1px solid var(--crit);
+  border-radius: 6px; padding: 6px 16px; font: inherit; font-weight: 600;
+  font-size: 12px; cursor: pointer; transition: all .15s;
+}
+.btn-stop:hover { background: rgba(244,112,103,.12); }
+.btn-stop:disabled { opacity: .5; cursor: default; }
+.btn-stop.small { padding: 3px 9px; font-size: 11px; }
+.dot-live.small { width: 8px; height: 8px; display: inline-block; }
+.run-chip {
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px;
+  color: var(--text); background: var(--bg);
+}
+.run-chip:hover { border-color: var(--accent); }
+.modal.guard .modal-foot { gap: 10px; }

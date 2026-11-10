@@ -29,13 +29,14 @@ type Server struct {
 	Static   string        // optional directory with the built React app
 	Registry []core.Module // nil = full default registry (tests may inject a smaller one)
 
-	mu   sync.Mutex
-	live map[string]*core.EventBus // running scans by id
+	mu      sync.Mutex
+	live    map[string]*core.EventBus     // running scans by id
+	cancels map[string]context.CancelFunc // cancel funcs for running scans
 }
 
 // New builds the API server over an open store.
 func New(st *storage.Store, staticDir string) *Server {
-	return &Server{Store: st, Static: staticDir, live: map[string]*core.EventBus{}}
+	return &Server{Store: st, Static: staticDir, live: map[string]*core.EventBus{}, cancels: map[string]context.CancelFunc{}}
 }
 
 // Handler assembles the routes.
@@ -47,6 +48,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}/findings", s.listFindings)
 	mux.HandleFunc("GET /api/scans/{id}/assets", s.listAssets)
 	mux.HandleFunc("GET /api/scans/{id}/events", s.scanEvents) // WebSocket
+	mux.HandleFunc("POST /api/scans/{id}/stop", s.stopScan)
 	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("GET /api/modules", s.listModules)
 	mux.HandleFunc("POST /api/triage", s.triage)
@@ -259,6 +261,7 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	defer func() {
 		s.mu.Lock()
 		delete(s.live, scanID)
+		delete(s.cancels, scanID)
 		s.mu.Unlock()
 	}()
 
@@ -283,11 +286,15 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	eng.ScanID = scanID
 
 	scanCtx, stop := context.WithCancel(context.Background())
+	s.mu.Lock()
+	s.cancels[scanID] = stop
+	s.mu.Unlock()
 	defer stop()
 	bus.Publish(core.Event{Kind: core.EventScanStart, ScanID: scanID, Message: settings.Target})
 
 	result, err := eng.Run(scanCtx, settings)
-	if err != nil {
+	if err != nil && scanCtx.Err() == nil {
+		// genuine engine failure (bad settings, unreachable target bootstrap…)
 		bus.Publish(core.Event{Kind: core.EventScanError, ScanID: scanID, Message: err.Error()})
 		_ = s.Store.FinishScan(scanID, "failed")
 		return
@@ -295,6 +302,20 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	_ = s.Store.UpdateScanRequests(scanID, result.Requests)
 	_ = s.Store.FinishScan(result.ID, result.Status)
 	bus.Publish(core.Event{Kind: core.EventScanFinish, ScanID: scanID, Message: result.Status})
+}
+
+// stopScan cancels a running scan. The runner persists the cancelled status.
+func (s *Server) stopScan(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	cancel, ok := s.cancels[id]
+	s.mu.Unlock()
+	if !ok {
+		writeErr(w, http.StatusConflict, "scan is not running")
+		return
+	}
+	cancel()
+	writeJSON(w, http.StatusAccepted, map[string]string{"scan_id": id, "status": "stopping"})
 }
 
 // storeAssetSink persists assets for a scan.

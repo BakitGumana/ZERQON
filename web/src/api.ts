@@ -102,4 +102,6 @@ export const api = {
   stats: (scanId?: string) =>
     req<Stats>(scanId ? `/api/stats?scan_id=${scanId}` : "/api/stats"),
   modules: () => req<ModuleInfo[]>("/api/modules"),
+  stopScan: (id: string) =>
+    req<{ scan_id: string; status: string }>(`/api/scans/${id}/stop`, { method: "POST" }),
 };

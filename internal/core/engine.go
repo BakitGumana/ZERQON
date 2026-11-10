@@ -220,9 +220,15 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 
 	result.Requests = shared.TotalRequests()
 
-	result.Status = "completed"
+	// A cancelled context means the user stopped the scan; keep partial
+	// results but report the honest status.
+	if ctx.Err() != nil {
+		result.Status = "cancelled"
+	} else {
+		result.Status = "completed"
+	}
 	result.FinishedAt = now()
-	e.Bus.Publish(Event{Kind: EventScanFinish, ScanID: id})
+	e.Bus.Publish(Event{Kind: EventScanFinish, ScanID: id, Message: result.Status})
 	return result, nil
 }
 

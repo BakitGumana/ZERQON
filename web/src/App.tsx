@@ -245,6 +245,7 @@ export default function App() {
   const [runningId, setRunningId] = useState("");
   const [liveTarget, setLiveTarget] = useState("");
   const [liveMode, setLiveMode] = useState("safe");
+  const [guard, setGuard] = useState(false); // "scan already running" modal
 
   // selected scan detail
   const [openScan, setOpenScan] = useState<Scan | null>(null);
@@ -271,6 +272,10 @@ export default function App() {
   const runScan = async () => {
     setError("");
     if (!target.trim()) return;
+    if (runningId) {
+      setGuard(true);
+      return;
+    }
     try {
       const { scan_id } = await api.startScan(target.trim(), mode, permission);
       setRunningId(scan_id);
@@ -292,7 +297,41 @@ export default function App() {
     }
   };
 
-  const navItems: Array<{ key: typeof screen; label: string; icon: string }> = [
+  // stop a running scan (scanbar chip, history rows)
+  const stopScanById = async (id: string) => {
+    try {
+      await api.stopScan(id);
+    } catch (e) {
+      setError(String(e));
+    }
+    setRefresh((n) => n + 1);
+  };
+
+  // "Stop it and start new" from the guard modal
+  const stopAndStart = async () => {
+    setGuard(false);
+    const old = runningId;
+    if (!old) return;
+    try {
+      await api.stopScan(old);
+    } catch {
+      /* already finished */
+    }
+    // wait for the old scan to settle before starting the new one
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      try {
+        const d = await api.getScan(old);
+        if (d.scan.status !== "running") break;
+      } catch {
+        break;
+      }
+    }
+    setRunningId("");
+    runScan();
+  };
+
+  const navItems: Array<{ key: typeof screen; label: string; icon: string; live?: boolean }> = [
     { key: "scan", label: "Scan", icon: "◎" },
     { key: "findings", label: "Findings", icon: "⚑" },
     { key: "history", label: "History", icon: "≡" },
@@ -300,6 +339,9 @@ export default function App() {
     { key: "templates", label: "Templates", icon: "▤" },
     { key: "settings", label: "Settings", icon: "✳" },
   ];
+  // live entry appears only while a scan is running
+  const liveEntry = { key: "live" as typeof screen, label: "Live", icon: "◉", live: true };
+  const navShown = runningId ? [...navItems.slice(0, 3), liveEntry, ...navItems.slice(3)] : navItems;
 
   if (screen === "landing") {
     return (
@@ -312,6 +354,25 @@ export default function App() {
 
   return (
     <div className="app">
+      {guard && (
+        <div className="modal-back" onClick={() => setGuard(false)}>
+          <div className="modal panel guard" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <div className="row1"><span className="chip info">running</span></div>
+              <h3>A scan is already running</h3>
+              <p className="muted small mono">{liveTarget} · {liveMode}</p>
+            </div>
+            <div className="modal-body">
+              <p className="muted">Only one scan runs at a time. You can watch it live, or stop it before starting another.</p>
+            </div>
+            <div className="modal-foot">
+              <button className="btn-back" onClick={() => setGuard(false)}>Cancel</button>
+              <button className="btn-secondary" onClick={() => { setGuard(false); setScreen("live"); }}>Go to live scan</button>
+              <button className="btn-stop" onClick={() => void stopAndStart()}>Stop it and start new</button>
+            </div>
+          </div>
+        </div>
+      )}
       <aside className="sidebar">
         <div className="logo">
           <div className="dot" />
@@ -320,9 +381,11 @@ export default function App() {
             <small>local console</small>
           </div>
         </div>
-        {navItems.map((n) => (
+        {navShown.map((n) => (
           <div key={n.key} className={`nav-item ${screen === n.key ? "active" : ""}`} onClick={() => setScreen(n.key)}>
-            <span className="ic">{n.icon}</span>
+            <span className="ic">
+              {n.live ? <span className="dot-live small" /> : n.icon}
+            </span>
             {n.label}
             <span className="count">
               {n.key === "findings" && openScan ? findings.length : n.key === "history" ? scans.length : ""}
@@ -366,6 +429,19 @@ export default function App() {
                 <option value="aggressive">Aggressive</option>
               </select>
               <button className="btn-go" onClick={runScan}>GO</button>
+              {runningId && (
+                <div className="run-chip" onClick={() => setScreen("live")} title="view live scan">
+                  <span className="dot-live small" />
+                  <span className="mono small">running</span>
+                  <button
+                    className="btn-stop small"
+                    title="stop scan"
+                    onClick={(e) => { e.stopPropagation(); void stopScanById(runningId); }}
+                  >
+                    ■
+                  </button>
+                </div>
+              )}
             </div>
             {(permission || mode === "active" || mode === "aggressive") && (
               <label className="perm mono">
@@ -441,7 +517,14 @@ export default function App() {
                       <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
                       <td className="mono">{fmtDuration(s.duration_seconds)}</td>
                       <td className="mono">{s.requests.toLocaleString()}</td>
-                      <td><StatusRing scan={s} /></td>
+                      <td>
+                        <StatusRing scan={s} />
+                        {s.status === "running" && (
+                          <button className="btn-stop small" title="stop scan" onClick={(e) => { e.stopPropagation(); void stopScanById(s.id); }}>
+                            ■
+                          </button>
+                        )}
+                      </td>
                       <td><SevCounts counts={s.counts} /></td>
                     </tr>
                   ))}

@@ -63,15 +63,37 @@ export function LiveScan({
   const [elapsed, setElapsed] = useState(0);
   const [connected, setConnected] = useState(false);
   const [finished, setFinished] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [startedAt, setStartedAt] = useState<Date | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   const lastReq = useRef({ count: 0, at: Date.now() });
 
-  // elapsed clock
+  // real start time so rejoining shows the correct elapsed clock
   useEffect(() => {
-    const t = setInterval(() => setElapsed((n) => n + 1), 1000);
+    if (!scanId) return;
+    api.getScan(scanId).then((d) => {
+      if (d.scan.started_at) setStartedAt(new Date(d.scan.started_at));
+    }).catch(() => {});
+  }, [scanId]);
+
+  // elapsed clock (ticks from the scan's real start time)
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (startedAt) setElapsed(Math.max(0, Math.floor((Date.now() - startedAt.getTime()) / 1000)));
+      else setElapsed((n) => n + 1);
+    }, 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [startedAt]);
+
+  const stop = async () => {
+    setStopping(true);
+    try {
+      await api.stopScan(scanId);
+    } catch {
+      setStopping(false);
+    }
+  };
 
   // one rate sample per second from the request counter
   useEffect(() => {
@@ -146,7 +168,16 @@ export function LiveScan({
         <span className="kv"><span>modules</span> <b>{Object.values(mods).filter((s) => s === "done").length}/{Object.keys(mods).length}</b></span>
         <span className="kv"><span>findings</span> <b>{findings.length}</b></span>
         <Sparkline samples={samples} />
-        {finished && <span className={`badge ${finished === "completed" ? "status-completed" : "status-failed"}`}>{finished}</span>}
+        {finished && (
+          <span className={`badge status-${finished === "completed" || finished === "cancelled" ? finished : "failed"}`}>
+            {finished}
+          </span>
+        )}
+        {!finished && (
+          <button className="btn-stop" onClick={() => void stop()} disabled={stopping}>
+            {stopping ? "stopping…" : "■ Stop"}
+          </button>
+        )}
         {!finished && !connected && <span className="muted small mono">connecting…</span>}
       </div>
       <div className="live-body">
