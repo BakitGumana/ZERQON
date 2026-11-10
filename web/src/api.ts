@@ -52,6 +52,18 @@ export type Asset = {
   metadata?: Record<string, string>;
 };
 
+export type ModuleInfo = {
+  name: string;
+  category: "recon" | "vuln";
+  min_mode: string;
+  summary: string;
+  checks: string[];
+  how: string;
+  where: string;
+  probes: string[];
+  fp_guards: string[];
+};
+
 export type ScanEvent = {
   kind: string;
   module: string;
@@ -89,4 +101,5 @@ export const api = {
     }),
   stats: (scanId?: string) =>
     req<Stats>(scanId ? `/api/stats?scan_id=${scanId}` : "/api/stats"),
+  modules: () => req<ModuleInfo[]>("/api/modules"),
 };

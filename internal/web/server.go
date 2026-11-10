@@ -48,6 +48,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}/assets", s.listAssets)
 	mux.HandleFunc("GET /api/scans/{id}/events", s.scanEvents) // WebSocket
 	mux.HandleFunc("GET /api/stats", s.stats)
+	mux.HandleFunc("GET /api/modules", s.listModules)
 	mux.HandleFunc("POST /api/triage", s.triage)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(mux)
@@ -100,6 +101,15 @@ func (s *Server) listScans(w http.ResponseWriter, r *http.Request) {
 		scans = []storage.ScanRow{}
 	}
 	writeJSON(w, http.StatusOK, scans)
+}
+
+// listModules returns metadata for every registered module.
+func (s *Server) listModules(w http.ResponseWriter, r *http.Request) {
+	registry := engine.DefaultRegistry()
+	if s.Registry != nil {
+		registry = s.Registry
+	}
+	writeJSON(w, http.StatusOK, engine.AllModuleInfo(registry))
 }
 
 // stats returns the dashboard overview for the latest scan (or ?scan_id=...).

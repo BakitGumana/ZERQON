@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type Finding, type Scan, type Stats } from "./api";
+import { api, type Finding, type ModuleInfo, type Scan, type Stats } from "./api";
 import { LiveScan, useScans } from "./live";
 
 const SEV_CHIP: Record<string, string> = {
@@ -56,6 +56,78 @@ async function copyAsCurl(f: Finding) {
 }
 
 const TAB_ORDER = ["request", "response", "diff", "timeline", "note"] as const;
+
+// ModulesScreen lists every module as a card; clicking opens a centered
+// modal with the full metadata (checks, how, where, probes, FP guards).
+function ModulesScreen() {
+  const [mods, setMods] = useState<ModuleInfo[]>([]);
+  const [open, setOpen] = useState<ModuleInfo | null>(null);
+
+  useEffect(() => {
+    api.modules().then(setMods).catch(() => setMods([]));
+  }, []);
+
+  // Esc closes the modal
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const recon = mods.filter((m) => m.category === "recon");
+  const vuln = mods.filter((m) => m.category === "vuln");
+
+  const card = (m: ModuleInfo) => (
+    <div key={m.name} className={`mcard ${m.category}`} onClick={() => setOpen(m)}>
+      <div className="row1">
+        <span className="mono name">{m.name}</span>
+        <span className="chip info">{m.min_mode}</span>
+      </div>
+      <p className="muted small">{m.summary}</p>
+      <div className="mchecks mono small muted">{m.checks.length} checks</div>
+    </div>
+  );
+
+  return (
+    <>
+      <h2 className="sect">Modules ({mods.length})</h2>
+      <p className="muted small" style={{ marginBottom: 14 }}>
+        Click a card to see what it checks, how it runs, and its false-positive guards.
+      </p>
+      <h2 className="sect">Recon ({recon.length})</h2>
+      <div className="mgrid">{recon.map(card)}</div>
+      <h2 className="sect">Vulnerability ({vuln.length})</h2>
+      <div className="mgrid">{vuln.map(card)}</div>
+
+      {open && (
+        <div className="modal-back" onClick={() => setOpen(null)}>
+          <div className="modal panel" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <div className="row1">
+                <span className="mono name">{open.name}</span>
+                <span className="chip info">{open.category}</span>
+                <span className="chip info">min mode: {open.min_mode}</span>
+              </div>
+              <p>{open.summary}</p>
+            </div>
+            <div className="modal-body">
+              <div className="msec"><h4>What it checks</h4><ul>{open.checks.map((c) => <li key={c}>{c}</li>)}</ul></div>
+              <div className="msec"><h4>How it runs</h4><p className="muted">{open.how}</p></div>
+              <div className="msec"><h4>Where it scans</h4><p className="muted">{open.where}</p></div>
+              <div className="msec"><h4>Example probes</h4><ul className="mono small">{open.probes.map((p) => <li key={p}>{p}</li>)}</ul></div>
+              <div className="msec"><h4>False-positive guards</h4><ul>{open.fp_guards.map((g) => <li key={g}>{g}</li>)}</ul></div>
+            </div>
+            <div className="modal-foot">
+              <button className="btn-back" onClick={() => setOpen(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 // EvidenceDrawer is the right-hand evidence panel: tabs, copy-as-cURL,
 // triage footer with keyboard hints.
@@ -155,7 +227,7 @@ function EvidenceDrawer({
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<"scan" | "live" | "history" | "findings" | "templates" | "settings">("scan");
+  const [screen, setScreen] = useState<"scan" | "live" | "history" | "findings" | "modules" | "templates" | "settings">("scan");
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -223,6 +295,7 @@ export default function App() {
     { key: "scan", label: "Scan", icon: "◎" },
     { key: "findings", label: "Findings", icon: "⚑" },
     { key: "history", label: "History", icon: "≡" },
+    { key: "modules", label: "Modules", icon: "⚙" },
     { key: "templates", label: "Templates", icon: "▤" },
     { key: "settings", label: "Settings", icon: "✳" },
   ];
@@ -367,6 +440,8 @@ export default function App() {
             </div>
           </>
         )}
+
+        {screen === "modules" && <ModulesScreen />}
 
         {screen === "templates" && (
           <>
