@@ -84,13 +84,19 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	}
 }
 
-// resolveStaticDir finds the built console UI: ./web/dist or <exe dir>/web/dist.
+// resolveStaticDir finds the built console UI. Candidates, in order:
+// ./web/dist, <exe dir>/web/dist, <exe dir>/../web/dist (the exe lives in
+// dist/, so the project root is one level up when launched from Explorer).
 func resolveStaticDir() string {
 	candidates := []string{
 		filepath.Join("web", "dist"),
 	}
 	if exe, err := os.Executable(); err == nil {
-		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "web", "dist"))
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "web", "dist"),
+			filepath.Join(exeDir, "..", "web", "dist"),
+		)
 	}
 	for _, c := range candidates {
 		if st, err := os.Stat(filepath.Join(c, "index.html")); err == nil && !st.IsDir() {

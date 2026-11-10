@@ -113,8 +113,16 @@ func TestFreePortUnique(t *testing.T) {
 }
 
 func TestResolveStaticDir(t *testing.T) {
+	// The exe dir is <project>/dist, so ../web/dist must resolve even when
+	// the working directory differs (simulates the Explorer double-click).
 	d := resolveStaticDir()
-	if d != "" && !strings.HasSuffix(filepath.Join(d, "index.html"), filepath.Join("web", "dist", "index.html")) {
-		t.Logf("static dir resolved to %q (ok when built)", d)
+	if d == "" {
+		t.Skip("web/dist not built on this machine")
+	}
+	if !strings.HasSuffix(filepath.Clean(d), filepath.Join("web", "dist")) {
+		t.Errorf("unexpected static dir %q", d)
+	}
+	if _, err := os.Stat(filepath.Join(d, "index.html")); err != nil {
+		t.Errorf("index.html missing in %q: %v", d, err)
 	}
 }
