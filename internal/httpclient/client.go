@@ -89,6 +89,15 @@ func New(settings *core.ScanSettings) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
+		if st.TLSRotate {
+			// JA3 rotation runs over HTTP/1.1 only (see ja3.go); proxied
+			// requests tunnel through CONNECT first.
+			if p != "" {
+				applyTLSRotateProxy(t, p, c.rng, false)
+			} else {
+				applyTLSRotate(t, c.rng, false)
+			}
+		}
 		// HTTP/1.1-forced transport: a non-empty TLSNextProto map disables h2
 		t11 := &http.Transport{
 			MaxIdleConns:        st.Concurrency * 2,
@@ -103,6 +112,13 @@ func New(settings *core.ScanSettings) (*Client, error) {
 				return nil, fmt.Errorf("httpclient: bad proxy %q: %w", p, err)
 			}
 			t11.Proxy = http.ProxyURL(u)
+		}
+		if st.TLSRotate {
+			if p != "" {
+				applyTLSRotateProxy(t11, p, c.rng, false)
+			} else {
+				applyTLSRotate(t11, c.rng, false)
+			}
 		}
 		redirPolicy := func(req *http.Request, via []*http.Request) error {
 			if len(via) >= st.MaxRedirects {

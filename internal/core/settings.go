@@ -48,6 +48,7 @@ type ScanSettings struct {
 	RotateProtocol bool `json:"rotate_protocol"` // alternate HTTP/1.1 and HTTP/2 per request
 	Chunked        bool `json:"chunked"`         // chunked transfer encoding for request bodies
 	PadRequests    bool `json:"pad_requests"`    // pad urlencoded bodies past WAF inspection
+	TLSRotate      bool `json:"tls_rotate"`      // rotate TLS/JA3 fingerprints (utls, HTTP/1.1 only)
 
 	// Stealth / WAF (Phase 2 wiring)
 	WAFEvasion      bool   `json:"waf_evasion"`

@@ -97,6 +97,7 @@ export type ScanOptions = {
   rotate_protocol: boolean;
   chunked: boolean;
   pad_requests: boolean;
+  tls_rotate: boolean;
   doh: string;
 };
 
@@ -122,6 +123,7 @@ export const defaultScanOptions: ScanOptions = {
   rotate_protocol: false,
   chunked: false,
   pad_requests: false,
+  tls_rotate: false,
   doh: "",
 };
 
@@ -183,6 +185,7 @@ export const api = {
         rotate_protocol: o.rotate_protocol,
         chunked: o.chunked,
         pad_requests: o.pad_requests,
+        tls_rotate: o.tls_rotate,
         doh: o.doh,
       }),
     });

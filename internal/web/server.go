@@ -245,6 +245,7 @@ type startScanBody struct {
 	RotateProtocol   bool     `json:"rotate_protocol"`
 	Chunked          bool     `json:"chunked"`
 	PadRequests      bool     `json:"pad_requests"`
+	TLSRotate        bool     `json:"tls_rotate"`
 	DoH              string   `json:"doh"`
 }
 
@@ -293,6 +294,7 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	settings.RotateProtocol = body.RotateProtocol
 	settings.Chunked = body.Chunked
 	settings.PadRequests = body.PadRequests
+	settings.TLSRotate = body.TLSRotate
 	if body.DoH != "" {
 		settings.DoH = body.DoH
 	}

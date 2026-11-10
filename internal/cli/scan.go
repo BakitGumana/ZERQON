@@ -41,6 +41,7 @@ type scanOptions struct {
 	rotateProtocol   bool
 	chunked          bool
 	padRequests      bool
+	tlsRotate        bool
 	doh              string
 }
 
@@ -116,6 +117,7 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.RotateProtocol = opts.rotateProtocol
 	settings.Chunked = opts.chunked
 	settings.PadRequests = opts.padRequests
+	settings.TLSRotate = opts.tlsRotate
 	settings.DoH = opts.doh
 	settings.Modules = opts.modules
 	if err := settings.Valid(); err != nil {

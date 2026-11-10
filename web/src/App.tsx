@@ -680,6 +680,7 @@ export default function App() {
                 <label className="set-toggle"><input type="checkbox" checked={opts.rotate_protocol} onChange={(e) => setOpt("rotate_protocol", e.target.checked)} /> Rotate HTTP/1.1 / HTTP/2</label>
                 <label className="set-toggle"><input type="checkbox" checked={opts.chunked} onChange={(e) => setOpt("chunked", e.target.checked)} /> Chunked transfer encoding</label>
                 <label className="set-toggle"><input type="checkbox" checked={opts.pad_requests} onChange={(e) => setOpt("pad_requests", e.target.checked)} /> Pad request bodies</label>
+                <label className="set-toggle"><input type="checkbox" checked={opts.tls_rotate} onChange={(e) => setOpt("tls_rotate", e.target.checked)} /> Rotate TLS/JA3 fingerprints (HTTP/1.1)</label>
               </div>
               <div className="panel set-card">
                 <h3>Reset</h3>
