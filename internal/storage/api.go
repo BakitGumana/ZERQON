@@ -3,6 +3,8 @@ package storage
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -12,18 +14,21 @@ func mustUnmarshalJSON(s string, v any) bool {
 
 // ScanRow is one scan summary for API listing.
 type ScanRow struct {
-	ID         string     `json:"id"`
-	Target     string     `json:"target"`
-	Mode       string     `json:"mode"`
-	Status     string     `json:"status"`
-	StartedAt  *time.Time `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at"`
+	ID         string         `json:"id"`
+	Target     string         `json:"target"`
+	Mode       string         `json:"mode"`
+	Status     string         `json:"status"`
+	StartedAt  *time.Time     `json:"started_at"`
+	FinishedAt *time.Time     `json:"finished_at"`
+	Duration   float64        `json:"duration_seconds"`
+	Requests   int64          `json:"requests"`
+	Counts     map[string]int `json:"counts,omitempty"` // severity → count
 }
 
-// ListScans returns recent scans, newest first.
+// ListScans returns recent scans, newest first, with severity counts.
 func (s *Store) ListScans(limit int) ([]ScanRow, error) {
 	rows, err := s.db.Query(
-		`SELECT id, target, mode, status, started_at, finished_at
+		`SELECT id, target, mode, status, started_at, finished_at, requests
 		 FROM scans ORDER BY started_at DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -32,22 +37,137 @@ func (s *Store) ListScans(limit int) ([]ScanRow, error) {
 	var out []ScanRow
 	for rows.Next() {
 		var r ScanRow
-		if err := rows.Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests); err != nil {
 			return nil, err
+		}
+		if r.StartedAt != nil && r.FinishedAt != nil {
+			r.Duration = r.FinishedAt.Sub(*r.StartedAt).Seconds()
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// severity counts for the listed scans
+	if len(out) > 0 {
+		ids := make([]string, len(out))
+		for i := range out {
+			ids[i] = out[i].ID
+		}
+		placeholders := strings.Repeat("?,", len(ids))
+		args := make([]any, len(ids))
+		for i, id := range ids {
+			args[i] = id
+		}
+		cq, err := s.db.Query(
+			`SELECT scan_id, severity, COUNT(*) FROM findings WHERE scan_id IN (`+placeholders[:len(placeholders)-1]+`)
+			 GROUP BY scan_id, severity`, args...)
+		if err == nil {
+			for cq.Next() {
+				var sid, sev string
+				var n int
+				if cq.Scan(&sid, &sev, &n) == nil {
+					for i := range out {
+						if out[i].ID == sid {
+							if out[i].Counts == nil {
+								out[i].Counts = map[string]int{}
+							}
+							out[i].Counts[sev] = n
+						}
+					}
+				}
+			}
+			cq.Close()
+		}
+	}
+	return out, nil
+}
+
+// UpdateScanRequests records the total request count for a scan.
+func (s *Store) UpdateScanRequests(id string, n int64) error {
+	_, err := s.db.Exec(`UPDATE scans SET requests = ? WHERE id = ?`, n, id)
+	return err
+}
+
+// Stats is the dashboard overview for one scan.
+type Stats struct {
+	ScanID    string         `json:"scan_id"`
+	Target    string         `json:"target"`
+	Mode      string         `json:"mode"`
+	Status    string         `json:"status"`
+	Assets    int            `json:"assets"`
+	Requests  int64          `json:"requests"`
+	Findings  int            `json:"findings"`
+	Counts    map[string]int `json:"counts"`
+	RiskScore int            `json:"risk_score"` // 0..100
+}
+
+// RiskScore maps severity counts to a 0..100 score.
+func RiskScore(counts map[string]int) int {
+	score := counts["critical"]*20 + counts["high"]*10 + counts["medium"]*5 + counts["low"]*2
+	if score > 100 {
+		score = 100
+	}
+	return score
+}
+
+// ScanStats returns overview numbers for a scan (dashboard top row).
+func (s *Store) ScanStats(id string) (*Stats, error) {
+	scan, err := s.GetScan(id)
+	if err != nil {
+		return nil, err
+	}
+	if scan == nil {
+		return nil, fmt.Errorf("scan %s not found", id)
+	}
+	counts, err := s.CountFindings(id)
+	if err != nil {
+		return nil, err
+	}
+	var assets int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM assets WHERE scan_id = ?`, id).Scan(&assets); err != nil {
+		return nil, err
+	}
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	return &Stats{
+		ScanID:    id,
+		Target:    scan.Target,
+		Mode:      scan.Mode,
+		Status:    scan.Status,
+		Assets:    assets,
+		Requests:  scan.Requests,
+		Findings:  total,
+		Counts:    counts,
+		RiskScore: RiskScore(counts),
+	}, nil
+}
+
+// LatestStats returns stats for the most recent scan of any status.
+func (s *Store) LatestStats() (*Stats, error) {
+	scans, err := s.ListScans(1)
+	if err != nil {
+		return nil, err
+	}
+	if len(scans) == 0 {
+		return nil, nil
+	}
+	return s.ScanStats(scans[0].ID)
 }
 
 // GetScan returns one scan row.
 func (s *Store) GetScan(id string) (*ScanRow, error) {
 	var r ScanRow
 	err := s.db.QueryRow(
-		`SELECT id, target, mode, status, started_at, finished_at FROM scans WHERE id = ?`, id,
-	).Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt)
+		`SELECT id, target, mode, status, started_at, finished_at, requests FROM scans WHERE id = ?`, id,
+	).Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests)
 	if err == sql.ErrNoRows {
 		return nil, nil
+	}
+	if r.StartedAt != nil && r.FinishedAt != nil {
+		r.Duration = r.FinishedAt.Sub(*r.StartedAt).Seconds()
 	}
 	return &r, err
 }

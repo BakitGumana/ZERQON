@@ -47,6 +47,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}/findings", s.listFindings)
 	mux.HandleFunc("GET /api/scans/{id}/assets", s.listAssets)
 	mux.HandleFunc("GET /api/scans/{id}/events", s.scanEvents) // WebSocket
+	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("POST /api/triage", s.triage)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(mux)
@@ -99,6 +100,30 @@ func (s *Server) listScans(w http.ResponseWriter, r *http.Request) {
 		scans = []storage.ScanRow{}
 	}
 	writeJSON(w, http.StatusOK, scans)
+}
+
+// stats returns the dashboard overview for the latest scan (or ?scan_id=...).
+func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
+	var (
+		st  *storage.Stats
+		err error
+	)
+	if id := r.URL.Query().Get("scan_id"); id != "" {
+		st, err = s.Store.ScanStats(id)
+	} else {
+		st, err = s.Store.LatestStats()
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if st == nil {
+		// no scans yet: honest empty dashboard
+		writeJSON(w, http.StatusOK, map[string]any{"scan_id": "", "assets": 0, "requests": 0,
+			"findings": 0, "counts": map[string]int{}, "risk_score": 0})
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (s *Server) getScan(w http.ResponseWriter, r *http.Request) {
@@ -257,6 +282,7 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		_ = s.Store.FinishScan(scanID, "failed")
 		return
 	}
+	_ = s.Store.UpdateScanRequests(scanID, result.Requests)
 	_ = s.Store.FinishScan(result.ID, result.Status)
 	bus.Publish(core.Event{Kind: core.EventScanFinish, ScanID: scanID, Message: result.Status})
 }

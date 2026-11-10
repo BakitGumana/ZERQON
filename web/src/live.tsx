@@ -44,20 +44,6 @@ export function LivePanel({ scanId }: { scanId: string }) {
   );
 }
 
-type ScanRowProps = { scan: Scan; onOpen: (id: string) => void };
-
-export function ScanRow({ scan, onOpen }: ScanRowProps) {
-  return (
-    <tr onClick={() => onOpen(scan.id)} className="clickable">
-      <td className="mono">{scan.id.slice(0, 8)}</td>
-      <td className="mono">{scan.target}</td>
-      <td><span className="chip info">{scan.mode}</span></td>
-      <td><span className={`badge status-${scan.status}`}>{scan.status}</span></td>
-      <td className="mono muted">{scan.started_at ? new Date(scan.started_at).toLocaleTimeString() : "—"}</td>
-    </tr>
-  );
-}
-
 export function useScans(refresh: number) {
   const [scans, setScans] = useState<Scan[]>([]);
   useEffect(() => {

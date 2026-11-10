@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver: keeps the build CGo-free
 )
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS scans (
 	status      TEXT NOT NULL DEFAULT 'pending',
 	started_at  DATETIME,
 	finished_at DATETIME,
+	requests    INTEGER NOT NULL DEFAULT 0,
 	metadata    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_scans_target ON scans(target, started_at);
@@ -122,6 +124,12 @@ CREATE TABLE IF NOT EXISTS triage (
 	_, err := s.db.Exec(schema)
 	if err != nil {
 		return fmt.Errorf("storage: migrate: %w", err)
+	}
+	// Existing databases predate the requests column; add it if absent.
+	if _, err := s.db.Exec(`ALTER TABLE scans ADD COLUMN requests INTEGER NOT NULL DEFAULT 0`); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("storage: migrate requests column: %w", err)
+		}
 	}
 	return nil
 }

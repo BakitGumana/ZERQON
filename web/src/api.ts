@@ -5,6 +5,21 @@ export type Scan = {
   status: string;
   started_at: string | null;
   finished_at: string | null;
+  duration_seconds: number;
+  requests: number;
+  counts?: Record<string, number>;
+};
+
+export type Stats = {
+  scan_id: string;
+  target: string;
+  mode: string;
+  status: string;
+  assets: number;
+  requests: number;
+  findings: number;
+  counts: Record<string, number>;
+  risk_score: number;
 };
 
 export type Finding = {
@@ -62,4 +77,6 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ target, mode, permission }),
     }),
+  stats: (scanId?: string) =>
+    req<Stats>(scanId ? `/api/stats?scan_id=${scanId}` : "/api/stats"),
 };

@@ -173,6 +173,7 @@ func (m *model) run(target, mode string) {
 		m.msgs <- doneMsg{err: err.Error()}
 		return
 	}
+	_ = m.store.UpdateScanRequests(scanID, result.Requests)
 	_ = m.store.FinishScan(result.ID, result.Status)
 	bus.Publish(core.Event{Kind: core.EventScanFinish, ScanID: scanID, Message: result.Status})
 }

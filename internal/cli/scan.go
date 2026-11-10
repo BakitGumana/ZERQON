@@ -136,6 +136,7 @@ func executeScan(target string, opts *scanOptions) error {
 		_ = st.FinishScan(pre.ID, "failed")
 		return err
 	}
+	_ = st.UpdateScanRequests(pre.ID, result.Requests)
 	if err := st.FinishScan(result.ID, result.Status); err != nil {
 		return err
 	}

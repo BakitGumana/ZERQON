@@ -92,6 +92,7 @@ type ScanResult struct {
 	Status     string            `json:"status"` // pending | running | completed | failed | cancelled
 	StartedAt  time.Time         `json:"started_at"`
 	FinishedAt time.Time         `json:"finished_at,omitempty"`
+	Requests   int64             `json:"requests"` // total budgeted HTTP requests made
 	Settings   map[string]string `json:"settings,omitempty"`
 }
 

@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { api, type Finding, type Scan } from "./api";
-import { LivePanel, ScanRow, useScans } from "./live";
+import { useEffect, useState } from "react";
+import { api, type Finding, type Scan, type Stats } from "./api";
+import { LivePanel, useScans } from "./live";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -14,10 +14,44 @@ function VerdictBadge({ v }: { v: string }) {
   return <span className={`badge ${v}`}>{v}</span>;
 }
 
+// SevCounts renders the per-row severity chips used in the scans table.
+export function SevCounts({ counts }: { counts?: Record<string, number> }) {
+  const order = ["critical", "high", "medium", "low"];
+  if (!counts || order.every((s) => !counts[s])) return <span className="muted small">—</span>;
+  return (
+    <div className="sev-counts">
+      {order.map((s) =>
+        counts[s] ? (
+          <span key={s} className={`chip ${SEV_CHIP[s]}`}>{counts[s]}</span>
+        ) : null,
+      )}
+    </div>
+  );
+}
+
+// StatusRing mirrors the mockup's conic-gradient progress ring.
+export function StatusRing({ scan }: { scan: Scan }) {
+  if (scan.status === "completed") return <div className="ring done" title="completed" />;
+  if (scan.status === "failed") return <div className="ring failed" title="failed" />;
+  return <div className="ring" title="running" />;
+}
+
+function fmtDuration(sec: number): string {
+  if (!sec) return "—";
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 export default function App() {
-  const [screen, setScreen] = useState<"dashboard" | "scans" | "findings">("dashboard");
+  const [screen, setScreen] = useState<"scan" | "history" | "findings" | "templates" | "settings">("scan");
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
+  const [stats, setStats] = useState<Stats | null>(null);
+
+  useEffect(() => {
+    api.stats().then(setStats).catch(() => setStats(null));
+  }, [refresh]);
 
   // scan form
   const [target, setTarget] = useState("");
@@ -79,6 +113,14 @@ export default function App() {
     }
   };
 
+  const navItems: Array<{ key: typeof screen; label: string; icon: string }> = [
+    { key: "scan", label: "Scan", icon: "◎" },
+    { key: "findings", label: "Findings", icon: "⚑" },
+    { key: "history", label: "History", icon: "≡" },
+    { key: "templates", label: "Templates", icon: "▤" },
+    { key: "settings", label: "Settings", icon: "✳" },
+  ];
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -86,37 +128,40 @@ export default function App() {
           <div className="dot" />
           <div>
             <b>Roast My Website</b>
-            <small>v2 console</small>
+            <small>local console</small>
           </div>
         </div>
-        {(["dashboard", "scans", "findings"] as const).map((s) => (
-          <div key={s} className={`nav-item ${screen === s ? "active" : ""}`} onClick={() => setScreen(s)}>
-            <span className="ic">{s === "dashboard" ? "◎" : s === "scans" ? "≡" : "⚑"}</span>
-            {s[0].toUpperCase() + s.slice(1)}
-            <span className="count">{s === "scans" ? scans.length : s === "findings" && openScan ? findings.length : ""}</span>
+        {navItems.map((n) => (
+          <div key={n.key} className={`nav-item ${screen === n.key ? "active" : ""}`} onClick={() => setScreen(n.key)}>
+            <span className="ic">{n.icon}</span>
+            {n.label}
+            <span className="count">
+              {n.key === "findings" && openScan ? findings.length : n.key === "history" ? scans.length : ""}
+            </span>
           </div>
         ))}
-        <div className="foot">localhost only · authorised targets</div>
+        <div className="foot">v2.0.0 · engine ready<br />127.0.0.1</div>
       </aside>
 
       <main className="content">
-        {screen === "dashboard" && (
+        {screen === "scan" && (
           <>
             <div className="panel scanbar">
               <input
                 type="text"
-                placeholder="https://target.example"
+                placeholder="https://target.com"
+                spellCheck={false}
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && runScan()}
               />
               <select value={mode} onChange={(e) => setMode(e.target.value)}>
-                <option value="passive">passive</option>
-                <option value="safe">safe</option>
-                <option value="active">active</option>
-                <option value="aggressive">aggressive</option>
+                <option value="passive">Passive</option>
+                <option value="safe">Safe</option>
+                <option value="active">Active</option>
+                <option value="aggressive">Aggressive</option>
               </select>
-              <button className="btn-go" onClick={runScan}>ROAST</button>
+              <button className="btn-go" onClick={runScan}>GO</button>
             </div>
             {(permission || mode === "active" || mode === "aggressive") && (
               <label className="perm mono">
@@ -127,13 +172,49 @@ export default function App() {
             {error && <div className="panel err mono">{error}</div>}
             {runningId && <LivePanel scanId={runningId} />}
 
+            <h2 className="sect">Overview</h2>
+            <div className="stats">
+              <div className="panel stat">
+                <div className="label">Assets discovered</div>
+                <div className="num">{stats?.assets ?? 0}</div>
+                <div className="bar"><i style={{ width: `${Math.min(100, (stats?.assets ?? 0))}%` }} /></div>
+              </div>
+              <div className="panel stat">
+                <div className="label">Requests sent</div>
+                <div className="num">{(stats?.requests ?? 0).toLocaleString()}</div>
+                <div className="bar"><i style={{ width: "38%" }} /></div>
+              </div>
+              <div className="panel stat">
+                <div className="label">Findings</div>
+                <div className="num"><em>{stats?.findings ?? 0}</em></div>
+                <div className="bar warn"><i style={{ width: `${Math.min(100, (stats?.findings ?? 0) * 5)}%` }} /></div>
+              </div>
+              <div className="panel stat">
+                <div className="label">Risk score</div>
+                <div className="num">{stats?.risk_score ?? 0}<span className="of">/100</span></div>
+                <div className={`bar ${(stats?.risk_score ?? 0) >= 50 ? "warn" : ""}`}><i style={{ width: `${stats?.risk_score ?? 0}%` }} /></div>
+              </div>
+            </div>
+            {stats?.target && (
+              <p className="muted small stats-for">latest scan: <span className="mono">{stats.target}</span> · {stats.mode}</p>
+            )}
+
             <h2 className="sect">Recent scans</h2>
             <div className="panel">
               <table>
-                <thead><tr><th>ID</th><th>Target</th><th>Mode</th><th>Status</th><th>Started</th></tr></thead>
+                <thead>
+                  <tr><th>Target</th><th>Mode</th><th>Date</th><th>Duration</th><th>Status</th><th>Severity</th></tr>
+                </thead>
                 <tbody>
                   {scans.slice(0, 8).map((s) => (
-                    <ScanRow key={s.id} scan={s} onOpen={openScanById} />
+                    <tr key={s.id} className="clickable" onClick={() => openScanById(s.id)}>
+                      <td className="mono">{s.target}</td>
+                      <td><span className="chip info">{s.mode}</span></td>
+                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
+                      <td className="mono">{fmtDuration(s.duration_seconds)}</td>
+                      <td><StatusRing scan={s} /></td>
+                      <td><SevCounts counts={s.counts} /></td>
+                    </tr>
                   ))}
                 </tbody>
               </table>
@@ -141,16 +222,48 @@ export default function App() {
           </>
         )}
 
-        {screen === "scans" && (
+        {screen === "history" && (
           <>
-            <h2 className="sect">All scans</h2>
+            <h2 className="sect">History</h2>
             <div className="panel">
               <table>
-                <thead><tr><th>ID</th><th>Target</th><th>Mode</th><th>Status</th><th>Started</th></tr></thead>
+                <thead>
+                  <tr><th>Target</th><th>Mode</th><th>Date</th><th>Duration</th><th>Requests</th><th>Status</th><th>Severity</th></tr>
+                </thead>
                 <tbody>
-                  {scans.map((s) => <ScanRow key={s.id} scan={s} onOpen={openScanById} />)}
+                  {scans.map((s) => (
+                    <tr key={s.id} className="clickable" onClick={() => openScanById(s.id)}>
+                      <td className="mono">{s.target}</td>
+                      <td><span className="chip info">{s.mode}</span></td>
+                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
+                      <td className="mono">{fmtDuration(s.duration_seconds)}</td>
+                      <td className="mono">{s.requests.toLocaleString()}</td>
+                      <td><StatusRing scan={s} /></td>
+                      <td><SevCounts counts={s.counts} /></td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
+            </div>
+          </>
+        )}
+
+        {screen === "templates" && (
+          <>
+            <h2 className="sect">Templates</h2>
+            <div className="panel soon">
+              <p><b>Template engine — coming soon.</b></p>
+              <p className="muted">Custom detection templates (YAML checks you can add without code) arrive in a later phase. The 25 built-in modules cover recon and vulnerability checks today.</p>
+            </div>
+          </>
+        )}
+
+        {screen === "settings" && (
+          <>
+            <h2 className="sect">Settings</h2>
+            <div className="panel soon">
+              <p><b>Settings — coming soon.</b></p>
+              <p className="muted">Per-scan defaults (rate, budget, modules) and triage memory management will live here. Scans currently use safe defaults; every active scan still requires explicit permission.</p>
             </div>
           </>
         )}
@@ -158,7 +271,7 @@ export default function App() {
         {screen === "findings" && openScan && (
           <>
             <div className="detail-head">
-              <button className="btn-back" onClick={() => setScreen("dashboard")}>← Back</button>
+              <button className="btn-back" onClick={() => setScreen("scan")}>← Back</button>
               <span className="mono">{openScan.target}</span>
               <span className={`badge status-${openScan.status}`}>{openScan.status}</span>
             </div>

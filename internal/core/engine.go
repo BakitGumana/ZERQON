@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"sync"
 	"sync/atomic"
 )
 
@@ -52,6 +53,11 @@ func (mc *ModuleContext) CanRequest(ctx context.Context) bool {
 		return false
 	}
 	return true
+}
+
+// Requests returns how many budgeted requests this module has made so far.
+func (mc *ModuleContext) Requests() int64 {
+	return atomic.LoadInt64(&mc.requests)
 }
 
 // Logf publishes a module progress event.
@@ -186,11 +192,16 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	}
 	sem := make(chan struct{}, lim)
 	done := make(chan struct{}, len(mods))
+	var ctxMu sync.Mutex
+	var contexts []*ModuleContext
 	for _, m := range mods {
 		sem <- struct{}{}
 		go func(m Module) {
 			defer func() { <-sem; done <- struct{}{} }()
 			mc := NewModuleContext(m.Name(), settings, scope, e.Bus, shared, e.Client, e.Finder, e.Assets)
+			ctxMu.Lock()
+			contexts = append(contexts, mc)
+			ctxMu.Unlock()
 			e.Bus.Publish(Event{Kind: EventModuleStart, ScanID: id, Module: m.Name()})
 			if err := m.Run(ctx, mc); err != nil {
 				e.Bus.Publish(Event{Kind: EventModuleError, ScanID: id, Module: m.Name(), Message: err.Error()})
@@ -202,6 +213,12 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	for range mods {
 		<-done
 	}
+
+	var totalRequests int64
+	for _, mc := range contexts {
+		totalRequests += mc.Requests()
+	}
+	result.Requests = totalRequests
 
 	result.Status = "completed"
 	result.FinishedAt = now()
