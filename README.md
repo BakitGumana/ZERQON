@@ -11,16 +11,19 @@ Authorised website vulnerability assessment — with a **verification engine** t
 
 ## What it does
 
-- **25 modules** — 8 recon (DNS, subdomains, CT logs, wayback, crawl, tech, ports, secrets) + 17 vulnerability checks (headers, CVEs, TLS, SQLi, XSS, SSRF, IDOR, open redirect, CORS, CSRF, GraphQL, subdomain takeover, exposed files, …)
+- **31 modules** — 9 recon (DNS, subdomains, CT logs, Wayback, crawl, tech, ports, secrets, JS analysis) + 22 vulnerability checks (headers, CVEs, TLS, API discovery, cloud buckets, email security, SQLi, XSS, DOM XSS, SSRF, IDOR, open redirect, CORS, CSRF, GraphQL, subdomain takeover, exposed files, auth, host header, cache deception, session, browser rendering)
 - **Verification engine** — every candidate is verified before it becomes a finding: baseline diffing, soft-404 suppression, WAF detection, and re-send reproducibility rounds
 - **Honest verdicts** — `vulnerable`, `suspected`, `inconclusive`, or `filtered`, each with a calibrated confidence score
-- **Local web console** — dark terminal-style UI with a live scan view (module rail, event stream, findings feed), evidence drawer (request / response / diff / timeline), triage (confirm / false positive / ignore), and a modules browser. Binds to `127.0.0.1` only.
+- **DOM XSS by execution** — the `dom_xss` module renders pages in headless Chrome/Edge and only reports canaries that actually execute in a DOM sink, confirmed twice
+- **YAML templates** — write your own path/match checks without code (see `templates/example-admin-panel.yaml`)
+- **Stealth kit** — WAF-evasion preset bundle, proxy pool, UA/Referer rotation, browser-realistic header noise, human timing, auto-backoff, CAPTCHA handling, payload encoding, parameter pollution, path normalization, HTTP/1.1⇄2 rotation, chunked + padded bodies, DNS-over-HTTPS, TLS/JA3 fingerprint rotation
+- **Local web console** — live scan view (module rail, event stream, findings feed), evidence drawer (request / response / diff / timeline), triage, modules browser, template manager, per-scan settings. Binds to `127.0.0.1` only.
 - **Reports** — HTML, JSON, Markdown, SARIF
 - **Storage** — SQLite, with triage memory that remembers false positives across scans
 
 ## Quick start
 
-Requires [Go 1.22+](https://go.dev/dl/). Node/npm only needed to rebuild the web UI.
+Requires [Go 1.22+](https://go.dev/dl/). Node/npm only needed to rebuild the web UI. The `browser` and `dom_xss` modules need Chrome or Edge installed (auto-detected, skipped honestly otherwise).
 
 ```bash
 git clone https://github.com/IloveSinigang666/roastmywebsite.git
@@ -36,23 +39,25 @@ Or from the command line:
 dist/rmw.exe scan https://target.example --mode safe   # CLI scan
 dist/rmw.exe web                                       # web console (http://127.0.0.1:8080)
 dist/rmw.exe console                                   # terminal UI
+dist/rmw.exe roast https://target.example --i-have-permission   # full pipeline
 dist/rmw.exe report --scan-id <id> --format html       # report from a stored scan
-dist/rmw.exe doctor                                    # environment check
 ```
-
-Passive and safe modes run without any flag. Active modes require `--i-have-permission` (or the checkbox in the console).
 
 ## Scan modes
 
 | Mode | Command | Runs |
 | --- | --- | --- |
-| `passive` | `rmw recon example.com` | DNS, subdomains, certificate transparency, Wayback, tech, ports, crawl, secrets |
-| `safe` | `rmw scan example.com --mode safe` | Recon plus headers, exposed files, TLS, CVEs, CORS, CSRF, GraphQL, session, takeover |
+| `passive` | `rmw recon example.com` | DNS, subdomains, CT, Wayback, tech, ports, crawl, secrets |
+| `safe` | `rmw scan example.com --mode safe` | Recon plus headers, exposed files, TLS, CVEs, API discovery, cloud, email security, CORS, CSRF, GraphQL, session, takeover |
 | `active` | `rmw scan example.com --mode active --i-have-permission` | Safe plus injection, XSS, SSRF, IDOR, open redirect, host header, cache deception |
-| `aggressive` | `rmw scan example.com --mode aggressive --i-have-permission` | Active plus auth |
+| `aggressive` | `rmw scan example.com --mode aggressive --i-have-permission` | Active plus auth, browser, DOM XSS |
 | `roast` | `rmw roast example.com --i-have-permission` | Full aggressive pipeline |
 
 Passive and safe need no permission flag; everything above safe requires `--i-have-permission` (or the checkbox in the console).
+
+## Stealth flags
+
+`--waf-evasion` enables the full bundle. Individual techniques: `--jitter`, `--rotate-ua`, `--proxy-pool`, `--randomize-headers`, `--rotate-referer`, `--human-timing`, `--payload-encoding`, `--waf-adapt`, `--auto-backoff`, `--captcha-action`, `--rotate-protocol`, `--chunked`, `--pad-requests`, `--param-pollution`, `--normalize-paths`, `--doh`, `--tls-rotate`. All are also available as toggles in the console Settings screen.
 
 ## Rebuilding the web console (optional)
 

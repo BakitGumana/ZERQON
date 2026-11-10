@@ -90,6 +90,15 @@ export default function Landing({
   onLaunch: () => void;
   onModules: () => void;
 }) {
+  // live module count from the engine registry
+  const [moduleCount, setModuleCount] = useState(31);
+  useEffect(() => {
+    fetch("/api/modules")
+      .then((r) => r.json())
+      .then((m) => Array.isArray(m) && m.length > 0 && setModuleCount(m.length))
+      .catch(() => {});
+  }, []);
+
   return (
     <div className="landing">
       <div className="blob blob1" />
@@ -105,9 +114,9 @@ export default function Landing({
             findings you see are findings you can act on.
           </p>
           <div className="statline">
-            <span>25 modules</span>
+            <span>{moduleCount} modules</span>
             <span className="sdot">·</span>
-            <span>4 scan modes</span>
+            <span>5 scan modes</span>
             <span className="sdot">·</span>
             <span>localhost only</span>
           </div>
