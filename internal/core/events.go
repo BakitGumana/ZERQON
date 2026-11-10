@@ -21,12 +21,12 @@ const (
 
 // Event is one item on the scan event bus.
 type Event struct {
-	Kind      EventKind
-	Module    string
-	ScanID    string
-	Message   string
-	Timestamp time.Time
-	Data      map[string]any // e.g. finding payload, progress counters
+	Kind      EventKind      `json:"kind"`
+	Module    string         `json:"module"`
+	ScanID    string         `json:"scan_id"`
+	Message   string         `json:"message"`
+	Timestamp time.Time      `json:"timestamp"`
+	Data      map[string]any `json:"data,omitempty"` // e.g. finding payload, progress counters
 }
 
 // EventBus fans events out to subscribers. Subscribers must drain;

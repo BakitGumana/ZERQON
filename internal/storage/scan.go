@@ -11,13 +11,18 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 )
 
-// CreateScan inserts a new scan row.
+// CreateScan inserts a new scan row. Zero StartedAt defaults to now so the
+// history table can sort and compute durations.
 func (s *Store) CreateScan(res *core.ScanResult) error {
+	started := res.StartedAt
+	if started.IsZero() {
+		started = time.Now()
+	}
 	_, err := s.db.Exec(
 		`INSERT INTO scans (id, target, mode, status, started_at, finished_at, metadata)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		res.ID, res.Target, res.Mode, res.Status,
-		timePtr(res.StartedAt), timePtrOpt(res.FinishedAt), mustJSON(res.Settings),
+		timePtr(started), timePtrOpt(res.FinishedAt), mustJSON(res.Settings),
 	)
 	return err
 }

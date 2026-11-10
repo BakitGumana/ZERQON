@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"sync"
 	"sync/atomic"
 )
 
@@ -47,10 +46,20 @@ func NewModuleContext(name string, s *ScanSettings, sc *Scope, b *EventBus, sh *
 	return &ModuleContext{Settings: s, Scope: sc, Bus: b, Shared: sh, Client: c, Module: name, Finder: f, Assets: a}
 }
 
-// CanRequest checks and consumes one request from the budget.
+// CanRequest checks and consumes one request from the budget, bumps the
+// scan-wide counter, and publishes a progress tick for the live console.
 func (mc *ModuleContext) CanRequest(ctx context.Context) bool {
+	total := int64(0)
+	if mc.Shared != nil {
+		total = mc.Shared.IncRequests()
+	}
 	if mc.Settings.MaxRequests > 0 && int(atomic.AddInt64(&mc.requests, 1)) > mc.Settings.MaxRequests {
 		return false
+	}
+	if mc.Bus != nil && total%5 == 1 {
+		// throttled tick: enough for a live counter without flooding the bus
+		mc.Bus.Publish(Event{Kind: EventProgress, Module: mc.Module,
+			Data: map[string]any{"requests": total}})
 	}
 	return true
 }
@@ -192,16 +201,11 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	}
 	sem := make(chan struct{}, lim)
 	done := make(chan struct{}, len(mods))
-	var ctxMu sync.Mutex
-	var contexts []*ModuleContext
 	for _, m := range mods {
 		sem <- struct{}{}
 		go func(m Module) {
 			defer func() { <-sem; done <- struct{}{} }()
 			mc := NewModuleContext(m.Name(), settings, scope, e.Bus, shared, e.Client, e.Finder, e.Assets)
-			ctxMu.Lock()
-			contexts = append(contexts, mc)
-			ctxMu.Unlock()
 			e.Bus.Publish(Event{Kind: EventModuleStart, ScanID: id, Module: m.Name()})
 			if err := m.Run(ctx, mc); err != nil {
 				e.Bus.Publish(Event{Kind: EventModuleError, ScanID: id, Module: m.Name(), Message: err.Error()})
@@ -214,11 +218,7 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 		<-done
 	}
 
-	var totalRequests int64
-	for _, mc := range contexts {
-		totalRequests += mc.Requests()
-	}
-	result.Requests = totalRequests
+	result.Requests = shared.TotalRequests()
 
 	result.Status = "completed"
 	result.FinishedAt = now()

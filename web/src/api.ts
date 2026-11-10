@@ -49,6 +49,7 @@ export type ScanEvent = {
   scan_id: string;
   message: string;
   timestamp: string;
+  data?: { requests?: number; finding?: Finding; reason?: string };
 };
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {

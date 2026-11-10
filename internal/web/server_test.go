@@ -108,7 +108,49 @@ func TestAPIScanLifecycle(t *testing.T) {
 	_ = json.NewDecoder(r.Body).Decode(&scans)
 	r.Body.Close()
 	if len(scans) == 0 {
-		t.Fatal("scan list empty")
+		t.Fatal("scans list empty")
+	}
+
+	// scan row has a real started_at and a request count
+	r, err = http.Get(api.URL + "/api/scans/" + started.ScanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detail struct {
+		Scan struct {
+			StartedAt string  `json:"started_at"`
+			Requests  int64   `json:"requests"`
+			Duration  float64 `json:"duration_seconds"`
+		} `json:"scan"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&detail)
+	r.Body.Close()
+	if detail.Scan.StartedAt == "" {
+		t.Fatal("started_at not persisted")
+	}
+	if detail.Scan.Requests == 0 {
+		t.Fatal("requests not counted")
+	}
+
+	// stats endpoint reflects the same numbers
+	r, err = http.Get(api.URL + "/api/stats?scan_id=" + started.ScanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stats struct {
+		ScanID   string         `json:"scan_id"`
+		Requests int64          `json:"requests"`
+		Findings int            `json:"findings"`
+		Counts   map[string]int `json:"counts"`
+		Risk     int            `json:"risk_score"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&stats)
+	r.Body.Close()
+	if stats.ScanID != started.ScanID || stats.Requests != detail.Scan.Requests || stats.Findings == 0 {
+		t.Fatalf("stats mismatch: %+v (requests=%d)", stats, detail.Scan.Requests)
+	}
+	if stats.Risk <= 0 {
+		t.Fatalf("risk score should be positive, got %d (counts %v)", stats.Risk, stats.Counts)
 	}
 }
 

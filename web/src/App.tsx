@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Finding, type Scan, type Stats } from "./api";
-import { LivePanel, useScans } from "./live";
+import { LiveScan, useScans } from "./live";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -44,7 +44,7 @@ function fmtDuration(sec: number): string {
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<"scan" | "history" | "findings" | "templates" | "settings">("scan");
+  const [screen, setScreen] = useState<"scan" | "live" | "history" | "findings" | "templates" | "settings">("scan");
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -59,6 +59,8 @@ export default function App() {
   const [permission, setPermission] = useState(false);
   const [error, setError] = useState("");
   const [runningId, setRunningId] = useState("");
+  const [liveTarget, setLiveTarget] = useState("");
+  const [liveMode, setLiveMode] = useState("safe");
 
   // selected scan detail
   const [openScan, setOpenScan] = useState<Scan | null>(null);
@@ -86,19 +88,10 @@ export default function App() {
     try {
       const { scan_id } = await api.startScan(target.trim(), mode, permission);
       setRunningId(scan_id);
+      setLiveTarget(target.trim());
+      setLiveMode(mode);
       setRefresh((n) => n + 1);
-      // auto-open when finished (poll)
-      const poll = setInterval(async () => {
-        try {
-          const d = await api.getScan(scan_id);
-          if (d.scan.status !== "running") {
-            clearInterval(poll);
-            setRunningId("");
-            setRefresh((n) => n + 1);
-            openScanById(scan_id);
-          }
-        } catch { clearInterval(poll); }
-      }, 1500);
+      setScreen("live");
     } catch (e) {
       setError(String(e));
     }
@@ -144,6 +137,21 @@ export default function App() {
       </aside>
 
       <main className="content">
+        {screen === "live" && runningId && (
+          <LiveScan
+            scanId={runningId}
+            target={liveTarget}
+            mode={liveMode}
+            onBack={() => setScreen("scan")}
+            onFinish={(status) => {
+              setRunningId("");
+              setRefresh((n) => n + 1);
+              setScreen("scan");
+              if (status === "completed") openScanById(runningId);
+            }}
+          />
+        )}
+
         {screen === "scan" && (
           <>
             <div className="panel scanbar">
@@ -170,7 +178,6 @@ export default function App() {
               </label>
             )}
             {error && <div className="panel err mono">{error}</div>}
-            {runningId && <LivePanel scanId={runningId} />}
 
             <h2 className="sect">Overview</h2>
             <div className="stats">

@@ -1,13 +1,27 @@
 package core
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // ScanShared is scratch space modules use to share discoveries within one
 // scan (e.g. crawl feeds discovered URLs/params to the injection modules).
 type ScanShared struct {
-	mu     sync.Mutex
-	pages  map[string]bool
-	params map[string][]string // url path -> parameter names
+	mu       sync.Mutex
+	pages    map[string]bool
+	params   map[string][]string // url path -> parameter names
+	requests int64               // atomic: total budgeted requests across modules
+}
+
+// IncRequests bumps the scan-wide request counter and returns the new total.
+func (s *ScanShared) IncRequests() int64 {
+	return atomic.AddInt64(&s.requests, 1)
+}
+
+// TotalRequests returns the scan-wide request count so far.
+func (s *ScanShared) TotalRequests() int64 {
+	return atomic.LoadInt64(&s.requests)
 }
 
 func NewScanShared() *ScanShared {

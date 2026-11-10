@@ -1,12 +1,90 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Scan, type ScanEvent } from "./api";
+import { api, type Finding, type Scan, type ScanEvent } from "./api";
 
-// LivePanel streams module progress for a running scan over WebSocket.
-export function LivePanel({ scanId }: { scanId: string }) {
+type ModState = "running" | "done" | "error";
+
+function hhmmss(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+// stamp formats an ISO timestamp as a clock time for the event stream.
+function stamp(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "--:--";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+}
+
+// Sparkline draws recent request-rate samples as a tiny SVG polyline.
+function Sparkline({ samples }: { samples: number[] }) {
+  const w = 90, h = 26, n = 30;
+  const data = samples.slice(-n);
+  if (data.length < 2) return <svg width={w} height={h} />;
+  const max = Math.max(...data, 1);
+  const pts = data
+    .map((v, i) => `${(i / (data.length - 1)) * w},${h - (v / max) * (h - 2) - 1}`)
+    .join(" ");
+  return (
+    <svg width={w} height={h} className="spark">
+      <polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+// useScans polls the scan list; refresh bumps it.
+export function useScans(refresh: number) {
+  const [scans, setScans] = useState<Scan[]>([]);
+  useEffect(() => {
+    api.listScans().then(setScans).catch(() => setScans([]));
+  }, [refresh]);
+  return scans;
+}
+
+// LiveScan is the full-screen live view: module rail, event stream, findings feed.
+export function LiveScan({
+  scanId,
+  target,
+  mode,
+  onFinish,
+  onBack,
+}: {
+  scanId: string;
+  target: string;
+  mode: string;
+  onFinish: (status: string) => void;
+  onBack: () => void;
+}) {
+  const [mods, setMods] = useState<Record<string, ModState>>({});
   const [events, setEvents] = useState<ScanEvent[]>([]);
+  const [findings, setFindings] = useState<Finding[]>([]);
+  const [requests, setRequests] = useState(0);
+  const [samples, setSamples] = useState<number[]>([]);
+  const [elapsed, setElapsed] = useState(0);
   const [connected, setConnected] = useState(false);
+  const [finished, setFinished] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  const lastReq = useRef({ count: 0, at: Date.now() });
 
+  // elapsed clock
+  useEffect(() => {
+    const t = setInterval(() => setElapsed((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  // one rate sample per second from the request counter
+  useEffect(() => {
+    const now = Date.now();
+    const dt = (now - lastReq.current.at) / 1000;
+    if (dt > 0) {
+      const rate = (requests - lastReq.current.count) / dt;
+      setSamples((prev) => [...prev.slice(-59), Math.max(0, rate)]);
+    }
+    lastReq.current = { count: requests, at: now };
+  }, [requests]);
+
+  // websocket stream
   useEffect(() => {
     if (!scanId) return;
     const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -15,39 +93,105 @@ export function LivePanel({ scanId }: { scanId: string }) {
     ws.onopen = () => setConnected(true);
     ws.onclose = () => setConnected(false);
     ws.onmessage = (m) => {
+      let ev: ScanEvent;
       try {
-        const ev = JSON.parse(m.data) as ScanEvent;
-        setEvents((prev) => [...prev.slice(-200), ev]);
+        ev = JSON.parse(m.data) as ScanEvent;
       } catch {
-        /* ignore malformed frames */
+        return;
       }
+      if (ev.kind === "progress") {
+        const n = (ev as ScanEvent & { data?: { requests?: number } }).data?.requests;
+        if (typeof n === "number") setRequests(n);
+        return;
+      }
+      if (ev.kind === "module_start") {
+        setMods((prev) => ({ ...prev, [ev.module]: "running" }));
+      } else if (ev.kind === "module_done") {
+        setMods((prev) => ({ ...prev, [ev.module]: "done" }));
+      } else if (ev.kind === "module_error") {
+        setMods((prev) => ({ ...prev, [ev.module]: "error" }));
+      } else if (ev.kind === "finding") {
+        const f = (ev as ScanEvent & { data?: { finding?: Finding } }).data?.finding;
+        if (f) setFindings((prev) => [...prev, f]);
+      } else if (ev.kind === "scan_finish" || ev.kind === "scan_error") {
+        setFinished(ev.message || ev.kind);
+        onFinish(ev.message || "completed");
+      }
+      setEvents((prev) => [...prev.slice(-300), ev]);
     };
     return () => ws.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scanId]);
 
-  if (!scanId) return null;
+  // keep the stream scrolled to the bottom
+  useEffect(() => {
+    const el = streamRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [events]);
+
+  const rate = samples.length >= 2
+    ? samples.slice(-10).reduce((a, b) => a + b, 0) / Math.min(10, samples.length)
+    : 0;
+
   return (
-    <div className="panel live">
-      <div className="live-head">
-        <span className={`dot ${connected ? "on" : ""}`} />
-        <b>Live — {scanId.slice(0, 8)}</b>
+    <div className="live-full">
+      <div className="live-top">
+        <button className="btn-back" onClick={onBack}>←</button>
+        <span className={`dot-live ${finished ? "off" : ""}`} />
+        <b className="live-target mono">{target || scanId.slice(0, 8)}</b>
+        <span className="chip info">{mode}</span>
+        <span className="kv"><span>elapsed</span> <b>{hhmmss(elapsed)}</b></span>
+        <span className="kv"><span>requests</span> <b>{requests.toLocaleString()}</b></span>
+        <span className="kv"><span>rate</span> <b>{rate.toFixed(1)}/s</b></span>
+        <span className="kv"><span>modules</span> <b>{Object.values(mods).filter((s) => s === "done").length}/{Object.keys(mods).length}</b></span>
+        <span className="kv"><span>findings</span> <b>{findings.length}</b></span>
+        <Sparkline samples={samples} />
+        {finished && <span className={`badge ${finished === "completed" ? "status-completed" : "status-failed"}`}>{finished}</span>}
+        {!finished && !connected && <span className="muted small mono">connecting…</span>}
       </div>
-      <div className="live-log mono">
-        {events.map((e, i) => (
-          <div key={i} className={`ev ev-${e.kind}`}>
-            {e.kind === "module_start" ? "▶ " : e.kind === "module_done" ? "✔ " : e.kind === "module_error" ? "✖ " : "· "}
-            {e.module && <span className="mod">{e.module}</span>} {e.message}
-          </div>
-        ))}
+      <div className="live-body">
+        <div className="mod-rail">
+          <h3>Modules</h3>
+          {Object.keys(mods).length === 0 && <p className="muted small pad">waiting for modules…</p>}
+          {Object.entries(mods).map(([name, st]) => (
+            <div key={name} className={`mod ${st}`}>
+              <span className="st">{st === "done" ? "✓" : st === "error" ? "✖" : "●"}</span>
+              {name}
+              {st === "running" && <span className="prog"><i /></span>}
+            </div>
+          ))}
+        </div>
+        <div className="stream mono" ref={streamRef}>
+          {events.length === 0 && <p className="muted">waiting for events…</p>}
+          {events.map((e, i) => (
+            <div key={i} className={`ln ${e.kind === "candidate" ? "dim" : ""}`}>
+              <span className="t">[{stamp(e.timestamp)}]</span>{" "}
+              {e.module && <span className="m">{e.module}</span>}{" "}
+              {e.kind === "module_done" && <span className="ok">done</span>}
+              {e.message}
+            </div>
+          ))}
+        </div>
+        <aside className="feed">
+          <h3>Live findings {findings.length > 0 && `(${findings.length})`}</h3>
+          {findings.length === 0 && <p className="muted small">no findings yet — clean so far</p>}
+          {findings.map((f, i) => (
+            <div key={i} className={`fcard ${f.severity}`}>
+              <div className="row1">
+                <span className={`chip ${f.severity === "critical" ? "crit" : f.severity === "high" ? "high" : f.severity === "medium" ? "med" : f.severity === "low" ? "low" : "info"}`}>
+                  {f.severity.toUpperCase()}
+                </span>
+                <span className={`badge ${f.verdict}`}>{f.verdict}</span>
+              </div>
+              <div className="title">{f.title}</div>
+              <div className="meta">{f.module} · {f.asset}</div>
+              <div className="row2">
+                <span className="conf">confidence <span className="meter"><i style={{ width: `${Math.round(f.confidence * 100)}%` }} /></span> {f.confidence.toFixed(2)}</span>
+              </div>
+            </div>
+          ))}
+        </aside>
       </div>
     </div>
   );
-}
-
-export function useScans(refresh: number) {
-  const [scans, setScans] = useState<Scan[]>([]);
-  useEffect(() => {
-    api.listScans().then(setScans).catch(() => setScans([]));
-  }, [refresh]);
-  return scans;
 }
