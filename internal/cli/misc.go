@@ -5,6 +5,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/web"
 )
 
 // newScanID generates a fresh scan identifier.
@@ -30,7 +32,14 @@ var webCmd = &cobra.Command{
 	Use:   "web",
 	Short: "Start the local web console (127.0.0.1)",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return fmt.Errorf("web console lands in Phase 5/6 (FastAPI-equivalent Go API + React UI)")
+		addr, _ := cmd.Flags().GetString("addr")
+		st, err := openStore()
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		staticDir, _ := cmd.Flags().GetString("static")
+		return web.New(st, staticDir).ListenAndServe(addr)
 	},
 }
 
@@ -50,5 +59,7 @@ func init() {
 	reportCmd.Flags().String("scan-id", "", "scan to report on")
 	reportCmd.Flags().StringP("format", "f", "html", "html|json|markdown|sarif")
 	reportCmd.Flags().StringP("output", "o", "", "output file")
+	webCmd.Flags().String("addr", "127.0.0.1:8080", "listen address (localhost only by default)")
+	webCmd.Flags().String("static", "", "directory with the built console UI (web/dist)")
 	rootCmd.AddCommand(reportCmd, templatesCmd, webCmd, doctorCmd)
 }

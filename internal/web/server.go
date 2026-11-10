@@ -1,0 +1,330 @@
+// Package web serves the local console API: REST for scans/findings and a
+// WebSocket stream of live scan events. Designed to run on 127.0.0.1 only.
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/google/uuid"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
+	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
+	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+)
+
+// Server is the console API server.
+type Server struct {
+	Store    *storage.Store
+	Static   string        // optional directory with the built React app
+	Registry []core.Module // nil = full default registry (tests may inject a smaller one)
+
+	mu   sync.Mutex
+	live map[string]*core.EventBus // running scans by id
+}
+
+// New builds the API server over an open store.
+func New(st *storage.Store, staticDir string) *Server {
+	return &Server{Store: st, Static: staticDir, live: map[string]*core.EventBus{}}
+}
+
+// Handler assembles the routes.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/scans", s.listScans)
+	mux.HandleFunc("POST /api/scans", s.startScan)
+	mux.HandleFunc("GET /api/scans/{id}", s.getScan)
+	mux.HandleFunc("GET /api/scans/{id}/findings", s.listFindings)
+	mux.HandleFunc("GET /api/scans/{id}/assets", s.listAssets)
+	mux.HandleFunc("GET /api/scans/{id}/events", s.scanEvents) // WebSocket
+	mux.HandleFunc("POST /api/triage", s.triage)
+	mux.HandleFunc("/", s.serveStatic)
+	return logRequests(mux)
+}
+
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		log.Printf("%s %s (%s)", r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))
+	})
+}
+
+func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
+	if s.Static == "" {
+		http.Error(w, "console UI not built (Phase 6)", http.StatusNotImplemented)
+		return
+	}
+	index := filepath.Join(s.Static, "index.html")
+	if r.URL.Path != "/" {
+		p := filepath.Join(s.Static, filepath.Clean("/"+r.URL.Path))
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			http.ServeFile(w, r, p)
+			return
+		}
+	}
+	http.ServeFile(w, r, index) // SPA fallback
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// ---- handlers ----
+
+func (s *Server) listScans(w http.ResponseWriter, r *http.Request) {
+	limit := 50
+	scans, err := s.Store.ListScans(limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if scans == nil {
+		scans = []storage.ScanRow{}
+	}
+	writeJSON(w, http.StatusOK, scans)
+}
+
+func (s *Server) getScan(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	scan, err := s.Store.GetScan(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if scan == nil {
+		writeErr(w, http.StatusNotFound, "scan not found")
+		return
+	}
+	counts, err := s.Store.CountFindings(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"scan": scan, "counts": counts})
+}
+
+func (s *Server) listFindings(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	findings, err := s.Store.ListFindings(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if findings == nil {
+		findings = []storage.Finding{}
+	}
+	writeJSON(w, http.StatusOK, findings)
+}
+
+func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	assets, err := s.Store.ListAssets(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if assets == nil {
+		assets = []storage.AssetRow{}
+	}
+	writeJSON(w, http.StatusOK, assets)
+}
+
+func (s *Server) triage(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Fingerprint string `json:"fingerprint"`
+		Status      string `json:"status"`
+		Note        string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Fingerprint == "" || body.Status == "" {
+		writeErr(w, http.StatusBadRequest, "need fingerprint and status")
+		return
+	}
+	if err := s.Store.Triage(body.Fingerprint, body.Status, body.Note); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// startScanBody is the POST /api/scans payload.
+type startScanBody struct {
+	Target     string  `json:"target"`
+	Mode       string  `json:"mode"`
+	Rate       float64 `json:"rate"`
+	Permission bool    `json:"permission"`
+}
+
+func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
+	var body startScanBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Target == "" {
+		writeErr(w, http.StatusBadRequest, "need target")
+		return
+	}
+	if body.Mode == "" {
+		body.Mode = "safe"
+	}
+
+	settings := core.DefaultSettings()
+	settings.Target = body.Target
+	settings.Mode = core.Mode(body.Mode)
+	if body.Rate > 0 {
+		settings.Rate = body.Rate
+	}
+	if err := settings.Valid(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if settings.Mode != core.ModePassive && settings.Mode != core.ModeSafe && !body.Permission {
+		writeErr(w, http.StatusForbidden, "mode requires active testing; send permission=true to confirm you are authorized to test "+body.Target)
+		return
+	}
+
+	httpClient, err := httpclient.New(&settings)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	scanID := uuid.NewString()
+	bus := &core.EventBus{}
+	s.mu.Lock()
+	s.live[scanID] = bus
+	s.mu.Unlock()
+
+	pre := &core.ScanResult{ID: scanID, Target: settings.Target, Mode: string(settings.Mode), Status: "running"}
+	if err := s.Store.CreateScan(pre); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	go s.runScan(r.Context(), bus, httpClient, &settings, scanID)
+	writeJSON(w, http.StatusAccepted, map[string]string{"scan_id": scanID})
+}
+
+// runScan executes one scan and cleans up its live bus when done.
+// The scan outlives the originating HTTP request, so it uses its own context.
+func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclient.Client, settings *core.ScanSettings, scanID string) {
+	defer func() {
+		s.mu.Lock()
+		delete(s.live, scanID)
+		s.mu.Unlock()
+	}()
+
+	registry := engine.DefaultRegistry()
+	if s.Registry != nil {
+		registry = s.Registry
+	}
+
+	eng := &core.Engine{
+		Registry: registry,
+		Bus:      bus,
+		Client:   client,
+		Finder: &detection.Sink{
+			Store:        s.Store,
+			ScanID:       scanID,
+			Bus:          bus,
+			VerifyRounds: settings.VerifyRounds,
+			Triage:       s.Store,
+		},
+		Assets: &storeAssetSink{store: s.Store, scanID: scanID},
+	}
+	eng.ScanID = scanID
+
+	scanCtx, stop := context.WithCancel(context.Background())
+	defer stop()
+	bus.Publish(core.Event{Kind: core.EventScanStart, ScanID: scanID, Message: settings.Target})
+
+	result, err := eng.Run(scanCtx, settings)
+	if err != nil {
+		bus.Publish(core.Event{Kind: core.EventScanError, ScanID: scanID, Message: err.Error()})
+		_ = s.Store.FinishScan(scanID, "failed")
+		return
+	}
+	_ = s.Store.FinishScan(result.ID, result.Status)
+	bus.Publish(core.Event{Kind: core.EventScanFinish, ScanID: scanID, Message: result.Status})
+}
+
+// storeAssetSink persists assets for a scan.
+type storeAssetSink struct {
+	store  *storage.Store
+	scanID string
+}
+
+func (a *storeAssetSink) AddAsset(ctx context.Context, mc *core.ModuleContext, asset core.Asset) error {
+	return a.store.AddAsset(a.scanID, asset)
+}
+
+// scanEvents upgrades to WebSocket and streams live scan events.
+func (s *Server) scanEvents(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	bus := s.liveBus(id)
+	if bus == nil {
+		// scan not running: allow connection but say so, client can poll
+		writeErr(w, http.StatusGone, "scan is not running")
+		return
+	}
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+
+	ch := bus.Subscribe(256)
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			if err := s.sendEvent(r.Context(), conn, ev); err != nil {
+				return
+			}
+		case <-tick.C:
+			// ping to keep the connection alive and detect disconnects
+			if err := conn.Ping(r.Context()); err != nil {
+				return
+			}
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func (s *Server) liveBus(scanID string) *core.EventBus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.live[scanID]
+}
+
+func (s *Server) sendEvent(ctx context.Context, conn *websocket.Conn, ev core.Event) error {
+	b, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	return conn.Write(ctx, websocket.MessageText, b)
+}
+
+// ListenAndServe runs the API server on addr (host:port).
+func (s *Server) ListenAndServe(addr string) error {
+	fmt.Printf("console: http://%s\n", addr)
+	return http.ListenAndServe(addr, s.Handler())
+}
