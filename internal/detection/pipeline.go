@@ -3,6 +3,7 @@ package detection
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -103,13 +104,13 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	//    single observation is conclusive by construction.
 	if cand.Deterministic {
 		if waf := DetectWAF(cand.Payload); waf != nil && waf.Blocked {
-			return s.build(cand, core.VerdictFiltered, 0.30, waf), false, nil
+			return s.build(cand, core.VerdictFiltered, 0.30, waf, nil), false, nil
 		}
 		prior := cand.Prior
 		if prior <= 0 {
 			prior = deterministicPrior
 		}
-		return s.build(cand, core.VerdictVulnerable, prior, nil), false, nil
+		return s.build(cand, core.VerdictVulnerable, prior, nil, nil), false, nil
 	}
 
 	// 3. Baseline vs payload similarity on normalized bodies.
@@ -137,23 +138,40 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	// 4. WAF interaction → honest "filtered", never "vulnerable".
 	waf := DetectWAF(cand.Payload)
 	if waf != nil && waf.Blocked {
-		return s.build(cand, core.VerdictFiltered, 0.30, waf), false, nil
+		return s.build(cand, core.VerdictFiltered, 0.30, waf, nil), false, nil
 	}
 
 	// 5. Reproducibility: re-send the payload probe and require it to
 	//    reproduce. Non-deterministic servers → inconclusive.
+	//    Every re-send is logged for the evidence timeline.
 	rounds := s.VerifyRounds
 	matched := 0
+	var timeline []string
+	start := time.Now()
+	if cand.Baseline != nil {
+		timeline = append(timeline, fmt.Sprintf("[%s] baseline %s -> %d (%d bytes)",
+			start.Format("15:04:05.000"), cand.URL, cand.Baseline.Status, len(cand.Baseline.Body)))
+	}
+	if cand.Payload != nil {
+		timeline = append(timeline, fmt.Sprintf("[%s] payload  %s -> %d (%d bytes)",
+			time.Now().Format("15:04:05.000"), cand.URL, cand.Payload.Status, len(cand.Payload.Body)))
+	}
 	if rounds > 0 && cand.Resend != nil {
 		for i := 0; i < rounds; i++ {
 			resp, err := cand.Resend(ctx)
 			if err != nil {
-				return s.build(cand, core.VerdictInconclusive, 0.25, nil), false, nil
+				timeline = append(timeline, fmt.Sprintf("[%s] resend %d/%d -> error: %v",
+					time.Now().Format("15:04:05.000"), i+1, rounds, err))
+				return s.build(cand, core.VerdictInconclusive, 0.25, nil, timeline), false, nil
 			}
-			if resp.Status == cand.Payload.Status &&
-				Similarity(Normalize(resp.Body), pay) >= reproSimilarity {
+			ok := resp.Status == cand.Payload.Status &&
+				Similarity(Normalize(resp.Body), pay) >= reproSimilarity
+			if ok {
 				matched++
 			}
+			timeline = append(timeline, fmt.Sprintf("[%s] resend %d/%d -> %d (%d bytes) %s",
+				time.Now().Format("15:04:05.000"), i+1, rounds, resp.Status, len(resp.Body),
+				map[bool]string{true: "match", false: "MISMATCH"}[ok]))
 		}
 	}
 	reproRatio := 0.0
@@ -188,12 +206,12 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	default:
 		verdict = core.VerdictInconclusive
 	}
-	return s.build(cand, verdict, confidence, waf), false, nil
+	return s.build(cand, verdict, confidence, waf, timeline), false, nil
 }
 
 // suppressReason records why the last candidate was suppressed (for events).
 
-func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence float64, waf *WAF) *core.Finding {
+func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence float64, waf *WAF, timeline []string) *core.Finding {
 	f := &core.Finding{
 		ID:          cand.ID,
 		ScanID:      s.ScanID,
@@ -212,7 +230,39 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 		Fingerprint: cand.Fingerprint(),
 		CreatedAt:   time.Now(),
 	}
+	if f.CWE == "" {
+		f.CWE = fallbackCWE(cand.Kind)
+	}
 
+	// Request evidence: honest reconstruction from the probe URL.
+	if cand.URL != "" {
+		f.Evidence = append(f.Evidence, core.Evidence{
+			Kind: "request",
+			Content: fmt.Sprintf("GET %s HTTP/1.1\nHost: %s\n(User-Agent, timeouts and rate limits are set by the scan client)",
+				cand.URL, hostOf(cand.URL)),
+			Metadata: map[string]string{"module": cand.Module, "kind": cand.Kind},
+		})
+	}
+
+	// Response evidence: status, notable headers and a body preview.
+	if cand.Payload != nil {
+		var b strings.Builder
+		fmt.Fprintf(&b, "HTTP %d\n", cand.Payload.Status)
+		for _, h := range []string{"Content-Type", "Server", "Location", "Set-Cookie"} {
+			if v := cand.Payload.Headers.Get(h); v != "" {
+				fmt.Fprintf(&b, "%s: %s\n", h, v)
+			}
+		}
+		body := cand.Payload.Body
+		if len(body) > 800 {
+			body = body[:800] + "\n… (truncated)"
+		}
+		b.WriteString("\n")
+		b.WriteString(body)
+		f.Evidence = append(f.Evidence, core.Evidence{Kind: "response", Content: b.String()})
+	}
+
+	// Diff evidence: baseline vs payload.
 	if cand.Baseline != nil && cand.Payload != nil {
 		f.Evidence = append(f.Evidence, core.Evidence{
 			Kind:    "diff",
@@ -223,6 +273,14 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 			},
 		})
 	}
+
+	// Timeline evidence: chronological probe log from verification.
+	if len(timeline) > 0 {
+		f.Evidence = append(f.Evidence, core.Evidence{
+			Kind: "timeline", Content: strings.Join(timeline, "\n"),
+		})
+	}
+
 	if cand.URL != "" {
 		f.Evidence = append(f.Evidence, core.Evidence{Kind: "note", Content: "probe URL: " + cand.URL})
 	}
@@ -234,4 +292,13 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 		})
 	}
 	return f
+}
+
+// hostOf extracts the host:port from a URL for request evidence.
+func hostOf(rawURL string) string {
+	u := strings.TrimPrefix(strings.TrimPrefix(rawURL, "https://"), "http://")
+	if i := strings.IndexAny(u, "/?#"); i >= 0 {
+		u = u[:i]
+	}
+	return u
 }

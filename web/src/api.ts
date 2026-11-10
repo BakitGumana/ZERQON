@@ -22,6 +22,12 @@ export type Stats = {
   risk_score: number;
 };
 
+export type Evidence = {
+  kind: string; // request | response | diff | timeline | note
+  content: string;
+  metadata?: Record<string, string>;
+};
+
 export type Finding = {
   id: string;
   scan_id: string;
@@ -34,6 +40,9 @@ export type Finding = {
   description: string;
   remediation: string;
   fingerprint: string;
+  cve?: string;
+  cwe?: string;
+  evidence?: Evidence[];
 };
 
 export type Asset = {

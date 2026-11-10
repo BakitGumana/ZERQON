@@ -43,6 +43,117 @@ function fmtDuration(sec: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+// copyAsCurl builds a GET cURL from the finding asset and copies it.
+async function copyAsCurl(f: Finding) {
+  const url = f.asset || "";
+  const curl = `curl -sS -i '${url}'`;
+  try {
+    await navigator.clipboard.writeText(curl);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const TAB_ORDER = ["request", "response", "diff", "timeline", "note"] as const;
+
+// EvidenceDrawer is the right-hand evidence panel: tabs, copy-as-cURL,
+// triage footer with keyboard hints.
+function EvidenceDrawer({
+  finding,
+  onTriage,
+  onClose,
+}: {
+  finding: Finding;
+  onTriage: (fingerprint: string, status: string) => void;
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<(typeof TAB_ORDER)[number]>("request");
+  const [copied, setCopied] = useState(false);
+
+  const evidence = finding.evidence ?? [];
+  const evFor = (kind: string) => evidence.filter((e) => e.kind === kind);
+  const has = (kind: string) => evFor(kind).length > 0;
+
+  // keyboard: C copy, F false-positive, Enter confirm, I ignore, Esc close
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      else if (e.key.toLowerCase() === "c") void copyAsCurl(finding).then(() => setCopied(true));
+      else if (e.key.toLowerCase() === "f") onTriage(finding.fingerprint, "false_positive");
+      else if (e.key.toLowerCase() === "i") onTriage(finding.fingerprint, "ignored");
+      else if (e.key === "Enter") onTriage(finding.fingerprint, "confirmed");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [finding, onTriage, onClose]);
+
+  const tabs = TAB_ORDER.filter(has);
+
+  return (
+    <aside className="drawer">
+      <div className="drawer-head">
+        <div className="row1">
+          <SevChip sev={finding.severity} />
+          <VerdictBadge v={finding.verdict} />
+          <span className="mono muted small">{finding.cwe || finding.cve || ""}</span>
+        </div>
+        <h3>{finding.title}</h3>
+        <div className="meta">{finding.module} · confidence {Math.round(finding.confidence * 100)}% · {finding.asset}</div>
+      </div>
+      <div className="drawer-body">
+        <p className="desc">{finding.description}</p>
+        {finding.remediation && (
+          <div className="remed"><b>Fix:</b> {finding.remediation}</div>
+        )}
+        <div className="tabs">
+          {tabs.map((t) => (
+            <div key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
+              {t === "note" ? "Notes" : t[0].toUpperCase() + t.slice(1)}
+            </div>
+          ))}
+        </div>
+        {tabs.map((t) =>
+          tab === t ? (
+            <div key={t} className="tabpane active">
+              {evFor(t).map((e, i) => (
+                <pre key={i} className={`evpre ${t === "diff" ? "diffpre" : ""}`}>
+                  {t === "diff"
+                    ? e.content.split("\n").map((line, j) => (
+                        <div
+                          key={j}
+                          className={line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : ""}
+                        >
+                          {line || " "}
+                        </div>
+                      ))
+                    : e.content}
+                </pre>
+              ))}
+              {t === "request" && (
+                <button
+                  className="btn-curl"
+                  onClick={() => void copyAsCurl(finding).then(() => setCopied(true))}
+                >
+                  {copied ? "Copied ✓" : "Copy as cURL"}
+                </button>
+              )}
+            </div>
+          ) : null,
+        )}
+      </div>
+      <div className="drawer-foot">
+        <button className="btn-tri confirm" onClick={() => onTriage(finding.fingerprint, "confirmed")}>Confirm</button>
+        <button className="btn-tri fp" onClick={() => onTriage(finding.fingerprint, "false_positive")}>FP</button>
+        <button className="btn-tri ignore" onClick={() => onTriage(finding.fingerprint, "ignored")}>Ignore</button>
+        <span className="kbd-hints">
+          <kbd>Enter</kbd><kbd>F</kbd><kbd>I</kbd><kbd>C</kbd><kbd>Esc</kbd>
+        </span>
+      </div>
+    </aside>
+  );
+}
+
 export default function App() {
   const [screen, setScreen] = useState<"scan" | "live" | "history" | "findings" | "templates" | "settings">("scan");
   const [refresh, setRefresh] = useState(0);
@@ -66,6 +177,7 @@ export default function App() {
   const [openScan, setOpenScan] = useState<Scan | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [selected, setSelected] = useState<Finding | null>(null);
 
   const openScanById = async (id: string) => {
     try {
@@ -76,6 +188,7 @@ export default function App() {
       setOpenScan(detail.scan);
       setCounts(detail.counts ?? {});
       setFindings(fs);
+      setSelected(null);
       setScreen("findings");
     } catch (e) {
       setError(String(e));
@@ -276,48 +389,56 @@ export default function App() {
         )}
 
         {screen === "findings" && openScan && (
-          <>
-            <div className="detail-head">
-              <button className="btn-back" onClick={() => setScreen("scan")}>← Back</button>
-              <span className="mono">{openScan.target}</span>
-              <span className={`badge status-${openScan.status}`}>{openScan.status}</span>
+          <div className={`ev ${selected ? "" : "no-drawer"}`}>
+            <div className="ev-table-wrap">
+              <div className="detail-head">
+                <button className="btn-back" onClick={() => setScreen("scan")}>← Back</button>
+                <span className="mono">{openScan.target}</span>
+                <span className={`badge status-${openScan.status}`}>{openScan.status}</span>
+              </div>
+              <div className="stats">
+                {["critical", "high", "medium", "low"].map((sev) => (
+                  <div key={sev} className="panel stat">
+                    <div className="label">{sev}</div>
+                    <div className={`num sev-${sev}`}>{counts[sev] ?? 0}</div>
+                  </div>
+                ))}
+              </div>
+              <h2 className="sect">Findings ({findings.length})</h2>
+              <div className="panel">
+                <table>
+                  <thead>
+                    <tr><th>Severity</th><th>Verdict</th><th>Confidence</th><th>Title</th><th>Module</th></tr>
+                  </thead>
+                  <tbody>
+                    {findings.map((f) => (
+                      <tr
+                        key={f.id}
+                        className={`clickable ${selected?.id === f.id ? "selected" : ""}`}
+                        onClick={() => setSelected(f)}
+                      >
+                        <td><SevChip sev={f.severity} /></td>
+                        <td><VerdictBadge v={f.verdict} /></td>
+                        <td className="mono">{Math.round(f.confidence * 100)}%</td>
+                        <td>
+                          <div>{f.title}</div>
+                          <div className="mono small asset">{f.asset}</div>
+                        </td>
+                        <td className="mono muted">{f.module}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <div className="stats">
-              {["critical", "high", "medium", "low"].map((sev) => (
-                <div key={sev} className="panel stat">
-                  <div className="label">{sev}</div>
-                  <div className={`num sev-${sev}`}>{counts[sev] ?? 0}</div>
-                </div>
-              ))}
-            </div>
-            <h2 className="sect">Findings ({findings.length})</h2>
-            <div className="panel">
-              <table>
-                <thead>
-                  <tr><th>Severity</th><th>Verdict</th><th>Confidence</th><th>Title</th><th>Module</th><th>Triage</th></tr>
-                </thead>
-                <tbody>
-                  {findings.map((f) => (
-                    <tr key={f.id}>
-                      <td><SevChip sev={f.severity} /></td>
-                      <td><VerdictBadge v={f.verdict} /></td>
-                      <td className="mono">{Math.round(f.confidence * 100)}%</td>
-                      <td>
-                        <div>{f.title}</div>
-                        <div className="muted small">{f.description}</div>
-                        <div className="mono small asset">{f.asset}</div>
-                      </td>
-                      <td className="mono muted">{f.module}</td>
-                      <td>
-                        <button className="btn-triage" onClick={() => markTriage(f.fingerprint, "false_positive")}>FP</button>
-                        <button className="btn-triage ok" onClick={() => markTriage(f.fingerprint, "confirmed")}>OK</button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
+            {selected && (
+              <EvidenceDrawer
+                finding={selected}
+                onTriage={markTriage}
+                onClose={() => setSelected(null)}
+              />
+            )}
+          </div>
         )}
       </main>
     </div>

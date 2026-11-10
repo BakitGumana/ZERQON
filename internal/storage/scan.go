@@ -81,7 +81,7 @@ func (s *Store) AddFinding(f *core.Finding) error {
 // Finding is the hydrated row for reporting.
 type Finding struct {
 	core.Finding
-	EvidenceRows []core.Evidence
+	EvidenceRows []core.Evidence `json:"evidence"`
 }
 
 // ScanID is required for the findings query filter.

@@ -97,9 +97,16 @@ func TestSinkVerifiesRealFinding(t *testing.T) {
 	if f.Fingerprint == "" {
 		t.Error("finding must carry a fingerprint")
 	}
-	// evidence diff must exist
-	if len(f.Evidence) == 0 || f.Evidence[0].Kind != "diff" {
+	// evidence must include both a diff and a timeline row
+	kinds := map[string]bool{}
+	for _, e := range f.Evidence {
+		kinds[e.Kind] = true
+	}
+	if !kinds["diff"] {
 		t.Errorf("finding must include a diff evidence row, got %+v", f.Evidence)
+	}
+	if !kinds["timeline"] {
+		t.Errorf("finding must include a timeline evidence row")
 	}
 }
 
