@@ -12,6 +12,7 @@ type ScanShared struct {
 	pages     map[string]bool
 	params    map[string][]string // url path -> parameter names
 	forms     map[string][]string // POST form action -> field names
+	js        map[string]bool     // in-scope <script src> URLs
 	requests  int64               // atomic: total budgeted requests across modules
 	encLevel  int32               // atomic: waf-adapt escalation ladder index
 	baselines map[string]*Probe   // url|param -> shared control response
@@ -62,6 +63,27 @@ func (s *ScanShared) Forms() map[string][]string {
 	out := map[string][]string{}
 	for k, v := range s.forms {
 		out[k] = append([]string{}, v...)
+	}
+	return out
+}
+
+// jsFiles: in-scope <script src> URLs, fed to the js_analysis module.
+func (s *ScanShared) AddJS(u string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.js == nil {
+		s.js = map[string]bool{}
+	}
+	s.js[u] = true
+}
+
+// JSList returns a snapshot of discovered JS file URLs.
+func (s *ScanShared) JSList() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.js))
+	for u := range s.js {
+		out = append(out, u)
 	}
 	return out
 }

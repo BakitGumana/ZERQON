@@ -111,6 +111,24 @@ func extractLinks(base, body string, mc *core.ModuleContext) map[string][]string
 		out[abs.String()] = params
 	}
 
+	// <script src="..."> → in-scope JS files for js_analysis
+	for _, m := range scriptSrcRe.FindAllStringSubmatch(body, -1) {
+		raw := strings.TrimSpace(m[1])
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		b, _ := url.Parse(base)
+		abs := b.ResolveReference(u)
+		abs.Fragment = ""
+		if mc.Scope.InScope(abs.String()) {
+			mc.Shared.AddJS(abs.String())
+		}
+	}
+
 	// <input name="..."> inside GET forms → params for the current page;
 	// POST forms go to Shared.Forms() for the form-probing modules.
 	for _, f := range extractForms(base, body) {

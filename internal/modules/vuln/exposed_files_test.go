@@ -35,18 +35,23 @@ func vulnHarness(t *testing.T, tsURL string) (*core.ModuleContext, *recorder) {
 	t.Helper()
 	settings := core.DefaultSettings()
 	settings.Target = tsURL
+	return vulnHarnessWithSettings(t, &settings)
+}
+
+func vulnHarnessWithSettings(t *testing.T, settings *core.ScanSettings) (*core.ModuleContext, *recorder) {
+	t.Helper()
 	settings.Concurrency = 8
 	settings.Rate = 1000
-	scope, err := core.NewScope(tsURL, false)
+	scope, err := core.NewScope(settings.Target, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := httpclient.New(&settings)
+	client, err := httpclient.New(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rec := &recorder{}
-	mc := core.NewModuleContext("test", &settings, scope, &core.EventBus{}, core.NewScanShared(), client, rec.sink(), nil)
+	mc := core.NewModuleContext("test", settings, scope, &core.EventBus{}, core.NewScanShared(), client, rec.sink(), nil)
 	return mc, rec
 }
 
