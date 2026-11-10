@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -55,7 +56,7 @@ func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 				pages++
 				_ = mc.AddAsset(gctx, core.Asset{Value: u, AssetType: "url"})
 				mc.Shared.AddPage(u)
-				for link, params := range extractLinks(u, resp.Body) {
+				for link, params := range extractLinks(u, resp.Body, mc) {
 					if len(params) > 0 {
 						mc.Shared.AddParams(link, params...)
 					}
@@ -84,8 +85,8 @@ func normalizeBase(target string) (string, error) {
 	return "https://" + h, nil
 }
 
-// extractLinks pulls same-site anchors and form param names from HTML.
-func extractLinks(base, body string) map[string][]string {
+// extractLinks pulls same-site anchors and form params/forms from HTML.
+func extractLinks(base, body string, mc *core.ModuleContext) map[string][]string {
 	out := map[string][]string{}
 	lower := strings.ToLower(body)
 
@@ -110,12 +111,68 @@ func extractLinks(base, body string) map[string][]string {
 		out[abs.String()] = params
 	}
 
-	// <input name="..."> inside forms → params for the current page
-	for _, m := range inputNameRe.FindAllStringSubmatch(body, -1) {
-		name := strings.TrimSpace(m[1])
-		if name != "" {
+	// <input name="..."> inside GET forms → params for the current page;
+	// POST forms go to Shared.Forms() for the form-probing modules.
+	for _, f := range extractForms(base, body) {
+		if f.method == "post" {
+			if len(f.fields) > 0 {
+				mc.Shared.AddForm(f.action, f.fields...)
+			}
+			continue
+		}
+		for _, name := range f.fields {
 			out[base] = append(out[base], name)
 		}
+	}
+	return out
+}
+
+// webForm is one parsed <form> block.
+type webForm struct {
+	action string
+	method string // "get" | "post"
+	fields []string
+}
+
+var (
+	formRe    = regexp.MustCompile(`(?is)<form\b[^>]*>.*?</form>`)
+	formTagRe = regexp.MustCompile(`(?is)<form\b([^>]*)>`)
+	actionRe  = regexp.MustCompile(`(?i)action\s*=\s*["']?([^"'>\s]+)`)
+	methodRe  = regexp.MustCompile(`(?i)method\s*=\s*["']?(\w+)`)
+)
+
+// extractForms parses <form> blocks into resolved actions, methods and
+// field names.
+func extractForms(base, body string) []webForm {
+	var out []webForm
+	for _, block := range formRe.FindAllString(body, -1) {
+		tag := formTagRe.FindStringSubmatch(block)
+		if tag == nil {
+			continue
+		}
+		f := webForm{action: base, method: "get"}
+		if m := actionRe.FindStringSubmatch(tag[1]); m != nil && strings.TrimSpace(m[1]) != "" {
+			u, err := url.Parse(strings.TrimSpace(m[1]))
+			if err != nil {
+				continue
+			}
+			b, _ := url.Parse(base)
+			resolved := b.ResolveReference(u)
+			resolved.Fragment = ""
+			f.action = resolved.String()
+		}
+		if m := methodRe.FindStringSubmatch(tag[1]); m != nil {
+			f.method = strings.ToLower(m[1])
+		}
+		seen := map[string]bool{}
+		for _, m := range inputNameRe.FindAllStringSubmatch(block, -1) {
+			name := strings.TrimSpace(m[1])
+			if name != "" && !seen[name] {
+				seen[name] = true
+				f.fields = append(f.fields, name)
+			}
+		}
+		out = append(out, f)
 	}
 	return out
 }

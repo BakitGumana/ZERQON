@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"strings"
 	"sync/atomic"
 )
 
@@ -69,6 +71,51 @@ func (mc *ModuleContext) CanRequest(ctx context.Context) bool {
 // Requests returns how many budgeted requests this module has made so far.
 func (mc *ModuleContext) Requests() int64 {
 	return atomic.LoadInt64(&mc.requests)
+}
+
+// BudgetLeft returns remaining request budget; 0 means unlimited.
+func (mc *ModuleContext) BudgetLeft() int64 {
+	if mc.Settings.MaxRequests <= 0 || mc.Shared == nil {
+		return 0
+	}
+	used := mc.Shared.TotalRequests()
+	left := int64(mc.Settings.MaxRequests) - used
+	if left < 0 {
+		return 0
+	}
+	return left
+}
+
+// Baseline returns the shared control response for key, fetching it once
+// via fetch when not cached. Modules probing the same URL+param reuse the
+// same baseline instead of duplicating requests.
+func (mc *ModuleContext) Baseline(key string, fetch func() (*Probe, error)) (*Probe, error) {
+	if mc.Shared != nil {
+		if p := mc.Shared.GetBaseline(key); p != nil {
+			return p, nil
+		}
+	}
+	p, err := fetch()
+	if err != nil {
+		return nil, err
+	}
+	if mc.Shared != nil {
+		mc.Shared.PutBaseline(key, p)
+	}
+	return p, nil
+}
+
+// ParamPriority ranks parameter names by detection signal: high-signal
+// names (id, q, search, file…) sort before generic ones.
+func ParamPriority(name string) int {
+	switch strings.ToLower(name) {
+	case "id", "q", "query", "search", "s", "cat", "category", "page", "file",
+		"path", "url", "next", "redirect", "redirect_uri", "user", "username",
+		"email", "name", "msg", "message", "comment", "order", "sort", "filter":
+		return 0
+	default:
+		return 1
+	}
 }
 
 // Logf publishes a module progress event.
@@ -161,6 +208,19 @@ func (mc *ModuleContext) FetchScopedHeaders(ctx context.Context, url string, hea
 		return nil, fmt.Errorf("request budget exhausted")
 	}
 	return mc.Client.Get(ctx, url, headers)
+}
+
+// FetchScopedForm POSTs a urlencoded form to an in-scope URL. Form-based
+// probes (login/checkout forms discovered by the crawler) use this.
+func (mc *ModuleContext) FetchScopedForm(ctx context.Context, rawURL string, form url.Values) (*Probe, error) {
+	if !mc.Scope.InScope(rawURL) {
+		return nil, ErrOutOfScope
+	}
+	if !mc.CanRequest(ctx) {
+		return nil, fmt.Errorf("request budget exhausted")
+	}
+	return mc.Client.Do(ctx, "POST", rawURL, []byte(form.Encode()),
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 }
 
 // NoRedirectDoer is optionally implemented by clients that can fetch without

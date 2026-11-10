@@ -3,6 +3,7 @@ package vuln
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -58,14 +59,32 @@ func xssTargets(mc *core.ModuleContext) []xssParam {
 			out = []xssParam{{base, "q"}, {base, "search"}}
 		}
 	}
+	// high-signal params first; shrink further when the budget is tight
+	if left := mc.BudgetLeft(); left > 0 && left < int64(150) {
+		if len(out) > 20 {
+			out = out[:20]
+		}
+	}
 	if len(out) > 40 {
 		out = out[:40]
 	}
+	sort.Slice(out, func(i, j int) bool {
+		pi, pj := core.ParamPriority(out[i].name), core.ParamPriority(out[j].name)
+		if pi != pj {
+			return pi < pj
+		}
+		if out[i].u != out[j].u {
+			return out[i].u < out[j].u
+		}
+		return out[i].name < out[j].name
+	})
 	return out
 }
 
 func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
-	baseline, err := mc.FetchScoped(ctx, p.u)
+	baseline, err := mc.Baseline(p.u+"|"+p.name+"|xss", func() (*core.Probe, error) {
+		return mc.FetchScoped(ctx, p.u)
+	})
 	if err != nil {
 		return nil
 	}

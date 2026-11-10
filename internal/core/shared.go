@@ -8,11 +8,13 @@ import (
 // ScanShared is scratch space modules use to share discoveries within one
 // scan (e.g. crawl feeds discovered URLs/params to the injection modules).
 type ScanShared struct {
-	mu       sync.Mutex
-	pages    map[string]bool
-	params   map[string][]string // url path -> parameter names
-	requests int64               // atomic: total budgeted requests across modules
-	encLevel int32               // atomic: waf-adapt escalation ladder index
+	mu        sync.Mutex
+	pages     map[string]bool
+	params    map[string][]string // url path -> parameter names
+	forms     map[string][]string // POST form action -> field names
+	requests  int64               // atomic: total budgeted requests across modules
+	encLevel  int32               // atomic: waf-adapt escalation ladder index
+	baselines map[string]*Probe   // url|param -> shared control response
 }
 
 // EscalateEncoding bumps the waf-adapt ladder after a blocked probe.
@@ -23,6 +25,45 @@ func (s *ScanShared) EscalateEncoding() {
 // CurEncodingLevel returns the current ladder index.
 func (s *ScanShared) CurEncodingLevel() int {
 	return int(atomic.LoadInt32(&s.encLevel))
+}
+
+// baseline cache: modules probing the same URL+param reuse one control
+// response instead of refetching it.
+func (s *ScanShared) GetBaseline(key string) *Probe {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.baselines[key]
+}
+
+func (s *ScanShared) PutBaseline(key string, p *Probe) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.baselines == nil {
+		s.baselines = map[string]*Probe{}
+	}
+	s.baselines[key] = p
+}
+
+// forms: POST form actions -> field names, fed by the crawler to the
+// form-probing modules.
+func (s *ScanShared) AddForm(action string, names ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.forms == nil {
+		s.forms = map[string][]string{}
+	}
+	s.forms[action] = append(s.forms[action], names...)
+}
+
+// Forms returns a snapshot of discovered POST forms.
+func (s *ScanShared) Forms() map[string][]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string][]string{}
+	for k, v := range s.forms {
+		out[k] = append([]string{}, v...)
+	}
+	return out
 }
 
 // IncRequests bumps the scan-wide request counter and returns the new total.

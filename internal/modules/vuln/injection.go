@@ -27,8 +27,10 @@ func (Injection) Name() string       { return "injection" }
 func (Injection) MinMode() core.Mode { return core.ModeActive }
 
 type param struct {
-	u    string
-	name string
+	u      string
+	name   string
+	post   bool       // probe via POST form body instead of GET query
+	fields url.Values // other form fields to echo on every POST
 }
 
 var sqlErrorSigs = []string{
@@ -61,12 +63,16 @@ func (in Injection) Run(ctx context.Context, mc *core.ModuleContext) error {
 	return g.Wait()
 }
 
-// targets flattens crawl-discovered params into a bounded list, with a
-// small fallback when the crawl found nothing.
+// targets flattens crawl-discovered params into a bounded, priority-ordered
+// list (high-signal names first), shrinking the list when the request
+// budget is running low.
 func (in Injection) targets(mc *core.ModuleContext) []param {
 	max := in.MaxParams
 	if max <= 0 {
 		max = 40
+	}
+	if left := mc.BudgetLeft(); left > 0 && left < int64(150) {
+		max /= 2 // budget-aware: concentrate on fewer params
 	}
 	var out []param
 	seen := map[string]bool{}
@@ -95,9 +101,35 @@ func (in Injection) targets(mc *core.ModuleContext) []param {
 		}
 		out = []param{{u: base, name: "id"}}
 	}
+	// POST forms discovered by the crawler are the highest-signal targets:
+	// probe the first field, echoing the rest.
+	for action, fields := range mc.Shared.Forms() {
+		if len(fields) == 0 {
+			continue
+		}
+		fv := url.Values{}
+		for _, other := range fields[1:] {
+			fv.Set(other, "1")
+		}
+		out = append(out, param{u: action, name: fields[0], post: true, fields: fv})
+	}
 	if len(out) > max {
 		out = out[:max]
 	}
+	sort.Slice(out, func(i, j int) bool {
+		// POST forms first, then parameter-name priority, then URL
+		if out[i].post != out[j].post {
+			return out[i].post
+		}
+		pi, pj := core.ParamPriority(out[i].name), core.ParamPriority(out[j].name)
+		if pi != pj {
+			return pi < pj
+		}
+		if out[i].u != out[j].u {
+			return out[i].u < out[j].u
+		}
+		return out[i].name < out[j].name
+	})
 	return out
 }
 
@@ -178,19 +210,30 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 		}
 		v := mc.EncodePayload(val)
 		u := mc.NextPathVariant(p.u)
+		if p.post {
+			form := url.Values{}
+			for k, vs := range p.fields {
+				form[k] = vs
+			}
+			form.Set(p.name, v)
+			if mc.Settings.ParamPollution {
+				form.Add(p.name, "1")
+			}
+			return mc.FetchScopedForm(ctx, u, form)
+		}
 		if mc.Settings.ParamPollution {
 			return mc.FetchScoped(ctx, setParamHPP(u, p.name, "1", v))
 		}
 		return mc.FetchScoped(ctx, setParam(u, p.name, v))
 	}
 
-	baseline, err := get("1")
+	baseline, err := mc.Baseline(p.u+"|"+p.name+"|1", func() (*core.Probe, error) { return get("1") })
 	if err != nil {
 		return nil
 	}
 
-	// 1. Error-based
-	for _, mark := range []string{"'", "\""} {
+	// 1. Error-based: quote, double-quote and backtick markers.
+	for _, mark := range []string{"'", "\"", "`"} {
 		resp, err := get(mark)
 		if err != nil {
 			return nil
@@ -293,11 +336,19 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 }
 
 func (in Injection) baselineTiming(ctx context.Context, mc *core.ModuleContext, p param) time.Duration {
+	// the first sample reuses the shared baseline ("1") fetched earlier
 	var samples []time.Duration
 	for i := 0; i < 3; i++ {
 		start := time.Now()
-		if _, err := mc.FetchScoped(ctx, setParam(p.u, p.name, "1")); err != nil {
+		if _, err := mc.Baseline(p.u+"|"+p.name+"|1", func() (*core.Probe, error) {
+			return mc.FetchScoped(ctx, setParam(p.u, p.name, "1"))
+		}); err != nil {
 			return 0
+		}
+		if i > 0 {
+			if _, err := mc.FetchScoped(ctx, setParam(p.u, p.name, "1")); err != nil {
+				return 0
+			}
 		}
 		samples = append(samples, time.Since(start))
 	}
