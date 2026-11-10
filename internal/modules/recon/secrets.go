@@ -14,7 +14,7 @@ import (
 type Secrets struct{}
 
 func (Secrets) Name() string       { return "secrets" }
-func (Secrets) MinMode() core.Mode { return core.ModeSafe }
+func (Secrets) MinMode() core.Mode { return core.ModePassive }
 
 var secretSigs = []struct {
 	re       *regexp.Regexp

@@ -15,7 +15,7 @@ import (
 type Ports struct{}
 
 func (Ports) Name() string       { return "ports" }
-func (Ports) MinMode() core.Mode { return core.ModeSafe }
+func (Ports) MinMode() core.Mode { return core.ModePassive }
 
 var commonPorts = []int{
 	21, 22, 23, 25, 53, 80, 110, 143, 443, 465, 587, 993, 995,

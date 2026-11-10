@@ -16,7 +16,7 @@ import (
 type Auth struct{}
 
 func (Auth) Name() string       { return "auth" }
-func (Auth) MinMode() core.Mode { return core.ModeActive }
+func (Auth) MinMode() core.Mode { return core.ModeAggressive }
 
 var jwtRe = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)
 

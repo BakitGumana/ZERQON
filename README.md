@@ -44,12 +44,15 @@ Passive and safe modes run without any flag. Active modes require `--i-have-perm
 
 ## Scan modes
 
-| Mode | Behaviour |
-| --- | --- |
-| `passive` | No requests to the target beyond fetching pages; third-party lookups only |
-| `safe` | Low-rate probes, no destructive payloads (default) |
-| `active` | Full probing — requires permission confirmation |
-| `aggressive` | Everything, higher rate — use with care |
+| Mode | Command | Runs |
+| --- | --- | --- |
+| `passive` | `rmw recon example.com` | DNS, subdomains, certificate transparency, Wayback, tech, ports, crawl, secrets |
+| `safe` | `rmw scan example.com --mode safe` | Recon plus headers, exposed files, TLS, CVEs, CORS, CSRF, GraphQL, session, takeover |
+| `active` | `rmw scan example.com --mode active --i-have-permission` | Safe plus injection, XSS, SSRF, IDOR, open redirect, host header, cache deception |
+| `aggressive` | `rmw scan example.com --mode aggressive --i-have-permission` | Active plus auth |
+| `roast` | `rmw roast example.com --i-have-permission` | Full aggressive pipeline |
+
+Passive and safe need no permission flag; everything above safe requires `--i-have-permission` (or the checkbox in the console).
 
 ## Rebuilding the web console (optional)
 

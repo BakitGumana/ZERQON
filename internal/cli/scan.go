@@ -51,18 +51,20 @@ var roastCmd = &cobra.Command{
 	Short: "Full recon + aggressive assessment (authorized targets only)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		opts := scanOptions{mode: "aggressive", permission: true}
-		bindFlagDefaults(cmd, &opts)
-		return executeScan(args[0], &opts)
+		roastOpts.mode = "roast" // roast always runs the full pipeline
+		// the gate in executeScan enforces --i-have-permission for this mode
+		return executeScan(args[0], &roastOpts)
 	},
 }
 
 func init() {
 	addCommonScanFlags(scanCmd, &scanOpts)
+	addCommonScanFlags(roastCmd, &roastOpts)
 	rootCmd.AddCommand(scanCmd, reconCmd, roastCmd)
 }
 
 var scanOpts scanOptions
+var roastOpts scanOptions
 
 // bindFlagDefaults lets recon/roast reuse scan flags when present.
 func bindFlagDefaults(cmd *cobra.Command, opts *scanOptions) {

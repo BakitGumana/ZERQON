@@ -12,7 +12,7 @@ import (
 type CVE struct{}
 
 func (CVE) Name() string       { return "cve" }
-func (CVE) MinMode() core.Mode { return core.ModePassive }
+func (CVE) MinMode() core.Mode { return core.ModeSafe }
 
 var versionHeaders = []string{"Server", "X-Powered-By", "X-AspNet-Version", "X-Generator"}
 

@@ -446,6 +446,7 @@ export default function App() {
                 <option value="safe">Safe</option>
                 <option value="active">Active</option>
                 <option value="aggressive">Aggressive</option>
+                <option value="roast">Roast (full pipeline)</option>
               </select>
               <button className="btn-go" onClick={runScan}>GO</button>
               {runningId && (
@@ -462,7 +463,7 @@ export default function App() {
                 </div>
               )}
             </div>
-            {(permission || mode === "active" || mode === "aggressive") && (
+            {(permission || mode === "active" || mode === "aggressive" || mode === "roast") && (
               <label className="perm mono">
                 <input type="checkbox" checked={permission} onChange={(e) => setPermission(e.target.checked)} />
                 I have permission to actively test this target
