@@ -33,6 +33,13 @@ func (s *Store) FinishScan(id, status string) error {
 	return err
 }
 
+// FailStaleRunningScans marks scans stuck in "running" (server died or
+// restarted mid-scan) as failed, so History never shows phantom live scans.
+func (s *Store) FailStaleRunningScans() error {
+	_, err := s.db.Exec("UPDATE scans SET status = 'failed', finished_at = ? WHERE status = 'running'", time.Now())
+	return err
+}
+
 // AddAsset records an asset for a scan (idempotent per scan+value+type).
 func (s *Store) AddAsset(scanID string, a core.Asset) error {
 	_, err := s.db.Exec(

@@ -46,6 +46,34 @@ type Client struct {
 	entries []*proxyEntry
 	pIdx    int
 	rng     *rand.Rand
+
+	failStreak    int    // consecutive transport failures across the scan
+	unreachable   bool   // fires once when the streak hits the threshold
+	OnUnreachable func() // set by runners: cancel the scan on dead target
+}
+
+// maxConsecFails is the dead-target threshold: this many transport errors
+// in a row (any request, any module) means the port is gone.
+const maxConsecFails = 10
+
+// noteFail bumps the consecutive-failure streak and fires OnUnreachable
+// exactly once when the target looks dead.
+func (c *Client) noteFail() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failStreak++
+	if c.failStreak >= maxConsecFails && !c.unreachable {
+		c.unreachable = true
+		if c.OnUnreachable != nil {
+			go c.OnUnreachable()
+		}
+	}
+}
+
+func (c *Client) noteSuccess() {
+	c.mu.Lock()
+	c.failStreak = 0
+	c.mu.Unlock()
 }
 
 // newTransport builds an http.Transport for one proxy URL ("" = direct).
@@ -214,6 +242,7 @@ func (c *Client) ri(n int) int {
 // retry on transient failures with auto-backoff and CAPTCHA handling.
 func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*core.Probe, error) {
 	var lastErr error
+	var failed bool
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 { // transient failure: brief backoff then retry
 			select {
@@ -233,8 +262,12 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, hea
 		resp, err := c.sendWith(c.chooseClient(e, false), e, ctx, method, rawURL, body2, headers)
 		if err != nil {
 			lastErr = err
+			if ctx.Err() == nil {
+				failed = true // transport failure (refused/reset/timeout): dead-target tracking
+			}
 			continue // network error: retry
 		}
+		c.noteSuccess()
 
 		// Auto-backoff: blocked/rate-limited → pause, reduce rate, rotate away.
 		if c.st.AutoBackoff && attempt < maxRetries &&
@@ -263,6 +296,9 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, hea
 		}
 		return resp, nil
 	}
+	if failed && ctx.Err() == nil {
+		c.noteFail() // one failed REQUEST (all retries exhausted) = one streak step
+	}
 	return nil, lastErr
 }
 
@@ -285,7 +321,11 @@ func (c *Client) GetNoRedirect(ctx context.Context, rawURL string, headers map[s
 			lastErr = err
 			continue
 		}
+		c.noteSuccess()
 		return resp, nil
+	}
+	if ctx.Err() == nil {
+		c.noteFail()
 	}
 	return nil, lastErr
 }

@@ -133,15 +133,21 @@ func executeScan(target string, opts *scanOptions) error {
 		return fmt.Errorf("mode %q performs active testing — pass --i-have-permission to confirm you are authorized to test %s", settings.Mode, target)
 	}
 
+	httpClient, err := httpclient.New(&settings)
+	if err != nil {
+		return err
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	bus := &core.EventBus{}
 	go drainProgress(bus)
 
-	httpClient, err := httpclient.New(&settings)
-	if err != nil {
-		return err
+	// dead-target fast-fail: stop the scan when the port is gone
+	httpClient.OnUnreachable = func() {
+		fmt.Println("\ntarget unreachable — ending scan early (10 consecutive connection failures)")
+		stop()
 	}
 
 	st, err := openStore()

@@ -321,6 +321,27 @@ export default function App() {
   const [findings, setFindings] = useState<Finding[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<Finding | null>(null);
+  // findings table filters
+  const [fSev, setFSev] = useState("");
+  const [fMod, setFMod] = useState("");
+  const [fText, setFText] = useState("");
+
+  // restore a running scan after a page reload: re-attach the Live entry
+  // (the server keeps the scan running; WS rejoins by scan id)
+  useEffect(() => {
+    const running = scans.find((s) => s.status === "running");
+    if (running && !runningId) {
+      setRunningId(running.id);
+      setLiveTarget(running.target);
+      setLiveMode(running.mode);
+    }
+  }, [scans, runningId]);
+  // poll the scan list every 5s while a scan runs, so History/Live stay fresh
+  useEffect(() => {
+    if (!runningId) return;
+    const t = setInterval(() => setRefresh((n) => n + 1), 5000);
+    return () => clearInterval(t);
+  }, [runningId]);
 
   const openScanById = async (id: string) => {
     try {
@@ -712,14 +733,37 @@ export default function App() {
                   </div>
                 ))}
               </div>
-              <h2 className="sect">Findings ({findings.length})</h2>
+              <h2 className="sect">Findings ({(() => {
+                const n = findings.filter((f) =>
+                  (!fSev || f.severity === fSev) &&
+                  (!fMod || f.module === fMod) &&
+                  (!fText || (f.title + f.asset + f.description).toLowerCase().includes(fText.toLowerCase())));
+                return fSev || fMod || fText ? `${n.length} of ${findings.length}` : `${findings.length}`;
+              })()})</h2>
+              <div className="panel fbar">
+                <select value={fSev} onChange={(e) => setFSev(e.target.value)}>
+                  <option value="">All severities</option>
+                  {["critical", "high", "medium", "low", "info"].map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+                <select value={fMod} onChange={(e) => setFMod(e.target.value)}>
+                  <option value="">All modules</option>
+                  {[...new Set(findings.map((f) => f.module))].sort().map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+                <input type="text" placeholder="filter by title, asset, description..." value={fText}
+                  onChange={(e) => setFText(e.target.value)} />
+              </div>
               <div className="panel">
                 <table>
                   <thead>
                     <tr><th>Severity</th><th>Verdict</th><th>Confidence</th><th>Title</th><th>Module</th></tr>
                   </thead>
                   <tbody>
-                    {findings.map((f) => (
+                    {findings
+                      .filter((f) =>
+                        (!fSev || f.severity === fSev) &&
+                        (!fMod || f.module === fMod) &&
+                        (!fText || (f.title + f.asset + f.description).toLowerCase().includes(fText.toLowerCase())))
+                      .map((f) => (
                       <tr
                         key={f.id}
                         className={`clickable ${selected?.id === f.id ? "selected" : ""}`}

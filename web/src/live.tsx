@@ -66,8 +66,10 @@ export function LiveScan({
   const [stopping, setStopping] = useState(false);
   const [stopErr, setStopErr] = useState("");
   const [startedAt, setStartedAt] = useState<Date | null>(null);
+  const [wsEpoch, setWsEpoch] = useState(0); // bump to recreate the socket
   const wsRef = useRef<WebSocket | null>(null);
   const finishedRef = useRef(false);
+  const reconnect = useRef<number | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   const lastReq = useRef({ count: 0, at: Date.now() });
 
@@ -110,7 +112,7 @@ export function LiveScan({
     lastReq.current = { count: requests, at: now };
   }, [requests]);
 
-  // websocket stream
+  // websocket stream (wsEpoch bumps recreate the socket after a drop)
   useEffect(() => {
     if (!scanId) return;
     const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -120,13 +122,18 @@ export function LiveScan({
     ws.onclose = () => {
       setConnected(false);
       // WS dropped without a finish event (rejoined a dead stream, or the
-      // scan ended while we were away): resolve the real status via the API.
+      // scan ended while we were away): resolve the real status via the API,
+      // or reconnect with backoff while the scan is still running.
       if (!finishedRef.current) {
         api.getScan(scanId).then((d) => {
           if (d.scan.status !== "running") {
             finishedRef.current = true;
             setFinished(d.scan.status);
             onFinish(d.scan.status);
+          } else {
+            reconnect.current = window.setTimeout(() => {
+              setWsEpoch((n) => n + 1);
+            }, 2000);
           }
         }).catch(() => {});
       }
@@ -159,9 +166,12 @@ export function LiveScan({
       }
       setEvents((prev) => [...prev.slice(-300), ev]);
     };
-    return () => ws.close();
+    return () => {
+      if (reconnect.current) window.clearTimeout(reconnect.current);
+      ws.close();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scanId]);
+  }, [scanId, wsEpoch]);
 
   // keep the stream scrolled to the bottom
   useEffect(() => {

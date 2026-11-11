@@ -317,6 +317,18 @@ kbd {
 }
 .set-card label input:focus, .set-card label select:focus { border-color: var(--primary); }
 .set-card label.set-toggle { flex-direction: row; align-items: center; gap: 8px; color: var(--text); cursor: pointer; }
+/* findings filter bar */
+.fbar { display: flex; gap: 8px; padding: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.fbar select, .fbar input[type="text"] {
+  background: var(--bg); border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 7px 10px; font-size: 12px; outline: none;
+}
+.fbar select { font-family: var(--mono); }
+.fbar input[type="text"] { flex: 1; min-width: 180px; }
+.fbar select:focus, .fbar input:focus { border-color: var(--primary); }
+
+/* wide tables scroll horizontally instead of breaking layout */
+.panel { overflow-x: auto; }
 
 /* ---------- landing ---------- */
 .landing {

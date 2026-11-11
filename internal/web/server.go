@@ -398,6 +398,15 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	s.cancels[scanID] = stop
 	s.mu.Unlock()
 	defer stop()
+
+	// dead-target fast-fail: 10 consecutive transport failures cancel the
+	// scan so a dead port cannot burn the rest of the request budget.
+	client.OnUnreachable = func() {
+		bus.Publish(core.Event{Kind: core.EventScanError, ScanID: scanID,
+			Message: "target unreachable — ending scan early (10 consecutive connection failures)"})
+		stop()
+	}
+
 	bus.Publish(core.Event{Kind: core.EventScanStart, ScanID: scanID, Message: settings.Target})
 
 	result, err := eng.Run(scanCtx, settings)
@@ -490,6 +499,15 @@ func (s *Server) sendEvent(ctx context.Context, conn *websocket.Conn, ev core.Ev
 
 // ListenAndServe runs the API server on addr (host:port).
 func (s *Server) ListenAndServe(addr string) error {
+	// scans stuck in "running" cannot survive a restart (no live bus, no
+	// cancel registration) - mark them failed so History stays honest.
+	if err := s.Store.FailStaleRunningScans(); err == nil {
+		// marked stale running scans as failed (silent: only visible when
+		// there were any, via the History table)
+	}
+	// scans stuck in "running" cannot survive a restart (no live bus, no
+	// cancel registration) - mark them failed so History stays honest.
+	_ = s.Store.FailStaleRunningScans()
 	fmt.Printf("console: http://%s\n", addr)
 	return http.ListenAndServe(addr, s.Handler())
 }
