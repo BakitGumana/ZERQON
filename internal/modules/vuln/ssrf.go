@@ -3,6 +3,7 @@ package vuln
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -54,7 +55,9 @@ func (SSRF) Run(ctx context.Context, mc *core.ModuleContext) error {
 }
 
 func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) error {
-	baseline, err := mc.FetchScoped(ctx, u)
+	// baseline must NOT include the parameter value the crawl found —
+	// otherwise baseline == payload and soft-404 suppression kills the finding.
+	baseline, err := mc.FetchScoped(ctx, removeParam(u, name))
 	if err != nil {
 		return nil
 	}
@@ -96,6 +99,18 @@ func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) erro
 
 func setParamSSRF(rawURL, name, value string) string {
 	return setParam(rawURL, name, value) // reuse injection helper
+}
+
+// removeParam returns rawURL with `name` stripped from the query.
+func removeParam(rawURL, name string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	q := u.Query()
+	q.Del(name)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 var _ = fmt.Sprintf

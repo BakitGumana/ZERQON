@@ -3,6 +3,7 @@ package core
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // ScanShared is scratch space modules use to share discoveries within one
@@ -16,6 +17,20 @@ type ScanShared struct {
 	requests  int64               // atomic: total budgeted requests across modules
 	encLevel  int32               // atomic: waf-adapt escalation ladder index
 	baselines map[string]*Probe   // url|param -> shared control response
+	OOB       OOBRecorder         // nil unless --oob-domain configured
+}
+
+// OOBHit is one out-of-band callback (implemented by the oob listener).
+type OOBHit struct {
+	ID     string
+	Source string
+	Detail string
+	At     time.Time
+}
+
+// OOBRecorder is the out-of-band callback lookup (oob.Listener).
+type OOBRecorder interface {
+	PollOOB(id string) []OOBHit
 }
 
 // EscalateEncoding bumps the waf-adapt ladder after a blocked probe.

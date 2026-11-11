@@ -63,6 +63,7 @@ func DefaultDirs() []string {
 // or validate come back as errors — one bad template never stops the scan.
 func Load(dirs ...string) (loaded []*Template, errs []TemplateError) {
 	seen := map[string]bool{}
+	seenFiles := map[string]bool{}
 	for _, dir := range dirs {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -77,6 +78,12 @@ func Load(dirs ...string) (loaded []*Template, errs []TemplateError) {
 				continue
 			}
 			path := filepath.Join(dir, e.Name())
+			if abs, aerr := filepath.Abs(path); aerr == nil {
+				if seenFiles[abs] {
+					continue // same file reachable via two dirs
+				}
+				seenFiles[abs] = true
+			}
 			t, err := parseFile(path)
 			if err != nil {
 				errs = append(errs, TemplateError{File: path, Err: err})

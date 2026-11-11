@@ -13,6 +13,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -313,6 +314,10 @@ func (c *Client) sendWith(hc *http.Client, e *proxyEntry, ctx context.Context, m
 		}
 	}
 	for k, v := range headers {
+		if strings.EqualFold(k, "Host") {
+			req.Host = v // net/http ignores Host in the header map
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	if c.st.RandomizeHeaders {

@@ -44,6 +44,10 @@ type ScanSettings struct {
 	ParamPollution   bool `json:"param_pollution"`   // HPP: duplicate params (benign + payload)
 	NormalizePaths   bool `json:"normalize_paths"`   // vary path shapes per probe
 
+	// Out-of-band callbacks (self-hosted listener)
+	OOBDomain string `json:"oob_domain,omitempty"` // wildcard domain resolving to this machine
+	OOBListen string `json:"oob_listen,omitempty"` // listener address (default 127.0.0.1:8943)
+
 	// Transport techniques (Stage: transport level)
 	RotateProtocol bool `json:"rotate_protocol"` // alternate HTTP/1.1 and HTTP/2 per request
 	Chunked        bool `json:"chunked"`         // chunked transfer encoding for request bodies

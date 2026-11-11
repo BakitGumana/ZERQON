@@ -24,6 +24,22 @@ type Module interface {
 	Run(ctx context.Context, mc *ModuleContext) error
 }
 
+// Phased is optionally implemented by modules that must run in a specific
+// order relative to others. Phase 0 = discovery (crawl, DNS, tech) — these
+// feed Shared data that phase-1 modules (the probing checks) consume. Any
+// module that does not implement Phased runs in phase 1.
+type Phased interface {
+	Phase() int
+}
+
+// modulePhase returns the module's phase (default 1).
+func modulePhase(m Module) int {
+	if p, ok := m.(Phased); ok {
+		return p.Phase()
+	}
+	return 1
+}
+
 // ModuleContext is the per-module handle: settings, scope, budget, client.
 type ModuleContext struct {
 	Settings *ScanSettings
@@ -251,7 +267,8 @@ type Engine struct {
 	Bus      *EventBus
 	Finder   FindingSink
 	Assets   AssetSink
-	Client   HTTPDoer // shared, rate-limited client for all modules
+	Client   HTTPDoer    // shared, rate-limited client
+	OOB      OOBRecorder // optional out-of-band callback listenerfor all modules
 	ScanID   string
 }
 
@@ -297,28 +314,45 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	}
 
 	shared := NewScanShared()
+	shared.OOB = e.OOB
 	lim := settings.Concurrency
 	if lim < 1 {
 		lim = 1
 	}
-	sem := make(chan struct{}, lim)
-	done := make(chan struct{}, len(mods))
+	// Two-phase execution: discovery modules (phase 0 — crawl, DNS, tech)
+	// complete BEFORE probing modules (phase 1) start, so Shared carries the
+	// discovered URLs/params/forms/JS the probing modules need.
+	var wave0, wave1 []Module
 	for _, m := range mods {
-		sem <- struct{}{}
-		go func(m Module) {
-			defer func() { <-sem; done <- struct{}{} }()
-			mc := NewModuleContext(m.Name(), settings, scope, e.Bus, shared, e.Client, e.Finder, e.Assets)
-			e.Bus.Publish(Event{Kind: EventModuleStart, ScanID: id, Module: m.Name()})
-			if err := m.Run(ctx, mc); err != nil {
-				e.Bus.Publish(Event{Kind: EventModuleError, ScanID: id, Module: m.Name(), Message: err.Error()})
-			} else {
-				e.Bus.Publish(Event{Kind: EventModuleDone, ScanID: id, Module: m.Name()})
-			}
-		}(m)
+		if modulePhase(m) == 0 {
+			wave0 = append(wave0, m)
+		} else {
+			wave1 = append(wave1, m)
+		}
 	}
-	for range mods {
-		<-done
+
+	runWave := func(wave []Module) {
+		sem := make(chan struct{}, lim)
+		done := make(chan struct{}, len(wave))
+		for _, m := range wave {
+			sem <- struct{}{}
+			go func(m Module) {
+				defer func() { <-sem; done <- struct{}{} }()
+				mc := NewModuleContext(m.Name(), settings, scope, e.Bus, shared, e.Client, e.Finder, e.Assets)
+				e.Bus.Publish(Event{Kind: EventModuleStart, ScanID: id, Module: m.Name()})
+				if err := m.Run(ctx, mc); err != nil {
+					e.Bus.Publish(Event{Kind: EventModuleError, ScanID: id, Module: m.Name(), Message: err.Error()})
+				} else {
+					e.Bus.Publish(Event{Kind: EventModuleDone, ScanID: id, Module: m.Name()})
+				}
+			}(m)
+		}
+		for range wave {
+			<-done
+		}
 	}
+	runWave(wave0)
+	runWave(wave1)
 
 	result.Requests = shared.TotalRequests()
 

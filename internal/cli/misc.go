@@ -7,7 +7,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/modules/vuln"
 	"github.com/IloveSinigang666/roastmywebsite/internal/report"
+	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
 	"github.com/IloveSinigang666/roastmywebsite/internal/tui"
 	"github.com/IloveSinigang666/roastmywebsite/internal/web"
 )
@@ -96,8 +98,32 @@ var doctorCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		fmt.Println("rmw", Version, "(Go v2)")
 		fmt.Println("  go binary ....... ok (this binary)")
-		fmt.Println("  db .............. ok (opens on first scan)")
-		fmt.Println("  external tools ... nmap / nuclei / naabu / subfinder / amass checks arrive with the recon modules (Phase 2)")
+
+		// browser availability (browser + dom_xss modules)
+		if p, ok := vuln.BrowserPath(); ok {
+			fmt.Printf("  browser ......... ok (%s)\n", p)
+		} else {
+			fmt.Println("  browser ......... MISSING (browser + dom_xss modules will skip; install Chrome or Edge)")
+		}
+
+		// user templates
+		tmpls, terrs := templates.Load(templates.DefaultDirs()...)
+		fmt.Printf("  templates ....... %d loaded", len(tmpls))
+		if len(terrs) > 0 {
+			fmt.Printf(", %d load error(s)", len(terrs))
+		}
+		fmt.Println()
+		for _, e := range terrs {
+			fmt.Printf("    ! %s\n", e)
+		}
+
+		// scan database
+		if st, err := openStore(); err == nil {
+			st.Close()
+			fmt.Println("  database ........ ok (%APPDATA%\\roastmywebsite\\rmw.db)")
+		} else {
+			fmt.Printf("  database ........ ERROR (%v)\n", err)
+		}
 		return nil
 	},
 }

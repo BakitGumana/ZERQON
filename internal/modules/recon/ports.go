@@ -17,6 +17,8 @@ type Ports struct{}
 func (Ports) Name() string       { return "ports" }
 func (Ports) MinMode() core.Mode { return core.ModePassive }
 
+func (Ports) Phase() int { return 0 }
+
 var commonPorts = []int{
 	21, 22, 23, 25, 53, 80, 110, 143, 443, 465, 587, 993, 995,
 	1433, 1521, 2222, 3000, 3306, 3389, 5000, 5432, 5900, 6379,

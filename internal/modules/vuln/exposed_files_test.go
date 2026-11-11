@@ -40,6 +40,11 @@ func vulnHarness(t *testing.T, tsURL string) (*core.ModuleContext, *recorder) {
 
 func vulnHarnessWithSettings(t *testing.T, settings *core.ScanSettings) (*core.ModuleContext, *recorder) {
 	t.Helper()
+	return vulnHarnessWithOOB(t, settings, nil)
+}
+
+func vulnHarnessWithOOB(t *testing.T, settings *core.ScanSettings, oob core.OOBRecorder) (*core.ModuleContext, *recorder) {
+	t.Helper()
 	settings.Concurrency = 8
 	settings.Rate = 1000
 	scope, err := core.NewScope(settings.Target, false)
@@ -51,7 +56,9 @@ func vulnHarnessWithSettings(t *testing.T, settings *core.ScanSettings) (*core.M
 		t.Fatal(err)
 	}
 	rec := &recorder{}
-	mc := core.NewModuleContext("test", settings, scope, &core.EventBus{}, core.NewScanShared(), client, rec.sink(), nil)
+	shared := core.NewScanShared()
+	shared.OOB = oob
+	mc := core.NewModuleContext("test", settings, scope, &core.EventBus{}, shared, client, rec.sink(), nil)
 	return mc, rec
 }
 

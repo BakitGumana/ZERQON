@@ -20,6 +20,8 @@ type Subdomains struct{}
 func (Subdomains) Name() string       { return "subdomains" }
 func (Subdomains) MinMode() core.Mode { return core.ModePassive }
 
+func (Subdomains) Phase() int { return 0 }
+
 var commonSubs = []string{
 	"www", "mail", "api", "dev", "staging", "stage", "test", "beta", "demo",
 	"blog", "shop", "store", "admin", "portal", "vpn", "cdn", "static",

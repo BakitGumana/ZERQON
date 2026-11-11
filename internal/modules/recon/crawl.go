@@ -19,6 +19,8 @@ type Crawl struct{}
 func (Crawl) Name() string       { return "crawl" }
 func (Crawl) MinMode() core.Mode { return core.ModePassive }
 
+func (Crawl) Phase() int { return 0 }
+
 func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 	base, err := core.BaseURL(mc.Settings.Target)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
 	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/roastmywebsite/internal/oob"
 	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
 )
 
@@ -43,6 +44,8 @@ type scanOptions struct {
 	padRequests      bool
 	tlsRotate        bool
 	doh              string
+	oobDomain        string
+	oobListen        string
 }
 
 var scanCmd = &cobra.Command{
@@ -119,6 +122,8 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.PadRequests = opts.padRequests
 	settings.TLSRotate = opts.tlsRotate
 	settings.DoH = opts.doh
+	settings.OOBDomain = opts.oobDomain
+	settings.OOBListen = opts.oobListen
 	settings.Modules = opts.modules
 	if err := settings.Valid(); err != nil {
 		return err
@@ -160,8 +165,26 @@ func executeScan(target string, opts *scanOptions) error {
 		fmt.Printf("loaded %d user templates\n", len(tmpls))
 	}
 
+	// out-of-band listener for the OOB modules
+	var oobListener *oob.Listener
+	if settings.OOBDomain != "" {
+		addr := settings.OOBListen
+		if addr == "" {
+			addr = "127.0.0.1:8943"
+		}
+		oobListener = oob.New(addr)
+		oobListener.Domain = settings.OOBDomain
+		if err := oobListener.Start(); err != nil {
+			fmt.Printf("oob listener unavailable: %v\n", err)
+			oobListener = nil
+		} else {
+			defer oobListener.Close()
+		}
+	}
+
 	eng := &core.Engine{
 		Registry: registry,
+		OOB:      oobListener,
 		Bus:      bus,
 		Client:   httpClient,
 		Finder: &detection.Sink{ // Phase 1: full verification pipeline

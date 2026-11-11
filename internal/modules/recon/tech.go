@@ -14,6 +14,8 @@ type Tech struct{}
 func (Tech) Name() string       { return "tech" }
 func (Tech) MinMode() core.Mode { return core.ModePassive }
 
+func (Tech) Phase() int { return 0 }
+
 // headerTechs matches server/x-powered-by values.
 var headerTechs = []struct{ match, name string }{
 	{"nginx", "nginx"}, {"apache", "Apache"}, {"iis", "IIS"},

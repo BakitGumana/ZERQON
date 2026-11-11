@@ -34,6 +34,8 @@ func DefaultRegistry() []core.Module {
 		vuln.Auth{},
 		vuln.Browser{},
 		vuln.DOMXSS{},
+		vuln.HTTPOOB{},
+		vuln.DNSOOB{},
 		vuln.OpenRedirect{},
 		vuln.CORS{},
 		vuln.HostHeader{},

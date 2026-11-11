@@ -16,6 +16,8 @@ type Wayback struct{}
 func (Wayback) Name() string       { return "wayback" }
 func (Wayback) MinMode() core.Mode { return core.ModePassive }
 
+func (Wayback) Phase() int { return 0 }
+
 func (Wayback) Run(ctx context.Context, mc *core.ModuleContext) error {
 	host, err := core.NormalizeHost(mc.Settings.Target)
 	if err != nil {

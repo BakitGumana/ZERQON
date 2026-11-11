@@ -59,6 +59,8 @@ func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().BoolVar(&opts.chunked, "chunked", false, "use chunked transfer encoding for request bodies")
 	cmd.Flags().BoolVar(&opts.padRequests, "pad-requests", false, "pad urlencoded bodies to exceed WAF inspection limits")
 	cmd.Flags().StringVar(&opts.doh, "doh", "", "DNS-over-HTTPS resolver URL (e.g. https://cloudflare-dns.com/dns-query)")
+	cmd.Flags().StringVar(&opts.oobDomain, "oob-domain", "", "wildcard domain resolving to this machine, for out-of-band (SSRF) modules")
+	cmd.Flags().StringVar(&opts.oobListen, "oob-listen", "", "OOB callback listener address (default 127.0.0.1:8943)")
 	cmd.Flags().BoolVar(&opts.tlsRotate, "tls-rotate", false, "rotate TLS/JA3 fingerprints (utls; runs over HTTP/1.1)")
 	cmd.Flags().StringSliceVar(&opts.modules, "modules", nil, "run only these modules (comma-separated)")
 	cmd.Flags().StringVar(&opts.output, "output", "", "save report to file")

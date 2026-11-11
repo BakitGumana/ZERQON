@@ -44,7 +44,14 @@ func (Secrets) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 		pages = []string{base}
 	}
+	// JavaScript bundles are prime leak spots — scan them alongside pages.
+	pages = append(append([]string{}, pages...), mc.Shared.JSList()...)
+	scanned := map[string]bool{}
 	for _, u := range pages {
+		if scanned[u] {
+			continue
+		}
+		scanned[u] = true
 		if !mc.CanRequest(ctx) {
 			break
 		}

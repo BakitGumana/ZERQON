@@ -666,6 +666,8 @@ export default function App() {
                   </select>
                 </label>
                 <label>DoH resolver <input type="text" placeholder="https://cloudflare-dns.com/dns-query" value={opts.doh} onChange={(e) => setOpt("doh", e.target.value)} /></label>
+                <label>OOB domain <input type="text" placeholder="canary.example (wildcard to this machine)" value={opts.oob_domain} onChange={(e) => setOpt("oob_domain", e.target.value)} /></label>
+                <label>OOB listener <input type="text" placeholder="127.0.0.1:8943" value={opts.oob_listen} onChange={(e) => setOpt("oob_listen", e.target.value)} /></label>
               </div>
               <div className="panel set-card">
                 <h3>Stealth</h3>

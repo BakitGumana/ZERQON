@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/chromedp/chromedp"
@@ -29,98 +30,11 @@ const canaryJS = "window.__rmwCanary=1337"
 // in one: whichever DOM sink consumes it, the marker gets set.
 const canaryPayload = `"><img src=x onerror="` + canaryJS + `"><script>` + canaryJS + `</script>`
 
-func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
-	execPath, ok := browserExecPath()
-	if !ok {
-		mc.Logf("dom_xss: no Chrome/Edge found — skipping (install Chrome or Edge for this module)")
-		return nil
-	}
-	allocCtx, allocCancel := newAllocator(execPath)
-	defer allocCancel()
-	defer chromedp.Cancel(allocCtx)
-	max := m.MaxRenders
-	if max <= 0 {
-		max = 15
-	}
-
-	// targets: highest-priority params first
-	type target struct{ u, name string }
-	var targets []target
-	for u, names := range mc.Shared.Params() {
-		for _, n := range names {
-			targets = append(targets, target{u, n})
-		}
-	}
-	sort.Slice(targets, func(i, j int) bool {
-		pi, pj := core.ParamPriority(targets[i].name), core.ParamPriority(targets[j].name)
-		if pi != pj {
-			return pi < pj
-		}
-		return targets[i].u < targets[j].u
-	})
-
-	// one tab for the whole module run, bounded by a module deadline:
-	// per-render cancellation poisons a shared tab (chromedp v0.23).
-	bctx, bcancel := context.WithTimeout(allocCtx, 2*time.Minute)
-	defer bcancel()
-
-	renders := 0
-	for _, tg := range targets {
-		if renders >= max || bctx.Err() != nil || !mc.CanRequest(ctx) {
-			return nil
-		}
-		for _, variant := range []string{"param", "fragment"} {
-			if renders >= max || bctx.Err() != nil || !mc.CanRequest(ctx) {
-				return nil
-			}
-			renders++
-			probeURL, _ := url.Parse(tg.u)
-			if variant == "param" {
-				q := probeURL.Query()
-				q.Set(tg.name, canaryPayload)
-				probeURL.RawQuery = q.Encode()
-			} else {
-				probeURL.Fragment = canaryPayload
-			}
-			u := probeURL.String()
-
-			executed, err := domCanaryExecuted(bctx, u)
-			if err != nil {
-				continue // render timeout / navigation error: skip
-			}
-			if !executed {
-				continue
-			}
-
-			// confirm once more before asserting
-			if again, err := domCanaryExecuted(bctx, u); err == nil && again {
-				if err := mc.AddFinding(ctx, &core.Candidate{
-					Title:    fmt.Sprintf("DOM-based XSS via %s (%s) — %s", tg.name, variant, shortURL(tg.u)),
-					Severity: core.SevHigh,
-					Asset:    tg.u, URL: u, Kind: "dom-xss:" + tg.name,
-					Description: fmt.Sprintf("Injecting the canary payload into %s (%s) makes a DOM sink EXECUTE it in the browser — client-side JavaScript writes unvalidated input into the page. Confirmed twice by real execution.", tg.name, variant),
-					Remediation: "Never pass URL parameters or location.hash into innerHTML/outerHTML/document.write; use textContent or sanitize with DOMPurify.",
-					Prior:       0.85,
-					Baseline:    &core.Probe{Status: 200, Body: "dom: canary not executed"},
-					Payload:     &core.Probe{Status: 200, Body: "dom: canary executed"},
-					Resend: func(rctx context.Context) (*core.Probe, error) {
-						ok2, err := domCanaryExecuted(allocCtx, u)
-						if err != nil {
-							return nil, err
-						}
-						if ok2 {
-							return &core.Probe{Status: 200, Body: "dom: canary executed"}, nil
-						}
-						return &core.Probe{Status: 200, Body: "dom: canary not executed"}, nil
-					},
-				}); err != nil {
-					return err
-				}
-				break // one finding per target: move to the next parameter
-			}
-		}
-	}
-	return nil
+// domTarget is one injection point.
+type domTarget struct {
+	u        string
+	name     string
+	fragOnly bool // page without parameters: fragment canary only
 }
 
 // domCanaryExecuted renders u on the module's shared tab and reports
@@ -135,4 +49,161 @@ func domCanaryExecuted(bctx context.Context, u string) (bool, error) {
 		return false, err
 	}
 	return chromedp.Run[bool](bctx, chromedp.Evaluate[bool](`window.__rmwCanary === 1337`))
+}
+
+func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
+	execPath, ok := browserExecPath()
+	if !ok {
+		mc.Logf("dom_xss: no Chrome/Edge found — skipping (install Chrome or Edge for this module)")
+		return nil
+	}
+	allocCtx, allocCancel := newAllocator(execPath)
+	defer allocCancel()
+	defer chromedp.Cancel(allocCtx)
+	max := m.MaxRenders
+	if max <= 0 {
+		max = 15
+	}
+
+	// targets: parameter pages (param + fragment variants), then pages
+	// without parameters (fragment only — hash sinks).
+	var targets []domTarget
+	paged := map[string]bool{}
+	for u, names := range mc.Shared.Params() {
+		for _, n := range names {
+			targets = append(targets, domTarget{u: u, name: n})
+			paged[u] = true
+		}
+	}
+	for _, pg := range mc.Shared.Pages() {
+		if !paged[pg] {
+			targets = append(targets, domTarget{u: pg, fragOnly: true})
+		}
+	}
+	sort.Slice(targets, func(i, j int) bool {
+		if targets[i].fragOnly != targets[j].fragOnly {
+			return !targets[i].fragOnly
+		}
+		pi, pj := core.ParamPriority(targets[i].name), core.ParamPriority(targets[j].name)
+		if pi != pj {
+			return pi < pj
+		}
+		return targets[i].u < targets[j].u
+	})
+
+	// one tab for the whole module run, bounded by a module deadline:
+	// per-render cancellation poisons a shared tab (chromedp v0.23).
+	bctx, bcancel := context.WithTimeout(allocCtx, 2*time.Minute)
+	defer bcancel()
+
+	render := func(u string) (bool, error) {
+		// If the SERVER already reflects the canary, this is reflected
+		// XSS (the xss module's domain) — not a client-side DOM sink.
+		if static, err := mc.FetchScoped(ctx, u); err == nil &&
+			strings.Contains(static.Body, canaryPayload) {
+			return false, nil
+		}
+		ok, err := domCanaryExecuted(bctx, u)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, nil
+		}
+		// confirm once more before asserting
+		return domCanaryExecuted(bctx, u)
+	}
+
+	report := func(tg domTarget, variant, u string) error {
+		label := tg.name
+		if label == "" {
+			label = "location.hash"
+		}
+		return mc.AddFinding(ctx, &core.Candidate{
+			Title:    fmt.Sprintf("DOM-based XSS via %s (%s) — %s", label, variant, shortURL(tg.u)),
+			Severity: core.SevHigh,
+			Asset:    tg.u, URL: u, Kind: "dom-xss:" + label,
+			Description: fmt.Sprintf("Injecting the canary payload into %s (%s) makes a DOM sink EXECUTE it in the browser — client-side JavaScript writes unvalidated input into the page. Confirmed twice by real execution.", label, variant),
+			Remediation: "Never pass URL parameters or location.hash into innerHTML/outerHTML/document.write; use textContent or sanitize with DOMPurify.",
+			Prior:       0.85,
+			Baseline:    &core.Probe{Status: 200, Body: "dom: canary not executed"},
+			Payload:     &core.Probe{Status: 200, Body: "dom: canary executed"},
+			Resend: func(rctx context.Context) (*core.Probe, error) {
+				ok2, err := domCanaryExecuted(bctx, u)
+				if err != nil {
+					return nil, err
+				}
+				if ok2 {
+					return &core.Probe{Status: 200, Body: "dom: canary executed"}, nil
+				}
+				return &core.Probe{Status: 200, Body: "dom: canary not executed"}, nil
+			},
+		})
+	}
+
+	// Pass 1: fragment canaries on pages WITHOUT parameters (hash sinks) —
+	// their own budget so parameter lists never starve them.
+	fragBudget := max / 3
+	fragRenders := 0
+	for _, tg := range targets {
+		if !tg.fragOnly || fragRenders >= fragBudget {
+			continue
+		}
+		if bctx.Err() != nil || !mc.CanRequest(ctx) {
+			return nil
+		}
+		fragRenders++
+		probeURL, _ := url.Parse(tg.u)
+		probeURL.Fragment = canaryPayload
+		u := probeURL.String()
+		ok, err := render(u)
+		if err != nil {
+			continue
+		}
+		if ok {
+			if err := report(tg, "fragment", u); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Pass 2: parameter canaries (+ fragment variant while budget remains).
+	paramBudget := max - fragRenders
+	renders := 0
+	for _, tg := range targets {
+		if tg.fragOnly {
+			continue
+		}
+		if renders >= paramBudget || bctx.Err() != nil || !mc.CanRequest(ctx) {
+			return nil
+		}
+		renders++
+		probeURL, _ := url.Parse(tg.u)
+		q := probeURL.Query()
+		q.Set(tg.name, canaryPayload)
+		probeURL.RawQuery = q.Encode()
+		u := probeURL.String()
+		ok, err := render(u)
+		if err != nil {
+			continue
+		}
+		if ok {
+			if err := report(tg, "param", u); err != nil {
+				return err
+			}
+			continue
+		}
+		// fragment variant on a parameter page, budget permitting
+		if renders >= paramBudget || bctx.Err() != nil {
+			continue
+		}
+		probeURL.Fragment = canaryPayload
+		fu := probeURL.String()
+		if ok, err := render(fu); err == nil && ok {
+			if err := report(tg, "fragment", fu); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

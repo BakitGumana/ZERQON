@@ -14,6 +14,10 @@ import (
 // when none is found the modules skip honestly rather than fake results.
 
 // browserExecPath finds an installed Chrome-family browser.
+// BrowserPath reports the path of an installed Chrome-family browser, for
+// the doctor command and tooling outside the modules package.
+func BrowserPath() (string, bool) { return browserExecPath() }
+
 func browserExecPath() (string, bool) {
 	var candidates []string
 	switch runtime.GOOS {

@@ -16,6 +16,8 @@ type DNS struct{}
 func (DNS) Name() string       { return "dns" }
 func (DNS) MinMode() core.Mode { return core.ModePassive }
 
+func (DNS) Phase() int { return 0 }
+
 func (DNS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	host, err := core.NormalizeHost(mc.Settings.Target)
 	if err != nil {

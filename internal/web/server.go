@@ -20,6 +20,7 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
 	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/roastmywebsite/internal/oob"
 	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
 	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
 )
@@ -247,6 +248,8 @@ type startScanBody struct {
 	PadRequests      bool     `json:"pad_requests"`
 	TLSRotate        bool     `json:"tls_rotate"`
 	DoH              string   `json:"doh"`
+	OOBDomain        string   `json:"oob_domain"`
+	OOBListen        string   `json:"oob_listen"`
 }
 
 func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
@@ -297,6 +300,12 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	settings.TLSRotate = body.TLSRotate
 	if body.DoH != "" {
 		settings.DoH = body.DoH
+	}
+	if body.OOBDomain != "" {
+		settings.OOBDomain = body.OOBDomain
+	}
+	if body.OOBListen != "" {
+		settings.OOBListen = body.OOBListen
 	}
 	if err := settings.Valid(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -351,10 +360,28 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		bus.Publish(core.Event{Kind: core.EventProgress, Message: fmt.Sprintf("loaded %d user templates", len(tmpls))})
 	}
 
+	// out-of-band listener for the OOB modules (started per scan)
+	var oobListener *oob.Listener
+	if settings.OOBDomain != "" {
+		addr := settings.OOBListen
+		if addr == "" {
+			addr = "127.0.0.1:8943"
+		}
+		oobListener = oob.New(addr)
+		oobListener.Domain = settings.OOBDomain
+		if err := oobListener.Start(); err != nil {
+			bus.Publish(core.Event{Kind: core.EventProgress, Message: fmt.Sprintf("oob listener unavailable: %v", err)})
+			oobListener = nil
+		} else {
+			defer oobListener.Close()
+		}
+	}
+
 	eng := &core.Engine{
 		Registry: registry,
 		Bus:      bus,
 		Client:   client,
+		OOB:      oobListener,
 		Finder: &detection.Sink{
 			Store:        s.Store,
 			ScanID:       scanID,

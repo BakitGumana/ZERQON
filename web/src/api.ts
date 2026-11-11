@@ -99,6 +99,8 @@ export type ScanOptions = {
   pad_requests: boolean;
   tls_rotate: boolean;
   doh: string;
+  oob_domain: string;
+  oob_listen: string;
 };
 
 // defaultScanOptions mirrors the engine defaults.
@@ -125,6 +127,8 @@ export const defaultScanOptions: ScanOptions = {
   pad_requests: false,
   tls_rotate: false,
   doh: "",
+  oob_domain: "",
+  oob_listen: "",
 };
 
 export type ScanEvent = {
@@ -187,6 +191,8 @@ export const api = {
         pad_requests: o.pad_requests,
         tls_rotate: o.tls_rotate,
         doh: o.doh,
+        oob_domain: o.oob_domain,
+        oob_listen: o.oob_listen,
       }),
     });
   },

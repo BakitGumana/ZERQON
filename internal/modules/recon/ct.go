@@ -15,6 +15,8 @@ type CT struct{}
 func (CT) Name() string       { return "ct" }
 func (CT) MinMode() core.Mode { return core.ModePassive }
 
+func (CT) Phase() int { return 0 }
+
 func (CT) Run(ctx context.Context, mc *core.ModuleContext) error {
 	host, err := core.NormalizeHost(mc.Settings.Target)
 	if err != nil {
