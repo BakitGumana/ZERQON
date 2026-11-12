@@ -165,6 +165,20 @@ td.mono { font-size: 12px; }
   background: var(--border); border-radius: 1px; overflow: hidden;
 }
 .mod.running .prog i { display: block; height: 100%; width: 55%; background: var(--primary); animation: slide 1.2s infinite; }
+.mod.queued { opacity: .5; }
+.mod.queued .st { color: var(--muted); }
+.mod.running {
+  background: rgba(105,181,116,.16);
+  border-left: 2px solid var(--primary);
+}
+.mod.running .mod-name { color: var(--accent); text-shadow: 0 0 10px rgba(162,224,169,.45); }
+.mod.running .st { font-size: 13px; text-shadow: 0 0 8px var(--accent); }
+
+.rail-meta { display: flex; gap: 10px; padding: 2px 10px 8px; flex-wrap: wrap; }
+.rail-meta .r-running { color: var(--accent); font-weight: 600; }
+.rail-meta .r-queued { color: var(--muted); }
+.rail-meta .r-done { color: var(--primary); }
+.rail-meta .r-err { color: var(--crit); }
 @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(180%); } }
 
 .stream { padding: 16px 20px; overflow-y: auto; font-size: 12.5px; line-height: 2; }

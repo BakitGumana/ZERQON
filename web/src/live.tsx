@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Finding, type Scan, type ScanEvent } from "./api";
 
-type ModState = "running" | "done" | "error";
+type ModState = "running" | "done" | "error" | "queued";
 
 function hhmmss(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -216,14 +216,31 @@ export function LiveScan({
       <div className="live-body">
         <div className="mod-rail">
           <h3>Modules</h3>
-          {Object.keys(mods).length === 0 && <p className="muted small pad">waiting for modules…</p>}
-          {Object.entries(mods).map(([name, st]) => (
-            <div key={name} className={`mod ${st}`}>
-              <span className="st">{st === "done" ? "✓" : st === "error" ? "✖" : "●"}</span>
-              {name}
-              {st === "running" && <span className="prog"><i /></span>}
-            </div>
-          ))}
+          {(() => {
+            const entries = Object.entries(mods);
+            if (entries.length === 0) return <p className="muted small pad">waiting for modules…</p>;
+            const order: Record<string, number> = { running: 0, error: 1, queued: 2, done: 3 };
+            const sorted = entries.sort((a, b) =>
+              (order[a[1]] ?? 9) - (order[b[1]] ?? 9) || a[0].localeCompare(b[0]));
+            const n = (s: string) => entries.filter(([, v]) => v === s).length;
+            return (
+              <>
+                <div className="rail-meta mono small">
+                  <span className="r-running">{n("running")} running</span>
+                  <span className="r-queued">{n("queued")} queued</span>
+                  <span className="r-done">{n("done")} done</span>
+                  {n("error") > 0 && <span className="r-err">{n("error")} errors</span>}
+                </div>
+                {sorted.map(([name, st]) => (
+                  <div key={name} className={`mod ${st}`}>
+                    <span className="st">{st === "done" ? "✓" : st === "error" ? "✖" : st === "queued" ? "○" : "●"}</span>
+                    <span className="mod-name">{name}</span>
+                    {st === "running" && <span className="prog"><i /></span>}
+                  </div>
+                ))}
+              </>
+            );
+          })()}
         </div>
         <div className="stream mono" ref={streamRef}>
           {events.length === 0 && <p className="muted">waiting for events…</p>}
