@@ -17,6 +17,10 @@ const (
 	EventCandidate   EventKind = "candidate" // raw detection before verification
 	EventFinding     EventKind = "finding"   // verified finding
 	EventAsset       EventKind = "asset"     // discovered asset
+
+	// EventModulesSnapshot carries the full module-state map. Published
+	// periodically so the live rail can self-heal dropped events.
+	EventModulesSnapshot EventKind = "modules_snapshot"
 )
 
 // Event is one item on the scan event bus.

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // HTTPDoer is the request interface modules use. Satisfied by
@@ -331,6 +333,39 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 		}
 	}
 
+	// module states for the live rail: queued -> running -> done/error
+	states := map[string]string{}
+	var stMu sync.Mutex
+	setState := func(name, s string) {
+		stMu.Lock()
+		states[name] = s
+		stMu.Unlock()
+	}
+	for _, m := range mods {
+		setState(m.Name(), "queued")
+	}
+	snapStop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-snapStop:
+				return
+			case <-ticker.C:
+				stMu.Lock()
+				snap := make(map[string]string, len(states))
+				for k, v := range states {
+					snap[k] = v
+				}
+				stMu.Unlock()
+				e.Bus.Publish(Event{Kind: EventModulesSnapshot, ScanID: id,
+					Data: map[string]any{"modules": snap}})
+			}
+		}
+	}()
+	defer close(snapStop)
+
 	runWave := func(wave []Module) {
 		sem := make(chan struct{}, lim)
 		done := make(chan struct{}, len(wave))
@@ -339,10 +374,13 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 			go func(m Module) {
 				defer func() { <-sem; done <- struct{}{} }()
 				mc := NewModuleContext(m.Name(), settings, scope, e.Bus, shared, e.Client, e.Finder, e.Assets)
+				setState(m.Name(), "running")
 				e.Bus.Publish(Event{Kind: EventModuleStart, ScanID: id, Module: m.Name()})
 				if err := m.Run(ctx, mc); err != nil {
+					setState(m.Name(), "error")
 					e.Bus.Publish(Event{Kind: EventModuleError, ScanID: id, Module: m.Name(), Message: err.Error()})
 				} else {
+					setState(m.Name(), "done")
 					e.Bus.Publish(Event{Kind: EventModuleDone, ScanID: id, Module: m.Name()})
 				}
 			}(m)
