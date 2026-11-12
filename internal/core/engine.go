@@ -68,14 +68,20 @@ func NewModuleContext(name string, s *ScanSettings, sc *Scope, b *EventBus, sh *
 	return &ModuleContext{Settings: s, Scope: sc, Bus: b, Shared: sh, Client: c, Module: name, Finder: f, Assets: a}
 }
 
-// CanRequest checks and consumes one request from the budget, bumps the
-// scan-wide counter, and publishes a progress tick for the live console.
+// CanRequest checks and consumes one request from the SCAN-WIDE budget,
+// bumps both counters, and publishes a progress tick for the live console.
+// The budget is shared across all modules: MaxRequests caps the whole scan,
+// not each module individually.
 func (mc *ModuleContext) CanRequest(ctx context.Context) bool {
+	if mc.Settings.MaxRequests <= 0 {
+		return true
+	}
 	total := int64(0)
 	if mc.Shared != nil {
 		total = mc.Shared.IncRequests()
 	}
-	if mc.Settings.MaxRequests > 0 && int(atomic.AddInt64(&mc.requests, 1)) > mc.Settings.MaxRequests {
+	atomic.AddInt64(&mc.requests, 1)
+	if total > int64(mc.Settings.MaxRequests) {
 		return false
 	}
 	if mc.Bus != nil && total%5 == 1 {

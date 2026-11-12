@@ -46,12 +46,14 @@ export function LiveScan({
   scanId,
   target,
   mode,
+  maxRequests,
   onFinish,
   onBack,
 }: {
   scanId: string;
   target: string;
   mode: string;
+  maxRequests?: number;
   onFinish: (status: string) => void;
   onBack: () => void;
 }) {
@@ -195,7 +197,7 @@ export function LiveScan({
         <b className="live-target mono">{target || scanId.slice(0, 8)}</b>
         <span className="chip info">{mode}</span>
         <span className="kv"><span>elapsed</span> <b>{hhmmss(elapsed)}</b></span>
-        <span className="kv"><span>requests</span> <b>{requests.toLocaleString()}</b></span>
+        <span className="kv"><span>requests</span> <b>{requests.toLocaleString()}{typeof maxRequests === "number" && maxRequests > 0 && <span className="muted small"> / {maxRequests.toLocaleString()}</span>}</b></span>
         <span className="kv"><span>rate</span> <b>{rate.toFixed(1)}/s</b></span>
         <span className="kv"><span>modules</span> <b>{Object.values(mods).filter((s) => s === "done").length}/{Object.keys(mods).length}</b></span>
         <span className="kv"><span>findings</span> <b>{findings.length}</b></span>
