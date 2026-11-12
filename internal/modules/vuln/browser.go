@@ -41,7 +41,7 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 		return nil
 	}
 
-	allocCtx, allocCancel := newAllocator(execPath)
+	allocCtx, allocCancel := newAllocator(ctx, execPath)
 	defer allocCancel()
 	defer chromedp.Cancel(allocCtx)
 
@@ -84,13 +84,15 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 		if bctx.Err() != nil || ctx.Err() != nil || !mc.CanRequest(ctx) {
 			return nil
 		}
-		err := chromedp.Do(bctx,
+		pageCtx, pageCancel := context.WithTimeout(bctx, renderTimeout)
+		defer pageCancel()
+		err := chromedp.Do(pageCtx,
 			chromedp.Navigate(page),
 			chromedp.WaitReady("body"),
 		)
 		var rendered string
 		if err == nil {
-			rendered, err = chromedp.Run[string](bctx, chromedp.OuterHTML("html"))
+			rendered, err = chromedp.Run[string](pageCtx, chromedp.OuterHTML("html"))
 		}
 		if err != nil {
 			continue // navigation failures (timeouts) are normal on hostile pages

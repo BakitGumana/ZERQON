@@ -38,8 +38,9 @@ type domTarget struct {
 }
 
 // domCanaryExecuted renders u on the module's shared tab and reports
-// whether the canary marker was set. No per-render cancel: a canceled
-// context poisons the shared tab, so the module deadline bounds instead.
+// whether the canary marker was set. No per-render timeout: a canceled
+// child context poisons the shared tab, so the scan context (Stop /
+// dead-target) and the module deadline bound renders instead.
 func domCanaryExecuted(bctx context.Context, u string) (bool, error) {
 	err := chromedp.Do(bctx,
 		chromedp.Navigate(u),
@@ -57,7 +58,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		mc.Logf("dom_xss: no Chrome/Edge found — skipping (install Chrome or Edge for this module)")
 		return nil
 	}
-	allocCtx, allocCancel := newAllocator(execPath)
+	allocCtx, allocCancel := newAllocator(ctx, execPath)
 	defer allocCancel()
 	defer chromedp.Cancel(allocCtx)
 	max := m.MaxRenders
@@ -174,7 +175,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		if tg.fragOnly {
 			continue
 		}
-		if renders >= paramBudget || bctx.Err() != nil || !mc.CanRequest(ctx) {
+		if renders >= paramBudget || ctx.Err() != nil || bctx.Err() != nil || !mc.CanRequest(ctx) {
 			return nil
 		}
 		renders++

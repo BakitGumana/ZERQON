@@ -49,7 +49,7 @@ func browserExecPath() (string, bool) {
 
 // newAllocator builds a headless allocator bound to the found browser and
 // returns a ready browser context (v0.23 requires NewContext before Run).
-func newAllocator(execPath string) (context.Context, context.CancelFunc) {
+func newAllocator(parent context.Context, execPath string) (context.Context, context.CancelFunc) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(execPath),
 		chromedp.Flag("headless", true),
@@ -57,7 +57,7 @@ func newAllocator(execPath string) (context.Context, context.CancelFunc) {
 		chromedp.Flag("no-first-run", true),
 		chromedp.Flag("disable-extensions", true),
 	)
-	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
+	allocCtx, allocCancel := chromedp.NewExecAllocator(parent, opts...)
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	return ctx, func() {
 		cancel()
