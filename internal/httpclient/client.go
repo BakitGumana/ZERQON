@@ -39,15 +39,16 @@ type proxyEntry struct {
 
 // Client is the shared scan HTTP client.
 type Client struct {
-	bucket *core.TokenBucket
-	st     *core.ScanSettings
+	bucket     *core.TokenBucket
+	st         *core.ScanSettings
+	targetHost string // host of the scan target; only these failures count
 
 	mu      sync.Mutex
 	entries []*proxyEntry
 	pIdx    int
 	rng     *rand.Rand
 
-	failStreak    int    // consecutive transport failures across the scan
+	failStreak    int    // consecutive transport failures against the target
 	unreachable   bool   // fires once when the streak hits the threshold
 	OnUnreachable func() // set by runners: cancel the scan on dead target
 }
@@ -58,7 +59,10 @@ const maxConsecFails = 10
 
 // noteFail bumps the consecutive-failure streak and fires OnUnreachable
 // exactly once when the target looks dead.
-func (c *Client) noteFail() {
+func (c *Client) noteFail(rawURL string) {
+	if !c.isTargetHost(rawURL) {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.failStreak++
@@ -70,10 +74,30 @@ func (c *Client) noteFail() {
 	}
 }
 
-func (c *Client) noteSuccess() {
+func (c *Client) noteSuccess(rawURL string) {
+	if !c.isTargetHost(rawURL) {
+		return
+	}
 	c.mu.Lock()
 	c.failStreak = 0
 	c.mu.Unlock()
+}
+
+// isTargetHost reports whether rawURL points at the scan target. An empty
+// target (unit tests) counts everything.
+func (c *Client) isTargetHost(rawURL string) bool {
+	if c.targetHost == "" {
+		return true
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Host)
+	if i := strings.Index(host, ":"); i >= 0 {
+		host = host[:i]
+	}
+	return host == c.targetHost
 }
 
 // newTransport builds an http.Transport for one proxy URL ("" = direct).
@@ -107,6 +131,10 @@ func New(settings *core.ScanSettings) (*Client, error) {
 	}
 	if st.UserAgent == "" {
 		st.UserAgent = DefaultUA
+	}
+	// target host for dead-target tracking (third-party failures never count)
+	if tu, terr := url.Parse(st.Target); terr == nil {
+		c.targetHost = strings.ToLower(tu.Hostname())
 	}
 
 	pool := st.ProxyPool
@@ -267,7 +295,7 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, hea
 			}
 			continue // network error: retry
 		}
-		c.noteSuccess()
+		c.noteSuccess(rawURL)
 
 		// Auto-backoff: blocked/rate-limited → pause, reduce rate, rotate away.
 		if c.st.AutoBackoff && attempt < maxRetries &&
@@ -297,7 +325,7 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, hea
 		return resp, nil
 	}
 	if failed && ctx.Err() == nil {
-		c.noteFail() // one failed REQUEST (all retries exhausted) = one streak step
+		c.noteFail(rawURL) // one failed REQUEST (all retries exhausted) = one streak step
 	}
 	return nil, lastErr
 }
@@ -321,11 +349,11 @@ func (c *Client) GetNoRedirect(ctx context.Context, rawURL string, headers map[s
 			lastErr = err
 			continue
 		}
-		c.noteSuccess()
+		c.noteSuccess(rawURL)
 		return resp, nil
 	}
 	if ctx.Err() == nil {
-		c.noteFail()
+		c.noteFail(rawURL)
 	}
 	return nil, lastErr
 }

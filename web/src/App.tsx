@@ -359,10 +359,10 @@ export default function App() {
     }
   };
 
-  const runScan = async () => {
+  const runScan = async (force = false) => {
     setError("");
     if (!target.trim()) return;
-    if (runningId) {
+    if (runningId && !force) {
       setGuard(true);
       return;
     }
@@ -424,7 +424,7 @@ export default function App() {
     try {
       await api.stopScan(old);
     } catch {
-      /* already finished */
+      /* 409 = not running in this process (orphaned/finished): force-stopped server-side */
     }
     // wait for the old scan to settle before starting the new one
     for (let i = 0; i < 40; i++) {
@@ -437,7 +437,7 @@ export default function App() {
       }
     }
     setRunningId("");
-    runScan();
+    runScan(true); // force: skip the guard, the old scan is settled
   };
 
   const navItems: Array<{ key: typeof screen; label: string; icon: string; live?: boolean }> = [
@@ -538,7 +538,7 @@ export default function App() {
                 <option value="aggressive">Aggressive</option>
                 <option value="roast">Roast (full pipeline)</option>
               </select>
-              <button className="btn-go" onClick={runScan}>GO</button>
+              <button className="btn-go" onClick={() => void runScan()}>GO</button>
               {runningId && (
                 <div className="run-chip" onClick={() => setScreen("live")} title="view live scan">
                   <span className="dot-live small" />

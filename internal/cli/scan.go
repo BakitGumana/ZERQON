@@ -125,6 +125,7 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.OOBDomain = opts.oobDomain
 	settings.OOBListen = opts.oobListen
 	settings.Modules = opts.modules
+	settings.Runner = "cli"
 	if err := settings.Valid(); err != nil {
 		return err
 	}

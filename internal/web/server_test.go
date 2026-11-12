@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -283,5 +284,50 @@ func TestAPIScanStop(t *testing.T) {
 	r2.Body.Close()
 	if r2.StatusCode != http.StatusConflict {
 		t.Fatalf("stop on finished scan: expected 409, got %d", r2.StatusCode)
+	}
+}
+
+// TestAPIScanStopOrphaned verifies force-stopping a scan whose process died:
+// the DB row says "running" but no engine is registered in this process.
+func TestAPIScanStopOrphaned(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(500 * time.Millisecond)
+		_, _ = w.Write([]byte("<html><body>shop</body></html>"))
+	}))
+	defer ts.Close()
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "orphan.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	srv := New(st, "")
+	srv.Registry = localRegistry()
+	api := httptest.NewServer(srv.Handler())
+	defer api.Close()
+
+	// simulate an orphaned scan: DB row says running, no engine registered
+	orphan := &core.ScanResult{ID: "orphan-" + fmt.Sprint(time.Now().UnixNano()), Target: ts.URL, Mode: "safe", Status: "running"}
+	if err := st.CreateScan(orphan); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := http.Post(api.URL+"/api/scans/"+orphan.ID+"/stop", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("orphan stop: expected 202, got %d", resp.StatusCode)
+	}
+
+	// the row must now be cancelled
+	scan, err := st.GetScan(orphan.ID)
+	if err != nil || scan == nil {
+		t.Fatalf("get scan: %v", err)
+	}
+	if scan.Status != "cancelled" {
+		t.Fatalf("orphaned scan should be cancelled, got %q", scan.Status)
 	}
 }

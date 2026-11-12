@@ -66,6 +66,11 @@ type ScanSettings struct {
 
 	// Modules
 	Modules []string `json:"modules,omitempty"` // empty = default set for Mode
+
+	// Runner identifies which process started the scan ("web" or "cli").
+	// Used at web-console startup to only fail scans that this server
+	// started (CLI scans may legitimately still be running elsewhere).
+	Runner string `json:"runner,omitempty"`
 }
 
 // DefaultSettings returns conservative, safe-by-default settings.

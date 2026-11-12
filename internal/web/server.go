@@ -280,6 +280,7 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	if body.MaxPages > 0 {
 		settings.MaxPages = body.MaxPages
 	}
+	settings.Runner = "web"
 	settings.Proxy = body.Proxy
 	settings.ProxyPool = body.ProxyPool
 	settings.WAFEvasion = body.WAFEvasion
@@ -422,13 +423,27 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 }
 
 // stopScan cancels a running scan. The runner persists the cancelled status.
+// Scans not registered in this process (orphaned from a dead process, or
+// started via the CLI) are force-marked cancelled so the console is never
+// stuck on a scan it cannot stop.
 func (s *Server) stopScan(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s.mu.Lock()
 	cancel, ok := s.cancels[id]
 	s.mu.Unlock()
 	if !ok {
-		writeErr(w, http.StatusConflict, "scan is not running")
+		// not running here: force-stop if the DB still says running
+		scan, err := s.Store.GetScan(id)
+		if err != nil || scan == nil {
+			writeErr(w, http.StatusNotFound, "scan not found")
+			return
+		}
+		if scan.Status != "running" {
+			writeErr(w, http.StatusConflict, "scan is not running")
+			return
+		}
+		_ = s.Store.FinishScan(id, "cancelled")
+		writeJSON(w, http.StatusAccepted, map[string]string{"scan_id": id, "status": "cancelled"})
 		return
 	}
 	cancel()
@@ -500,14 +515,9 @@ func (s *Server) sendEvent(ctx context.Context, conn *websocket.Conn, ev core.Ev
 // ListenAndServe runs the API server on addr (host:port).
 func (s *Server) ListenAndServe(addr string) error {
 	// scans stuck in "running" cannot survive a restart (no live bus, no
-	// cancel registration) - mark them failed so History stays honest.
-	if err := s.Store.FailStaleRunningScans(); err == nil {
-		// marked stale running scans as failed (silent: only visible when
-		// there were any, via the History table)
-	}
-	// scans stuck in "running" cannot survive a restart (no live bus, no
-	// cancel registration) - mark them failed so History stays honest.
-	_ = s.Store.FailStaleRunningScans()
+	// cancel registration) - but only fail scans THIS server started;
+	// CLI scans may still be running in another process.
+	_ = s.Store.FailStaleWebRunningScans()
 	fmt.Printf("console: http://%s\n", addr)
 	return http.ListenAndServe(addr, s.Handler())
 }

@@ -35,9 +35,34 @@ func (s *Store) FinishScan(id, status string) error {
 
 // FailStaleRunningScans marks scans stuck in "running" (server died or
 // restarted mid-scan) as failed, so History never shows phantom live scans.
-func (s *Store) FailStaleRunningScans() error {
-	_, err := s.db.Exec("UPDATE scans SET status = 'failed', finished_at = ? WHERE status = 'running'", time.Now())
-	return err
+// FailStaleWebRunningScans marks scans stuck in "running" that were started
+// by a WEB console instance (runner=="web") as failed - they cannot survive
+// a server restart. CLI-started scans are left alone: they may legitimately
+// still be running in another process (the console can force-stop them).
+func (s *Store) FailStaleWebRunningScans() error {
+	rows, err := s.db.Query(`SELECT id, metadata FROM scans WHERE status = 'running'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var stale []string
+	for rows.Next() {
+		var id, meta string
+		if err := rows.Scan(&id, &meta); err != nil {
+			continue
+		}
+		var m struct {
+			Runner string `json:"runner"`
+		}
+		if json.Unmarshal([]byte(meta), &m) == nil && m.Runner == "web" {
+			stale = append(stale, id)
+		}
+	}
+	rows.Close()
+	for _, id := range stale {
+		_, _ = s.db.Exec(`UPDATE scans SET status = 'failed', finished_at = ? WHERE id = ?`, time.Now(), id)
+	}
+	return nil
 }
 
 // AddAsset records an asset for a scan (idempotent per scan+value+type).
