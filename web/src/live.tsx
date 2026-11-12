@@ -156,6 +156,10 @@ export function LiveScan({
         setMods((prev) => ({ ...prev, [ev.module]: "done" }));
       } else if (ev.kind === "module_error") {
         setMods((prev) => ({ ...prev, [ev.module]: "error" }));
+      } else if (ev.kind === "modules_snapshot") {
+        // authoritative module-state map: self-heals dropped events
+        const modsMap = (ev as ScanEvent & { data?: { modules?: Record<string, ModState> } }).data?.modules;
+        if (modsMap) setMods(modsMap);
       } else if (ev.kind === "finding") {
         const f = (ev as ScanEvent & { data?: { finding?: Finding } }).data?.finding;
         if (f) setFindings((prev) => [...prev, f]);
