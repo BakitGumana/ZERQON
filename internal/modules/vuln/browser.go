@@ -95,6 +95,13 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 			rendered, err = chromedp.Run[string](bctx, chromedp.OuterHTML("html"))
 		}
 		if err != nil {
+			// A context whose browser never allocated is poisoned: retrying
+			// on it re-runs Allocate and panics chromedp internally when the
+			// first browser process exits (kills the console). Stop rendering.
+			if browserContextDead(bctx) {
+				mc.Logf("browser: allocation failed - skipping remaining renders")
+				return nil
+			}
 			continue // navigation failures (timeouts) are normal on hostile pages
 		}
 		cem.Lock()

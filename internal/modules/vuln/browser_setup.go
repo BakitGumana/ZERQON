@@ -49,14 +49,18 @@ func browserExecPath() (string, bool) {
 
 // newAllocator builds a headless allocator bound to the found browser and
 // returns a ready browser context (v0.23 requires NewContext before Run).
-func newAllocator(parent context.Context, execPath string) (context.Context, context.CancelFunc) {
+func newAllocator(parent context.Context, execPath string, extra ...chromedp.ExecAllocatorOption) (context.Context, context.CancelFunc) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(execPath),
 		chromedp.Flag("headless", true),
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("no-first-run", true),
 		chromedp.Flag("disable-extensions", true),
+		// Edge under load (AV scan, many tabs) can miss the 20s default;
+		// an allocation failure poisons the context, so give it headroom.
+		chromedp.WSURLReadTimeout(45*time.Second),
 	)
+	opts = append(opts, extra...)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(parent, opts...)
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	return ctx, func() {
@@ -79,3 +83,14 @@ func newAllocator(parent context.Context, execPath string) (context.Context, con
 
 // teardownGrace bounds browser teardown so a wedged reaper cannot stall a scan.
 const teardownGrace = 5 * time.Second
+
+// browserContextDead reports whether the root browser context is poisoned:
+// its browser never finished allocating. Reusing such a context re-runs
+// Allocate on it, and chromedp v0.23 then PANICS internally ("close of
+// closed channel", allocate.go:361) when the first browser process exits -
+// that panic killed the whole console. Modules must stop rendering and let
+// a fresh run allocate a new context instead of retrying on one.
+func browserContextDead(bctx context.Context) bool {
+	c := chromedp.FromContext(bctx)
+	return c == nil || c.Browser == nil
+}

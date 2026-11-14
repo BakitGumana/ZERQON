@@ -2,6 +2,7 @@ package vuln
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -37,6 +38,11 @@ type domTarget struct {
 	fragOnly bool // page without parameters: fragment canary only
 }
 
+// errBrowserDead marks a poisoned browser context: its browser never
+// allocated, so the context must not be reused (chromedp re-runs Allocate
+// and panics internally when the first browser process exits).
+var errBrowserDead = errors.New("browser context dead - stop rendering")
+
 // domCanaryExecuted renders u on the module's shared tab and reports
 // whether the canary marker was set. No per-render timeout: a canceled
 // child context poisons the shared tab, so the scan context (Stop /
@@ -47,9 +53,16 @@ func domCanaryExecuted(bctx context.Context, u string) (bool, error) {
 		chromedp.WaitReady("body"),
 	)
 	if err != nil {
+		if browserContextDead(bctx) {
+			return false, errBrowserDead
+		}
 		return false, err
 	}
-	return chromedp.Run[bool](bctx, chromedp.Evaluate[bool](`window.__rmwCanary === 1337`))
+	ok, err := chromedp.Run[bool](bctx, chromedp.Evaluate[bool](`window.__rmwCanary === 1337`))
+	if err != nil && browserContextDead(bctx) {
+		return false, errBrowserDead
+	}
+	return ok, err
 }
 
 func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
@@ -158,6 +171,9 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		u := probeURL.String()
 		ok, err := render(u)
 		if err != nil {
+			if errors.Is(err, errBrowserDead) {
+				return nil // poisoned context: remaining renders would re-allocate
+			}
 			continue
 		}
 		if ok {
@@ -185,6 +201,9 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		u := probeURL.String()
 		ok, err := render(u)
 		if err != nil {
+			if errors.Is(err, errBrowserDead) {
+				return nil // poisoned context: remaining renders would re-allocate
+			}
 			continue
 		}
 		if ok {
