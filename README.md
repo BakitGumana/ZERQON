@@ -23,15 +23,14 @@ Authorised website vulnerability assessment — with a **verification engine** t
 
 ## Quick start
 
-Requires [Go 1.22+](https://go.dev/dl/). Node/npm only needed to rebuild the web UI. The `browser` and `dom_xss` modules need Chrome or Edge installed (auto-detected, skipped honestly otherwise).
+Requires [Go 1.22+](https://go.dev/dl/), plus Node.js/npm **once** to build the web console UI (the repo ships without it). The `browser` and `dom_xss` modules need Chrome or Edge installed (auto-detected, skipped honestly otherwise).
 
 ```bash
 git clone https://github.com/IloveSinigang666/roastmywebsite.git
 cd roastmywebsite
+cd web && npm install && npm run build && cd ..
 go build -o dist/rmw.exe ./cmd/rmw
 ```
-
-**Windows — easiest:** double-click `dist\rmw.exe`. It asks for confirmation, then starts the web console on `127.0.0.1` and offers to open your browser.
 
 Or from the command line:
 
@@ -42,6 +41,58 @@ dist/rmw.exe console                                   # terminal UI
 dist/rmw.exe roast https://target.example --i-have-permission   # full pipeline
 dist/rmw.exe report --scan-id <id> --format html       # report from a stored scan
 ```
+
+## Installing on Windows (with the web console)
+
+### 1. Install the tools (once)
+
+Open **PowerShell** and run — or install each from its website if you prefer:
+
+```powershell
+winget install Git.Git
+winget install GoLang.Go
+winget install OpenJS.NodeJS.LTS   # builds the web console UI
+```
+
+Close and reopen PowerShell afterwards so the updated `PATH` is picked up. Chrome or Edge is only needed for the `browser` and `dom_xss` modules — every recent Windows 10/11 machine already ships Edge, so you're covered.
+
+### 2. Get and build the tool
+
+```powershell
+cd $env:USERPROFILE\Desktop        # or wherever you keep projects
+git clone https://github.com/IloveSinigang666/roastmywebsite.git
+cd roastmywebsite
+
+# build the web console UI (skip only if you want CLI-only use)
+cd web
+npm install
+npm run build                       # outputs to web\dist, which rmw serves automatically
+cd ..
+
+# build the executable
+go build -o dist\rmw.exe .\cmd\rmw
+```
+
+### 3. Start the web console
+
+**Easiest:** double-click `dist\rmw.exe` in File Explorer. It asks for confirmation, starts the console, and offers to open your browser.
+
+Or from PowerShell:
+
+```powershell
+.\dist\rmw.exe web
+```
+
+Then open **http://127.0.0.1:8080** in your browser. The console is bound to `127.0.0.1` only — nothing is reachable from the network. Enter a target on the **Scan** screen, pick a mode, tick the permission checkbox, and GO; findings appear live and are stored for the Findings/History screens.
+
+> If port 8080 is taken, use another: `.\dist\rmw.exe web --addr 127.0.0.1:9000`
+
+### Troubleshooting
+
+- **`go` / `npm` / `git` is not recognized** — restart PowerShell after installing; Windows only refreshes `PATH` on new sessions.
+- **Console shows "console UI not built"** — you skipped the `npm install && npm run build` step in `web\`.
+- **Windows SmartScreen blocked the exe** — it's unsigned; click *More info* → *Run anyway*, or build it yourself as above.
+- **Chrome/Edge not found** — the browser modules skip themselves honestly; install Chrome or point `rmw` at your browser if prompted.
 
 ## Scan modes
 
@@ -59,9 +110,9 @@ Passive and safe need no permission flag; everything above safe requires `--i-ha
 
 `--waf-evasion` enables the full bundle. Individual techniques: `--jitter`, `--rotate-ua`, `--proxy-pool`, `--randomize-headers`, `--rotate-referer`, `--human-timing`, `--payload-encoding`, `--waf-adapt`, `--auto-backoff`, `--captcha-action`, `--rotate-protocol`, `--chunked`, `--pad-requests`, `--param-pollution`, `--normalize-paths`, `--doh`, `--tls-rotate`. All are also available as toggles in the console Settings screen.
 
-## Rebuilding the web console (optional)
+## Rebuilding the web console
 
-The repo ships without the built UI. To build it:
+The built UI is not committed to the repo, so you must build it once before using the web console (see the install steps above). Re-run it whenever you change anything under `web/src`:
 
 ```bash
 cd web
