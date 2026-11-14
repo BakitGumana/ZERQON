@@ -122,7 +122,7 @@ func (s *Server) listTemplates(w http.ResponseWriter, r *http.Request) {
 	out := struct {
 		Templates []*templates.Template `json:"templates"`
 		Errors    []string              `json:"errors"`
-	}{Templates: loaded}
+	}{Templates: loaded, Errors: []string{}}
 	if out.Templates == nil {
 		out.Templates = []*templates.Template{}
 	}

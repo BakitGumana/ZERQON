@@ -61,7 +61,7 @@ export type TemplateT = {
   severity: string;
   description: string;
   remediation: string;
-  paths: string[];
+  paths?: string[] | null;
 };
 
 export type ModuleInfo = {

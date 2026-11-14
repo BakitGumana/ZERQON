@@ -65,12 +65,16 @@ function TemplatesScreen() {
 
   useEffect(() => {
     fetch("/api/templates")
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(`api ${r.status}`);
+        return r.json();
+      })
       .then(setData)
       .catch(() => setData({ templates: [], errors: [] }));
   }, []);
 
   if (!data) return <p className="muted">loading templates…</p>;
+  const errors = data.errors ?? [];
 
   return (
     <>
@@ -81,7 +85,7 @@ function TemplatesScreen() {
         <span className="mono">%APPDATA%\roastmywebsite\templates</span>) — they run
         as regular scan modules. See the example in the repo.
       </p>
-      {data.templates.length === 0 && data.errors.length === 0 && (
+      {data.templates.length === 0 && errors.length === 0 && (
         <div className="panel soon">
           <p><b>No user templates loaded.</b></p>
           <p className="muted">The built-in modules cover recon and vulnerability checks; templates add your own path/match checks without code.</p>
@@ -96,16 +100,16 @@ function TemplatesScreen() {
             </div>
             <p className="muted small">{t.description || t.id}</p>
             <div className="mchecks mono small muted">
-              {t.paths.length} path{t.paths.length === 1 ? "" : "s"} · {t.severity || "medium"}
+              {(t.paths ?? []).length} path{(t.paths ?? []).length === 1 ? "" : "s"} · {t.severity || "medium"}
             </div>
           </div>
         ))}
       </div>
-      {data.errors.length > 0 && (
+      {errors.length > 0 && (
         <>
           <h2 className="sect">Load errors</h2>
           <div className="panel err mono">
-            {data.errors.map((e, i) => <div key={i}>{e}</div>)}
+            {errors.map((e, i) => <div key={i}>{e}</div>)}
           </div>
         </>
       )}
@@ -517,7 +521,10 @@ export default function App() {
             </span>
           </div>
         ))}
-        <div className="foot">v2.0.0 · engine ready<br />127.0.0.1</div>
+        <div className="foot">v2.0.0 · engine ready<br />127.0.0.1<br />
+          <a href="https://github.com/IloveSinigang666/roastmywebsite" target="_blank" rel="noreferrer" style={{ color: "inherit", textDecoration: "underline" }}>github.com/IloveSinigang666/roastmywebsite</a><br />
+          © 2026 · AGPL-3.0
+        </div>
       </aside>
 
       <main className="content">

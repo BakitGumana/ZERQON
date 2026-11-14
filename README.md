@@ -77,4 +77,8 @@ npm run build    # outputs to web/dist, which rmw serves automatically
 
 ## License
 
-See [LICENSE](LICENSE).
+Licensed under the **GNU Affero General Public License v3.0** — see [LICENSE](LICENSE).
+
+Copyright © 2026 **IloveSinigang666** — original author and project home: <https://github.com/IloveSinigang666/roastmywebsite>
+
+If you copy or modify this project, the AGPL-3.0 requires you to keep this copyright notice and license intact, state your changes, and share your modified source (including when you run it as a network service). Copies that strip this attribution and claim original authorship are license violations and are subject to takedown.
