@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -515,6 +516,12 @@ func (s *Server) scanEvents(w http.ResponseWriter, r *http.Request) {
 	// discard) to keep control frames flowing.
 	conn.SetReadLimit(512)
 	go func() {
+		// never let a panic in this helper kill the whole console
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("ws drain panicked: %v\n%s", r, debug.Stack())
+			}
+		}()
 		for {
 			if _, _, err := conn.Read(r.Context()); err != nil {
 				return

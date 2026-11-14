@@ -13,10 +13,16 @@ import (
 	"github.com/inconshreveable/mousetrap"
 
 	"github.com/IloveSinigang666/roastmywebsite/internal/cli"
+	"github.com/IloveSinigang666/roastmywebsite/internal/logx"
 	"github.com/IloveSinigang666/roastmywebsite/internal/web"
 )
 
 func main() {
+	// Crash evidence must survive the console window: tee stderr (including
+	// runtime panic traces) to a log file before anything else runs.
+	if err := logx.TeeStderr(logx.DefaultLogPath()); err != nil {
+		println("log tee unavailable:", err.Error())
+	}
 	// Double-click mode: Explorer parent + no arguments → console launcher.
 	if len(os.Args) == 1 && mousetrap.StartedByExplorer() {
 		if err := web.LaunchInteractive(); err != nil {

@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"log"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 )
@@ -40,6 +42,12 @@ func WatchRequests(ctx context.Context, bus *EventBus, interval time.Duration, s
 	}()
 
 	go func() {
+		// never let a panic here kill the whole process
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("watch requests panicked: %v\n%s", r, debug.Stack())
+			}
+		}()
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {

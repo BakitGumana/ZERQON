@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -301,7 +303,16 @@ func runModuleBounded(ctx context.Context, m Module, mc *ModuleContext, deadline
 	mctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	ch := make(chan error, 1)
-	go func() { ch <- m.Run(mctx, mc) }()
+	go func() {
+		// a panicking module must never kill the whole scan process
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("module %s panicked: %v\n%s", m.Name(), r, debug.Stack())
+				ch <- fmt.Errorf("module panicked: %v", r)
+			}
+		}()
+		ch <- m.Run(mctx, mc)
+	}()
 	select {
 	case err := <-ch:
 		return err
