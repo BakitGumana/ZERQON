@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log"
 	"math/rand"
 	"net/http"
 	"net/url"
@@ -50,28 +51,94 @@ type Client struct {
 
 	failStreak    int    // consecutive transport failures against the target
 	unreachable   bool   // fires once when the streak hits the threshold
+	probing       bool   // a liveness probe is running
 	OnUnreachable func() // set by runners: cancel the scan on dead target
 }
 
 // maxConsecFails is the dead-target threshold: this many transport errors
-// in a row (any request, any module) means the port is gone.
+// in a row (any request, any module) means the port may be gone.
 const maxConsecFails = 10
 
-// noteFail bumps the consecutive-failure streak and fires OnUnreachable
-// exactly once when the target looks dead.
+// probeWindow is how long a failing target gets to answer a liveness probe
+// before the scan is cancelled; probeGap spaces the attempts out.
+const (
+	probeWindow = 90 * time.Second
+	probeGap    = 5 * time.Second
+)
+
+// noteFail bumps the consecutive-failure streak. When it reaches the
+// threshold the scan does not die at once: the rate is cut so a fragile
+// server can recover, and a probe window (gentle probes for up to
+// probeWindow) gives it a fair chance to answer again. A live server that
+// drops connections under load used to end scans after ~60 requests; a
+// truly dead port fails the whole window and gets cancelled.
 func (c *Client) noteFail(rawURL string) {
 	if !c.isTargetHost(rawURL) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.failStreak++
-	if c.failStreak >= maxConsecFails && !c.unreachable {
-		c.unreachable = true
-		if c.OnUnreachable != nil {
-			go c.OnUnreachable()
-		}
+	if c.failStreak < maxConsecFails || c.unreachable || c.probing {
+		c.mu.Unlock()
+		return
 	}
+	c.probing = true
+	c.mu.Unlock()
+
+	// storm response: back the load off so the server can breathe
+	c.bucket.Reduce(0.5)
+
+	alive := c.probeWindow()
+
+	c.mu.Lock()
+	c.probing = false
+	if alive {
+		c.failStreak = 0
+		c.mu.Unlock()
+		log.Printf("httpclient: target dropped %d requests in a row but answered within the probe window - rate reduced, continuing scan", maxConsecFails)
+		return
+	}
+	c.unreachable = true
+	c.mu.Unlock()
+
+	if c.OnUnreachable != nil {
+		go c.OnUnreachable()
+	}
+}
+
+// probeWindow keeps asking the target whether it is alive until the window
+// runs out. School/small servers refuse connections under load for tens of
+// seconds and then answer again; a single probe during a storm wrongly
+// confirmed death.
+func (c *Client) probeWindow() bool {
+	deadline := time.Now().Add(probeWindow)
+	for {
+		if c.targetAlive() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(probeGap)
+	}
+}
+
+// targetAlive probes the scan target to confirm a dead target before the
+// scan is cancelled. It uses the scanner's OWN stealth transport: a probe on
+// plain Go TLS is dropped by TLS-fingerprint filtering (observed: handshake
+// timeout where curl succeeds), which would make "verify before cancel"
+// verify false forever and keep killing throttled scans. ANY response - even
+// 403/429 - proves the server is up.
+func (c *Client) targetAlive() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	e := c.pick()
+	_, err := c.sendWith(c.chooseClient(e, false), e, ctx,
+		http.MethodGet, c.st.Target, nil, nil)
+	if err != nil {
+		return false
+	}
+	return true
 }
 
 func (c *Client) noteSuccess(rawURL string) {
@@ -114,6 +181,11 @@ func newTransport(settings *core.ScanSettings, proxyURL string) (*http.Transport
 			return nil, fmt.Errorf("httpclient: bad proxy %q: %w", proxyURL, err)
 		}
 		t.Proxy = http.ProxyURL(u)
+	} else if !settings.TLSRotate {
+		// direct + no rotation: race every resolved address on the standard
+		// stack (multi-A-record targets may list a dead address); h2 stays
+		// available as before
+		t.DialTLSContext = dialPlainTLSContext(true)
 	}
 	return t, nil
 }
@@ -169,6 +241,10 @@ func New(settings *core.ScanSettings) (*Client, error) {
 				return nil, fmt.Errorf("httpclient: bad proxy %q: %w", p, err)
 			}
 			t11.Proxy = http.ProxyURL(u)
+		} else if !st.TLSRotate {
+			// direct + no rotation: race addresses, but HTTP/1.1 only (see
+			// TLSNextProto above) so no h2 in ALPN
+			t11.DialTLSContext = dialPlainTLSContext(false)
 		}
 		if st.TLSRotate {
 			if p != "" {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
@@ -29,6 +30,130 @@ var tlsFingerprints = []utls.ClientHelloID{
 	utls.HelloSafari_Auto,
 }
 
+// maxRaceIPs bounds how many resolved addresses get raced per connection.
+const maxRaceIPs = 8
+
+// resolveAddrs turns a host into raceable ip:port addresses. It returns nil
+// when racing is unnecessary: the host is an IP literal, the lookup found a
+// single address, or the lookup failed (the standard dial of addr is the
+// fallback). Real targets often list a dead second A record; dialing one
+// address per connection blackholed every request behind it.
+func resolveAddrs(ctx context.Context, host, addr string) []string {
+	if net.ParseIP(host) != nil {
+		return nil
+	}
+	ips, err := net.DefaultResolver.LookupHost(ctx, host)
+	if err != nil || len(ips) <= 1 {
+		return nil
+	}
+	if len(ips) > maxRaceIPs {
+		ips = ips[:maxRaceIPs]
+	}
+	_, port, _ := net.SplitHostPort(addr)
+	addrs := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		addrs = append(addrs, net.JoinHostPort(ip, port))
+	}
+	return addrs
+}
+
+// raceDial runs dial against every address at once and returns the first
+// connection whose TLS handshake completed; the losers unwind and close
+// their sockets. A dead address that accepts TCP but never answers TLS can
+// no longer stall the request: a live sibling wins the race.
+func raceDial(ctx context.Context, addrs []string, dial func(context.Context, string) (net.Conn, error)) (net.Conn, error) {
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("httpclient: no addresses to dial")
+	}
+	if len(addrs) == 1 {
+		return dial(ctx, addrs[0])
+	}
+	type result struct {
+		conn net.Conn
+		err  error
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ch := make(chan result, len(addrs))
+	for _, a := range addrs {
+		go func(addr string) {
+			conn, err := dial(rctx, addr)
+			if err != nil {
+				ch <- result{err: err}
+				return
+			}
+			select {
+			case ch <- result{conn: conn}:
+			case <-rctx.Done(): // another address won: drop ours
+				conn.Close()
+			}
+		}(a)
+	}
+	var firstErr error
+	for i := 0; i < len(addrs); i++ {
+		r := <-ch
+		if r.conn != nil {
+			cancel()
+			// a handshake that finished just as we cancelled still reports
+			// success: drain and close those leftovers
+			go func(n int) {
+				for j := 0; j < n; j++ {
+					if d := <-ch; d.conn != nil {
+						d.conn.Close()
+					}
+				}
+			}(len(addrs) - i - 1)
+			return r.conn, nil
+		}
+		if firstErr == nil {
+			firstErr = r.err
+		}
+	}
+	return nil, firstErr
+}
+
+// dialPlainTLSContext races the resolved addresses on the standard TLS
+// stack. Installed on direct (non-proxied, non-rotated) transports. allowH2
+// controls ALPN: the default transport may upgrade to h2, the forced-1.1
+// transport must not offer it.
+func dialPlainTLSContext(allowH2 bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if network != "tcp" {
+			return nil, fmt.Errorf("httpclient: tls dial supports tcp only, got %s", network)
+		}
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		dial := func(ctx context.Context, a string) (net.Conn, error) {
+			return plainTLSDial(ctx, a, host, false, allowH2)
+		}
+		addrs := resolveAddrs(ctx, host, addr)
+		if addrs == nil {
+			return dial(ctx, addr)
+		}
+		return raceDial(ctx, addrs, dial)
+	}
+}
+
+func plainTLSDial(ctx context.Context, addr, host string, insecure, allowH2 bool) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 15 * time.Second}
+	raw, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	cfg := &tls.Config{ServerName: host, InsecureSkipVerify: insecure}
+	if allowH2 {
+		cfg.NextProtos = []string{"h2", "http/1.1"}
+	}
+	conn := tls.Client(raw, cfg)
+	if err := conn.HandshakeContext(ctx); err != nil {
+		raw.Close()
+		return nil, fmt.Errorf("httpclient: tls handshake: %w", err)
+	}
+	return conn, nil
+}
+
 // dialTLSContext builds a DialTLSContext that rotates fingerprints. When
 // insecure is true (tests, self-signed targets) verification is skipped.
 // proxied requests tunnel through CONNECT before the handshake.
@@ -42,11 +167,19 @@ func dialTLSContext(rng *rand.Rand, insecure bool) func(ctx context.Context, net
 			return nil, err
 		}
 		cfg := &utls.Config{ServerName: host, InsecureSkipVerify: insecure, NextProtos: []string{"http/1.1"}}
-		conn, err := utlsDial(ctx, addr, cfg, rng)
-		if err != nil {
-			return nil, err
+		dial := func(ctx context.Context, a string) (net.Conn, error) {
+			d := &net.Dialer{Timeout: 15 * time.Second}
+			raw, err := d.DialContext(ctx, "tcp", a)
+			if err != nil {
+				return nil, err
+			}
+			return utlsDialOn(ctx, raw, cfg, rng)
 		}
-		return conn, nil
+		addrs := resolveAddrs(ctx, host, addr)
+		if addrs == nil {
+			return dial(ctx, addr)
+		}
+		return raceDial(ctx, addrs, dial)
 	}
 }
 
@@ -89,26 +222,28 @@ func dialTLSViaProxy(rng *rand.Rand, proxyURL string, insecure bool) func(ctx co
 			return nil, err2
 		}
 		cfg := &utls.Config{ServerName: host, InsecureSkipVerify: insecure, NextProtos: []string{"http/1.1"}}
-		return utlsDialOn(conn, addr, cfg, rng)
+		return utlsDialOn(ctx, conn, cfg, rng)
 	}
 }
 
-func utlsDial(ctx context.Context, addr string, cfg *utls.Config, rng *rand.Rand) (net.Conn, error) {
-	d := &net.Dialer{Timeout: 15 * time.Second}
-	raw, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, err
-	}
-	return utlsDialOn(raw, addr, cfg, rng)
-}
-
-func utlsDialOn(raw net.Conn, addr string, cfg *utls.Config, rng *rand.Rand) (net.Conn, error) {
-	u := utls.UClient(raw, cfg, tlsFingerprints[rng.Intn(len(tlsFingerprints))])
-	if err := u.HandshakeContext(context.Background()); err != nil {
+func utlsDialOn(ctx context.Context, raw net.Conn, cfg *utls.Config, rng *rand.Rand) (net.Conn, error) {
+	u := utls.UClient(raw, cfg, pickFingerprint(rng))
+	if err := u.HandshakeContext(ctx); err != nil {
 		raw.Close()
 		return nil, fmt.Errorf("httpclient: tls handshake: %w", err)
 	}
 	return u, nil
+}
+
+// fpMu guards rng below: several connections can dial concurrently and
+// math/rand is not safe for unsynchronized use.
+var fpMu sync.Mutex
+
+// pickFingerprint chooses a random ClientHello from the pool.
+func pickFingerprint(rng *rand.Rand) utls.ClientHelloID {
+	fpMu.Lock()
+	defer fpMu.Unlock()
+	return tlsFingerprints[rng.Intn(len(tlsFingerprints))]
 }
 
 // applyTLSRotate force-enables HTTP/1.1 and installs the rotating dialer on
