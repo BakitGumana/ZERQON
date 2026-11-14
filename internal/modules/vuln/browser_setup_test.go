@@ -2,6 +2,7 @@ package vuln
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"testing"
 	"time"
@@ -22,27 +23,44 @@ func fakeBrowserPath(t *testing.T) string {
 	}
 }
 
-// TestBrowserContextDeadAfterFailedAllocate pins the console-killer bug:
-// chromedp v0.23 panics internally ("close of closed channel") when a root
-// context whose first Allocate failed is reused - the retry re-runs
-// Allocate, and the exit goroutine of the FIRST browser closes the channel
-// the SECOND browser's exit goroutine also closes. The guard must flag the
-// poisoned context so modules stop rendering instead of retrying.
-func TestBrowserContextDeadAfterFailedAllocate(t *testing.T) {
+// TestBrowserSessionPoisonedAfterFailedAllocate pins the console-killer bug:
+// chromedp v0.23 panics internally ("close of closed channel",
+// allocate.go:361) when a root context whose first Allocate failed is used
+// again - the retry re-runs Allocate, and the exit goroutine of the FIRST
+// browser closes the channel that the SECOND browser's exit goroutine also
+// closes. That panic killed the whole console. The session must mark itself
+// dead after the failed call and refuse every later call.
+func TestBrowserSessionPoisonedAfterFailedAllocate(t *testing.T) {
 	parent, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	bctx, _ := newAllocator(parent, fakeBrowserPath(t),
+	sess, root, teardown := newBrowserSession(parent, fakeBrowserPath(t),
 		chromedp.WSURLReadTimeout(time.Second))
+	defer teardown()
+	bctx, bcancel := context.WithTimeout(root, 10*time.Second)
+	defer bcancel()
 
-	err := chromedp.Do(bctx,
+	err := sess.Do(bctx,
 		chromedp.Navigate("http://127.0.0.1:1/"),
 		chromedp.WaitReady("body"),
 	)
 	if err == nil {
 		t.Fatal("expected the first render to fail against the fake browser")
 	}
-	if !browserContextDead(bctx) {
-		t.Fatal("guard must flag the context as poisoned after a failed allocation")
+	if !sess.Dead() {
+		t.Fatal("session must mark itself dead after a failed allocation")
 	}
+
+	// The second call must bounce off the session guard. Without the guard
+	// it re-allocates and chromedp's exit goroutine panics asynchronously
+	// (killing the whole test binary - a crash here IS the regression).
+	err2 := sess.Do(bctx,
+		chromedp.Navigate("http://127.0.0.1:1/"),
+		chromedp.WaitReady("body"),
+	)
+	if !errors.Is(err2, errBrowserDead) {
+		t.Fatalf("second Do must return errBrowserDead, got %v", err2)
+	}
+	// give any would-be async panic time to fire if the guard ever regresses
+	time.Sleep(500 * time.Millisecond)
 }

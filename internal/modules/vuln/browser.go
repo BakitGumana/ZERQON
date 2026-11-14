@@ -2,6 +2,7 @@ package vuln
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -41,18 +42,21 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 		return nil
 	}
 
-	allocCtx, allocCancel := newAllocator(ctx, execPath)
-	defer allocCancel()
+	sess, root, teardown := newBrowserSession(ctx, execPath)
+	defer teardown()
 
 	// one tab + module deadline: per-render cancellation poisons a shared
 	// tab (chromedp v0.23)
-	bctx, bcancel := context.WithTimeout(allocCtx, 2*time.Minute)
+	bctx, bcancel := context.WithTimeout(root, 2*time.Minute)
 	defer bcancel()
 
-	// console-error listener for the shared tab
+	// console-error listener for the shared tab. Listen may allocate the
+	// browser, so its failure poisons the session - never ignore it (the
+	// ignored error used to let the render loop re-allocate the context,
+	// which panicked chromedp internally and killed the console).
 	consoleErrs := []string{}
 	var cem sync.Mutex
-	chromedp.Listen(bctx, func(ev interface{}) {
+	if err := sess.Listen(bctx, func(ev interface{}) {
 		switch e := ev.(type) {
 		case *runtime.EventConsoleAPICalled:
 			if string(e.Type) != "error" && string(e.Type) != "warning" {
@@ -76,7 +80,14 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 				cem.Unlock()
 			}
 		}
-	})
+	}); err != nil {
+		if errors.Is(err, errBrowserDead) {
+			mc.Logf("browser: allocation failed - skipping module")
+			return nil
+		}
+		mc.Logf("browser: event listener failed - skipping module")
+		return nil
+	}
 
 	var findings []core.Candidate
 	for _, page := range pages {
@@ -86,19 +97,18 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 		// No per-render child context: in chromedp v0.23 canceling a child
 		// context closes the shared tab, killing the remaining renders. The
 		// module deadline (2 min) and the scan context bound renders instead.
-		err := chromedp.Do(bctx,
+		err := sess.Do(bctx,
 			chromedp.Navigate(page),
 			chromedp.WaitReady("body"),
 		)
 		var rendered string
 		if err == nil {
-			rendered, err = chromedp.Run[string](bctx, chromedp.OuterHTML("html"))
+			rendered, err = browserRun(sess, bctx, chromedp.OuterHTML("html"))
 		}
 		if err != nil {
-			// A context whose browser never allocated is poisoned: retrying
-			// on it re-runs Allocate and panics chromedp internally when the
-			// first browser process exits (kills the console). Stop rendering.
-			if browserContextDead(bctx) {
+			// the session refuses poisoned contexts, so this error means a
+			// dead browser or a failed render - never retry into a panic
+			if errors.Is(err, errBrowserDead) {
 				mc.Logf("browser: allocation failed - skipping remaining renders")
 				return nil
 			}

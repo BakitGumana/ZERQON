@@ -2,8 +2,10 @@ package vuln
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/chromedp/chromedp"
@@ -84,13 +86,74 @@ func newAllocator(parent context.Context, execPath string, extra ...chromedp.Exe
 // teardownGrace bounds browser teardown so a wedged reaper cannot stall a scan.
 const teardownGrace = 5 * time.Second
 
-// browserContextDead reports whether the root browser context is poisoned:
-// its browser never finished allocating. Reusing such a context re-runs
-// Allocate on it, and chromedp v0.23 then PANICS internally ("close of
-// closed channel", allocate.go:361) when the first browser process exits -
-// that panic killed the whole console. Modules must stop rendering and let
-// a fresh run allocate a new context instead of retrying on one.
-func browserContextDead(bctx context.Context) bool {
-	c := chromedp.FromContext(bctx)
-	return c == nil || c.Browser == nil
+// errBrowserDead marks a poisoned browser session: its browser never
+// allocated, so the context must not be used again.
+var errBrowserDead = errors.New("browser context dead - stop rendering")
+
+// browserSession guards every chromedp entry point of one root context.
+//
+// In chromedp v0.23 a root context whose first Allocate failed is POISONED:
+// any later call re-runs Allocate on it, and when the first browser process
+// exits chromedp closes an already-closed channel inside its own goroutine
+// ("close of closed channel", allocate.go:361) - a panic that killed the
+// whole console. The session marks itself dead after any call that leaves
+// the browser unallocated (Listen can fail this way too - its error used to
+// be discarded, which is exactly how a retry re-allocated the context) and
+// then refuses every further call.
+type browserSession struct {
+	dead atomic.Bool
+}
+
+// Dead reports whether the session's browser never allocated.
+func (s *browserSession) Dead() bool { return s.dead.Load() }
+
+func (s *browserSession) markDeadIfPoisoned(ctx context.Context) {
+	if c := chromedp.FromContext(ctx); c == nil || c.Browser == nil {
+		s.dead.Store(true)
+	}
+}
+
+// newBrowserSession builds a headless allocator, wraps it in a guarded
+// session, and returns the root context (derive timeouts from it).
+func newBrowserSession(parent context.Context, execPath string, extra ...chromedp.ExecAllocatorOption) (*browserSession, context.Context, context.CancelFunc) {
+	ctx, teardown := newAllocator(parent, execPath, extra...)
+	return &browserSession{}, ctx, teardown
+}
+
+// Do runs render steps on the shared tab.
+func (s *browserSession) Do(ctx context.Context, steps ...chromedp.Action[chromedp.Void]) error {
+	if s.dead.Load() {
+		return errBrowserDead
+	}
+	err := chromedp.Do(ctx, steps...)
+	if err != nil {
+		s.markDeadIfPoisoned(ctx)
+	}
+	return err
+}
+
+// Listen registers an event listener. Like Do it may allocate the browser.
+func (s *browserSession) Listen(ctx context.Context, fn func(ev any)) error {
+	if s.dead.Load() {
+		return errBrowserDead
+	}
+	err := chromedp.Listen(ctx, fn)
+	if err != nil {
+		s.markDeadIfPoisoned(ctx)
+	}
+	return err
+}
+
+// browserRun runs one typed action. A free function because Go methods
+// cannot have type parameters.
+func browserRun[T any](s *browserSession, ctx context.Context, a chromedp.Action[T]) (T, error) {
+	var zero T
+	if s.dead.Load() {
+		return zero, errBrowserDead
+	}
+	v, err := chromedp.Run[T](ctx, a)
+	if err != nil {
+		s.markDeadIfPoisoned(ctx)
+	}
+	return v, err
 }

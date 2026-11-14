@@ -38,31 +38,21 @@ type domTarget struct {
 	fragOnly bool // page without parameters: fragment canary only
 }
 
-// errBrowserDead marks a poisoned browser context: its browser never
-// allocated, so the context must not be reused (chromedp re-runs Allocate
-// and panics internally when the first browser process exits).
-var errBrowserDead = errors.New("browser context dead - stop rendering")
+// errBrowserDead lives in browser_setup.go (shared with the browser module).
 
 // domCanaryExecuted renders u on the module's shared tab and reports
 // whether the canary marker was set. No per-render timeout: a canceled
 // child context poisons the shared tab, so the scan context (Stop /
 // dead-target) and the module deadline bound renders instead.
-func domCanaryExecuted(bctx context.Context, u string) (bool, error) {
-	err := chromedp.Do(bctx,
+func domCanaryExecuted(s *browserSession, bctx context.Context, u string) (bool, error) {
+	err := s.Do(bctx,
 		chromedp.Navigate(u),
 		chromedp.WaitReady("body"),
 	)
 	if err != nil {
-		if browserContextDead(bctx) {
-			return false, errBrowserDead
-		}
 		return false, err
 	}
-	ok, err := chromedp.Run[bool](bctx, chromedp.Evaluate[bool](`window.__rmwCanary === 1337`))
-	if err != nil && browserContextDead(bctx) {
-		return false, errBrowserDead
-	}
-	return ok, err
+	return browserRun(s, bctx, chromedp.Evaluate[bool](`window.__rmwCanary === 1337`))
 }
 
 func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
@@ -71,8 +61,8 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		mc.Logf("dom_xss: no Chrome/Edge found — skipping (install Chrome or Edge for this module)")
 		return nil
 	}
-	allocCtx, allocCancel := newAllocator(ctx, execPath)
-	defer allocCancel()
+	sess, root, teardown := newBrowserSession(ctx, execPath)
+	defer teardown()
 	max := m.MaxRenders
 	if max <= 0 {
 		max = 15
@@ -106,7 +96,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 
 	// one tab for the whole module run, bounded by a module deadline:
 	// per-render cancellation poisons a shared tab (chromedp v0.23).
-	bctx, bcancel := context.WithTimeout(allocCtx, 2*time.Minute)
+	bctx, bcancel := context.WithTimeout(root, 2*time.Minute)
 	defer bcancel()
 
 	render := func(u string) (bool, error) {
@@ -116,7 +106,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 			strings.Contains(static.Body, canaryPayload) {
 			return false, nil
 		}
-		ok, err := domCanaryExecuted(bctx, u)
+		ok, err := domCanaryExecuted(sess, bctx, u)
 		if err != nil {
 			return false, err
 		}
@@ -124,7 +114,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 			return false, nil
 		}
 		// confirm once more before asserting
-		return domCanaryExecuted(bctx, u)
+		return domCanaryExecuted(sess, bctx, u)
 	}
 
 	report := func(tg domTarget, variant, u string) error {
@@ -142,7 +132,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 			Baseline:    &core.Probe{Status: 200, Body: "dom: canary not executed"},
 			Payload:     &core.Probe{Status: 200, Body: "dom: canary executed"},
 			Resend: func(rctx context.Context) (*core.Probe, error) {
-				ok2, err := domCanaryExecuted(bctx, u)
+				ok2, err := domCanaryExecuted(sess, bctx, u)
 				if err != nil {
 					return nil, err
 				}
