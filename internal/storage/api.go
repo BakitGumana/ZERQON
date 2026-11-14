@@ -3,10 +3,14 @@ package storage
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
+
+// ErrScanNotFound is returned when a scan id does not exist.
+var ErrScanNotFound = errors.New("scan not found")
 
 func mustUnmarshalJSON(s string, v any) bool {
 	return json.Unmarshal([]byte(s), v) == nil
@@ -83,9 +87,10 @@ func (s *Store) ListScans(limit int) ([]ScanRow, error) {
 	return out, nil
 }
 
-// UpdateScanRequests records the total request count for a scan.
+// UpdateScanRequests records the total request count for a scan and refreshes
+// its heartbeat (called periodically while a scan runs).
 func (s *Store) UpdateScanRequests(id string, n int64) error {
-	_, err := s.db.Exec(`UPDATE scans SET requests = ? WHERE id = ?`, n, id)
+	_, err := s.db.Exec(`UPDATE scans SET requests = ?, heartbeat_at = ? WHERE id = ?`, n, time.Now(), id)
 	return err
 }
 
@@ -118,7 +123,7 @@ func (s *Store) ScanStats(id string) (*Stats, error) {
 		return nil, err
 	}
 	if scan == nil {
-		return nil, fmt.Errorf("scan %s not found", id)
+		return nil, fmt.Errorf("%w: %s", ErrScanNotFound, id)
 	}
 	counts, err := s.CountFindings(id)
 	if err != nil {

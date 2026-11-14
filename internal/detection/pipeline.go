@@ -291,6 +291,14 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 			Content: fmt.Sprintf("WAF detected: %s (blocked=%v)", waf.Name, waf.Blocked),
 		})
 	}
+	// DNS-only checks (e.g. email security) have no HTTP probe attached:
+	// leave an honest note so every finding carries at least one evidence row.
+	if len(f.Evidence) == 0 {
+		f.Evidence = append(f.Evidence, core.Evidence{
+			Kind:    "note",
+			Content: "verified via DNS lookup — no HTTP request attached",
+		})
+	}
 	return f
 }
 

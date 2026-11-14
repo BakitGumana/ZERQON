@@ -71,17 +71,15 @@ func NewModuleContext(name string, s *ScanSettings, sc *Scope, b *EventBus, sh *
 // CanRequest checks and consumes one request from the SCAN-WIDE budget,
 // bumps both counters, and publishes a progress tick for the live console.
 // The budget is shared across all modules: MaxRequests caps the whole scan,
-// not each module individually.
+// not each module individually. MaxRequests <= 0 means unlimited: requests
+// are still counted (the live counter must stay truthful).
 func (mc *ModuleContext) CanRequest(ctx context.Context) bool {
-	if mc.Settings.MaxRequests <= 0 {
-		return true
-	}
 	total := int64(0)
 	if mc.Shared != nil {
 		total = mc.Shared.IncRequests()
 	}
 	atomic.AddInt64(&mc.requests, 1)
-	if total > int64(mc.Settings.MaxRequests) {
+	if mc.Settings.MaxRequests > 0 && total > int64(mc.Settings.MaxRequests) {
 		return false
 	}
 	if mc.Bus != nil && total%5 == 1 {
@@ -276,8 +274,49 @@ type Engine struct {
 	Finder   FindingSink
 	Assets   AssetSink
 	Client   HTTPDoer    // shared, rate-limited client
-	OOB      OOBRecorder // optional out-of-band callback listenerfor all modules
+	OOB      OOBRecorder // optional out-of-band callback listener for all modules
 	ScanID   string
+
+	// ModuleDeadline bounds one module's wall time so a wedged module can
+	// never keep the whole scan running forever. Zero = default (20 min).
+	ModuleDeadline time.Duration
+	// StopGrace is how long a module may take to exit after the scan is
+	// cancelled before it is abandoned. Zero = default (4s).
+	StopGrace time.Duration
+}
+
+// Hard bounds for module execution: the deadline is a catastrophic-wedge
+// guard (legit modules finish far sooner), the stop grace keeps Stop
+// responsive even when a module ignores cancellation.
+const (
+	defaultModuleDeadline = 20 * time.Minute
+	defaultStopGrace      = 4 * time.Second
+)
+
+// runModuleBounded runs one module with hard bounds. When the scan context
+// is cancelled, a module that does not exit within stopGrace is abandoned
+// (its goroutine may leak) instead of holding the scan open. The wall-clock
+// deadline covers wedges no cancellation can reach.
+func runModuleBounded(ctx context.Context, m Module, mc *ModuleContext, deadline, stopGrace time.Duration) error {
+	mctx, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	ch := make(chan error, 1)
+	go func() { ch <- m.Run(mctx, mc) }()
+	select {
+	case err := <-ch:
+		return err
+	case <-mctx.Done():
+		if ctx.Err() != nil {
+			// scan stopped: give the module a moment to notice, then move on
+			select {
+			case err := <-ch:
+				return err
+			case <-time.After(stopGrace):
+				return fmt.Errorf("module did not stop within %v - abandoned", stopGrace)
+			}
+		}
+		return fmt.Errorf("module exceeded its %v deadline - abandoned", deadline)
+	}
 }
 
 // Run executes every module applicable to the settings' mode in parallel,
@@ -372,6 +411,14 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	}()
 	defer close(snapStop)
 
+	moduleDeadline := e.ModuleDeadline
+	if moduleDeadline <= 0 {
+		moduleDeadline = defaultModuleDeadline
+	}
+	stopGrace := e.StopGrace
+	if stopGrace <= 0 {
+		stopGrace = defaultStopGrace
+	}
 	runWave := func(wave []Module) {
 		sem := make(chan struct{}, lim)
 		done := make(chan struct{}, len(wave))
@@ -382,7 +429,7 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 				mc := NewModuleContext(m.Name(), settings, scope, e.Bus, shared, e.Client, e.Finder, e.Assets)
 				setState(m.Name(), "running")
 				e.Bus.Publish(Event{Kind: EventModuleStart, ScanID: id, Module: m.Name()})
-				if err := m.Run(ctx, mc); err != nil {
+				if err := runModuleBounded(ctx, m, mc, moduleDeadline, stopGrace); err != nil {
 					setState(m.Name(), "error")
 					e.Bus.Publish(Event{Kind: EventModuleError, ScanID: id, Module: m.Name(), Message: err.Error()})
 				} else {

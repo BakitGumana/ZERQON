@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -158,10 +159,16 @@ func executeScan(target string, opts *scanOptions) error {
 	defer st.Close()
 
 	// Persist the scan row first so module assets have a parent row.
-	pre := &core.ScanResult{ID: newScanID(), Target: settings.Target, Mode: string(settings.Mode), Status: "running"}
+	pre := &core.ScanResult{ID: newScanID(), Target: settings.Target, Mode: string(settings.Mode), Status: "running",
+		Settings: map[string]string{"runner": settings.Runner}}
 	if err := st.CreateScan(pre); err != nil {
 		return fmt.Errorf("saving scan: %w", err)
 	}
+
+	// persist progress + heartbeat while the scan runs (History stays truthful)
+	go core.WatchRequests(ctx, bus, 10*time.Second, func(n int64) {
+		_ = st.UpdateScanRequests(pre.ID, n)
+	})
 
 	// user templates from the default dirs join the registry
 	registry := engine.DefaultRegistry()

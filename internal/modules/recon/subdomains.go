@@ -74,8 +74,8 @@ func (Subdomains) Run(ctx context.Context, mc *core.ModuleContext) error {
 		if name == host || !strings.HasSuffix(name, host) {
 			continue
 		}
-		if _, err := net.LookupHost(name); err != nil {
-			continue // from crt.sh but no longer resolving
+		if _, err := net.DefaultResolver.LookupHost(ctx, name); err != nil {
+			continue // from crt.sh, no longer resolving (or scan stopped)
 		}
 		_ = mc.AddAsset(ctx, core.Asset{Value: name, AssetType: "subdomain"})
 		n++
@@ -93,7 +93,7 @@ func crtshSubs(ctx context.Context, mc *core.ModuleContext, host string) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := thirdPartyClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

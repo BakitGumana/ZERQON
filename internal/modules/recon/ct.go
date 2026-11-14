@@ -30,7 +30,7 @@ func (CT) Run(ctx context.Context, mc *core.ModuleContext) error {
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := thirdPartyClient.Do(req)
 	if err != nil {
 		return nil // passive module: skip quietly on failure
 	}

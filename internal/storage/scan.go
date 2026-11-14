@@ -35,12 +35,13 @@ func (s *Store) FinishScan(id, status string) error {
 
 // FailStaleRunningScans marks scans stuck in "running" (server died or
 // restarted mid-scan) as failed, so History never shows phantom live scans.
-// FailStaleWebRunningScans marks scans stuck in "running" that were started
-// by a WEB console instance (runner=="web") as failed - they cannot survive
-// a server restart. CLI-started scans are left alone: they may legitimately
-// still be running in another process (the console can force-stop them).
+// FailStaleWebRunningScans fails scans stuck in "running" when their owning
+// process is provably gone: web-console scans (runner=="web") cannot survive
+// a console restart, and heartbeat-aware scans (any runner) that stopped
+// heartbeating long ago are dead too. CLI scans from older binaries have no
+// heartbeat and are left alone (the console can force-stop them).
 func (s *Store) FailStaleWebRunningScans() error {
-	rows, err := s.db.Query(`SELECT id, metadata FROM scans WHERE status = 'running'`)
+	rows, err := s.db.Query(`SELECT id, metadata, heartbeat_at FROM scans WHERE status = 'running'`)
 	if err != nil {
 		return err
 	}
@@ -48,13 +49,18 @@ func (s *Store) FailStaleWebRunningScans() error {
 	var stale []string
 	for rows.Next() {
 		var id, meta string
-		if err := rows.Scan(&id, &meta); err != nil {
+		var hb sql.NullTime
+		if err := rows.Scan(&id, &meta, &hb); err != nil {
 			continue
 		}
 		var m struct {
 			Runner string `json:"runner"`
 		}
-		if json.Unmarshal([]byte(meta), &m) == nil && m.Runner == "web" {
+		_ = json.Unmarshal([]byte(meta), &m)
+		switch {
+		case m.Runner == "web":
+			stale = append(stale, id)
+		case hb.Valid && time.Since(hb.Time) > staleHeartbeat:
 			stale = append(stale, id)
 		}
 	}
@@ -64,6 +70,10 @@ func (s *Store) FailStaleWebRunningScans() error {
 	}
 	return nil
 }
+
+// staleHeartbeat is how long a running scan may go without a heartbeat
+// before startup cleanup treats its process as dead.
+const staleHeartbeat = 30 * time.Minute
 
 // AddAsset records an asset for a scan (idempotent per scan+value+type).
 func (s *Store) AddAsset(scanID string, a core.Asset) error {
@@ -114,6 +124,7 @@ func (s *Store) AddFinding(f *core.Finding) error {
 type Finding struct {
 	core.Finding
 	EvidenceRows []core.Evidence `json:"evidence"`
+	TriageStatus string          `json:"triage_status,omitempty"` // confirmed | false_positive | ignored
 }
 
 // ScanID is required for the findings query filter.
@@ -122,12 +133,15 @@ var _ = uuid.NewString // keep uuid import stable for future scan-id generation 
 // ListFindings returns all findings for a scan, most severe first.
 func (s *Store) ListFindings(scanID string) ([]Finding, error) {
 	rows, err := s.db.Query(
-		`SELECT id, title, severity, verdict, confidence, asset, module, description,
-		        remediation, references_, cve, cwe, tags, fingerprint, created_at
-		 FROM findings WHERE scan_id = ?
-		 ORDER BY CASE severity
+		`SELECT f.id, f.title, f.severity, f.verdict, f.confidence, f.asset, f.module, f.description,
+		        f.remediation, f.references_, f.cve, f.cwe, f.tags, f.fingerprint, f.created_at,
+		        COALESCE(t.status, '')
+		 FROM findings f
+		 LEFT JOIN triage t ON t.fingerprint = f.fingerprint
+		 WHERE f.scan_id = ?
+		 ORDER BY CASE f.severity
 			WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2
-			WHEN 'low' THEN 3 ELSE 4 END, confidence DESC`, scanID)
+			WHEN 'low' THEN 3 ELSE 4 END, f.confidence DESC`, scanID)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +153,7 @@ func (s *Store) ListFindings(scanID string) ([]Finding, error) {
 		var sev, verdict, refs, tags string
 		var rem, asset, module, desc, cve, cwe sql.NullString
 		if err := rows.Scan(&f.ID, &f.Title, &sev, &verdict, &f.Confidence, &asset, &module,
-			&desc, &rem, &refs, &cve, &cwe, &tags, &f.Fingerprint, &f.CreatedAt); err != nil {
+			&desc, &rem, &refs, &cve, &cwe, &tags, &f.Fingerprint, &f.CreatedAt, &f.TriageStatus); err != nil {
 			return nil, err
 		}
 		f.Severity, f.Verdict = core.Severity(sev), core.Verdict(verdict)

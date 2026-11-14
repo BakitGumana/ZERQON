@@ -60,7 +60,6 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 	allocCtx, allocCancel := newAllocator(ctx, execPath)
 	defer allocCancel()
-	defer chromedp.Cancel(allocCtx)
 	max := m.MaxRenders
 	if max <= 0 {
 		max = 15

@@ -69,8 +69,10 @@ export function LiveScan({
   const [stopErr, setStopErr] = useState("");
   const [startedAt, setStartedAt] = useState<Date | null>(null);
   const [wsEpoch, setWsEpoch] = useState(0); // bump to recreate the socket
+  const [wsStalled, setWsStalled] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const finishedRef = useRef(false);
+  const wsFailsRef = useRef(0);
   const reconnect = useRef<number | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   const lastReq = useRef({ count: 0, at: Date.now() });
@@ -120,7 +122,11 @@ export function LiveScan({
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${location.host}/api/scans/${scanId}/events`);
     wsRef.current = ws;
-    ws.onopen = () => setConnected(true);
+    ws.onopen = () => {
+      setConnected(true);
+      wsFailsRef.current = 0;
+      setWsStalled(false);
+    };
     ws.onclose = () => {
       setConnected(false);
       // WS dropped without a finish event (rejoined a dead stream, or the
@@ -133,9 +139,15 @@ export function LiveScan({
             setFinished(d.scan.status);
             onFinish(d.scan.status);
           } else {
+            // reconnect with backoff; after repeated failures surface that
+            // the scan is not streaming (started elsewhere, or its process
+            // is gone) so the operator can Stop it instead of waiting
+            wsFailsRef.current += 1;
+            if (wsFailsRef.current >= 3) setWsStalled(true);
+            const delay = Math.min(1500 * wsFailsRef.current, 15000);
             reconnect.current = window.setTimeout(() => {
               setWsEpoch((n) => n + 1);
-            }, 2000);
+            }, delay);
           }
         }).catch(() => {});
       }
@@ -159,9 +171,11 @@ export function LiveScan({
       } else if (ev.kind === "module_error") {
         setMods((prev) => ({ ...prev, [ev.module]: "error" }));
       } else if (ev.kind === "modules_snapshot") {
-        // authoritative module-state map: self-heals dropped events
+        // authoritative module-state map: self-heals dropped events; consumed
+        // for the rail only - it must not pollute the visible event stream
         const modsMap = (ev as ScanEvent & { data?: { modules?: Record<string, ModState> } }).data?.modules;
         if (modsMap) setMods(modsMap);
+        return;
       } else if (ev.kind === "finding") {
         const f = (ev as ScanEvent & { data?: { finding?: Finding } }).data?.finding;
         if (f) setFindings((prev) => [...prev, f]);
@@ -214,6 +228,11 @@ export function LiveScan({
         )}
         {stopErr && <span className="small mono" style={{ color: "var(--crit)" }}>stop failed: {stopErr}</span>}
         {!finished && !connected && <span className="muted small mono">connecting…</span>}
+        {!finished && wsStalled && (
+          <span className="muted small mono" title="the live stream for this scan is not available">
+            scan isn't streaming — started elsewhere or stalled; Stop settles it
+          </span>
+        )}
       </div>
       <div className="live-body">
         <div className="mod-rail">

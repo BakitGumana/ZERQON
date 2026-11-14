@@ -1,6 +1,9 @@
 package core
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 // EventKind enumerates scan lifecycle events. Both the TUI (Phase 7) and
 // the WebSocket API (Phase 5) subscribe to the same stream.
@@ -35,21 +38,29 @@ type Event struct {
 
 // EventBus fans events out to subscribers. Subscribers must drain;
 // a slow subscriber results in dropped events, never a blocked scan.
+// Subscribe and Publish are called from different goroutines (WS
+// handlers vs module workers), so the slice is mutex-guarded.
 type EventBus struct {
+	mu          sync.Mutex
 	subscribers []chan Event
 }
 
 // Subscribe registers a new subscriber channel with the given buffer size.
 func (b *EventBus) Subscribe(buf int) <-chan Event {
 	ch := make(chan Event, buf)
+	b.mu.Lock()
 	b.subscribers = append(b.subscribers, ch)
+	b.mu.Unlock()
 	return ch
 }
 
 // Publish delivers an event to every subscriber; slow/full channels drop.
 func (b *EventBus) Publish(ev Event) {
 	ev.Timestamp = time.Now()
-	for _, ch := range b.subscribers {
+	b.mu.Lock()
+	subs := append([]chan Event(nil), b.subscribers...)
+	b.mu.Unlock()
+	for _, ch := range subs {
 		select {
 		case ch <- ev:
 		default: // drop rather than stall the scan

@@ -131,6 +131,13 @@ CREATE TABLE IF NOT EXISTS triage (
 			return fmt.Errorf("storage: migrate requests column: %w", err)
 		}
 	}
+	// heartbeat_at is refreshed while a scan runs (periodic progress
+	// persistence); an old heartbeat marks a dead process for cleanup.
+	if _, err := s.db.Exec(`ALTER TABLE scans ADD COLUMN heartbeat_at DATETIME`); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("storage: migrate heartbeat column: %w", err)
+		}
+	}
 	return nil
 }
 

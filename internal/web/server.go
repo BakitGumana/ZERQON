@@ -5,11 +5,13 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,6 +70,11 @@ func logRequests(next http.Handler) http.Handler {
 }
 
 func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		// unknown API path: JSON 404 instead of the SPA fallback page
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
 	if s.Static == "" {
 		http.Error(w, "console UI not built (Phase 6)", http.StatusNotImplemented)
 		return
@@ -145,6 +152,10 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		st, err = s.Store.LatestStats()
 	}
 	if err != nil {
+		if errors.Is(err, storage.ErrScanNotFound) {
+			writeErr(w, http.StatusNotFound, "scan not found")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -210,6 +221,12 @@ func (s *Server) triage(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Fingerprint == "" || body.Status == "" {
 		writeErr(w, http.StatusBadRequest, "need fingerprint and status")
+		return
+	}
+	switch body.Status {
+	case "confirmed", "false_positive", "ignored":
+	default:
+		writeErr(w, http.StatusBadRequest, "status must be confirmed, false_positive or ignored")
 		return
 	}
 	if err := s.Store.Triage(body.Fingerprint, body.Status, body.Note); err != nil {
@@ -326,11 +343,22 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	scanID := uuid.NewString()
 	bus := &core.EventBus{}
 	s.mu.Lock()
+	if len(s.live) > 0 {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "a scan is already running — stop it first")
+		return
+	}
 	s.live[scanID] = bus
 	s.mu.Unlock()
 
-	pre := &core.ScanResult{ID: scanID, Target: settings.Target, Mode: string(settings.Mode), Status: "running"}
+	// runner lands in the scan metadata so a restarted console can clean up
+	// scans this process left behind
+	pre := &core.ScanResult{ID: scanID, Target: settings.Target, Mode: string(settings.Mode), Status: "running",
+		Settings: map[string]string{"runner": settings.Runner}}
 	if err := s.Store.CreateScan(pre); err != nil {
+		s.mu.Lock()
+		delete(s.live, scanID)
+		s.mu.Unlock()
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -399,6 +427,12 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	s.cancels[scanID] = stop
 	s.mu.Unlock()
 	defer stop()
+
+	// keep History truthful while running: persist the request counter and
+	// refresh the heartbeat every 10s, so a hard kill still shows progress
+	go core.WatchRequests(scanCtx, bus, 10*time.Second, func(n int64) {
+		_ = s.Store.UpdateScanRequests(scanID, n)
+	})
 
 	// dead-target fast-fail: 10 consecutive transport failures cancel the
 	// scan so a dead port cannot burn the rest of the request budget.
@@ -474,6 +508,19 @@ func (s *Server) scanEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
+
+	// coder/websocket: Ping waits for a pong that only a read call can
+	// process, so a write-only connection deadlocks on the first ping and
+	// stops delivering scan events. Clients never send data; drain (and
+	// discard) to keep control frames flowing.
+	conn.SetReadLimit(512)
+	go func() {
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+		}
+	}()
 
 	ch := bus.Subscribe(256)
 	tick := time.NewTicker(5 * time.Second)

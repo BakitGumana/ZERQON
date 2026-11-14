@@ -34,6 +34,7 @@ export function SevCounts({ counts }: { counts?: Record<string, number> }) {
 export function StatusRing({ scan }: { scan: Scan }) {
   if (scan.status === "completed") return <div className="ring done" title="completed" />;
   if (scan.status === "failed") return <div className="ring failed" title="failed" />;
+  if (scan.status === "cancelled") return <div className="ring cancelled" title="cancelled" />;
   return <div className="ring" title="running" />;
 }
 
@@ -83,7 +84,7 @@ function TemplatesScreen() {
       {data.templates.length === 0 && data.errors.length === 0 && (
         <div className="panel soon">
           <p><b>No user templates loaded.</b></p>
-          <p className="muted">The 29 built-in modules cover recon and vulnerability checks; templates add your own path/match checks without code.</p>
+          <p className="muted">The built-in modules cover recon and vulnerability checks; templates add your own path/match checks without code.</p>
         </div>
       )}
       <div className="mgrid">
@@ -204,6 +205,10 @@ function EvidenceDrawer({
   // keyboard: C copy, F false-positive, Enter confirm, I ignore, Esc close
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // never hijack typing (e.g. the findings filter box) or browser shortcuts
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "Escape") onClose();
       else if (e.key.toLowerCase() === "c") void copyAsCurl(finding).then(() => setCopied(true));
       else if (e.key.toLowerCase() === "f") onTriage(finding.fingerprint, "false_positive");
@@ -222,6 +227,11 @@ function EvidenceDrawer({
         <div className="row1">
           <SevChip sev={finding.severity} />
           <VerdictBadge v={finding.verdict} />
+          {finding.triage_status && (
+            <span className={`chip triage ${finding.triage_status}`}>
+              {finding.triage_status.replace("_", " ")}
+            </span>
+          )}
           <span className="mono muted small">{finding.cwe || finding.cve || ""}</span>
         </div>
         <h3>{finding.title}</h3>
@@ -269,9 +279,9 @@ function EvidenceDrawer({
         )}
       </div>
       <div className="drawer-foot">
-        <button className="btn-tri confirm" onClick={() => onTriage(finding.fingerprint, "confirmed")}>Confirm</button>
-        <button className="btn-tri fp" onClick={() => onTriage(finding.fingerprint, "false_positive")}>FP</button>
-        <button className="btn-tri ignore" onClick={() => onTriage(finding.fingerprint, "ignored")}>Ignore</button>
+        <button className={`btn-tri confirm ${finding.triage_status === "confirmed" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "confirmed")}>Confirm</button>
+        <button className={`btn-tri fp ${finding.triage_status === "false_positive" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "false_positive")}>FP</button>
+        <button className={`btn-tri ignore ${finding.triage_status === "ignored" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "ignored")}>Ignore</button>
         <span className="kbd-hints">
           <kbd>Enter</kbd><kbd>F</kbd><kbd>I</kbd><kbd>C</kbd><kbd>Esc</kbd>
         </span>
@@ -381,7 +391,13 @@ export default function App() {
   const markTriage = async (fingerprint: string, status: string) => {
     try {
       await api.triage(fingerprint, status);
-      if (openScan) openScanById(openScan.id);
+      // optimistic update: keep the drawer open and show the decision at once
+      setFindings((prev) =>
+        prev.map((f) => (f.fingerprint === fingerprint ? { ...f, triage_status: status } : f)),
+      );
+      setSelected((prev) =>
+        prev && prev.fingerprint === fingerprint ? { ...prev, triage_status: status } : prev,
+      );
     } catch (e) {
       setError(String(e));
     }

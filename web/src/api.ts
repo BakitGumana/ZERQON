@@ -40,6 +40,7 @@ export type Finding = {
   description: string;
   remediation: string;
   fingerprint: string;
+  triage_status?: string;
   cve?: string;
   cwe?: string;
   evidence?: Evidence[];

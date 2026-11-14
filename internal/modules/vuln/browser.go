@@ -43,7 +43,6 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 
 	allocCtx, allocCancel := newAllocator(ctx, execPath)
 	defer allocCancel()
-	defer chromedp.Cancel(allocCtx)
 
 	// one tab + module deadline: per-render cancellation poisons a shared
 	// tab (chromedp v0.23)
@@ -84,15 +83,16 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 		if bctx.Err() != nil || ctx.Err() != nil || !mc.CanRequest(ctx) {
 			return nil
 		}
-		pageCtx, pageCancel := context.WithTimeout(bctx, renderTimeout)
-		defer pageCancel()
-		err := chromedp.Do(pageCtx,
+		// No per-render child context: in chromedp v0.23 canceling a child
+		// context closes the shared tab, killing the remaining renders. The
+		// module deadline (2 min) and the scan context bound renders instead.
+		err := chromedp.Do(bctx,
 			chromedp.Navigate(page),
 			chromedp.WaitReady("body"),
 		)
 		var rendered string
 		if err == nil {
-			rendered, err = chromedp.Run[string](pageCtx, chromedp.OuterHTML("html"))
+			rendered, err = chromedp.Run[string](bctx, chromedp.OuterHTML("html"))
 		}
 		if err != nil {
 			continue // navigation failures (timeouts) are normal on hostile pages

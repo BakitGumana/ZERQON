@@ -147,11 +147,18 @@ func (m *model) run(target, mode string) {
 		return
 	}
 	scanID := uuid.NewString()
-	pre := &core.ScanResult{ID: scanID, Target: target, Mode: mode, Status: "running"}
+	pre := &core.ScanResult{ID: scanID, Target: target, Mode: mode, Status: "running",
+		Settings: map[string]string{"runner": "tui"}}
 	if err := m.store.CreateScan(pre); err != nil {
 		m.msgs <- doneMsg{err: err.Error()}
 		return
 	}
+	// persist progress + heartbeat while the scan runs
+	watchCtx, watchCancel := context.WithCancel(context.Background())
+	defer watchCancel()
+	go core.WatchRequests(watchCtx, bus, 10*time.Second, func(n int64) {
+		_ = m.store.UpdateScanRequests(scanID, n)
+	})
 	// user templates from the default dirs join the registry
 	registry := engine.DefaultRegistry()
 	if tmpls, _ := templates.Load(templates.DefaultDirs()...); len(tmpls) > 0 {

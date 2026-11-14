@@ -60,7 +60,10 @@ func (m EmailSecurity) Run(ctx context.Context, mc *core.ModuleContext) error {
 		txtFn = func(host string) ([]string, error) { return d.LookupTXT(ctx, host) }
 		mxFn = func(host string) ([]*net.MX, error) { return d.LookupMX(ctx, host) }
 	default:
-		txtFn, mxFn = net.LookupTXT, net.LookupMX
+		// ctx-aware resolver so Stop can interrupt pending DNS lookups
+		r := &net.Resolver{}
+		txtFn = func(host string) ([]string, error) { return r.LookupTXT(ctx, host) }
+		mxFn = func(host string) ([]*net.MX, error) { return r.LookupMX(ctx, host) }
 	}
 
 	// SPF: TXT record on the domain itself.

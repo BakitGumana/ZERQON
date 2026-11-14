@@ -110,3 +110,74 @@ func TestFinishScan(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestFailStaleRunningScans covers the runner + heartbeat cleanup rules.
+func TestFailStaleRunningScans(t *testing.T) {
+	s := openTest(t)
+	now := time.Now()
+	mk := func(id, runner string) *core.ScanResult {
+		return &core.ScanResult{ID: id, Target: "t", Mode: "safe", Status: "running",
+			StartedAt: now, Settings: map[string]string{"runner": runner}}
+	}
+	web, live, dead := mk("web-scan", "web"), mk("live-cli", "cli"), mk("dead-cli", "cli")
+	for _, r := range []*core.ScanResult{web, live, dead} {
+		if err := s.CreateScan(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// both CLI scans heartbeat; then the dead one goes stale
+	if err := s.UpdateScanRequests(live.ID, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateScanRequests(dead.ID, 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE scans SET heartbeat_at = ? WHERE id = ?`, now.Add(-2*time.Hour), dead.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.FailStaleWebRunningScans(); err != nil {
+		t.Fatal(err)
+	}
+
+	get := func(id string) string {
+		r, err := s.GetScan(id)
+		if err != nil || r == nil {
+			t.Fatalf("get %s: %v", id, err)
+		}
+		return r.Status
+	}
+	if got := get(web.ID); got != "failed" {
+		t.Errorf("web scan with dead console: %s, want failed", got)
+	}
+	if got := get(live.ID); got != "running" {
+		t.Errorf("live CLI scan: %s, want running", got)
+	}
+	if got := get(dead.ID); got != "failed" {
+		t.Errorf("stale CLI scan: %s, want failed", got)
+	}
+}
+
+// TestListFindingsHydratesTriage: decisions show up in the findings API.
+func TestListFindingsHydratesTriage(t *testing.T) {
+	s := openTest(t)
+	res := &core.ScanResult{ID: "scan-triage", Target: "t", Mode: "safe", Status: "running", StartedAt: time.Now()}
+	if err := s.CreateScan(res); err != nil {
+		t.Fatal(err)
+	}
+	f := &core.Finding{ID: "f-triage", ScanID: res.ID, Title: "t", Severity: core.SevLow,
+		Verdict: core.VerdictVulnerable, Fingerprint: "fp-triage"}
+	if err := s.AddFinding(f); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Triage("fp-triage", "false_positive", "custom 404"); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := s.ListFindings(res.ID)
+	if err != nil || len(fs) != 1 {
+		t.Fatalf("findings: err=%v n=%d", err, len(fs))
+	}
+	if fs[0].TriageStatus != "false_positive" {
+		t.Errorf("triage status = %q, want false_positive", fs[0].TriageStatus)
+	}
+}

@@ -218,6 +218,7 @@ td.mono { font-size: 12px; }
 }
 .ring.done { background: var(--primary); }
 .ring.failed { background: var(--crit); }
+.ring.cancelled { background: var(--border); }
 
 /* per-row severity chips */
 .sev-counts { display: flex; gap: 5px; }
@@ -280,6 +281,11 @@ tr.selected td { background: rgba(105,181,116,.10) !important; }
 .btn-tri.fp { color: var(--med); border-color: var(--med); }
 .btn-tri.fp:hover { background: rgba(227,179,65,.1); }
 .btn-tri.ignore:hover { color: var(--text); }
+.btn-tri.on { outline: 2px solid var(--text); outline-offset: -2px; }
+.chip.triage { border-color: var(--muted); color: var(--muted); }
+.chip.triage.confirmed { color: var(--primary); border-color: var(--primary); }
+.chip.triage.false_positive { color: var(--med); border-color: var(--med); }
+.chip.triage.ignored { color: var(--muted); }
 .kbd-hints { margin-left: 8px; display: flex; gap: 5px; }
 kbd {
   font-family: var(--mono); font-size: 10px; color: var(--muted);

@@ -60,10 +60,22 @@ func newAllocator(parent context.Context, execPath string) (context.Context, con
 	allocCtx, allocCancel := chromedp.NewExecAllocator(parent, opts...)
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	return ctx, func() {
-		cancel()
-		allocCancel()
+		// Bounded teardown: chromedp v0.23's shutdown wait can wedge after a
+		// stopped scan (waits forever for the browser reaper), which used to
+		// hang the whole scan. Give it a grace period, then move on - a stuck
+		// internal goroutine must never keep a scan from finishing.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			cancel()
+			allocCancel()
+		}()
+		select {
+		case <-done:
+		case <-time.After(teardownGrace):
+		}
 	}
 }
 
-// renderTimeout bounds a single page render.
-const renderTimeout = 15 * time.Second
+// teardownGrace bounds browser teardown so a wedged reaper cannot stall a scan.
+const teardownGrace = 5 * time.Second
