@@ -1,15 +1,16 @@
-// TopNav: the fresh console shell — horizontal navigation, live-scan chip,
-// and the attribution footer line.
+// Sidebar: the glass navigation rail. Logo, nav, live-scan chip pinned at
+// the bottom, attribution footer.
 export type ScreenKey =
   | "dashboard" | "scan" | "live" | "findings" | "target" | "reasoning"
   | "history" | "modules" | "templates" | "settings" | "landing";
 
-export function TopNav(props: {
+export function Sidebar(props: {
   screen: ScreenKey;
   onGo: (s: ScreenKey) => void;
   runningId: string;
   runningTarget: string;
   findingsCount: number;
+  liveRequests?: number;
 }) {
   const items: Array<{ key: ScreenKey; label: string; icon: string }> = [
     { key: "dashboard", label: "Dashboard", icon: "◱" },
@@ -23,7 +24,7 @@ export function TopNav(props: {
     { key: "settings", label: "Settings", icon: "✳" },
   ];
   return (
-    <nav className="topnav">
+    <aside className="sidebar">
       <div className="logo" onClick={() => props.onGo("landing")}>
         <span className="dot" />
         <div>
@@ -31,7 +32,8 @@ export function TopNav(props: {
           <small>local console · v2.0.0</small>
         </div>
       </div>
-      <div className="nav-tabs">
+
+      <nav className="side-nav">
         {items.map((n) => (
           <div
             key={n.key}
@@ -47,23 +49,27 @@ export function TopNav(props: {
         ))}
         {props.runningId && (
           <div className={`nav-item ${props.screen === "live" ? "active" : ""}`} onClick={() => props.onGo("live")}>
-            <span className="dot-live small" />
+            <span className="ic"><span className="dot-live small" /></span>
             Live
           </div>
         )}
-      </div>
-      <div className="nav-right">
-        <div className="nav-foot">
-          <a href="https://github.com/IloveSinigang666/roastmywebsite" target="_blank" rel="noreferrer">github.com/IloveSinigang666/roastmywebsite</a><br />
-          © 2026 · AGPL-3.0
-        </div>
+      </nav>
+
+      <div className="side-bottom">
         {props.runningId && (
-          <div className="run-chip" onClick={() => props.onGo("live")} title={props.runningTarget}>
+          <div className="live-chip" onClick={() => props.onGo("live")} title={props.runningTarget}>
             <span className="dot-live small" />
-            <span className="mono small">running</span>
+            <div className="live-chip-txt">
+              <span className="mono small">{props.runningTarget.replace(/^https?:\/\//, "")}</span>
+              <span className="mono small muted">{props.liveRequests ?? 0} requests · running</span>
+            </div>
           </div>
         )}
+        <div className="side-foot">
+          <a href="https://github.com/IloveSinigang666/roastmywebsite" target="_blank" rel="noreferrer">github.com/IloveSinigang666/roastmywebsite</a>
+          <span>© 2026 · AGPL-3.0 · 127.0.0.1 only</span>
+        </div>
       </div>
-    </nav>
+    </aside>
   );
 }

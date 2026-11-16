@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, defaultScanOptions, type Finding, type ModuleInfo, type Scan, type ScanOptions, type Stats, type TemplateT } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
-import { TopNav } from "./components/topnav";
+import { Sidebar } from "./components/sidebar";
 import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
 import { ReasoningScreen } from "./screens/reasoning";
@@ -487,12 +487,13 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopNav
+      <Sidebar
         screen={screen}
         onGo={setScreen}
         runningId={runningId}
         runningTarget={liveTarget}
         findingsCount={findings.length}
+        liveRequests={stats?.requests}
       />
       {guard && (
         <div className="modal-back" onClick={() => setGuard(false)}>
