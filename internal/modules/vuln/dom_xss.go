@@ -11,6 +11,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 )
 
@@ -98,6 +99,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	// per-render cancellation poisons a shared tab (chromedp v0.23).
 	bctx, bcancel := context.WithTimeout(root, 2*time.Minute)
 	defer bcancel()
+	brain.Reason(mc, "hypothesis", fmt.Sprintf("dom_xss: %d parameter pages + %d fragment-only pages queued for real-browser canary execution (max %d renders)", len(targets)-countFrag(targets), countFrag(targets), max))
 
 	render := func(u string) (bool, error) {
 		// If the SERVER already reflects the canary, this is reflected
@@ -197,6 +199,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 			continue
 		}
 		if ok {
+			brain.Reason(mc, "conclusion", fmt.Sprintf("dom_xss: %s %q — canary EXECUTED in the browser (param variant), confirmed twice by real execution", tg.u, tg.name))
 			if err := report(tg, "param", u); err != nil {
 				return err
 			}
@@ -215,4 +218,14 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 	}
 	return nil
+}
+
+func countFrag(targets []domTarget) int {
+	n := 0
+	for _, t := range targets {
+		if t.fragOnly {
+			n++
+		}
+	}
+	return n
 }

@@ -9,7 +9,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 )
 
 // SSRF probes URL-shaped parameters for server-side request patterns:
@@ -34,13 +36,36 @@ var ssrfProbes = []struct {
 
 func (SSRF) Run(ctx context.Context, mc *core.ModuleContext) error {
 	var targets []struct{ u, name string }
-	for u, names := range mc.Shared.Params() {
-		for _, n := range names {
-			if urlParamRe.MatchString(n) {
-				targets = append(targets, struct{ u, name string }{u, n})
+	// role-aware: the brain's redirect/file roles are exactly the params a
+	// server might fetch; the regex remains the fallback when no brain ran
+	if b := mc.Shared.Brain(); b != nil {
+		for _, ps := range b.Params {
+			if ps.Role == core.RoleRedirect || ps.Role == core.RoleFile {
+				targets = append(targets, struct{ u, name string }{ps.URL, ps.Name})
+			}
+		}
+		if len(targets) > 0 {
+			brain.Reason(mc, "hypothesis", fmt.Sprintf("ssrf: brain selected %d redirect/file-role parameters as server-side fetch candidates", len(targets)))
+		}
+	}
+	if len(targets) == 0 {
+		for u, names := range mc.Shared.Params() {
+			for _, n := range names {
+				if urlParamRe.MatchString(n) {
+					targets = append(targets, struct{ u, name string }{u, n})
+				}
 			}
 		}
 	}
+	// token-like params never carry fetched URLs
+	filtered := targets[:0]
+	for _, p := range targets {
+		if b := mc.Shared.Brain(); b != nil && b.RoleFor(p.u, p.name) == core.RoleToken {
+			continue
+		}
+		filtered = append(filtered, p)
+	}
+	targets = filtered
 	if len(targets) == 0 {
 		return nil
 	}
@@ -55,6 +80,7 @@ func (SSRF) Run(ctx context.Context, mc *core.ModuleContext) error {
 }
 
 func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) error {
+	brain.Reason(mc, "hypothesis", fmt.Sprintf("ssrf: %s %q — probing cloud-metadata and file-scheme fetches (out-of-band module covers blind SSRF separately)", u, name))
 	// baseline must NOT include the parameter value the crawl found —
 	// otherwise baseline == payload and soft-404 suppression kills the finding.
 	baseline, err := mc.FetchScoped(ctx, removeParam(u, name))
@@ -70,6 +96,11 @@ func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) erro
 		if err != nil {
 			continue
 		}
+		noteWAF(mc, resp)
+		if w := detection.DetectWAF(resp); w != nil && w.Blocked {
+			brain.Reason(mc, "suppressed", fmt.Sprintf("ssrf: %s %q — %s probe was blocked by a WAF, not evidence of absence", u, name, pr.kind))
+			continue
+		}
 		hit := ""
 		low := strings.ToLower(resp.Body)
 		for _, ev := range pr.evidence {
@@ -81,6 +112,7 @@ func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) erro
 		if hit == "" {
 			continue
 		}
+		brain.Reason(mc, "conclusion", fmt.Sprintf("ssrf: %s %q — response contains %q after requesting %s server-side", u, name, hit, pr.target))
 		if err := mc.AddFinding(ctx, &core.Candidate{
 			Title:    fmt.Sprintf("SSRF — server fetched attacker-controlled URL via %s", name),
 			Severity: core.SevCritical,

@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 )
 
@@ -30,7 +32,9 @@ const xssMarker = "rmwx9y2q"
 const markerProbe = `'"()+=` + xssMarker
 
 // classifyContext reports where the marker reflects: "script" (inside a
-// <script> block), "attribute" (inside an open tag), or "html" (raw body).
+// <script> block), "url" (inside an href/src/action attribute — a
+// javascript: or breakout there behaves differently), "attribute" (inside
+// some other open tag), or "html" (raw body).
 func classifyContext(body string) string {
 	lower := strings.ToLower(body)
 	i := strings.Index(lower, xssMarker)
@@ -46,9 +50,34 @@ func classifyContext(body string) string {
 	lastTag := strings.LastIndex(before, "<")
 	lastClose := strings.LastIndex(before, ">")
 	if lastTag >= 0 && lastClose < lastTag {
-		return "attribute" // inside an open tag: attribute or tag value
+		// inside an open tag: if the marker sits in the (still unclosed)
+		// value of a URL-bearing attribute, the value is consumed as a
+		// link, not as markup — a different breakout family applies
+		if lastUnclosedAttrIsURL(before[lastTag:i]) {
+			return "url"
+		}
+		return "attribute"
 	}
 	return "html"
+}
+
+// unclosedAttrRe matches the LAST attribute assignment that is still open
+// at the end of the tag text (i.e. the one the marker reflects into):
+// `href="...` (unclosed quote) or `href=x` (unquoted value at the end).
+var unclosedAttrRe = regexp.MustCompile(`(?i)([a-z:.-]+)\s*=\s*(?:"[^"]*|'[^']*|[^\s>]*)$`)
+
+// lastUnclosedAttrIsURL reports whether the attribute the marker is inside
+// consumes values as URLs.
+func lastUnclosedAttrIsURL(tagText string) bool {
+	m := unclosedAttrRe.FindStringSubmatch(tagText)
+	if m == nil {
+		return false
+	}
+	switch strings.ToLower(m[1]) {
+	case "href", "src", "action", "formaction", "xlink:href", "data":
+		return true
+	}
+	return false
 }
 
 // breakoutFor returns the executable payload for a reflection context.
@@ -56,10 +85,28 @@ func breakoutFor(context string) string {
 	switch context {
 	case "script":
 		return `</script><img src=x onerror=` + xssMarker + `>`
+	case "url":
+		return `javascript:` + xssMarker + `//`
 	case "attribute":
 		return `"><img src=x onerror=` + xssMarker + `>`
 	default:
 		return `<img src=x onerror=` + xssMarker + `>`
+	}
+}
+
+// priorFor reflects how directly each context executes: script breakouts
+// run on page load; html/attribute need a victim to open a crafted link;
+// url-context javascript: needs a click.
+func priorFor(context string) float64 {
+	switch context {
+	case "script":
+		return 0.9
+	case "attribute":
+		return 0.85
+	case "url":
+		return 0.75
+	default:
+		return 0.8
 	}
 }
 
@@ -72,6 +119,12 @@ func evasionVariants(context string) []string {
 			`"><sVg OnLoAd=` + xssMarker + `>`,
 			`' onmouseover=` + xssMarker + ` x="`,
 			`"><img src=x OnErRoR=` + xssMarker + `>`,
+		}
+	case "url":
+		return []string{
+			`JaVaScRiPt:` + xssMarker + `//`,
+			`"><img src=x onerror=` + xssMarker + `>`,
+			`data:text/html;base64,PHNjcmlwdD4=`,
 		}
 	case "script":
 		return []string{
@@ -95,9 +148,23 @@ func reflectedRaw(body string, breakout string) bool {
 
 func (XSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	targets := xssTargets(mc)
+	// token-role params are never injection points for script either:
+	// csrf/session values do not reach markup, probing them burns budget
+	skipped := 0
+	var kept []xssParam
+	for _, p := range targets {
+		if mc.Shared != nil && mc.Shared.Brain() != nil && mc.Shared.Brain().RoleFor(p.u, p.name) == core.RoleToken {
+			skipped++
+			continue
+		}
+		kept = append(kept, p)
+	}
+	if skipped > 0 {
+		brain.Reason(mc, "hypothesis", fmt.Sprintf("xss: skipped %d token-like parameters (csrf/session/nonce)", skipped))
+	}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(mc.Settings.Concurrency)
-	for _, p := range targets {
+	for _, p := range kept {
 		p := p
 		g.Go(func() error { return xssProbe(gctx, mc, p) })
 	}
@@ -200,8 +267,10 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 	noteWAF(mc, resp)
 	ctxName := classifyContext(resp.Body)
 	if ctxName == "" {
-		return nil // fully encoded: parameter is safe for reflection
+		brain.Reason(mc, "suppressed", fmt.Sprintf("xss: %s %q — marker did not reflect unencoded anywhere (output-escaped), parameter is safe for reflection", p.u, p.name))
+		return nil
 	}
+	brain.Reason(mc, "hypothesis", fmt.Sprintf("xss: %s %q reflects into %s context — trying the context breakout then evasion variants", p.u, p.name, ctxName))
 
 	// 2. Context breakout + evasion rounds until the canary reflects raw.
 	breakout := breakoutFor(ctxName)
@@ -220,13 +289,14 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 			continue
 		}
 		probeURL := setParamX(p.u, p.name, v)
+		brain.Reason(mc, "conclusion", fmt.Sprintf("xss: %s %q — breakout %q reflects RAW in %s context (variant round %d), executes in a victim's browser", p.u, p.name, breakout, ctxName, 1))
 		if err := mc.AddFinding(ctx, &core.Candidate{
 			Title:    fmt.Sprintf("Reflected XSS (%s context) — %s", ctxName, p.name),
 			Severity: core.SevHigh,
 			Asset:    p.u, URL: probeURL, Kind: "xss-reflected:" + p.name,
 			Description: fmt.Sprintf("The %s parameter reflects into a %s context and the context breakout (%s) is returned unescaped — a crafted link executes script in a victim's browser. Marker: %s.", p.name, ctxName, breakout, xssMarker),
 			Remediation: "HTML-escape user input on output and use contextual auto-escaping templates.",
-			Prior:       0.85,
+			Prior:       priorFor(ctxName),
 			Baseline:    baseline, Payload: resp2,
 			Resend: func(rctx context.Context) (*core.Probe, error) { return send(v) },
 		}); err != nil {
@@ -234,6 +304,7 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 		}
 		return nil // one finding per parameter
 	}
+	brain.Reason(mc, "suppressed", fmt.Sprintf("xss: %s %q — every breakout variant for %s context was escaped/filtered, no raw reflection", p.u, p.name, ctxName))
 	return nil
 }
 

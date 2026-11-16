@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 )
 
@@ -31,10 +32,23 @@ var escapeValues = []string{
 
 func (OpenRedirect) Run(ctx context.Context, mc *core.ModuleContext) error {
 	var targets []struct{ u, name string }
-	for u, names := range mc.Shared.Params() {
-		for _, n := range names {
-			if redirectRe.MatchString(n) {
-				targets = append(targets, struct{ u, name string }{u, n})
+	// role-aware: the brain's redirect role is exactly this module's target
+	if b := mc.Shared.Brain(); b != nil {
+		for _, ps := range b.Params {
+			if ps.Role == core.RoleRedirect {
+				targets = append(targets, struct{ u, name string }{ps.URL, ps.Name})
+			}
+		}
+		if len(targets) > 0 {
+			brain.Reason(mc, "hypothesis", fmt.Sprintf("open_redirect: brain selected %d redirect-role parameters", len(targets)))
+		}
+	}
+	if len(targets) == 0 {
+		for u, names := range mc.Shared.Params() {
+			for _, n := range names {
+				if redirectRe.MatchString(n) {
+					targets = append(targets, struct{ u, name string }{u, n})
+				}
 			}
 		}
 	}
@@ -42,6 +56,9 @@ func (OpenRedirect) Run(ctx context.Context, mc *core.ModuleContext) error {
 		targets = targets[:20]
 	}
 	for _, p := range targets {
+		if b := mc.Shared.Brain(); b != nil && b.RoleFor(p.u, p.name) == core.RoleToken {
+			continue
+		}
 		if err := redirectProbe(ctx, mc, p.u, p.name); err != nil {
 			return err
 		}
@@ -54,6 +71,21 @@ func redirectProbe(ctx context.Context, mc *core.ModuleContext, u, name string) 
 	if err != nil {
 		return nil
 	}
+	// differential sanity check the human way: with a BENIGN internal value
+	// the redirect must stay on-site — a server that redirects everywhere
+	// regardless of input would make the later escape meaningless.
+	sane := false
+	if !mc.CanRequest(ctx) {
+		return nil
+	}
+	if benign, err := mc.FetchNoRedirect(ctx, setParam(u, name, "/dashboard"), nil); err == nil {
+		loc := benign.Headers.Get("Location")
+		sane = loc == "" || !isEscape(loc)
+		if !sane {
+			brain.Reason(mc, "suppressed", fmt.Sprintf("open_redirect: %s %q — benign internal value also escapes (%q); behavior is not input-driven, skipping honestly", u, name, loc))
+			return nil
+		}
+	}
 	for _, val := range escapeValues {
 		if !mc.CanRequest(ctx) {
 			return nil
@@ -63,15 +95,17 @@ func redirectProbe(ctx context.Context, mc *core.ModuleContext, u, name string) 
 		if err != nil {
 			continue
 		}
+		noteWAF(mc, resp)
 		loc := resp.Headers.Get("Location")
 		if isEscape(loc) {
+			brain.Reason(mc, "conclusion", fmt.Sprintf("open_redirect: %s %q — benign value stays internal, escape value %q yields Location %q (input-driven redirect confirmed)", u, name, val, loc))
 			if err := mc.AddFinding(ctx, &core.Candidate{
 				Title:    fmt.Sprintf("Open redirect — %s redirects to attacker-controlled host", name),
 				Severity: core.SevMedium,
 				Asset:    u, URL: probeURL, Kind: "open-redirect:" + name,
-				Description: fmt.Sprintf("Setting %s=%s makes the server respond with a redirect to %q — useful for phishing via your domain.", name, val, loc),
+				Description: fmt.Sprintf("Setting %s=%s makes the server respond with a redirect to %q — useful for phishing via your domain. A benign internal value redirects internally (differential confirmed).", name, val, loc),
 				Remediation: "Validate redirect targets against an allowlist of local paths or trusted hosts.",
-				Prior:       0.8,
+				Prior:       0.85,
 				Baseline:    baseline, Payload: resp,
 				Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchNoRedirect(rctx, probeURL, nil) },
 			}); err != nil {
@@ -82,6 +116,7 @@ func redirectProbe(ctx context.Context, mc *core.ModuleContext, u, name string) 
 		// client-side redirect: value echoed into script/meta refresh
 		low := strings.ToLower(resp.Body)
 		if strings.Contains(low, escapeHost) {
+			brain.Reason(mc, "conclusion", fmt.Sprintf("open_redirect: %s %q — escape value embedded client-side, navigation happens in the browser", u, name))
 			if err := mc.AddFinding(ctx, &core.Candidate{
 				Title:    fmt.Sprintf("Client-side redirect uses %s parameter — open redirect", name),
 				Severity: core.SevLow,
