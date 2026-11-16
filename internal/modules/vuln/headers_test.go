@@ -28,13 +28,34 @@ func TestHeadersMissingAndCookies(t *testing.T) {
 	for _, want := range []string{
 		"Content-Security-Policy missing",
 		"X-Frame-Options missing",
-		"Cookie session missing secure",
-		"Cookie session missing httponly",
-		"Cookie session missing samesite",
 	} {
 		if !titles[want] {
 			t.Errorf("expected finding %q, got %v", want, titles)
 		}
+	}
+	// session-cookie flags belong to the session module (one finding with
+	// deeper reasoning), never duplicated here as three
+	for _, dupe := range []string{
+		"Cookie session missing secure",
+		"Cookie session missing httponly",
+		"Cookie session missing samesite",
+	} {
+		if titles[dupe] {
+			t.Errorf("headers must not duplicate session-cookie findings: %q", dupe)
+		}
+	}
+	// the session module DOES report the flags, once
+	if err := (Session{}).Run(context1(), mc); err != nil {
+		t.Fatal(err)
+	}
+	var flags bool
+	for _, f := range rec.all() {
+		if f.Title == "Session cookie session missing security flags" {
+			flags = true
+		}
+	}
+	if !flags {
+		t.Error("session module must report the missing flags via its own finding")
 	}
 	// HSTS check is https-only and target is http → must be absent
 	if titles["Strict-Transport-Security missing"] {

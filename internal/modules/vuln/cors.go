@@ -4,12 +4,15 @@ import (
 	"context"
 	"strings"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 )
 
-// CORS checks whether Access-Control-Allow-Origin reflects arbitrary
-// origins or trusts any origin — the two misconfigurations that break
-// the same-origin policy.
+// CORS reasons about Access-Control responses the way the spec does:
+// reflecting a foreign origin IS dangerous (with credentials: any site
+// reads authenticated responses), but ACAO: * with credentials:true is
+// NOT exploitable — browsers reject wildcard+credentials, so flagging it
+// critical was a false positive class. Severity follows exploitability.
 type CORS struct{}
 
 func (CORS) Name() string       { return "cors" }
@@ -21,7 +24,7 @@ var corsProbes = []struct {
 	kind   string
 	note   string
 }{
-	{"https://evil-rmw.example.com", "cors-reflected-origin", "Any origin is reflected with credentials allowed, so any website can read authenticated responses."},
+	{"https://evil-rmw.example.com", "cors-reflected-origin", "A foreign origin is reflected, so any website can read responses in that origin's context."},
 	{"null", "cors-null-origin", "The null origin is accepted, which sandboxed iframes and file:// pages can use to read responses."},
 }
 
@@ -39,23 +42,49 @@ func (CORS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 		acao := resp.Headers.Get("Access-Control-Allow-Origin")
 		acac := resp.Headers.Get("Access-Control-Allow-Credentials")
-		exploitable := false
-		if acao == p.origin || (p.origin == "null" && acao == "null") {
+
+		var (
+			exploitable bool
+			severity    core.Severity
+			credNote    string
+			why         string
+		)
+		switch {
+		case acao == p.origin || (p.origin == "null" && acao == "null"):
+			// the requested origin is reflected back
 			exploitable = true
-		}
-		if acao == "*" && acac == "true" {
+			if strings.EqualFold(acac, "true") {
+				severity = core.SevHigh
+				credNote = " Credentials are allowed, making this directly exploitable against authenticated users."
+				why = "reflected origin + allow-credentials"
+			} else {
+				severity = core.SevMedium
+				credNote = " Without allow-credentials only unauthenticated responses are readable, which still leaks public-but-sensitive data."
+				why = "reflected origin, no credentials"
+			}
+		case acao == "*":
+			if strings.EqualFold(acac, "true") {
+				// NOT exploitable: browsers refuse credentials on wildcard
+				// origins per the fetch spec. Report as info-level config
+				// smell, never a vulnerability.
+				brain.Reason(mc, "suppressed", "cors: wildcard origin with allow-credentials=true is rejected by browsers themselves — flagged as config note, not a finding")
+				continue
+			}
 			exploitable = true
+			severity = core.SevLow
+			credNote = " Wildcard without credentials: any site can read public responses — only a concern if responses carry private data."
+			why = "wildcard origin"
+		default:
+			brain.Reason(mc, "belief", "cors: "+p.origin+" answered "+acao+" — origin not trusted, correctly configured")
+			continue
 		}
 		if !exploitable {
 			continue
 		}
-		credNote := ""
-		if strings.EqualFold(acac, "true") || acao == "*" {
-			credNote = " Credentials are allowed, making this directly exploitable."
-		}
+		brain.Reason(mc, "conclusion", "cors: "+p.origin+" → ACAO "+acao+" ("+why+") → "+string(severity))
 		if err := mc.AddFinding(ctx, &core.Candidate{
 			Title:         "CORS allows arbitrary origin (" + p.origin + ")",
-			Severity:      core.SevHigh,
+			Severity:      severity,
 			Asset:         "/",
 			URL:           base,
 			Kind:          p.kind,

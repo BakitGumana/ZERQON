@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 )
 
@@ -60,6 +61,13 @@ func (Session) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 			seenCookie[key] = true
 			low := strings.ToLower(raw)
+			// flags live in the attribute section after the first ';' —
+			// the cookie NAME or VALUE containing "secure"/"httponly" must
+			// not count as the flag being present
+			attrs := low
+			if i := strings.Index(low, ";"); i >= 0 {
+				attrs = low[i:]
+			}
 
 			// long-lived session cookie: weeks or years, not minutes
 			longLived := strings.Contains(low, "max-age=") && !expiresSoon(low)
@@ -80,7 +88,8 @@ func (Session) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 
 			// flags on session cookies specifically (medium regardless of page)
-			if !strings.Contains(low, "secure") || !strings.Contains(low, "httponly") {
+			if !strings.Contains(attrs, "secure") || !strings.Contains(attrs, "httponly") {
+				brain.Reason(mc, "conclusion", "session: cookie "+name+" served without Secure/HttpOnly on "+page+" — session theft is trivial with any XSS or HTTP downgrade")
 				if err := mc.AddFinding(ctx, &core.Candidate{
 					Title:       "Session cookie " + name + " missing security flags",
 					Severity:    core.SevMedium,
