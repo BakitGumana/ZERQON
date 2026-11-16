@@ -28,6 +28,21 @@ type Module interface {
 	Run(ctx context.Context, mc *ModuleContext) error
 }
 
+// TargetModelBuilder builds the per-scan target model (internal/brain).
+type TargetModelBuilder interface {
+	Profile(ctx context.Context, mc *ModuleContext, auth AuthModel) *TargetModel
+}
+
+// ProfileStore persists the target model for the console.
+type ProfileStore interface {
+	SaveProfile(scanID string, t *TargetModel) error
+}
+
+// ReasonStore persists reasoning steps for the console.
+type ReasonStore interface {
+	AddReasoning(scanID, module, step, message string, data map[string]any) error
+}
+
 // Phased is optionally implemented by modules that must run in a specific
 // order relative to others. Phase 0 = discovery (crawl, DNS, tech) — these
 // feed Shared data that phase-1 modules (the probing checks) consume. Any
@@ -279,6 +294,17 @@ type Engine struct {
 	OOB      OOBRecorder // optional out-of-band callback listener for all modules
 	ScanID   string
 
+	// Reasoning layer hooks (all optional; runners wire them in).
+	// Brain builds the per-scan target model between the discovery and
+	// attack waves (implemented by internal/brain to avoid an import
+	// cycle). Auth carries the result of the pre-scan login attempt.
+	// ProfileStore/ReasonStore persist the model and reasoning steps for
+	// the console's Target and Reasoning screens.
+	Brain        TargetModelBuilder
+	Auth         *AuthModel
+	ProfileStore ProfileStore
+	ReasonStore  ReasonStore
+
 	// ModuleDeadline bounds one module's wall time so a wedged module can
 	// never keep the whole scan running forever. Zero = default (20 min).
 	ModuleDeadline time.Duration
@@ -352,6 +378,7 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 		StartedAt: now(),
 	}
 	e.Bus.Publish(Event{Kind: EventScanStart, ScanID: id, Message: settings.Target})
+	e.watchReasoning(ctx, id)
 
 	allowed := map[string]bool{}
 	if len(settings.Modules) > 0 {
@@ -454,6 +481,15 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 		}
 	}
 	runWave(wave0)
+
+	// Between the discovery and attack waves, build the target model: the
+	// brain classifies discovered parameters (free), profiles target noise
+	// (~5 requests), and records the auth picture. Attack modules read the
+	// model instead of guessing; the console renders it in the Target tab.
+	if e.Brain != nil && ctx.Err() == nil {
+		e.buildTargetModel(ctx, settings, scope, shared, id)
+	}
+
 	runWave(wave1)
 
 	result.Requests = shared.TotalRequests()
@@ -468,6 +504,56 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	result.FinishedAt = now()
 	e.Bus.Publish(Event{Kind: EventScanFinish, ScanID: id, Message: result.Status})
 	return result, nil
+}
+
+// buildTargetModel runs the brain between the discovery and attack waves
+// and publishes/persists the result.
+func (e *Engine) buildTargetModel(ctx context.Context, settings *ScanSettings, scope *Scope, shared *ScanShared, scanID string) {
+	mc := NewModuleContext("brain", settings, scope, e.Bus, shared, e.Client, nil, nil)
+	auth := AuthModel{}
+	if e.Auth != nil {
+		auth = *e.Auth
+	}
+	model := e.Brain.Profile(ctx, mc, auth)
+	if model == nil {
+		return
+	}
+	shared.SetBrain(model)
+	e.Bus.Publish(Event{Kind: EventProfile, ScanID: scanID, Module: "brain",
+		Message: "target model ready", Data: map[string]any{"model": model}})
+	if e.ProfileStore != nil {
+		if err := e.ProfileStore.SaveProfile(scanID, model); err != nil {
+			log.Printf("engine: persist profile: %v", err)
+		}
+	}
+}
+
+// watchReasoning persists reasoning events for the console while the scan
+// runs; stops when ctx is cancelled.
+func (e *Engine) watchReasoning(ctx context.Context, scanID string) {
+	if e.ReasonStore == nil {
+		return
+	}
+	sub := e.Bus.Subscribe(512)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev, ok := <-sub:
+				if !ok {
+					return
+				}
+				if ev.Kind != EventReasoning {
+					continue
+				}
+				step, _ := ev.Data["step"].(string)
+				if err := e.ReasonStore.AddReasoning(scanID, ev.Module, step, ev.Message, ev.Data); err != nil {
+					log.Printf("engine: persist reasoning: %v", err)
+				}
+			}
+		}
+	}()
 }
 
 func modeRank(m Mode) int {

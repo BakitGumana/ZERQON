@@ -67,6 +67,9 @@ func (Tech) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 	for name := range found {
 		_ = mc.AddAsset(ctx, core.Asset{Value: name, AssetType: "tech", Metadata: map[string]string{"url": base}})
+		if mc.Shared != nil {
+			mc.Shared.AddTech(name)
+		}
 	}
 	mc.Logf("technologies: %d", len(found))
 	return nil

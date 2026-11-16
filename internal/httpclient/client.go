@@ -13,6 +13,7 @@ import (
 	"log"
 	"math/rand"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"sync"
@@ -259,16 +260,19 @@ func New(settings *core.ScanSettings) (*Client, error) {
 			}
 			return nil
 		}
+		jar, _ := cookiejar.New(nil) // per-entry jar: form login survives redirects
 		c.entries = append(c.entries, &proxyEntry{
 			hc: &http.Client{
 				Transport:     t,
 				Timeout:       time.Duration(st.Timeout * float64(time.Second)),
 				CheckRedirect: redirPolicy,
+				Jar:           jar,
 			},
 			hc11: &http.Client{
 				Transport:     t11,
 				Timeout:       time.Duration(st.Timeout * float64(time.Second)),
 				CheckRedirect: redirPolicy,
+				Jar:           jar,
 			},
 			hcnr: &http.Client{
 				Transport: t,
@@ -283,6 +287,7 @@ func New(settings *core.ScanSettings) (*Client, error) {
 				CheckRedirect: func(*http.Request, []*http.Request) error {
 					return http.ErrUseLastResponse
 				},
+				Jar: jar,
 			},
 			url: p,
 		})
@@ -463,6 +468,13 @@ func (c *Client) sendWith(hc *http.Client, e *proxyEntry, ctx context.Context, m
 			continue
 		}
 		req.Header.Set(k, v)
+	}
+	if c.st.AuthCookie != "" && req.Header.Get("Cookie") == "" {
+		// raw-cookie auth: default for target-host requests so modules test
+		// as the authenticated user; explicit module headers always win
+		if u, uerr := url.Parse(rawURL); uerr == nil && strings.EqualFold(u.Hostname(), c.targetHost) {
+			req.Header.Set("Cookie", c.st.AuthCookie)
+		}
 	}
 	if c.st.RandomizeHeaders {
 		// noise fills gaps only: explicit module headers always win

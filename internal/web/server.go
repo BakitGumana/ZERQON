@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
@@ -52,6 +53,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}", s.getScan)
 	mux.HandleFunc("GET /api/scans/{id}/findings", s.listFindings)
 	mux.HandleFunc("GET /api/scans/{id}/assets", s.listAssets)
+	mux.HandleFunc("GET /api/scans/{id}/profile", s.getProfile)
+	mux.HandleFunc("GET /api/scans/{id}/reasoning", s.listReasoning)
 	mux.HandleFunc("GET /api/scans/{id}/events", s.scanEvents) // WebSocket
 	mux.HandleFunc("POST /api/scans/{id}/stop", s.stopScan)
 	mux.HandleFunc("GET /api/stats", s.stats)
@@ -130,6 +133,36 @@ func (s *Server) listTemplates(w http.ResponseWriter, r *http.Request) {
 		out.Errors = append(out.Errors, e.Error())
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// getProfile returns the scan's target model (tech, auth, param
+// semantics, noise profile) built by the brain between the scan waves.
+func (s *Server) getProfile(w http.ResponseWriter, r *http.Request) {
+	t, err := s.Store.GetProfile(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if t == nil {
+		// scans that ran before the reasoning layer (or profiling skipped)
+		writeJSON(w, http.StatusOK, map[string]any{"profile": nil})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"profile": t})
+}
+
+// listReasoning returns the persisted reasoning log (optionally filtered
+// by ?module=) for the Reasoning screen.
+func (s *Server) listReasoning(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Store.ListReasoning(r.PathValue("id"), r.URL.Query().Get("module"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rows == nil {
+		rows = []storage.ReasonRow{}
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
 
 // listModules returns metadata for every registered module.
@@ -268,6 +301,13 @@ type startScanBody struct {
 	DoH              string   `json:"doh"`
 	OOBDomain        string   `json:"oob_domain"`
 	OOBListen        string   `json:"oob_listen"`
+
+	// Authenticated testing (local-only; never echoed into reports)
+	AuthEnabled  bool   `json:"auth_enabled"`
+	AuthCookie   string `json:"auth_cookie"`
+	AuthLoginURL string `json:"auth_login_url"`
+	AuthUsername string `json:"auth_username"`
+	AuthPassword string `json:"auth_password"`
 }
 
 func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
@@ -326,6 +366,11 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	if body.OOBListen != "" {
 		settings.OOBListen = body.OOBListen
 	}
+	settings.AuthEnabled = body.AuthEnabled
+	settings.AuthCookie = body.AuthCookie
+	settings.AuthLoginURL = body.AuthLoginURL
+	settings.AuthUsername = body.AuthUsername
+	settings.AuthPassword = body.AuthPassword
 	if err := settings.Valid(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -408,10 +453,13 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	}
 
 	eng := &core.Engine{
-		Registry: registry,
-		Bus:      bus,
-		Client:   client,
-		OOB:      oobListener,
+		Registry:     registry,
+		Bus:          bus,
+		Client:       client,
+		OOB:          oobListener,
+		Brain:        brain.Profiler{},
+		ProfileStore: s.Store,
+		ReasonStore:  s.Store,
 		Finder: &detection.Sink{
 			Store:        s.Store,
 			ScanID:       scanID,
@@ -428,6 +476,16 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	s.cancels[scanID] = stop
 	s.mu.Unlock()
 	defer stop()
+
+	// authenticated testing: establish the session before modules run so
+	// every probe rides the authenticated view; failures never kill the scan
+	if settings.AuthEnabled {
+		authCtx, authCancel := context.WithTimeout(scanCtx, 45*time.Second)
+		eng.Auth = client.Authenticate(authCtx)
+		authCancel()
+		bus.Publish(core.Event{Kind: core.EventReasoning, Module: "auth", ScanID: scanID,
+			Message: "auth: " + eng.Auth.Notes, Data: map[string]any{"step": "auth", "logged_in": eng.Auth.LoggedIn}})
+	}
 
 	// keep History truthful while running: persist the request counter and
 	// refresh the heartbeat every 10s, so a hard kill still shows progress

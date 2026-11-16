@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
+
 	"github.com/spf13/cobra"
 
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
@@ -47,6 +49,11 @@ type scanOptions struct {
 	doh              string
 	oobDomain        string
 	oobListen        string
+	authEnabled      bool
+	authCookie       string
+	authLoginURL     string
+	authUser         string
+	authPass         string
 }
 
 var scanCmd = &cobra.Command{
@@ -125,6 +132,11 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.DoH = opts.doh
 	settings.OOBDomain = opts.oobDomain
 	settings.OOBListen = opts.oobListen
+	settings.AuthEnabled = opts.authEnabled
+	settings.AuthCookie = opts.authCookie
+	settings.AuthLoginURL = opts.authLoginURL
+	settings.AuthUsername = opts.authUser
+	settings.AuthPassword = opts.authPass
 	settings.Modules = opts.modules
 	settings.Runner = "cli"
 	if err := settings.Valid(); err != nil {
@@ -197,10 +209,13 @@ func executeScan(target string, opts *scanOptions) error {
 	}
 
 	eng := &core.Engine{
-		Registry: registry,
-		OOB:      oobListener,
-		Bus:      bus,
-		Client:   httpClient,
+		Registry:     registry,
+		OOB:          oobListener,
+		Bus:          bus,
+		Client:       httpClient,
+		Brain:        brain.Profiler{},
+		ProfileStore: st,
+		ReasonStore:  st,
 		Finder: &detection.Sink{ // Phase 1: full verification pipeline
 			Store:        st,
 			ScanID:       pre.ID,
@@ -211,6 +226,14 @@ func executeScan(target string, opts *scanOptions) error {
 		Assets: &storeAssetSink{store: st, scanID: pre.ID},
 	}
 	eng.ScanID = pre.ID
+
+	// authenticated testing (CLI): establish the session before modules run
+	if settings.AuthEnabled {
+		authCtx, authCancel := context.WithTimeout(ctx, 45*time.Second)
+		eng.Auth = httpClient.Authenticate(authCtx)
+		authCancel()
+		fmt.Printf("auth: %s\n", eng.Auth.Notes)
+	}
 
 	result, err := eng.Run(ctx, &settings)
 	if err != nil {

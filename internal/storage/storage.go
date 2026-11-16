@@ -120,6 +120,23 @@ CREATE TABLE IF NOT EXISTS triage (
 	note        TEXT,
 	decided_at  DATETIME
 );
+
+CREATE TABLE IF NOT EXISTS scan_profile (
+	scan_id  TEXT PRIMARY KEY REFERENCES scans(id),
+	model    TEXT NOT NULL,
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS reasoning (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	scan_id    TEXT NOT NULL REFERENCES scans(id),
+	module     TEXT NOT NULL,
+	step       TEXT NOT NULL,
+	message    TEXT NOT NULL,
+	data       TEXT,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_reasoning_scan ON reasoning(scan_id, id);
 `
 	_, err := s.db.Exec(schema)
 	if err != nil {

@@ -21,6 +21,14 @@ const (
 	EventFinding     EventKind = "finding"   // verified finding
 	EventAsset       EventKind = "asset"     // discovered asset
 
+	// EventReasoning carries one step of a module's reasoning (hypothesis,
+	// probe chosen + why, belief update, conclusion, suppression + reason).
+	// The console's Reasoning screen renders these as case files.
+	EventReasoning EventKind = "reasoning"
+	// EventProfile announces the target model was (re)built; data carries
+	// the full TargetModel JSON.
+	EventProfile EventKind = "profile"
+
 	// EventModulesSnapshot carries the full module-state map. Published
 	// periodically so the live rail can self-heal dropped events.
 	EventModulesSnapshot EventKind = "modules_snapshot"

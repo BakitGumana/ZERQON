@@ -1,6 +1,7 @@
 package core
 
 import (
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,8 @@ type ScanShared struct {
 	requests  int64               // atomic: total budgeted requests across modules
 	encLevel  int32               // atomic: waf-adapt escalation ladder index
 	baselines map[string]*Probe   // url|param -> shared control response
+	techs     map[string]bool     // technology fingerprints (recon tech module)
+	brain     *TargetModel        // per-scan target model (internal/brain fills it)
 	OOB       OOBRecorder         // nil unless --oob-domain configured
 }
 
@@ -141,6 +144,31 @@ func (s *ScanShared) Pages() []string {
 	for u := range s.pages {
 		out = append(out, u)
 	}
+	return out
+}
+
+// AddTech records one technology fingerprint for the target model.
+func (s *ScanShared) AddTech(name string) {
+	if name == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.techs == nil {
+		s.techs = map[string]bool{}
+	}
+	s.techs[name] = true
+}
+
+// Techs returns the discovered technology names, sorted.
+func (s *ScanShared) Techs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.techs))
+	for t := range s.techs {
+		out = append(out, t)
+	}
+	sort.Strings(out)
 	return out
 }
 

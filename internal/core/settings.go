@@ -64,6 +64,16 @@ type ScanSettings struct {
 	// Verification (Phase 1)
 	VerifyRounds int `json:"verify_rounds"` // re-send count required for reproducibility
 
+	// Authenticated testing: either a raw cookie (simplest, works when the
+	// user copies their session) or login credentials (form login is
+	// attempted once at scan start). Credentials stay local to this
+	// machine's config/db and are never written into reports.
+	AuthEnabled  bool   `json:"auth_enabled"`
+	AuthCookie   string `json:"auth_cookie,omitempty"`    // raw Cookie header value
+	AuthLoginURL string `json:"auth_login_url,omitempty"` // form login page
+	AuthUsername string `json:"auth_username,omitempty"`
+	AuthPassword string `json:"auth_password,omitempty"`
+
 	// Modules
 	Modules []string `json:"modules,omitempty"` // empty = default set for Mode
 
