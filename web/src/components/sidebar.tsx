@@ -1,8 +1,38 @@
-// Sidebar: the glass navigation rail. Logo, nav, live-scan chip pinned at
-// the bottom, attribution footer.
+// Sidebar: the glass navigation rail with grouped categories.
+// Live is pinned above the groups while a scan runs; the live-scan chip
+// and attribution footer sit at the bottom.
 export type ScreenKey =
   | "dashboard" | "scan" | "live" | "findings" | "target" | "reasoning"
   | "history" | "modules" | "templates" | "settings" | "landing";
+
+type NavItem = { key: ScreenKey; label: string; icon: string };
+
+const GROUPS: Array<{ label: string; items: NavItem[] }> = [
+  {
+    label: "Overview",
+    items: [
+      { key: "dashboard", label: "Dashboard", icon: "◱" },
+      { key: "scan", label: "Scan", icon: "◎" },
+    ],
+  },
+  {
+    label: "Results",
+    items: [
+      { key: "findings", label: "Findings", icon: "⚑" },
+      { key: "target", label: "Target", icon: "◈" },
+      { key: "reasoning", label: "Reasoning", icon: "⌘" },
+      { key: "history", label: "History", icon: "≡" },
+    ],
+  },
+  {
+    label: "Engine",
+    items: [
+      { key: "modules", label: "Modules", icon: "⚙" },
+      { key: "templates", label: "Templates", icon: "▤" },
+      { key: "settings", label: "Settings", icon: "✳" },
+    ],
+  },
+];
 
 export function Sidebar(props: {
   screen: ScreenKey;
@@ -12,17 +42,6 @@ export function Sidebar(props: {
   findingsCount: number;
   liveRequests?: number;
 }) {
-  const items: Array<{ key: ScreenKey; label: string; icon: string }> = [
-    { key: "dashboard", label: "Dashboard", icon: "◱" },
-    { key: "scan", label: "Scan", icon: "◎" },
-    { key: "findings", label: "Findings", icon: "⚑" },
-    { key: "target", label: "Target", icon: "◈" },
-    { key: "reasoning", label: "Reasoning", icon: "⌘" },
-    { key: "history", label: "History", icon: "≡" },
-    { key: "modules", label: "Modules", icon: "⚙" },
-    { key: "templates", label: "Templates", icon: "▤" },
-    { key: "settings", label: "Settings", icon: "✳" },
-  ];
   return (
     <aside className="sidebar">
       <div className="logo" onClick={() => props.onGo("landing")}>
@@ -34,25 +53,30 @@ export function Sidebar(props: {
       </div>
 
       <nav className="side-nav">
-        {items.map((n) => (
-          <div
-            key={n.key}
-            className={`nav-item ${props.screen === n.key ? "active" : ""}`}
-            onClick={() => props.onGo(n.key)}
-          >
-            <span className="ic">{n.icon}</span>
-            {n.label}
-            {n.key === "findings" && props.findingsCount > 0 && (
-              <span className="count">{props.findingsCount}</span>
-            )}
-          </div>
-        ))}
         {props.runningId && (
           <div className={`nav-item ${props.screen === "live" ? "active" : ""}`} onClick={() => props.onGo("live")}>
             <span className="ic"><span className="dot-live small" /></span>
             Live
           </div>
         )}
+        {GROUPS.map((g) => (
+          <div key={g.label}>
+            <div className="side-label">{g.label}</div>
+            {g.items.map((n) => (
+              <div
+                key={n.key}
+                className={`nav-item ${props.screen === n.key ? "active" : ""}`}
+                onClick={() => props.onGo(n.key)}
+              >
+                <span className="ic">{n.icon}</span>
+                {n.label}
+                {n.key === "findings" && props.findingsCount > 0 && (
+                  <span className="count">{props.findingsCount}</span>
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
       </nav>
 
       <div className="side-bottom">

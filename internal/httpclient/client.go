@@ -35,8 +35,9 @@ type proxyEntry struct {
 	hc11   *http.Client // HTTP/1.1 forced (--rotate-protocol)
 	hcnr   *http.Client // no-redirect variant for raw 3xx evidence
 	hcnr11 *http.Client
-	url    string // "" = direct
-	bad    bool   // marked during auto-backoff; rotated away from
+	jar    *cookiejar.Jar // form-login session persistence (auth.go)
+	url    string         // "" = direct
+	bad    bool           // marked during auto-backoff; rotated away from
 }
 
 // Client is the shared scan HTTP client.
@@ -289,6 +290,7 @@ func New(settings *core.ScanSettings) (*Client, error) {
 				},
 				Jar: jar,
 			},
+			jar: jar,
 			url: p,
 		})
 	}

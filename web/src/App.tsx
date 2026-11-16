@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { api, defaultScanOptions, type Finding, type ModuleInfo, type Scan, type ScanOptions, type Stats, type TemplateT } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
@@ -6,6 +6,7 @@ import { Sidebar } from "./components/sidebar";
 import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
 import { ReasoningScreen } from "./screens/reasoning";
+import { SettingsScreen } from "./screens/settings";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -22,7 +23,7 @@ function VerdictBadge({ v }: { v: string }) {
 // SevCounts renders the per-row severity chips used in the scans table.
 export function SevCounts({ counts }: { counts?: Record<string, number> }) {
   const order = ["critical", "high", "medium", "low"];
-  if (!counts || order.every((s) => !counts[s])) return <span className="muted small">—</span>;
+  if (!counts || order.every((s) => !counts[s])) return <span className="muted small">â€”</span>;
   return (
     <div className="sev-counts">
       {order.map((s) =>
@@ -43,7 +44,7 @@ export function StatusRing({ scan }: { scan: Scan }) {
 }
 
 function fmtDuration(sec: number): string {
-  if (!sec) return "—";
+  if (!sec) return "â€”";
   const m = Math.floor(sec / 60);
   const s = Math.round(sec % 60);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
@@ -77,7 +78,7 @@ function TemplatesScreen() {
       .catch(() => setData({ templates: [], errors: [] }));
   }, []);
 
-  if (!data) return <p className="muted">loading templates…</p>;
+  if (!data) return <p className="muted">loading templatesâ€¦</p>;
   const errors = data.errors ?? [];
 
   return (
@@ -86,7 +87,7 @@ function TemplatesScreen() {
       <p className="muted small" style={{ marginBottom: 14 }}>
         Drop <span className="mono">*.yaml</span> files into{" "}
         <span className="mono">templates/</span> next to rmw.exe (or{" "}
-        <span className="mono">%APPDATA%\roastmywebsite\templates</span>) — they run
+        <span className="mono">%APPDATA%\roastmywebsite\templates</span>) â€” they run
         as regular scan modules. See the example in the repo.
       </p>
       {data.templates.length === 0 && errors.length === 0 && (
@@ -104,7 +105,7 @@ function TemplatesScreen() {
             </div>
             <p className="muted small">{t.description || t.id}</p>
             <div className="mchecks mono small muted">
-              {(t.paths ?? []).length} path{(t.paths ?? []).length === 1 ? "" : "s"} · {t.severity || "medium"}
+              {(t.paths ?? []).length} path{(t.paths ?? []).length === 1 ? "" : "s"} Â· {t.severity || "medium"}
             </div>
           </div>
         ))}
@@ -245,7 +246,7 @@ function EvidenceDrawer({
           <span className="mono muted small">{finding.cwe || finding.cve || ""}</span>
         </div>
         <h3>{finding.title}</h3>
-        <div className="meta">{finding.module} · confidence {Math.round(finding.confidence * 100)}% · {finding.asset}</div>
+        <div className="meta">{finding.module} Â· confidence {Math.round(finding.confidence * 100)}% Â· {finding.asset}</div>
       </div>
       <div className="drawer-body">
         <p className="desc">{finding.description}</p>
@@ -291,7 +292,7 @@ function EvidenceDrawer({
                   className="btn-curl"
                   onClick={() => void copyAsCurl(finding).then(() => setCopied(true))}
                 >
-                  {copied ? "Copied ✓" : "Copy as cURL"}
+                  {copied ? "Copied âœ“" : "Copy as cURL"}
                 </button>
               )}
             </div>
@@ -501,7 +502,7 @@ export default function App() {
             <div className="modal-head">
               <div className="row1"><span className="chip info">running</span></div>
               <h3>A scan is already running</h3>
-              <p className="muted small mono">{liveTarget} · {liveMode}</p>
+              <p className="muted small mono">{liveTarget} Â· {liveMode}</p>
             </div>
             <div className="modal-body">
               <p className="muted">Only one scan runs at a time. You can watch it live, or stop it before starting another.</p>
@@ -575,7 +576,7 @@ export default function App() {
                     title="stop scan"
                     onClick={(e) => { e.stopPropagation(); void stopScanById(runningId); }}
                   >
-                    ■
+                    â– 
                   </button>
                 </div>
               )}
@@ -612,7 +613,7 @@ export default function App() {
               </div>
             </div>
             {stats?.target && (
-              <p className="muted small stats-for">latest scan: <span className="mono">{stats.target}</span> · {stats.mode}</p>
+              <p className="muted small stats-for">latest scan: <span className="mono">{stats.target}</span> Â· {stats.mode}</p>
             )}
 
             <h2 className="sect">Recent scans</h2>
@@ -626,7 +627,7 @@ export default function App() {
                     <tr key={s.id} className="clickable" onClick={() => openScanById(s.id)}>
                       <td className="mono">{s.target}</td>
                       <td><span className="chip info">{s.mode}</span></td>
-                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
+                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "â€”"}</td>
                       <td className="mono">{fmtDuration(s.duration_seconds)}</td>
                       <td><StatusRing scan={s} /></td>
                       <td><SevCounts counts={s.counts} /></td>
@@ -651,14 +652,14 @@ export default function App() {
                     <tr key={s.id} className="clickable" onClick={() => openScanById(s.id)}>
                       <td className="mono">{s.target}</td>
                       <td><span className="chip info">{s.mode}</span></td>
-                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
+                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "â€”"}</td>
                       <td className="mono">{fmtDuration(s.duration_seconds)}</td>
                       <td className="mono">{s.requests.toLocaleString()}</td>
                       <td>
                         <StatusRing scan={s} />
                         {s.status === "running" && (
                           <button className="btn-stop small" title="stop scan" onClick={(e) => { e.stopPropagation(); void stopScanById(s.id); }}>
-                            ■
+                            â– 
                           </button>
                         )}
                       </td>
@@ -676,102 +677,15 @@ export default function App() {
         {screen === "templates" && <TemplatesScreen />}
 
         {screen === "settings" && (
-          <>
-            <h2 className="sect">Settings</h2>
-            <p className="muted small" style={{ marginBottom: 14 }}>
-              Per-scan defaults used by the GO button. Saved in this browser.
-            </p>
-            <div className="set-grid">
-              <div className="panel set-card">
-                <h3>Tuning</h3>
-                <label>Rate (req/s) <input type="number" min={0.1} step={0.1} value={opts.rate} onChange={(e) => setOpt("rate", Number(e.target.value))} /></label>
-                <label>Concurrency <input type="number" min={1} value={opts.concurrency} onChange={(e) => setOpt("concurrency", Number(e.target.value))} /></label>
-                <label>Timeout (s) <input type="number" min={1} value={opts.timeout} onChange={(e) => setOpt("timeout", Number(e.target.value))} /></label>
-                <label>Max requests <input type="number" min={1} value={opts.max_requests} onChange={(e) => setOpt("max_requests", Number(e.target.value))} /></label>
-                <label>Max pages <input type="number" min={1} value={opts.max_pages} onChange={(e) => setOpt("max_pages", Number(e.target.value))} /></label>
-              </div>
-              <div className="panel set-card">
-                <h3>Network</h3>
-                <label>Proxy URL <input type="text" placeholder="http://127.0.0.1:8080" value={opts.proxy} onChange={(e) => setOpt("proxy", e.target.value)} /></label>
-                <label>Proxy pool <input type="text" placeholder="http://p1:8080, http://p2:8080" value={opts.proxy_pool} onChange={(e) => setOpt("proxy_pool", e.target.value)} /></label>
-                <label>CAPTCHA action
-                  <select value={opts.captcha_action} onChange={(e) => setOpt("captcha_action", e.target.value)}>
-                    <option value="skip">skip (flag & continue)</option>
-                    <option value="pause">pause & retry</option>
-                    <option value="abort">abort scan</option>
-                  </select>
-                </label>
-                <label>Payload encoding
-                  <select value={opts.payload_encoding} onChange={(e) => setOpt("payload_encoding", e.target.value)}>
-                    <option value="">none</option>
-                    <option value="url">url</option>
-                    <option value="double_url">double url</option>
-                    <option value="case">case</option>
-                    <option value="comments">comments</option>
-                    <option value="unicode">unicode</option>
-                    <option value="hex">hex</option>
-                    <option value="all">all (cycle)</option>
-                  </select>
-                </label>
-                <label>DoH resolver <input type="text" placeholder="https://cloudflare-dns.com/dns-query" value={opts.doh} onChange={(e) => setOpt("doh", e.target.value)} /></label>
-                <label>OOB domain <input type="text" placeholder="canary.example (wildcard to this machine)" value={opts.oob_domain} onChange={(e) => setOpt("oob_domain", e.target.value)} /></label>
-                <label>OOB listener <input type="text" placeholder="127.0.0.1:8943" value={opts.oob_listen} onChange={(e) => setOpt("oob_listen", e.target.value)} /></label>
-              </div>
-              <div className="panel set-card">
-                <h3>Stealth</h3>
-                <label className="set-toggle"><input type="checkbox" checked={opts.waf_evasion} onChange={(e) => setOpt("waf_evasion", e.target.checked)} /> WAF evasion preset (enables everything below)</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.randomize_headers} onChange={(e) => setOpt("randomize_headers", e.target.checked)} /> Randomize headers (browser noise)</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.rotate_referer} onChange={(e) => setOpt("rotate_referer", e.target.checked)} /> Rotate Referer (search engines)</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.human_timing} onChange={(e) => setOpt("human_timing", e.target.checked)} /> Human timing (occasional pauses)</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.auto_backoff} onChange={(e) => setOpt("auto_backoff", e.target.checked)} /> Auto-backoff on 403/429/503</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.waf_adapt} onChange={(e) => setOpt("waf_adapt", e.target.checked)} /> WAF-adapt (escalate encoding when blocked)</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.param_pollution} onChange={(e) => setOpt("param_pollution", e.target.checked)} /> Parameter pollution (HPP)</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.normalize_paths} onChange={(e) => setOpt("normalize_paths", e.target.checked)} /> Normalize paths</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.rotate_protocol} onChange={(e) => setOpt("rotate_protocol", e.target.checked)} /> Rotate HTTP/1.1 / HTTP/2</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.chunked} onChange={(e) => setOpt("chunked", e.target.checked)} /> Chunked transfer encoding</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.pad_requests} onChange={(e) => setOpt("pad_requests", e.target.checked)} /> Pad request bodies</label>
-                <label className="set-toggle"><input type="checkbox" checked={opts.tls_rotate} onChange={(e) => setOpt("tls_rotate", e.target.checked)} /> Rotate TLS/JA3 fingerprints (HTTP/1.1)</label>
-              </div>
-              <div className="panel set-card">
-                <h3>Authenticated testing</h3>
-                <p className="muted small" style={{ marginBottom: 10 }}>
-                  Test as a logged-in user: either paste your session cookie (simplest) or let the tool attempt a form
-                  login. Credentials stay in this browser and the local DB — never in reports.
-                </p>
-                <label className="set-toggle"><input type="checkbox" checked={opts.auth_enabled} onChange={(e) => setOpt("auth_enabled", e.target.checked)} /> Enable authenticated testing</label>
-                <label>Session cookie (Cookie header value)
-                  <input type="text" placeholder="MoodleSession=abc123; other=x" value={opts.auth_cookie} onChange={(e) => setOpt("auth_cookie", e.target.value)} disabled={!opts.auth_enabled} />
-                </label>
-                <label>…or login page URL (form login)
-                  <input type="text" placeholder="https://target/login" value={opts.auth_login_url} onChange={(e) => setOpt("auth_login_url", e.target.value)} disabled={!opts.auth_enabled} />
-                </label>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                  <label>Username
-                    <input type="text" value={opts.auth_username} onChange={(e) => setOpt("auth_username", e.target.value)} disabled={!opts.auth_enabled} />
-                  </label>
-                  <label>Password
-                    <input type="password" value={opts.auth_password} onChange={(e) => setOpt("auth_password", e.target.value)} disabled={!opts.auth_enabled} />
-                  </label>
-                </div>
-                <p className="muted small">The scan reports whether the login worked — check the Target tab's auth card.</p>
-              </div>
-              <div className="panel set-card">
-                <h3>Reset</h3>
-                <p className="muted small">Restore engine defaults for every option.</p>
-                <button className="btn-back" onClick={() => {
-                  setOpts(defaultScanOptions);
-                  try { localStorage.removeItem("rmw.scanopts"); } catch { /* ignore */ }
-                }}>Reset to defaults</button>
-              </div>
-            </div>
-          </>
+          <SettingsScreen opts={opts} setOpt={setOpt} lastTarget={scans[0]?.target ?? ""} />
         )}
+
 
         {screen === "findings" && openScan && (
           <div className={`ev ${selected ? "" : "no-drawer"}`}>
             <div className="ev-table-wrap">
               <div className="detail-head">
-                <button className="btn-back" onClick={() => setScreen("scan")}>← Back</button>
+                <button className="btn-back" onClick={() => setScreen("scan")}>â† Back</button>
                 <span className="mono">{openScan.target}</span>
                 <span className={`badge status-${openScan.status}`}>{openScan.status}</span>
               </div>

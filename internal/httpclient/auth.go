@@ -60,8 +60,9 @@ func (c *Client) Authenticate(ctx context.Context) *core.AuthModel {
 }
 
 // formLogin finds a password form on the login page, fills it, submits,
-// and verifies by re-fetching the login page (a logged-in session is
-// usually redirected away or the form is gone).
+// and verifies with TWO human checks: the login form gone after submit,
+// or — for apps that always render the form — a session cookie set by the
+// submit. Only "no cookie AND form still there" fails.
 func (c *Client) formLogin(ctx context.Context, m core.AuthModel) *core.AuthModel {
 	m.AuthTested = true
 	m.LoginURL = c.st.AuthLoginURL
@@ -111,9 +112,18 @@ func (c *Client) formLogin(ctx context.Context, m core.AuthModel) *core.AuthMode
 	if !strings.Contains(lower, `type="password"`) && !strings.Contains(lower, "type='password'") && !strings.Contains(lower, "type=password") {
 		m.LoggedIn = true
 		m.Notes = "form login succeeded (login form gone after submit)"
-	} else {
-		m.Notes = "form login submitted but the login form is still shown - credentials may be wrong"
+		return &m
 	}
+	// verify 2: many apps keep rendering the login form even when logged
+	// in — a session cookie set by the submit is the success signal
+	if e := c.pick(); e.jar != nil {
+		if u, perr := url.Parse(c.st.Target); perr == nil && len(e.jar.Cookies(u)) > 0 {
+			m.LoggedIn = true
+			m.Notes = "form login succeeded (session cookie set; the login page itself is still reachable)"
+			return &m
+		}
+	}
+	m.Notes = "form login submitted but no session cookie was set and the login form is still shown - credentials may be wrong"
 	return &m
 }
 
@@ -174,10 +184,16 @@ func (c *Client) CanAuthRequest(ctx context.Context) bool {
 }
 
 // sendForAuth sends one request on the shared stealth transport without
-// the rate limiter (auth runs pre-scan, ~3 requests total).
+// the rate limiter (auth runs pre-scan, ~3 requests total). A POST body
+// is urlencoded form data and must carry its Content-Type — without it
+// the server never parses the credentials.
 func (c *Client) sendForAuth(ctx context.Context, method, rawURL string, body []byte) (*core.Probe, error) {
 	e := c.pick()
-	return c.sendWith(c.chooseClient(e, false), e, ctx, method, rawURL, body, nil)
+	headers := map[string]string{}
+	if body != nil {
+		headers["Content-Type"] = "application/x-www-form-urlencoded"
+	}
+	return c.sendWith(c.chooseClient(e, false), e, ctx, method, rawURL, body, headers)
 }
 
 // GetDirect sends one GET without the rate limiter or stealth pauses.

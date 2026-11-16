@@ -61,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/modules", s.listModules)
 	mux.HandleFunc("GET /api/templates", s.listTemplates)
 	mux.HandleFunc("POST /api/triage", s.triage)
+	mux.HandleFunc("POST /api/auth/test", s.authTest)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(mux)
 }
@@ -163,6 +164,46 @@ func (s *Server) listReasoning(w http.ResponseWriter, r *http.Request) {
 		rows = []storage.ReasonRow{}
 	}
 	writeJSON(w, http.StatusOK, rows)
+}
+
+// authTestBody is the POST /api/auth/test payload: credentials the user
+// wants to verify from the Settings screen without starting a scan.
+type authTestBody struct {
+	Target       string `json:"target"`
+	AuthCookie   string `json:"auth_cookie"`
+	AuthLoginURL string `json:"auth_login_url"`
+	AuthUsername string `json:"auth_username"`
+	AuthPassword string `json:"auth_password"`
+}
+
+// authTest verifies credentials against a target and returns the learned
+// auth model (logged_in + honest notes). Reuses the scanner's own login
+// logic, so what the button reports is exactly what a scan will experience.
+func (s *Server) authTest(w http.ResponseWriter, r *http.Request) {
+	var body authTestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Target == "" {
+		writeErr(w, http.StatusBadRequest, "need target")
+		return
+	}
+	settings := core.DefaultSettings()
+	settings.Target = body.Target
+	settings.AuthEnabled = true
+	settings.AuthCookie = body.AuthCookie
+	settings.AuthLoginURL = body.AuthLoginURL
+	settings.AuthUsername = body.AuthUsername
+	settings.AuthPassword = body.AuthPassword
+	if err := settings.Valid(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, err := httpclient.New(&settings)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, client.Authenticate(ctx))
 }
 
 // listModules returns metadata for every registered module.
