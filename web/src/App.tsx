@@ -23,7 +23,7 @@ function VerdictBadge({ v }: { v: string }) {
 // SevCounts renders the per-row severity chips used in the scans table.
 export function SevCounts({ counts }: { counts?: Record<string, number> }) {
   const order = ["critical", "high", "medium", "low"];
-  if (!counts || order.every((s) => !counts[s])) return <span className="muted small">â€”</span>;
+  if (!counts || order.every((s) => !counts[s])) return <span className="muted small">—</span>;
   return (
     <div className="sev-counts">
       {order.map((s) =>
@@ -44,7 +44,7 @@ export function StatusRing({ scan }: { scan: Scan }) {
 }
 
 function fmtDuration(sec: number): string {
-  if (!sec) return "â€”";
+  if (!sec) return "—";
   const m = Math.floor(sec / 60);
   const s = Math.round(sec % 60);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
@@ -78,7 +78,7 @@ function TemplatesScreen() {
       .catch(() => setData({ templates: [], errors: [] }));
   }, []);
 
-  if (!data) return <p className="muted">loading templatesâ€¦</p>;
+  if (!data) return <p className="muted">loading templates…</p>;
   const errors = data.errors ?? [];
 
   return (
@@ -87,7 +87,7 @@ function TemplatesScreen() {
       <p className="muted small" style={{ marginBottom: 14 }}>
         Drop <span className="mono">*.yaml</span> files into{" "}
         <span className="mono">templates/</span> next to rmw.exe (or{" "}
-        <span className="mono">%APPDATA%\roastmywebsite\templates</span>) â€” they run
+        <span className="mono">%APPDATA%\roastmywebsite\templates</span>) — they run
         as regular scan modules. See the example in the repo.
       </p>
       {data.templates.length === 0 && errors.length === 0 && (
@@ -105,7 +105,7 @@ function TemplatesScreen() {
             </div>
             <p className="muted small">{t.description || t.id}</p>
             <div className="mchecks mono small muted">
-              {(t.paths ?? []).length} path{(t.paths ?? []).length === 1 ? "" : "s"} Â· {t.severity || "medium"}
+              {(t.paths ?? []).length} path{(t.paths ?? []).length === 1 ? "" : "s"} · {t.severity || "medium"}
             </div>
           </div>
         ))}
@@ -246,7 +246,7 @@ function EvidenceDrawer({
           <span className="mono muted small">{finding.cwe || finding.cve || ""}</span>
         </div>
         <h3>{finding.title}</h3>
-        <div className="meta">{finding.module} Â· confidence {Math.round(finding.confidence * 100)}% Â· {finding.asset}</div>
+        <div className="meta">{finding.module} · confidence {Math.round(finding.confidence * 100)}% · {finding.asset}</div>
       </div>
       <div className="drawer-body">
         <p className="desc">{finding.description}</p>
@@ -292,7 +292,7 @@ function EvidenceDrawer({
                   className="btn-curl"
                   onClick={() => void copyAsCurl(finding).then(() => setCopied(true))}
                 >
-                  {copied ? "Copied âœ“" : "Copy as cURL"}
+                  {copied ? "Copied ✓" : "Copy as cURL"}
                 </button>
               )}
             </div>
@@ -502,7 +502,7 @@ export default function App() {
             <div className="modal-head">
               <div className="row1"><span className="chip info">running</span></div>
               <h3>A scan is already running</h3>
-              <p className="muted small mono">{liveTarget} Â· {liveMode}</p>
+              <p className="muted small mono">{liveTarget} · {liveMode}</p>
             </div>
             <div className="modal-body">
               <p className="muted">Only one scan runs at a time. You can watch it live, or stop it before starting another.</p>
@@ -576,7 +576,7 @@ export default function App() {
                     title="stop scan"
                     onClick={(e) => { e.stopPropagation(); void stopScanById(runningId); }}
                   >
-                    â– 
+                    ■
                   </button>
                 </div>
               )}
@@ -613,7 +613,7 @@ export default function App() {
               </div>
             </div>
             {stats?.target && (
-              <p className="muted small stats-for">latest scan: <span className="mono">{stats.target}</span> Â· {stats.mode}</p>
+              <p className="muted small stats-for">latest scan: <span className="mono">{stats.target}</span> · {stats.mode}</p>
             )}
 
             <h2 className="sect">Recent scans</h2>
@@ -627,7 +627,7 @@ export default function App() {
                     <tr key={s.id} className="clickable" onClick={() => openScanById(s.id)}>
                       <td className="mono">{s.target}</td>
                       <td><span className="chip info">{s.mode}</span></td>
-                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "â€”"}</td>
+                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
                       <td className="mono">{fmtDuration(s.duration_seconds)}</td>
                       <td><StatusRing scan={s} /></td>
                       <td><SevCounts counts={s.counts} /></td>
@@ -652,14 +652,14 @@ export default function App() {
                     <tr key={s.id} className="clickable" onClick={() => openScanById(s.id)}>
                       <td className="mono">{s.target}</td>
                       <td><span className="chip info">{s.mode}</span></td>
-                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "â€”"}</td>
+                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
                       <td className="mono">{fmtDuration(s.duration_seconds)}</td>
                       <td className="mono">{s.requests.toLocaleString()}</td>
                       <td>
                         <StatusRing scan={s} />
                         {s.status === "running" && (
                           <button className="btn-stop small" title="stop scan" onClick={(e) => { e.stopPropagation(); void stopScanById(s.id); }}>
-                            â– 
+                            ■
                           </button>
                         )}
                       </td>
@@ -685,7 +685,7 @@ export default function App() {
           <div className={`ev ${selected ? "" : "no-drawer"}`}>
             <div className="ev-table-wrap">
               <div className="detail-head">
-                <button className="btn-back" onClick={() => setScreen("scan")}>â† Back</button>
+                <button className="btn-back" onClick={() => setScreen("scan")}>← Back</button>
                 <span className="mono">{openScan.target}</span>
                 <span className={`badge status-${openScan.status}`}>{openScan.status}</span>
               </div>
