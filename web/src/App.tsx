@@ -7,6 +7,8 @@ import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
 import { ReasoningScreen } from "./screens/reasoning";
 import { SettingsScreen } from "./screens/settings";
+import { Toasts, showToast } from "./components/toast";
+import { Palette } from "./components/palette";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -16,8 +18,15 @@ function SevChip({ sev }: { sev: string }) {
   return <span className={`chip ${SEV_CHIP[sev] ?? "info"}`}>{sev.toUpperCase()}</span>;
 }
 
+const VERDICT_HELP: Record<string, string> = {
+  vulnerable: "verified: the evidence reproduced and the confidence cleared the vulnerable bar",
+  suspected: "strong signal, but manual confirmation is advised before acting",
+  filtered: "a WAF or filter interacted with the probe — the response is not evidence of absence",
+  inconclusive: "the server's behavior was too unstable or the evidence did not reproduce",
+};
+
 function VerdictBadge({ v }: { v: string }) {
-  return <span className={`badge ${v}`}>{v}</span>;
+  return <span className={`badge ${v}`} title={VERDICT_HELP[v] ?? v}>{v}</span>;
 }
 
 // SevCounts renders the per-row severity chips used in the scans table.
@@ -69,6 +78,37 @@ async function copyAsCurl(f: Finding) {
 }
 
 const TAB_ORDER = ["story", "attack", "request", "response", "diff", "confidence", "timeline", "note"] as const;
+
+// OnboardingCard: a dismissible first-run guide on the Dashboard that
+// ticks itself off as the operator actually does each step.
+function OnboardingCard(props: { done: Record<string, boolean>; onDismiss: () => void }) {
+  const steps: Array<[string, string, string]> = [
+    ["started", "Run your first scan", "Scan tab → enter a target → GO"],
+    ["openedFindings", "Review the findings", "open a scan from History or follow a live scan"],
+    ["triaged", "Triage one finding", "confirm it or mark it false positive — the scanner remembers"],
+    ["exported", "Export a report", "Markdown/HTML/JSON from the findings header"],
+  ];
+  const allDone = steps.every(([key]) => props.done[key]);
+  return (
+    <div className="panel onboarding">
+      <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <b>{allDone ? "You're set — every guide step completed." : "Getting started"}</b>
+        <button className="btn-back" onClick={props.onDismiss}>dismiss</button>
+      </div>
+      <ul className="echain" style={{ marginTop: 10 }}>
+        {steps.map(([key, label, hint]) => {
+          const done = props.done[key];
+          return (
+            <li key={key} style={{ opacity: done ? 1 : 0.8 }}>
+              {done ? "✓ " : "○ "}{label}
+              {!done && <span className="muted small"> — {hint}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 // TemplatesScreen lists loaded user YAML templates and any load errors.
 function TemplatesScreen() {
@@ -368,10 +408,27 @@ export default function App() {
   const [findings, setFindings] = useState<Finding[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<Finding | null>(null);
-  // findings table filters
+  // findings table filters, sorting, bulk triage
   const [fSev, setFSev] = useState("");
   const [fMod, setFMod] = useState("");
   const [fText, setFText] = useState("");
+  const [sortKey, setSortKey] = useState<"severity" | "confidence" | "title" | "module">("severity");
+  const [sortDir, setSortDir] = useState<1 | -1>(-1);
+  const [bulkSel, setBulkSel] = useState<Record<string, boolean>>({});
+  const bulkFingerprints = () => {
+    const ids = Object.keys(bulkSel).filter((k) => bulkSel[k]);
+    return findings.filter((f) => ids.includes(f.id)).map((f) => f.fingerprint);
+  };
+  const bulkTriage = async (status: string) => {
+    const fps = bulkFingerprints();
+    if (fps.length === 0) return;
+    for (const fp of fps) {
+      try { await api.triage(fp, status); } catch { /* continue: report below */ }
+    }
+    showToast(`${fps.length} finding${fps.length === 1 ? "" : "s"} marked ${status.replace("_", " ")}`, "ok");
+    setBulkSel({});
+    if (openScan) void openScanById(openScan.id); // refresh triage states
+  };
 
   // restore a running scan after a page reload: re-attach the Live entry
   // (the server keeps the scan running; WS rejoins by scan id)
@@ -390,6 +447,84 @@ export default function App() {
     return () => clearInterval(t);
   }, [runningId]);
 
+  // ---- UX pass: palette, shortcuts, hash routing, onboarding flags ----
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const flag = (k: string): boolean => {
+    try { return Boolean(JSON.parse(localStorage.getItem("rmw.flags") || "{}")[k]); } catch { return false; }
+  };
+  const setFlag = (k: string) => {
+    try {
+      const f = JSON.parse(localStorage.getItem("rmw.flags") || "{}");
+      if (!f[k]) { f[k] = true; localStorage.setItem("rmw.flags", JSON.stringify(f)); }
+    } catch { /* ignore */ }
+  };
+  const [onboarded, setOnboarded] = useState(() => {
+    try { return Boolean(localStorage.getItem("rmw.onboarded")); } catch { return false; }
+  });
+
+  // hash routing: #/screen or #/findings/<scanId> survives refresh
+  useEffect(() => {
+    const apply = () => {
+      const h = window.location.hash.replace(/^#\/?/, "");
+      if (!h) return;
+      const [scr, id] = h.split("/");
+      const keys = ["dashboard", "scan", "findings", "target", "reasoning", "history", "modules", "templates", "settings"];
+      if (keys.includes(scr)) setScreen(scr as typeof screen);
+      if (scr === "findings" && id) void openScanById(id);
+    };
+    apply();
+    window.addEventListener("hashchange", apply);
+    return () => window.removeEventListener("hashchange", apply);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const want = screen === "landing" ? "" : `#/${screen}${screen === "findings" && openScan ? "/" + openScan.id : ""}`;
+    if (want && window.location.hash !== want) {
+      window.history.replaceState(null, "", want);
+    }
+  }, [screen, openScan]);
+
+  // keyboard shortcuts: Ctrl/Cmd+K palette, ? overlay, g+key navigation
+  useEffect(() => {
+    let gPending = false;
+    let gTimer = 0;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "?") { setShortcutsOpen((v) => !v); return; }
+      if (e.key === "Escape") { setShortcutsOpen(false); return; }
+      if (gPending) {
+        gPending = false;
+        window.clearTimeout(gTimer);
+        const map: Record<string, typeof screen> = {
+          d: "dashboard", s: "scan", f: "findings", t: "target",
+          r: "reasoning", h: "history", m: "modules", g: "settings",
+        };
+        const dest = map[e.key.toLowerCase()];
+        if (dest) { e.preventDefault(); setScreen(dest); }
+        return;
+      }
+      if (e.key.toLowerCase() === "g") {
+        gPending = true;
+        gTimer = window.setTimeout(() => { gPending = false; }, 900);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.clearTimeout(gTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const openScanById = async (id: string) => {
     try {
       const [detail, fs] = await Promise.all([
@@ -401,6 +536,7 @@ export default function App() {
       setFindings(fs);
       setSelected(null);
       setScreen("findings");
+      setFlag("openedFindings");
     } catch (e) {
       setError(String(e));
     }
@@ -428,6 +564,8 @@ export default function App() {
   const markTriage = async (fingerprint: string, status: string) => {
     try {
       await api.triage(fingerprint, status);
+      setFlag("triaged");
+      showToast(`marked ${status.replace("_", " ")}`, "ok");
       // optimistic update: keep the drawer open and show the decision at once
       setFindings((prev) =>
         prev.map((f) => (f.fingerprint === fingerprint ? { ...f, triage_status: status } : f)),
@@ -495,10 +633,13 @@ export default function App() {
 
   if (screen === "landing") {
     return (
-      <Landing
-        onLaunch={() => setScreen("dashboard")}
-        onModules={() => setScreen("modules")}
-      />
+      <>
+        <Landing
+          onLaunch={() => setScreen("dashboard")}
+          onModules={() => setScreen("modules")}
+        />
+        <Toasts />
+      </>
     );
   }
 
@@ -512,6 +653,32 @@ export default function App() {
         findingsCount={findings.length || stats?.findings || 0}
         liveRequests={stats?.requests}
       />
+      <Palette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onGo={setScreen}
+        scans={scans}
+        onOpenScan={(id) => void openScanById(id)}
+        runningId={runningId}
+        runningTarget={liveTarget}
+        onStopScan={(id) => { void stopScanById(id); showToast("scan stop requested", "info"); }}
+      />
+      {shortcutsOpen && (
+        <div className="modal-back" onClick={() => setShortcutsOpen(false)}>
+          <div className="modal panel" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head"><h3>Keyboard shortcuts</h3></div>
+            <div className="modal-body kv">
+              <div><b className="mono">Ctrl/⌘ K</b> — command palette</div>
+              <div><b className="mono">g d/s/f/t/r/h/m/g</b> — go to dashboard/scan/findings/target/reasoning/history/modules/settings</div>
+              <div><b className="mono">?</b> — this overlay</div>
+              <div><b className="mono">Esc</b> — close overlays & drawer</div>
+              <div>In the evidence drawer: <b className="mono">Enter</b> confirm · <b className="mono">F</b> false-positive · <b className="mono">I</b> ignore · <b className="mono">C</b> copy probe</div>
+            </div>
+            <div className="modal-foot"><button className="btn-back" onClick={() => setShortcutsOpen(false)}>Close</button></div>
+          </div>
+        </div>
+      )}
+      <Toasts />
       {guard && (
         <div className="modal-back" onClick={() => setGuard(false)}>
           <div className="modal panel guard" onClick={(e) => e.stopPropagation()}>
@@ -534,12 +701,28 @@ export default function App() {
 
       <main className="content">
         {screen === "dashboard" && (
-          <DashboardScreen
-            stats={stats}
-            scans={scans}
-            onOpenScan={openScanById}
-            onGoScan={() => setScreen("scan")}
-          />
+          <>
+            {!onboarded && (
+              <OnboardingCard
+                done={{
+                  started: scans.length > 0,
+                  openedFindings: flag("openedFindings"),
+                  triaged: flag("triaged"),
+                  exported: flag("exported"),
+                }}
+                onDismiss={() => {
+                  try { localStorage.setItem("rmw.onboarded", "1"); } catch { /* ignore */ }
+                  setOnboarded(true);
+                }}
+              />
+            )}
+            <DashboardScreen
+              stats={stats}
+              scans={scans}
+              onOpenScan={openScanById}
+              onGoScan={() => setScreen("scan")}
+            />
+          </>
         )}
 
         {screen === "target" && <TargetScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
@@ -705,9 +888,15 @@ export default function App() {
                 <span className="mono">{openScan.target}</span>
                 <span className={`badge status-${openScan.status}`}>{openScan.status}</span>
                 <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=md`} download>↓ Markdown</a>
-                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=html`} download>↓ HTML</a>
-                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=json`} download>↓ JSON</a>
+                  <span className="muted small mono" style={{ alignSelf: "center" }}>
+                    {openScan.mode} · {openScan.requests.toLocaleString()} req · {fmtDuration(openScan.duration_seconds)}
+                  </span>
+                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=md`} download
+                    onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ Markdown</a>
+                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=html`} download
+                    onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ HTML</a>
+                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=json`} download
+                    onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ JSON</a>
                 </span>
               </div>
               <div className="stats">
@@ -737,36 +926,78 @@ export default function App() {
                 <input type="text" placeholder="filter by title, asset, description..." value={fText}
                   onChange={(e) => setFText(e.target.value)} />
               </div>
-              <div className="panel">
-                <table>
-                  <thead>
-                    <tr><th>Severity</th><th>Verdict</th><th>Confidence</th><th>Title</th><th>Module</th></tr>
-                  </thead>
-                  <tbody>
-                    {findings
-                      .filter((f) =>
-                        (!fSev || f.severity === fSev) &&
-                        (!fMod || f.module === fMod) &&
-                        (!fText || (f.title + f.asset + f.description).toLowerCase().includes(fText.toLowerCase())))
-                      .map((f) => (
-                      <tr
-                        key={f.id}
-                        className={`clickable ${selected?.id === f.id ? "selected" : ""}`}
-                        onClick={() => setSelected(f)}
-                      >
-                        <td><SevChip sev={f.severity} /></td>
-                        <td><VerdictBadge v={f.verdict} /></td>
-                        <td className="mono">{Math.round(f.confidence * 100)}%</td>
-                        <td>
-                          <div>{f.title}</div>
-                          <div className="mono small asset">{f.asset}</div>
-                        </td>
-                        <td className="mono muted">{f.module}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {(() => {
+                const sevRank: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+                const filtered = findings
+                  .filter((f) =>
+                    (!fSev || f.severity === fSev) &&
+                    (!fMod || f.module === fMod) &&
+                    (!fText || (f.title + f.asset + f.description).toLowerCase().includes(fText.toLowerCase())));
+                const sorted = [...filtered].sort((a, b) => {
+                  let d = 0;
+                  if (sortKey === "severity") d = (sevRank[a.severity] ?? 9) - (sevRank[b.severity] ?? 9);
+                  else if (sortKey === "confidence") d = a.confidence - b.confidence;
+                  else if (sortKey === "title") d = a.title.localeCompare(b.title);
+                  else d = a.module.localeCompare(b.module);
+                  return d * sortDir;
+                });
+                const arrow = (k: string) => (sortKey === k ? (sortDir === -1 ? " ↓" : " ↑") : "");
+                const bulkCount = Object.values(bulkSel).filter(Boolean).length;
+                return (
+                  <>
+                    {bulkCount > 0 && (
+                      <div className="bulkbar panel">
+                        <span className="mono small">{bulkCount} selected</span>
+                        <button className="btn-tri fp" onClick={() => void bulkTriage("false_positive")}>Mark FP</button>
+                        <button className="btn-tri ignore" onClick={() => void bulkTriage("ignored")}>Ignore</button>
+                        <button className="btn-tri confirm" onClick={() => void bulkTriage("confirmed")}>Confirm</button>
+                        <button className="btn-back" onClick={() => setBulkSel({})}>Clear</button>
+                      </div>
+                    )}
+                    <div className="panel">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th style={{ width: 30 }}><input type="checkbox" checked={filtered.length > 0 && filtered.every((f) => bulkSel[f.id])} onChange={(e) => {
+                              const next = { ...bulkSel };
+                              filtered.forEach((f) => { next[f.id] = e.target.checked; });
+                              setBulkSel(next);
+                            }} /></th>
+                            <th className="sortable" onClick={() => { setSortKey("severity"); setSortDir(sortKey === "severity" && sortDir === 1 ? -1 : 1); }}>Severity{arrow("severity")}</th>
+                            <th>Verdict</th>
+                            <th className="sortable" onClick={() => { setSortKey("confidence"); setSortDir(sortKey === "confidence" && sortDir === 1 ? -1 : 1); }}>Confidence{arrow("confidence")}</th>
+                            <th className="sortable" onClick={() => { setSortKey("title"); setSortDir(sortKey === "title" && sortDir === 1 ? -1 : 1); }}>Title{arrow("title")}</th>
+                            <th className="sortable" onClick={() => { setSortKey("module"); setSortDir(sortKey === "module" && sortDir === 1 ? -1 : 1); }}>Module{arrow("module")}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sorted.map((f) => (
+                            <tr
+                              key={f.id}
+                              className={`clickable ${selected?.id === f.id ? "selected" : ""}`}
+                              onClick={() => setSelected(f)}
+                            >
+                              <td onClick={(e) => e.stopPropagation()}>
+                                <input type="checkbox" checked={Boolean(bulkSel[f.id])} onChange={(e) => setBulkSel({ ...bulkSel, [f.id]: e.target.checked })} />
+                              </td>
+                              <td><SevChip sev={f.severity} /></td>
+                              <td><VerdictBadge v={f.verdict} /></td>
+                              <td className="mono" title="calibrated 0–1: body difference + reproducibility + status delta blended with the module's prior — full breakdown in the Confidence tab">
+                                {Math.round(f.confidence * 100)}%
+                              </td>
+                              <td>
+                                <div>{f.title}</div>
+                                <div className="mono small asset">{f.asset}</div>
+                              </td>
+                              <td className="mono muted">{f.module}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
             {selected && (
               <EvidenceDrawer

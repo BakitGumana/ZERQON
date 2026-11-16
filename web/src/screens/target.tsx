@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type TargetModel } from "../api";
+import { Skeleton } from "../components/skeleton";
 
 // Target screen: the brain's mental map of the target — tech stack with
 // detection evidence, auth model, parameter semantics with the WHY of each
@@ -39,7 +40,7 @@ export function TargetScreen(props: { scanId: string | null; target: string }) {
     );
   }
   if (!model) {
-    return <><h2 className="sect">Target</h2><p className="muted small">loading target model…</p></>;
+    return <><h2 className="sect">Target</h2><Skeleton lines={4} /></>;
   }
 
   const tech = model.tech ?? [];

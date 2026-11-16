@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type ReasonRow } from "../api";
+import { Skeleton } from "../components/skeleton";
 
 // Reasoning screen: the scanner's case files. Every hypothesis, probe
 // (with why), belief update, conclusion, and suppression — persisted
@@ -48,7 +49,7 @@ export function ReasoningScreen(props: { scanId: string | null }) {
     );
   }
   if (rows === null) {
-    return <><h2 className="sect">Reasoning</h2><p className="muted small">loading reasoning log…</p></>;
+    return <><h2 className="sect">Reasoning</h2><Skeleton lines={5} /></>;
   }
 
   return (

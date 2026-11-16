@@ -650,6 +650,52 @@ td .asset { color: var(--muted); margin-top: 3px; word-break: break-all; }
 .lsection { max-width: 1220px; margin: 0 auto; padding: 0 60px 50px; position: relative; z-index: 1; }
 .lsection h2 { font-size: 20px; margin-bottom: 16px; }
 
+/* ---- toasts ---- */
+.toasts { position: fixed; bottom: 20px; right: 20px; z-index: 100; display: flex; flex-direction: column; gap: 8px; }
+.toast {
+  padding: 11px 16px; border-radius: var(--radius-sm); font-size: 12.5px; max-width: 340px;
+  background: var(--glass-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow); animation: toast-in .2s ease;
+}
+.toast.ok { border-color: rgba(61, 214, 140, 0.5); color: var(--ok); }
+.toast.err { border-color: rgba(255, 92, 116, 0.5); color: var(--crit); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* ---- command palette ---- */
+.palette { width: 560px; max-width: 92vw; overflow: hidden; }
+.palette input {
+  width: 100%; background: transparent; border: none; border-bottom: 1px solid var(--glass-border);
+  color: var(--text); padding: 16px 18px; font-family: var(--mono); font-size: 14px; outline: none;
+}
+.palette-list { max-height: 380px; overflow-y: auto; }
+.palette-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 11px 18px; cursor: pointer; font-size: 13px;
+}
+.palette-item:hover, .palette-item.sel { background: rgba(108, 123, 255, 0.13); }
+.palette-foot { padding: 9px 18px; border-top: 1px solid var(--glass-border); }
+
+/* ---- skeleton loaders ---- */
+.skeleton { padding: 8px 0; }
+.skel-bar {
+  height: 14px; border-radius: 6px; margin-bottom: 10px;
+  background: linear-gradient(90deg, rgba(255,255,255,0.06) 25%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.06) 75%);
+  background-size: 200% 100%; animation: shimmer 1.2s infinite;
+}
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* ---- bulk triage bar ---- */
+.bulkbar {
+  display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 10px;
+  border-color: rgba(108, 123, 255, 0.4);
+}
+.bulkbar .btn-tri { flex: none; padding: 6px 12px; }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--accent); }
+
+/* ---- onboarding ---- */
+.onboarding { padding: 16px 18px; margin-bottom: 18px; border-color: rgba(108, 123, 255, 0.35); }
+
 /* scrollbars */
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 5px; }
