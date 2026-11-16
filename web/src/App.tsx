@@ -5,10 +5,12 @@ import Landing from "./landing";
 import { Sidebar } from "./components/sidebar";
 import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
+import { IntelScreen } from "./screens/intel";
 import { ReasoningScreen } from "./screens/reasoning";
 import { SettingsScreen } from "./screens/settings";
 import { Toasts, showToast } from "./components/toast";
 import { Palette } from "./components/palette";
+import { Repeater } from "./components/repeater";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -78,6 +80,27 @@ async function copyAsCurl(f: Finding) {
 }
 
 const TAB_ORDER = ["story", "attack", "request", "response", "diff", "confidence", "timeline", "note"] as const;
+
+// requestFromFinding pre-fills the Repeater from a finding's request
+// evidence: "METHOD <url> HTTP/1.1" + header lines.
+function requestFromFinding(f: Finding): { method: string; url: string; headers: Array<[string, string]>; body: string } {
+  const reqEv = (f.evidence ?? []).find((e) => e.kind === "request");
+  let method = "GET";
+  let url = f.asset || "";
+  const headers: Array<[string, string]> = [];
+  if (reqEv) {
+    const lines = reqEv.content.split("\n");
+    const m = lines[0]?.match(/^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+(\S+)\s+HTTP/);
+    if (m) { method = m[1]; url = m[2]; }
+    for (const line of lines.slice(1)) {
+      const i = line.indexOf(":");
+      if (i > 0 && !/^(User-Agent|timeouts)/i.test(line.trim())) {
+        headers.push([line.slice(0, i).trim(), line.slice(i + 1).trim()]);
+      }
+    }
+  }
+  return { method, url, headers, body: "" };
+}
 
 // OnboardingCard: a dismissible first-run guide on the Dashboard that
 // ticks itself off as the operator actually does each step.
@@ -245,10 +268,12 @@ function EvidenceDrawer({
   finding,
   onTriage,
   onClose,
+  onReplay,
 }: {
   finding: Finding;
   onTriage: (fingerprint: string, status: string) => void;
   onClose: () => void;
+  onReplay: (f: Finding) => void;
 }) {
   const [tab, setTab] = useState<(typeof TAB_ORDER)[number]>("story");
   const [copied, setCopied] = useState(false);
@@ -344,12 +369,17 @@ function EvidenceDrawer({
                 </pre>
               ))}
               {t === "request" && (
-                <button
-                  className="btn-curl"
-                  onClick={() => void copyAsCurl(finding).then(() => setCopied(true))}
-                >
-                  {copied ? "Copied ✓" : "Copy as cURL"}
-                </button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    className="btn-curl"
+                    onClick={() => void copyAsCurl(finding).then(() => setCopied(true))}
+                  >
+                    {copied ? "Copied ✓" : "Copy as cURL"}
+                  </button>
+                  <button className="btn-curl" onClick={() => onReplay(finding)}>
+                    ↻ Replay
+                  </button>
+                </div>
               )}
             </div>
           ) : null,
@@ -368,7 +398,7 @@ function EvidenceDrawer({
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<"landing" | "dashboard" | "scan" | "live" | "history" | "findings" | "modules" | "templates" | "settings" | "target" | "reasoning">("landing");
+  const [screen, setScreen] = useState<"landing" | "dashboard" | "scan" | "live" | "history" | "findings" | "modules" | "templates" | "settings" | "target" | "intel" | "reasoning">("landing");
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -450,6 +480,7 @@ export default function App() {
   // ---- UX pass: palette, shortcuts, hash routing, onboarding flags ----
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [replayFinding, setReplayFinding] = useState<Finding | null>(null);
   const flag = (k: string): boolean => {
     try { return Boolean(JSON.parse(localStorage.getItem("rmw.flags") || "{}")[k]); } catch { return false; }
   };
@@ -469,7 +500,7 @@ export default function App() {
       const h = window.location.hash.replace(/^#\/?/, "");
       if (!h) return;
       const [scr, id] = h.split("/");
-      const keys = ["dashboard", "scan", "findings", "target", "reasoning", "history", "modules", "templates", "settings"];
+      const keys = ["dashboard", "scan", "findings", "target", "intel", "reasoning", "history", "modules", "templates", "settings"];
       if (keys.includes(scr)) setScreen(scr as typeof screen);
       if (scr === "findings" && id) void openScanById(id);
     };
@@ -679,6 +710,13 @@ export default function App() {
         </div>
       )}
       <Toasts />
+      {replayFinding && (
+        <Repeater
+          scanId={replayFinding.scan_id || openScan?.id || ""}
+          init={requestFromFinding(replayFinding)}
+          onClose={() => setReplayFinding(null)}
+        />
+      )}
       {guard && (
         <div className="modal-back" onClick={() => setGuard(false)}>
           <div className="modal panel guard" onClick={(e) => e.stopPropagation()}>
@@ -726,6 +764,8 @@ export default function App() {
         )}
 
         {screen === "target" && <TargetScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
+
+        {screen === "intel" && <IntelScreen scanId={openScan?.id ?? runningId} />}
 
         {screen === "reasoning" && <ReasoningScreen scanId={openScan?.id ?? runningId} />}
 
@@ -1006,6 +1046,7 @@ export default function App() {
                 finding={selected}
                 onTriage={markTriage}
                 onClose={() => setSelected(null)}
+                onReplay={(f) => setReplayFinding(f)}
               />
             )}
           </div>

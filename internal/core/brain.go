@@ -119,6 +119,17 @@ type FilterProfile struct {
 	Notes    []string          `json:"notes,omitempty"`
 }
 
+// IntelEntry is one piece of intelligence extracted from the target's
+// JavaScript: hidden endpoints, parameters, DOM sinks, config secrets or
+// exposed source maps — each with the file and code context it came from.
+type IntelEntry struct {
+	Kind    string   `json:"kind"`              // endpoint | param | sink | secret | sourcemap
+	Value   string   `json:"value"`             // endpoint URL / param name / sink expression
+	File    string   `json:"file,omitempty"`    // JS file it was extracted from
+	Context string   `json:"context,omitempty"` // surrounding code snippet
+	Feeds   []string `json:"feeds,omitempty"`   // modules/parts of the engine it targets
+}
+
 // TargetModel is the full per-scan mental map.
 type TargetModel struct {
 	Target string `json:"target"`
@@ -130,6 +141,7 @@ type TargetModel struct {
 	Playbook []string        `json:"playbook,omitempty"` // human-readable playbook summary
 	Checks   []PlaybookCheck `json:"playbook_checks,omitempty"`
 	Filters  []FilterProfile `json:"filters,omitempty"`
+	Intel    []IntelEntry    `json:"intel,omitempty"`
 
 	mu sync.Mutex `json:"-"` // guards mutation during the scan
 }
@@ -139,6 +151,24 @@ func (t *TargetModel) AddPlaybook(checks []PlaybookCheck) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.Checks = append(t.Checks, checks...)
+}
+
+// AddIntel records one extracted-intelligence entry (deduped by kind+value).
+func (t *TargetModel) AddIntel(e IntelEntry) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := range t.Intel {
+		if t.Intel[i].Kind == e.Kind && t.Intel[i].Value == e.Value {
+			if e.File != "" {
+				t.Intel[i].File = e.File
+			}
+			if e.Context != "" {
+				t.Intel[i].Context = e.Context
+			}
+			return
+		}
+	}
+	t.Intel = append(t.Intel, e)
 }
 
 // SetFilter records/merges one parameter's filter profile (strongest

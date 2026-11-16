@@ -65,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/templates", s.listTemplates)
 	mux.HandleFunc("POST /api/triage", s.triage)
 	mux.HandleFunc("POST /api/auth/test", s.authTest)
+	mux.HandleFunc("POST /api/replay", s.replay)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(mux)
 }

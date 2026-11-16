@@ -499,6 +499,15 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 
 	runWave(wave1)
 
+	// wave1 modules add intel, filter profiles and parameters after the
+	// model was first saved between the waves — re-save so the persisted
+	// profile reflects the FULL scan, not just the between-waves snapshot.
+	if e.ProfileStore != nil && shared.Brain() != nil {
+		if err := e.ProfileStore.SaveProfile(id, shared.Brain()); err != nil {
+			log.Printf("engine: persist profile (final): %v", err)
+		}
+	}
+
 	result.Requests = shared.TotalRequests()
 
 	// A cancelled context means the user stopped the scan; keep partial

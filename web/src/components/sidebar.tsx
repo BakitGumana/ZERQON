@@ -2,7 +2,7 @@
 // Live is pinned above the groups while a scan runs; the live-scan chip
 // and attribution footer sit at the bottom.
 export type ScreenKey =
-  | "dashboard" | "scan" | "live" | "findings" | "target" | "reasoning"
+  | "dashboard" | "scan" | "live" | "findings" | "target" | "intel" | "reasoning"
   | "history" | "modules" | "templates" | "settings" | "landing";
 
 type NavItem = { key: ScreenKey; label: string; icon: string };
@@ -16,17 +16,23 @@ const GROUPS: Array<{ label: string; items: NavItem[] }> = [
     ],
   },
   {
+    label: "Surface",
+    items: [
+      { key: "target", label: "Target", icon: "◈" },
+      { key: "intel", label: "Intel", icon: "⌗" },
+    ],
+  },
+  {
     label: "Results",
     items: [
       { key: "findings", label: "Findings", icon: "⚑" },
-      { key: "target", label: "Target", icon: "◈" },
-      { key: "reasoning", label: "Reasoning", icon: "⌘" },
       { key: "history", label: "History", icon: "≡" },
     ],
   },
   {
     label: "Engine",
     items: [
+      { key: "reasoning", label: "Reasoning", icon: "⌘" },
       { key: "modules", label: "Modules", icon: "⚙" },
       { key: "templates", label: "Templates", icon: "▤" },
       { key: "settings", label: "Settings", icon: "✳" },

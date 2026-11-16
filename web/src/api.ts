@@ -207,6 +207,14 @@ export type PlaybookCheck = {
   evidence?: string[];
 };
 
+export type IntelEntry = {
+  kind: string; // endpoint | param | sink | secret | sourcemap
+  value: string;
+  file?: string;
+  context?: string;
+  feeds?: string[];
+};
+
 export type TargetModel = {
   target: string;
   tech?: TechEntry[];
@@ -215,6 +223,7 @@ export type TargetModel = {
   noise: NoiseProfile;
   playbook?: string[];
   checks?: PlaybookCheck[];
+  intel?: IntelEntry[];
 };
 
 // ReasonRow is one persisted reasoning step (the Reasoning screen).
@@ -300,6 +309,12 @@ export const api = {
     req<ReasonRow[]>(`/api/scans/${id}/reasoning${module ? `?module=${encodeURIComponent(module)}` : ""}`),
   authTest: (body: { target: string; auth_cookie: string; auth_login_url: string; auth_username: string; auth_password: string }) =>
     req<AuthModel>("/api/auth/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  replay: (body: { scan_id: string; method: string; url: string; headers: Record<string, string>; body: string }) =>
+    req<{ status: number; duration_ms: number; headers: Record<string, string>; body: string }>("/api/replay", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
