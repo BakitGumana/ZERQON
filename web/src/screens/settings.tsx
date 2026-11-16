@@ -366,6 +366,24 @@ function NetworkTab({ opts, setOpt }: { opts: ScanOptions; setOpt: SetOpt }) {
         </label>
         <p className="muted small">The scanner never solves CAPTCHAs — it reacts to them honestly.</p>
       </Card>
+      <Card title="Completion webhook">
+        <label className="set-card-label">
+          Webhook URL (fired when a scan finishes)
+          <input type="text" placeholder="https://discord.com/api/webhooks/… or your endpoint" value={opts.notify_webhook} onChange={(e) => setOpt("notify_webhook", e.target.value)} />
+        </label>
+        <label className="set-card-label">
+          Payload style
+          <select value={opts.notify_kind} onChange={(e) => setOpt("notify_kind", e.target.value)}>
+            <option value="generic">generic JSON</option>
+            <option value="discord">Discord</option>
+            <option value="slack">Slack</option>
+          </select>
+        </label>
+        <p className="muted small">
+          Posts target, status, finding counts and the risk score. Best-effort — a webhook
+          failure never affects the scan.
+        </p>
+      </Card>
     </div>
   );
 }

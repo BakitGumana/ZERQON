@@ -74,6 +74,11 @@ type ScanSettings struct {
 	AuthUsername string `json:"auth_username,omitempty"`
 	AuthPassword string `json:"auth_password,omitempty"`
 
+	// Completion webhook: POSTs a summary (counts + risk) when the scan
+	// finishes. Payload styles: generic (JSON), discord, slack.
+	NotifyWebhook string `json:"notify_webhook,omitempty"`
+	NotifyKind    string `json:"notify_kind,omitempty"`
+
 	// Modules
 	Modules []string `json:"modules,omitempty"` // empty = default set for Mode
 

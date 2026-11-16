@@ -107,6 +107,8 @@ export type ScanOptions = {
   auth_login_url: string;
   auth_username: string;
   auth_password: string;
+  notify_webhook: string;
+  notify_kind: string;
 };
 
 // defaultScanOptions mirrors the engine defaults.
@@ -140,6 +142,8 @@ export const defaultScanOptions: ScanOptions = {
   auth_login_url: "",
   auth_username: "",
   auth_password: "",
+  notify_webhook: "",
+  notify_kind: "generic",
 };
 
 export type ScanEvent = {
@@ -281,6 +285,8 @@ export const api = {
         auth_login_url: o.auth_login_url,
         auth_username: o.auth_username,
         auth_password: o.auth_password,
+        notify_webhook: o.notify_webhook,
+        notify_kind: o.notify_kind,
       }),
     });
   },

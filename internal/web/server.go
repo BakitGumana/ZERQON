@@ -24,6 +24,7 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
 	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/roastmywebsite/internal/notify"
 	"github.com/IloveSinigang666/roastmywebsite/internal/oob"
 	"github.com/IloveSinigang666/roastmywebsite/internal/report"
 	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
@@ -220,12 +221,22 @@ func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-	out, err := report.Render(data, format)
+	var out []byte
+	if strings.EqualFold(format, "pdf") {
+		html, rerr := report.Render(data, "html")
+		if rerr != nil {
+			writeErr(w, http.StatusInternalServerError, rerr.Error())
+			return
+		}
+		out, err = report.RenderPDF(html)
+	} else {
+		out, err = report.Render(data, format)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	ext := map[string]string{"md": "md", "markdown": "md", "html": "html", "json": "json", "sarif": "sarif"}[strings.ToLower(format)]
+	ext := map[string]string{"md": "md", "markdown": "md", "html": "html", "json": "json", "sarif": "sarif", "pdf": "pdf"}[strings.ToLower(format)]
 	if ext == "" {
 		ext = "txt"
 	}
@@ -379,6 +390,10 @@ type startScanBody struct {
 	AuthLoginURL string `json:"auth_login_url"`
 	AuthUsername string `json:"auth_username"`
 	AuthPassword string `json:"auth_password"`
+
+	// Completion webhook
+	NotifyWebhook string `json:"notify_webhook"`
+	NotifyKind    string `json:"notify_kind"`
 }
 
 func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
@@ -442,6 +457,8 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	settings.AuthLoginURL = body.AuthLoginURL
 	settings.AuthUsername = body.AuthUsername
 	settings.AuthPassword = body.AuthPassword
+	settings.NotifyWebhook = body.NotifyWebhook
+	settings.NotifyKind = body.NotifyKind
 	if err := settings.Valid(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -584,6 +601,15 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	_ = s.Store.UpdateScanRequests(scanID, result.Requests)
 	_ = s.Store.FinishScan(result.ID, result.Status)
 	bus.Publish(core.Event{Kind: core.EventScanFinish, ScanID: scanID, Message: result.Status})
+
+	// webhook notification (best-effort; configured in Settings → Network)
+	if settings.NotifyWebhook != "" {
+		counts, _ := s.Store.CountFindings(scanID)
+		sum := notify.Summary{Event: "scan_finish", Target: settings.Target, Status: result.Status, Counts: counts, Risk: storage.RiskScore(counts)}
+		if nerr := notify.Fire(settings.NotifyWebhook, settings.NotifyKind, sum); nerr != nil {
+			log.Printf("notification failed: %v", nerr)
+		}
+	}
 }
 
 // stopScan cancels a running scan. The runner persists the cancelled status.

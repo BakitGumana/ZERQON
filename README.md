@@ -120,6 +120,34 @@ npm install
 npm run build    # outputs to web/dist, which rmw serves automatically
 ```
 
+## CI pipelines
+
+`--fail-on` turns a scan into a quality gate: the process exits non-zero when any finding reaches the given severity, and `--format sarif` emits GitHub-compatible results.
+
+```yaml
+# .github/workflows/security.yml
+name: security-scan
+on:
+  schedule: [{ cron: "0 4 * * 1" }]   # weekly
+  workflow_dispatch:
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.22" }
+      - run: go build -o rmw ./cmd/rmw
+      - run: ./rmw scan https://your-staging-target.example --mode safe --fail-on high --format sarif --output sarif.json
+        env:
+          RMW_PERMISSION: "true"   # only scan targets you are authorised to test
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with: { sarif_file: sarif.json }
+```
+
+`--notify-webhook` posts a completion summary (Discord/Slack/generic JSON) so the team sees results without opening the console.
+
 ## Notes
 
 - Findings are *potential* issues — always verify before acting. The engine already suppresses the common soft-404 false positives, but manual verification still matters.

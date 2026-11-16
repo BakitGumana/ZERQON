@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
 	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/roastmywebsite/internal/notify"
 	"github.com/IloveSinigang666/roastmywebsite/internal/oob"
+	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
 	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
 )
 
@@ -31,6 +34,9 @@ type scanOptions struct {
 	modules          []string
 	output           string
 	format           string
+	failOn           string // CI mode: exit non-zero when a finding reaches this severity (none|low|medium|high|critical)
+	notifyWebhook    string
+	notifyKind       string
 	permission       bool
 	wafEvasion       bool
 	autoBackoff      bool
@@ -246,7 +252,43 @@ func executeScan(target string, opts *scanOptions) error {
 	}
 
 	printSummary(result, st)
+
+	// CI gate: non-zero exit when a finding reaches the --fail-on severity
+	if opts.failOn != "" && opts.failOn != "none" {
+		fs, ferr := st.ListFindings(pre.ID)
+		if ferr != nil {
+			return ferr
+		}
+		if hitsFailOn(fs, opts.failOn) {
+			fmt.Fprintf(os.Stderr, "CI gate: findings at or above %s severity — failing the build (use --fail-on none to disable)\n", opts.failOn)
+			os.Exit(2)
+		}
+	}
+
+	// webhook notification (best-effort; never affects the exit path)
+	if opts.notifyWebhook != "" {
+		counts, _ := st.CountFindings(pre.ID)
+		sum := notify.Summary{Event: "scan_finish", Target: result.Target, Status: result.Status, Counts: counts, Risk: storage.RiskScore(counts)}
+		if err := notify.Fire(opts.notifyWebhook, opts.notifyKind, sum); err != nil {
+			fmt.Fprintf(os.Stderr, "notification failed: %v\n", err)
+		}
+	}
 	return nil
+}
+
+// hitsFailOn reports whether any finding reaches the fail-on severity.
+func hitsFailOn(findings []storage.Finding, failOn string) bool {
+	rank := map[string]int{"info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
+	threshold, ok := rank[strings.ToLower(failOn)]
+	if !ok {
+		return false
+	}
+	for _, f := range findings {
+		if rank[string(f.Severity)] >= threshold {
+			return true
+		}
+	}
+	return false
 }
 
 // drainProgress prints live module events to stderr until the bus closes.

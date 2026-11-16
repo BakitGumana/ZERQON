@@ -895,6 +895,8 @@ export default function App() {
                     onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ Markdown</a>
                   <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=html`} download
                     onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ HTML</a>
+                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=pdf`} download
+                    onClick={() => { setFlag("exported"); showToast("PDF export started (uses headless Chrome)", "ok"); }}>↓ PDF</a>
                   <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=json`} download
                     onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ JSON</a>
                 </span>
