@@ -79,25 +79,40 @@ func profileNoise(ctx context.Context, mc *core.ModuleContext, t *core.TargetMod
 }
 
 // dynamicTokens extracts values that changed between two fetches of the
-// same page: timestamps, nonces, CSRF tokens, session ids. The semantic
-// diff uses this list to ignore churn instead of mistaking it for signal.
+// same page: timestamps, nonces, CSRF tokens, session ids. The SYMMETRIC
+// difference matters — a value in A but not B churned just as much as one
+// in B but not A, and both sides must be masked for the semantic diff to
+// see through the churn.
 func dynamicTokens(a, b string) []string {
 	ta, tb := tokenize(a), tokenize(b)
-	counts := map[string]int{}
+	countsA, countsB := map[string]int{}, map[string]int{}
 	for _, t := range ta {
-		counts[t]++
+		countsA[t]++
+	}
+	for _, t := range tb {
+		countsB[t]++
 	}
 	var changed []string
 	seen := map[string]bool{}
-	for _, t := range tb {
-		if counts[t] == 0 && isDynamic(t) && !seen[t] {
+	add := func(t string) {
+		if isDynamic(t) && !seen[t] {
 			changed = append(changed, t)
 			seen[t] = true
 		}
 	}
-	// only the first occurrence location matters for normalization; cap
-	if len(changed) > 12 {
-		changed = changed[:12]
+	for t := range countsA {
+		if countsB[t] == 0 {
+			add(t)
+		}
+	}
+	for t := range countsB {
+		if countsA[t] == 0 {
+			add(t)
+		}
+	}
+	// cap: normalization cost stays bounded on very noisy pages
+	if len(changed) > 24 {
+		changed = changed[:24]
 	}
 	return changed
 }
@@ -167,12 +182,19 @@ func recordCookies(t *core.TargetModel, resp *core.Probe) {
 
 // reason publishes one reasoning step to the bus for the console.
 func reason(mc *core.ModuleContext, kind, why string) {
-	if mc.Bus == nil {
+	Reason(mc, kind, why)
+}
+
+// Reason publishes one reasoning step from any module (hypothesis, probe,
+// belief update, conclusion, suppression). The console's Reasoning screen
+// renders these as the module's case file.
+func Reason(mc *core.ModuleContext, step, message string) {
+	if mc == nil || mc.Bus == nil {
 		return
 	}
 	mc.Bus.Publish(core.Event{
 		Kind: core.EventReasoning, Module: mc.Module,
-		Message: why,
-		Data:    map[string]any{"step": kind},
+		Message: message,
+		Data:    map[string]any{"step": step},
 	})
 }

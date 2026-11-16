@@ -116,15 +116,26 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	// 3. Baseline vs payload similarity on normalized bodies.
 	// Candidates without a baseline (self-evident responses) skip the
 	// soft-404 comparison; similarity counts as maximal difference.
+	// Noise-aware: when the brain profiled this target, comparisons run on
+	// semantically normalized bodies (the target's own measured churn is
+	// masked) and the thresholds slide with the measured variance — a
+	// server that changes 25% between identical fetches cannot judge with
+	// a fixed 0.95 bar.
+	dyn, variance := s.noiseContext(mc)
+	fpSim, reproSimThresh := fpSimilarity, reproSimilarity
+	if variance > 0.01 {
+		fpSim, reproSimThresh = NoiseThresholds(variance)
+	}
+	norm := func(b string) string { return SemanticNormalize(b, dyn) }
 	sim := 0.0
 	sameStatus := false
 	var pay string
 	if cand.Baseline != nil {
-		base := Normalize(cand.Baseline.Body)
-		pay = Normalize(cand.Payload.Body)
+		base := norm(cand.Baseline.Body)
+		pay = norm(cand.Payload.Body)
 		sim = Similarity(base, pay)
 		sameStatus = cand.Payload.Status == cand.Baseline.Status
-		if sim > fpSimilarity && !cand.SimilarOK {
+		if sim > fpSim && !cand.SimilarOK {
 			// Payload indistinguishable from baseline: soft-404 / custom 404
 			// served for a missing path, regardless of status code.
 			// SimilarOK opts out: for cache deception the identical body IS the signal.
@@ -132,7 +143,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 			return nil, true, nil
 		}
 	} else {
-		pay = Normalize(cand.Payload.Body)
+		pay = norm(cand.Payload.Body)
 	}
 
 	// 4. WAF interaction → honest "filtered", never "vulnerable".
@@ -165,7 +176,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 				return s.build(cand, core.VerdictInconclusive, 0.25, nil, timeline), false, nil
 			}
 			ok := resp.Status == cand.Payload.Status &&
-				Similarity(Normalize(resp.Body), pay) >= reproSimilarity
+				Similarity(norm(resp.Body), pay) >= reproSimThresh
 			if ok {
 				matched++
 			}
@@ -210,6 +221,21 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 }
 
 // suppressReason records why the last candidate was suppressed (for events).
+
+// noiseContext pulls the brain's measured churn for this target: the list
+// of values that changed between two identical fetches (masked out of
+// comparisons) and the body variance (which slides the thresholds). Empty
+// /zero when no profile exists (tests, pre-brain scans).
+func (s *Sink) noiseContext(mc *core.ModuleContext) (dynamic []string, variance float64) {
+	if mc == nil || mc.Shared == nil {
+		return nil, 0
+	}
+	b := mc.Shared.Brain()
+	if b == nil {
+		return nil, 0
+	}
+	return b.Noise.DynamicTokens, b.Noise.BodyVariance
+}
 
 func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence float64, waf *WAF, timeline []string) *core.Finding {
 	f := &core.Finding{

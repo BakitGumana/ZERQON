@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 )
@@ -33,30 +33,30 @@ type param struct {
 	fields url.Values // other form fields to echo on every POST
 }
 
-var sqlErrorSigs = []string{
-	"you have an error in your sql syntax", "warning: mysql", "unclosed quotation mark",
-	"quoted string not properly terminated", "mysql_fetch", "mysqli_", "sqlite3.",
-	"sqlstate", "psql:", "pg_query", "syntax error at or near",
-	"ora-[0-9]{5}", "ora-", "microsoft ole db provider", "odbc sql server driver",
-	"sqlite_exception", "pdoexception", "unterminated",
-}
-
-var sigRe = regexp.MustCompile(`(?i)(` + strings.Join([]string{
-	"you have an error in your sql syntax", "warning: mysql", "unclosed quotation mark",
-	"quoted string not properly terminated", "mysql_fetch", "mysqli_", "sqlite3\\.",
-	"sqlstate", "psql:", "pg_query", "syntax error at or near", "ora-\\d{5}",
-	"microsoft ole db provider", "odbc sql server driver", "sqlite_exception",
-	"pdoexception", "unterminated", "system\\.data\\.sqlclient",
-}, "|") + `)`)
-
 func (in Injection) Run(ctx context.Context, mc *core.ModuleContext) error {
 	params := in.targets(mc)
 	if len(params) == 0 {
 		return nil
 	}
+	// role-aware probing: parameters the brain classified as tokens
+	// (csrf/session/nonce) are never attacked - probing them burns budget
+	// and yields false positives. Sort/order params get ORDER BY payloads
+	// instead of the classic OR/1=1 strings.
+	skipped := 0
+	var kept []param
+	for _, p := range params {
+		if mc.Shared != nil && mc.Shared.Brain() != nil && mc.Shared.Brain().RoleFor(p.u, p.name) == core.RoleToken {
+			skipped++
+			continue
+		}
+		kept = append(kept, p)
+	}
+	if skipped > 0 {
+		brain.Reason(mc, "hypothesis", fmt.Sprintf("injection: skipped %d token-like parameters (csrf/session/nonce) - not injectable, probing them only burns budget", skipped))
+	}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(mc.Settings.Concurrency)
-	for _, p := range params {
+	for _, p := range kept {
 		p := p
 		g.Go(func() error { return in.probe(gctx, mc, p) })
 	}
@@ -204,6 +204,13 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 	if sleep <= 0 {
 		sleep = 4
 	}
+	role := core.RoleFreeText
+	var variance float64
+	if mc.Shared != nil && mc.Shared.Brain() != nil {
+		role = mc.Shared.Brain().RoleFor(p.u, p.name)
+		variance = mc.Shared.Brain().Noise.BodyVariance
+	}
+	brain.Reason(mc, "hypothesis", fmt.Sprintf("injection: probing %s %q (role %s, target noise %.2f) with error/boolean/time techniques", p.u, p.name, role, variance))
 	get := func(val string) (*core.Probe, error) {
 		if !mc.CanRequest(ctx) {
 			return nil, fmt.Errorf("budget")
@@ -231,21 +238,38 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 	if err != nil {
 		return nil
 	}
+	// noise-aware comparisons: mask the target's own churn, slide the
+	// boolean thresholds with the measured variance
+	norm := func(b string) string {
+		var dyn []string
+		if mc.Shared != nil && mc.Shared.Brain() != nil {
+			dyn = mc.Shared.Brain().Noise.DynamicTokens
+		}
+		return detection.SemanticNormalize(b, dyn)
+	}
+	simThreshold := 0.55 - variance // true-response must still look like baseline
+	if simThreshold < 0.30 {
+		simThreshold = 0.30
+	}
+	diffThreshold := 0.3 + variance // false must differ by more than the target's own churn
 
-	// 1. Error-based: quote, double-quote and backtick markers.
+	// 1. Error-based: quote, double-quote and backtick markers; the
+	//    fingerprint names the engine for the evidence chain.
 	for _, mark := range []string{"'", "\"", "`"} {
 		resp, err := get(mark)
 		if err != nil {
 			return nil
 		}
 		noteWAF(mc, resp)
-		if sigRe.MatchString(strings.ToLower(resp.Body)) && !sigRe.MatchString(strings.ToLower(baseline.Body)) {
+		dbErr := detection.FingerprintDBError(resp.Body)
+		if dbErr != nil && detection.FingerprintDBError(baseline.Body) == nil {
 			payloadURL := setParam(p.u, p.name, mark)
+			brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q — %s error fingerprint on %q payload (baseline clean): %s", p.u, p.name, dbErr.Engine, mark, dbErr.Snippet))
 			return mc.AddFinding(ctx, &core.Candidate{
-				Title:    fmt.Sprintf("SQL injection (error-based) — %s", p.name),
+				Title:    fmt.Sprintf("SQL injection (error-based, %s) — %s", dbErr.Engine, p.name),
 				Severity: core.SevCritical,
 				Asset:    p.u, URL: payloadURL, Kind: "sqli-error:" + p.name,
-				Description: "A single " + mark + " triggered a database error not present in the normal response, indicating unescaped input reaches SQL.",
+				Description: "A single " + mark + " triggered a " + dbErr.Engine + " database error not present in the normal response, indicating unescaped input reaches SQL. Server said: " + dbErr.Snippet,
 				Remediation: "Use parameterized queries; never interpolate user input into SQL.",
 				Prior:       0.85,
 				Baseline:    baseline, Payload: resp,
@@ -254,9 +278,9 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 		}
 	}
 
-	// 2. Boolean-based: true and false payloads must behave differently,
-	//    true must resemble baseline, and the split must reproduce on a
-	//    second round before the module asserts.
+	// 2. Boolean-based: true and false payloads must behave differently
+	//    (by more than the target's own churn), true must resemble baseline,
+	//    and the split must reproduce before the module asserts.
 	trueResp, err := get("' OR '1'='1")
 	if err != nil {
 		return nil
@@ -265,21 +289,22 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 	if err != nil {
 		return nil
 	}
-	trueSimBaseline := detection.Similarity(detection.Normalize(trueResp.Body), detection.Normalize(baseline.Body))
-	trueFalseDiff := 1 - detection.Similarity(detection.Normalize(trueResp.Body), detection.Normalize(falseResp.Body))
-	if trueSimBaseline > 0.55 && trueFalseDiff > 0.3 && trueResp.Status == falseResp.Status {
+	trueSimBaseline := detection.Similarity(norm(trueResp.Body), norm(baseline.Body))
+	trueFalseDiff := 1 - detection.Similarity(norm(trueResp.Body), norm(falseResp.Body))
+	if trueSimBaseline > simThreshold && trueFalseDiff > diffThreshold && trueResp.Status == falseResp.Status {
 		// confirm once more before asserting
 		trueResp2, err1 := get("' OR '1'='1")
 		falseResp2, err2 := get("' OR '1'='2")
 		if err1 == nil && err2 == nil {
-			diff2 := 1 - detection.Similarity(detection.Normalize(trueResp2.Body), detection.Normalize(falseResp2.Body))
-			if diff2 > 0.3 {
+			diff2 := 1 - detection.Similarity(norm(trueResp2.Body), norm(falseResp2.Body))
+			if diff2 > diffThreshold {
 				payloadURL := setParam(p.u, p.name, "' OR '1'='1")
+				brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q — boolean split true/false differs (%.2f > %.2f), true matches baseline (%.2f), reproduced on round 2", p.u, p.name, trueFalseDiff, diffThreshold, trueSimBaseline))
 				return mc.AddFinding(ctx, &core.Candidate{
 					Title:    fmt.Sprintf("SQL injection (boolean-based) — %s", p.name),
 					Severity: core.SevCritical,
 					Asset:    p.u, URL: payloadURL, Kind: "sqli-boolean:" + p.name,
-					Description: "The server returns different content for a true vs false SQL condition (confirmed twice), and the true response matches the normal page.",
+					Description: "The server returns different content for a true vs false SQL condition (confirmed twice, beyond this target's own response noise), and the true response matches the normal page.",
 					Remediation: "Use parameterized queries; never interpolate user input into SQL.",
 					Baseline:    baseline, Payload: trueResp,
 					Deterministic: true, Prior: 0.85,
@@ -289,15 +314,24 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 	}
 
 	// 3. Time-based: statistical baseline then repeated delay confirmation.
+	//    Sort/order params get ORDER BY-shaped payloads; a jittery target
+	//    (measured p95 far above p50) is skipped honestly.
 	timePayloads := []string{
 		fmt.Sprintf("1 AND (SELECT SLEEP(%d))", sleep),
 		fmt.Sprintf("1' AND SLEEP(%d) AND 'a'='a", sleep),
 		fmt.Sprintf("1; SELECT pg_sleep(%d)--", sleep),
 		fmt.Sprintf("1 WAITFOR DELAY '0:0:%d'--", sleep),
 	}
+	if role == core.RoleSort {
+		timePayloads = append(timePayloads,
+			fmt.Sprintf("1,(SELECT SLEEP(%d))", sleep),
+			fmt.Sprintf("(SELECT SLEEP(%d))", sleep),
+		)
+	}
 	median := in.baselineTiming(ctx, mc, p)
 	if median <= 0 || median > 2*time.Second {
-		return nil // unstable server: skip honestly
+		brain.Reason(mc, "suppressed", fmt.Sprintf("injection: %s %q — baseline timing unstable (%v), skipping time-based probes honestly", p.u, p.name, median))
+		return nil
 	}
 	threshold := median + time.Duration(sleep)*time.Second*8/10
 	for _, tp := range timePayloads {
@@ -319,6 +353,7 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 		if second < threshold {
 			continue // not reproducible: skip
 		}
+		brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q — time-based delay %.2fs then %.2fs vs baseline %.2fs, reproduced", p.u, p.name, first.Seconds(), second.Seconds(), median.Seconds()))
 		if err := mc.AddFinding(ctx, &core.Candidate{
 			Title:    fmt.Sprintf("SQL injection (time-based) — %s", p.name),
 			Severity: core.SevCritical,

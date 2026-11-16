@@ -469,11 +469,15 @@ func (c *Client) sendWith(hc *http.Client, e *proxyEntry, ctx context.Context, m
 		}
 		req.Header.Set(k, v)
 	}
-	if c.st.AuthCookie != "" && req.Header.Get("Cookie") == "" {
+	if c.st.AuthCookie != "" {
 		// raw-cookie auth: default for target-host requests so modules test
-		// as the authenticated user; explicit module headers always win
-		if u, uerr := url.Parse(rawURL); uerr == nil && strings.EqualFold(u.Hostname(), c.targetHost) {
-			req.Header.Set("Cookie", c.st.AuthCookie)
+		// as the authenticated user. Presence check (not value check): a
+		// module passing headers {"Cookie": ""} deliberately opts OUT to
+		// fetch as anonymous for access-control differentials.
+		if _, ok := headers["Cookie"]; !ok {
+			if u, uerr := url.Parse(rawURL); uerr == nil && strings.EqualFold(u.Hostname(), c.targetHost) {
+				req.Header.Set("Cookie", c.st.AuthCookie)
+			}
 		}
 	}
 	if c.st.RandomizeHeaders {
