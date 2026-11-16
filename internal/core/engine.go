@@ -20,6 +20,13 @@ type HTTPDoer interface {
 	Get(ctx context.Context, rawURL string, headers map[string]string) (*Probe, error)
 }
 
+// DirectDoer is optionally implemented by clients that can send WITHOUT
+// the rate limiter. The brain's noise profiler uses it so measured timing
+// is server latency, not the token bucket's pacing.
+type DirectDoer interface {
+	GetDirect(ctx context.Context, rawURL string) (*Probe, error)
+}
+
 // Module is one scan check. Modules emit candidates (via ModuleContext);
 // the detection pipeline verifies them into findings.
 type Module interface {

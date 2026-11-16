@@ -102,6 +102,11 @@ export type ScanOptions = {
   doh: string;
   oob_domain: string;
   oob_listen: string;
+  auth_enabled: boolean;
+  auth_cookie: string;
+  auth_login_url: string;
+  auth_username: string;
+  auth_password: string;
 };
 
 // defaultScanOptions mirrors the engine defaults.
@@ -130,6 +135,11 @@ export const defaultScanOptions: ScanOptions = {
   doh: "",
   oob_domain: "",
   oob_listen: "",
+  auth_enabled: false,
+  auth_cookie: "",
+  auth_login_url: "",
+  auth_username: "",
+  auth_password: "",
 };
 
 export type ScanEvent = {
@@ -138,7 +148,70 @@ export type ScanEvent = {
   scan_id: string;
   message: string;
   timestamp: string;
-  data?: { requests?: number; finding?: Finding; reason?: string };
+  data?: { requests?: number; finding?: Finding; reason?: string; step?: string; model?: TargetModel };
+};
+
+// TargetModel mirrors core.TargetModel — the brain's mental map of the
+// target, built between the discovery and attack waves.
+export type TechEntry = {
+  kind: string;
+  name: string;
+  version?: string;
+  evidence: string;
+  sources?: string[];
+};
+
+export type ParamSem = {
+  url: string;
+  name: string;
+  in: string;
+  role: string;
+  why: string;
+  shape: string;
+  prior: number;
+};
+
+export type AuthModel = {
+  has_login: boolean;
+  login_url?: string;
+  registration_open: boolean;
+  cookie_names: string[];
+  logged_in: boolean;
+  auth_tested: boolean;
+  notes?: string;
+};
+
+export type NoiseProfile = {
+  timing_p50: number;
+  timing_p95: number;
+  timing_jitter: number;
+  body_variance: number;
+  dynamic_tokens?: string[];
+  soft404_status: number;
+  soft404_sim: number;
+  waf_name?: string;
+  waf_blocks: boolean;
+  connection_drops: number;
+  samples: number;
+};
+
+export type TargetModel = {
+  target: string;
+  tech?: TechEntry[];
+  params?: ParamSem[];
+  auth: AuthModel;
+  noise: NoiseProfile;
+  playbook?: string[];
+};
+
+// ReasonRow is one persisted reasoning step (the Reasoning screen).
+export type ReasonRow = {
+  id: number;
+  module: string;
+  step: string; // hypothesis | probe | belief | conclusion | suppressed | noise | params | auth | summary
+  message: string;
+  data?: Record<string, unknown>;
+  created_at: string;
 };
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
@@ -194,6 +267,11 @@ export const api = {
         doh: o.doh,
         oob_domain: o.oob_domain,
         oob_listen: o.oob_listen,
+        auth_enabled: o.auth_enabled,
+        auth_cookie: o.auth_cookie,
+        auth_login_url: o.auth_login_url,
+        auth_username: o.auth_username,
+        auth_password: o.auth_password,
       }),
     });
   },
@@ -202,4 +280,7 @@ export const api = {
   modules: () => req<ModuleInfo[]>("/api/modules"),
   stopScan: (id: string) =>
     req<{ scan_id: string; status: string }>(`/api/scans/${id}/stop`, { method: "POST" }),
+  profile: (id: string) => req<{ profile: TargetModel | null }>(`/api/scans/${id}/profile`),
+  reasoning: (id: string, module?: string) =>
+    req<ReasonRow[]>(`/api/scans/${id}/reasoning${module ? `?module=${encodeURIComponent(module)}` : ""}`),
 };

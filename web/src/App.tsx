@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { api, defaultScanOptions, type Finding, type ModuleInfo, type Scan, type ScanOptions, type Stats, type TemplateT } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
+import { TopNav } from "./components/topnav";
+import { DashboardScreen } from "./screens/dashboard";
+import { TargetScreen } from "./screens/target";
+import { ReasoningScreen } from "./screens/reasoning";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -295,7 +299,7 @@ function EvidenceDrawer({
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<"landing" | "scan" | "live" | "history" | "findings" | "modules" | "templates" | "settings">("landing");
+  const [screen, setScreen] = useState<"landing" | "dashboard" | "scan" | "live" | "history" | "findings" | "modules" | "templates" | "settings" | "target" | "reasoning">("landing");
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -460,22 +464,10 @@ export default function App() {
     runScan(true); // force: skip the guard, the old scan is settled
   };
 
-  const navItems: Array<{ key: typeof screen; label: string; icon: string; live?: boolean }> = [
-    { key: "scan", label: "Scan", icon: "◎" },
-    { key: "findings", label: "Findings", icon: "⚑" },
-    { key: "history", label: "History", icon: "≡" },
-    { key: "modules", label: "Modules", icon: "⚙" },
-    { key: "templates", label: "Templates", icon: "▤" },
-    { key: "settings", label: "Settings", icon: "✳" },
-  ];
-  // live entry appears only while a scan is running
-  const liveEntry = { key: "live" as typeof screen, label: "Live", icon: "◉", live: true };
-  const navShown = runningId ? [...navItems.slice(0, 3), liveEntry, ...navItems.slice(3)] : navItems;
-
   if (screen === "landing") {
     return (
       <Landing
-        onLaunch={() => setScreen("scan")}
+        onLaunch={() => setScreen("dashboard")}
         onModules={() => setScreen("modules")}
       />
     );
@@ -483,6 +475,13 @@ export default function App() {
 
   return (
     <div className="app">
+      <TopNav
+        screen={screen}
+        onGo={setScreen}
+        runningId={runningId}
+        runningTarget={liveTarget}
+        findingsCount={findings.length}
+      />
       {guard && (
         <div className="modal-back" onClick={() => setGuard(false)}>
           <div className="modal panel guard" onClick={(e) => e.stopPropagation()}>
@@ -502,32 +501,21 @@ export default function App() {
           </div>
         </div>
       )}
-      <aside className="sidebar">
-        <div className="logo">
-          <div className="dot" />
-          <div>
-            <b>Roast My Website</b>
-            <small>local console</small>
-          </div>
-        </div>
-        {navShown.map((n) => (
-          <div key={n.key} className={`nav-item ${screen === n.key ? "active" : ""}`} onClick={() => setScreen(n.key)}>
-            <span className="ic">
-              {n.live ? <span className="dot-live small" /> : n.icon}
-            </span>
-            {n.label}
-            <span className="count">
-              {n.key === "findings" && openScan ? findings.length : n.key === "history" ? scans.length : ""}
-            </span>
-          </div>
-        ))}
-        <div className="foot">v2.0.0 · engine ready<br />127.0.0.1<br />
-          <a href="https://github.com/IloveSinigang666/roastmywebsite" target="_blank" rel="noreferrer" style={{ color: "inherit", textDecoration: "underline" }}>github.com/IloveSinigang666/roastmywebsite</a><br />
-          © 2026 · AGPL-3.0
-        </div>
-      </aside>
 
       <main className="content">
+        {screen === "dashboard" && (
+          <DashboardScreen
+            stats={stats}
+            scans={scans}
+            onOpenScan={openScanById}
+            onGoScan={() => setScreen("scan")}
+          />
+        )}
+
+        {screen === "target" && <TargetScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
+
+        {screen === "reasoning" && <ReasoningScreen scanId={openScan?.id ?? runningId} />}
+
         {screen === "live" && runningId && (
           <LiveScan
             scanId={runningId}
@@ -537,8 +525,11 @@ export default function App() {
             onFinish={(status) => {
               setRunningId("");
               setRefresh((n) => n + 1);
-              setScreen("scan");
-              if (status === "completed") openScanById(runningId);
+              if (status === "completed") {
+                openScanById(runningId);
+              } else {
+                setScreen("dashboard");
+              }
             }}
           />
         )}
@@ -727,6 +718,29 @@ export default function App() {
                 <label className="set-toggle"><input type="checkbox" checked={opts.chunked} onChange={(e) => setOpt("chunked", e.target.checked)} /> Chunked transfer encoding</label>
                 <label className="set-toggle"><input type="checkbox" checked={opts.pad_requests} onChange={(e) => setOpt("pad_requests", e.target.checked)} /> Pad request bodies</label>
                 <label className="set-toggle"><input type="checkbox" checked={opts.tls_rotate} onChange={(e) => setOpt("tls_rotate", e.target.checked)} /> Rotate TLS/JA3 fingerprints (HTTP/1.1)</label>
+              </div>
+              <div className="panel set-card">
+                <h3>Authenticated testing</h3>
+                <p className="muted small" style={{ marginBottom: 10 }}>
+                  Test as a logged-in user: either paste your session cookie (simplest) or let the tool attempt a form
+                  login. Credentials stay in this browser and the local DB — never in reports.
+                </p>
+                <label className="set-toggle"><input type="checkbox" checked={opts.auth_enabled} onChange={(e) => setOpt("auth_enabled", e.target.checked)} /> Enable authenticated testing</label>
+                <label>Session cookie (Cookie header value)
+                  <input type="text" placeholder="MoodleSession=abc123; other=x" value={opts.auth_cookie} onChange={(e) => setOpt("auth_cookie", e.target.value)} disabled={!opts.auth_enabled} />
+                </label>
+                <label>…or login page URL (form login)
+                  <input type="text" placeholder="https://target/login" value={opts.auth_login_url} onChange={(e) => setOpt("auth_login_url", e.target.value)} disabled={!opts.auth_enabled} />
+                </label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <label>Username
+                    <input type="text" value={opts.auth_username} onChange={(e) => setOpt("auth_username", e.target.value)} disabled={!opts.auth_enabled} />
+                  </label>
+                  <label>Password
+                    <input type="password" value={opts.auth_password} onChange={(e) => setOpt("auth_password", e.target.value)} disabled={!opts.auth_enabled} />
+                  </label>
+                </div>
+                <p className="muted small">The scan reports whether the login worked — check the Target tab's auth card.</p>
               </div>
               <div className="panel set-card">
                 <h3>Reset</h3>

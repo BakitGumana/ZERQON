@@ -179,3 +179,11 @@ func (c *Client) sendForAuth(ctx context.Context, method, rawURL string, body []
 	e := c.pick()
 	return c.sendWith(c.chooseClient(e, false), e, ctx, method, rawURL, body, nil)
 }
+
+// GetDirect sends one GET without the rate limiter or stealth pauses.
+// Implemented for core.DirectDoer: the brain's noise profiler times these
+// to measure the server, not the token bucket.
+func (c *Client) GetDirect(ctx context.Context, rawURL string) (*core.Probe, error) {
+	e := c.pick()
+	return c.sendWith(c.chooseClient(e, false), e, ctx, http.MethodGet, rawURL, nil, nil)
+}

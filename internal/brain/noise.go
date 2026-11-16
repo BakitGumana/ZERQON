@@ -15,18 +15,28 @@ import (
 // to the root page: timing distribution, body variance between identical
 // fetches, the dynamic values responsible, and the soft-404 behavior.
 // Every threshold in the detection pipeline calibrates from this profile
-// instead of assuming a quiet, deterministic server.
+// instead of assuming a quiet, deterministic server. Timing uses a direct
+// (non-rate-limited) send when the client offers one, so p50/p95 measure
+// the server rather than the token bucket's pacing.
 func profileNoise(ctx context.Context, mc *core.ModuleContext, t *core.TargetModel) {
 	const samples = 4
 	bodies := make([]string, 0, samples)
 	timings := make([]float64, 0, samples)
+	direct, canDirect := mc.Client.(core.DirectDoer)
+
+	fetch := func() (*core.Probe, error) {
+		if canDirect {
+			return direct.GetDirect(ctx, t.Target)
+		}
+		return mc.Client.Get(ctx, t.Target, nil)
+	}
 
 	for i := 0; i < samples; i++ {
 		if !mc.CanRequest(ctx) {
 			break
 		}
 		t0 := time.Now()
-		resp, err := mc.Client.Get(ctx, t.Target, nil)
+		resp, err := fetch()
 		dt := time.Since(t0).Seconds()
 		if err != nil {
 			t.Noise.ConnectionDrops++
