@@ -293,6 +293,12 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 		f.Evidence = append(f.Evidence, core.Evidence{Kind: "reasoning", Content: r})
 	}
 
+	// Attack path: the attacker's step-by-step walkthrough derived from
+	// this finding's evidence, closing with the defender's priority.
+	if steps := AttackScenario(cand); len(steps) > 0 {
+		f.Evidence = append(f.Evidence, core.Evidence{Kind: "attack", Content: strings.Join(steps, "\n")})
+	}
+
 	// Response evidence: status, notable headers and a body preview.
 	if cand.Payload != nil {
 		var b strings.Builder

@@ -25,6 +25,7 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
 	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
 	"github.com/IloveSinigang666/roastmywebsite/internal/oob"
+	"github.com/IloveSinigang666/roastmywebsite/internal/report"
 	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
 	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
 )
@@ -55,6 +56,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}/assets", s.listAssets)
 	mux.HandleFunc("GET /api/scans/{id}/profile", s.getProfile)
 	mux.HandleFunc("GET /api/scans/{id}/reasoning", s.listReasoning)
+	mux.HandleFunc("GET /api/scans/{id}/report", s.downloadReport)
 	mux.HandleFunc("GET /api/scans/{id}/events", s.scanEvents) // WebSocket
 	mux.HandleFunc("POST /api/scans/{id}/stop", s.stopScan)
 	mux.HandleFunc("GET /api/stats", s.stats)
@@ -204,6 +206,34 @@ func (s *Server) authTest(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	writeJSON(w, http.StatusOK, client.Authenticate(ctx))
+}
+
+// downloadReport serves a rendered scan report (md|html|json|sarif) as a
+// downloadable file — the console's export buttons.
+func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
+	format := r.URL.Query().Get("format")
+	if format == "" {
+		format = "md"
+	}
+	data, err := report.Build(s.Store, r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	out, err := report.Render(data, format)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ext := map[string]string{"md": "md", "markdown": "md", "html": "html", "json": "json", "sarif": "sarif"}[strings.ToLower(format)]
+	if ext == "" {
+		ext = "txt"
+	}
+	name := fmt.Sprintf("rmw-report-%s.%s", data.Scan.ID[:8], ext)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(out)
 }
 
 // listModules returns metadata for every registered module.

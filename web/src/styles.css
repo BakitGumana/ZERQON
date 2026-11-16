@@ -435,6 +435,14 @@ td .asset { color: var(--muted); margin-top: 3px; word-break: break-all; }
 .echain li:last-child::after { display: none; }
 .echain li .ek { font-family: var(--mono); font-size: 10px; color: var(--accent); text-transform: uppercase; letter-spacing: .05em; display: block; margin-bottom: 3px; }
 .echain li pre { margin-top: 7px; max-height: 200px; font-size: 10.5px; }
+/* attack path variant: red chain, defender step marked green */
+.echain.attack li::before { background: var(--crit); box-shadow: 0 0 0 3px rgba(255, 92, 116, 0.18); }
+.echain.attack li:last-child::before { background: var(--ok); box-shadow: 0 0 0 3px rgba(61, 214, 140, 0.18); }
+.attack-wrap .ribbon {
+  font-size: 11px; color: var(--high); background: rgba(255, 147, 70, 0.08);
+  border: 1px solid rgba(255, 147, 70, 0.35); border-radius: var(--radius-sm);
+  padding: 8px 11px; margin-bottom: 13px;
+}
 
 /* ---- live scan view (cramping fixed: min-width 0 everywhere) ---- */
 .live-full { display: flex; flex-direction: column; min-height: 0; height: 100vh; }

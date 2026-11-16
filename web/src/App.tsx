@@ -50,9 +50,15 @@ function fmtDuration(sec: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-// copyAsCurl builds a GET cURL from the finding asset and copies it.
+// copyAsCurl copies the REAL proof: the probe URL from the request
+// evidence (which carries the payload that actually worked).
 async function copyAsCurl(f: Finding) {
-  const url = f.asset || "";
+  const reqEv = (f.evidence ?? []).find((e) => e.kind === "request");
+  let url = f.asset || "";
+  if (reqEv) {
+    const m = reqEv.content.match(/GET (\S+) HTTP/);
+    if (m) url = m[1];
+  }
   const curl = `curl -sS -i '${url}'`;
   try {
     await navigator.clipboard.writeText(curl);
@@ -62,7 +68,7 @@ async function copyAsCurl(f: Finding) {
   }
 }
 
-const TAB_ORDER = ["story", "request", "response", "diff", "confidence", "timeline", "note"] as const;
+const TAB_ORDER = ["story", "attack", "request", "response", "diff", "confidence", "timeline", "note"] as const;
 
 // TemplatesScreen lists loaded user YAML templates and any load errors.
 function TemplatesScreen() {
@@ -256,7 +262,7 @@ function EvidenceDrawer({
         <div className="tabs">
           {tabs.map((t) => (
             <div key={t} className={`tab ${effectiveTab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-              {t === "note" ? "Notes" : t === "story" ? "Story" : t === "confidence" ? "Confidence" : t[0].toUpperCase() + t.slice(1)}
+              {t === "note" ? "Notes" : t === "story" ? "Story" : t === "attack" ? "Attack path" : t === "confidence" ? "Confidence" : t[0].toUpperCase() + t.slice(1)}
             </div>
           ))}
         </div>
@@ -269,6 +275,16 @@ function EvidenceDrawer({
                     <li key={i}>{e.content}</li>
                   ))}
                 </ul>
+              )}
+              {t === "attack" && (
+                <div className="attack-wrap">
+                  <div className="ribbon">⚠ Authorised testing only — steps derived from your own scan evidence; the defender's priority closes every path.</div>
+                  <ul className="echain attack">
+                    {(evFor("attack")[0]?.content ?? "").split("\n").filter(Boolean).map((step, i) => (
+                      <li key={i}>{step}</li>
+                    ))}
+                  </ul>
+                </div>
               )}
               {t === "confidence" && (
                 <pre className="evpre">{evFor("confidence").map((e) => e.content).join("\n\n")}</pre>
@@ -493,7 +509,7 @@ export default function App() {
         onGo={setScreen}
         runningId={runningId}
         runningTarget={liveTarget}
-        findingsCount={findings.length}
+        findingsCount={findings.length || stats?.findings || 0}
         liveRequests={stats?.requests}
       />
       {guard && (
@@ -688,6 +704,11 @@ export default function App() {
                 <button className="btn-back" onClick={() => setScreen("scan")}>← Back</button>
                 <span className="mono">{openScan.target}</span>
                 <span className={`badge status-${openScan.status}`}>{openScan.status}</span>
+                <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=md`} download>↓ Markdown</a>
+                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=html`} download>↓ HTML</a>
+                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=json`} download>↓ JSON</a>
+                </span>
               </div>
               <div className="stats">
                 {["critical", "high", "medium", "low"].map((sev) => (
