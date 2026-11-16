@@ -47,5 +47,10 @@ func DefaultRegistry() []core.Module {
 		vuln.ExposedFiles{},
 		vuln.Playbook{},
 		vuln.SSTI{},
+		vuln.Pollution{},
+		vuln.MassAssign{},
+		vuln.HeaderRefl{},
+		vuln.ResetPoison{},
+		vuln.RaceDetect{},
 	}
 }
