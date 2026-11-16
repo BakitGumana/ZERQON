@@ -15,6 +15,14 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 )
 
+// baselineBodyForDiff returns the body of an optional probe (nil-safe).
+func baselineBodyForDiff(p *core.Probe) string {
+	if p == nil {
+		return ""
+	}
+	return p.Body
+}
+
 // Injection probes discovered parameters for SQL injection using three
 // techniques: error signatures, boolean differential, and time delay.
 // All candidates go through the verification pipeline.
@@ -131,6 +139,20 @@ func (in Injection) targets(mc *core.ModuleContext) []param {
 		return out[i].name < out[j].name
 	})
 	return out
+}
+
+// setParamAlways returns u with `name` set to `value`, ALWAYS fully
+// URL-encoding it. Used for the char-survival canary: its raw `%`, `#` and
+// spaces would trip setParam's pre-encoded heuristic and corrupt the URL.
+func setParamAlways(rawURL, name, value string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	q := u.Query()
+	q.Set(name, value)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // setParam returns u with `name` set to `value`, preserving other params.
@@ -253,9 +275,57 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 	}
 	diffThreshold := 0.3 + variance // false must differ by more than the target's own churn
 
-	// 1. Error-based: quote, double-quote and backtick markers; the
+	// 0. Character survival: one canary probe records what the server lets
+	//    through. Quote marks that were stripped or encoded cannot break
+	//    SQL, so the error/boolean rounds use only surviving candidates —
+	//    and when NO quote survives, a numeric boolean pair runs instead
+	//    (no quotes required at all).
+	baseRegion, _ := get("rmwsqli")
+	survived, stripped, encoded := detection.CharSurvivalDiff("", baseline.Body, detection.CharCanary, "rmwsqli")
+	filterKnown := false
+	if mc.CanRequest(ctx) {
+		// the canary carries raw %/#/spaces: always-encode setter, never
+		// setParam's pre-encoded heuristic
+		var canaryResp *core.Probe
+		var cerr error
+		if p.post {
+			form := url.Values{}
+			for k, vs := range p.fields {
+				form[k] = vs
+			}
+			form.Set(p.name, detection.CharCanary+"rmwsqli")
+			canaryResp, cerr = mc.FetchScopedForm(ctx, mc.NextPathVariant(p.u), form)
+		} else {
+			canaryResp, cerr = mc.FetchScoped(ctx, setParamAlways(mc.NextPathVariant(p.u), p.name, detection.CharCanary+"rmwsqli"))
+		}
+		if cerr == nil && canaryResp != nil && strings.Contains(canaryResp.Body, "rmwsqli") {
+			filterKnown = true
+			survived, stripped, encoded = detection.CharSurvivalDiff(baselineBodyForDiff(baseRegion), canaryResp.Body, detection.CharCanary, "rmwsqli")
+		}
+	}
+	fpKey := p.u + "|" + p.name
+	if mc.Shared != nil && mc.Shared.Brain() != nil {
+		mc.Shared.Brain().SetFilter(core.FilterProfile{
+			Key: fpKey, Survived: survived, Stripped: stripped,
+			Encoded: encToStringMap(encoded),
+		})
+	}
+	hasQuote := func(c byte) bool { return strings.IndexByte(survived, c) >= 0 }
+	var marks []string
+	for _, m := range []string{"'", "\"", "`"} {
+		if !filterKnown || hasQuote(m[0]) {
+			marks = append(marks, m)
+		}
+	}
+	if !filterKnown {
+		brain.Reason(mc, "belief", fmt.Sprintf("injection: %s %q — canary not reflected (error-only page), filter unknown — trying all quote candidates", p.u, p.name))
+	} else if len(marks) < 3 {
+		brain.Reason(mc, "belief", fmt.Sprintf("injection: %s %q character survival — raw: %q · stripped: %q · encoded: %d — %d quote candidate(s) left for breakout attempts", p.u, p.name, survived, stripped, len(encoded), len(marks)))
+	}
+
+	// 1. Error-based: surviving quote marks only; the
 	//    fingerprint names the engine for the evidence chain.
-	for _, mark := range []string{"'", "\"", "`"} {
+	for _, mark := range marks {
 		resp, err := get(mark)
 		if err != nil {
 			return nil
@@ -285,12 +355,20 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 
 	// 2. Boolean-based: true and false payloads must behave differently
 	//    (by more than the target's own churn), true must resemble baseline,
-	//    and the split must reproduce before the module asserts.
-	trueResp, err := get("' OR '1'='1")
+	//    and the split must reproduce before the module asserts. When no
+	//    quote survived the filter, a numeric pair runs instead.
+	trueVal, falseVal := "' OR '1'='1", "' OR '1'='2"
+	boolKind := "quoted"
+	if len(marks) == 0 {
+		trueVal, falseVal = "1 AND 1=1", "1 AND 1=2"
+		boolKind = "numeric"
+		brain.Reason(mc, "belief", fmt.Sprintf("injection: %s %q — no quote survived the filter, switching to numeric boolean oracle (1 AND 1=1 / 1 AND 1=2)", p.u, p.name))
+	}
+	trueResp, err := get(trueVal)
 	if err != nil {
 		return nil
 	}
-	falseResp, err := get("' OR '1'='2")
+	falseResp, err := get(falseVal)
 	if err != nil {
 		return nil
 	}
@@ -298,13 +376,13 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 	trueFalseDiff := 1 - detection.Similarity(norm(trueResp.Body), norm(falseResp.Body))
 	if trueSimBaseline > simThreshold && trueFalseDiff > diffThreshold && trueResp.Status == falseResp.Status {
 		// confirm once more before asserting
-		trueResp2, err1 := get("' OR '1'='1")
-		falseResp2, err2 := get("' OR '1'='2")
+		trueResp2, err1 := get(trueVal)
+		falseResp2, err2 := get(falseVal)
 		if err1 == nil && err2 == nil {
 			diff2 := 1 - detection.Similarity(norm(trueResp2.Body), norm(falseResp2.Body))
 			if diff2 > diffThreshold {
-				payloadURL := setParam(p.u, p.name, "' OR '1'='1")
-				brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q — boolean split true/false differs (%.2f > %.2f), true matches baseline (%.2f), reproduced on round 2", p.u, p.name, trueFalseDiff, diffThreshold, trueSimBaseline))
+				payloadURL := setParam(p.u, p.name, trueVal)
+				brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q — %s boolean split true/false differs (%.2f > %.2f), true matches baseline (%.2f), reproduced on round 2", p.u, p.name, boolKind, trueFalseDiff, diffThreshold, trueSimBaseline))
 				return mc.AddFinding(ctx, &core.Candidate{
 					Title:    fmt.Sprintf("SQL injection (boolean-based) — %s", p.name),
 					Severity: core.SevCritical,
@@ -315,7 +393,7 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 					Deterministic: true, Prior: 0.85,
 					Reasoning: []string{
 						fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped", p.name, p.u, role),
-						fmt.Sprintf("observation: true/false condition bodies differ %.2f (threshold %.2f accounts for the target's %.2f noise), true matches baseline (%.2f)", trueFalseDiff, diffThreshold, variance, trueSimBaseline),
+						fmt.Sprintf("observation: %s boolean true/false bodies differ %.2f (threshold %.2f accounts for the target's %.2f noise), true matches baseline (%.2f)", boolKind, trueFalseDiff, diffThreshold, variance, trueSimBaseline),
 						"conclusion: the condition executes server-side — boolean oracle confirmed on a second independent round",
 					},
 				})

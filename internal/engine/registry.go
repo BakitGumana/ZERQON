@@ -46,5 +46,6 @@ func DefaultRegistry() []core.Module {
 		vuln.Session{},
 		vuln.ExposedFiles{},
 		vuln.Playbook{},
+		vuln.SSTI{},
 	}
 }

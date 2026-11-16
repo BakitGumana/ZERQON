@@ -105,6 +105,20 @@ type PlaybookCheck struct {
 	Evidence []string `json:"evidence,omitempty"` // substrings proving the check hit
 }
 
+// FilterProfile records how a target's server treats special characters
+// in one parameter: which survived raw, which were stripped, and how the
+// rest were encoded. The adaptive engine reads this to construct the NEXT
+// payload instead of sending a fixed list — a pentester's "notice → adapt"
+// loop.
+type FilterProfile struct {
+	Key      string            `json:"key"`                 // url|param
+	Survived string            `json:"survived"`            // chars reflected raw
+	Stripped string            `json:"stripped"`            // chars absent after reflection
+	Encoded  map[string]string `json:"encoded,omitempty"`   // char → encoding seen ("'" → "&#39;")
+	MathEval string            `json:"math_eval,omitempty"` // template engine detected ("jinja2")
+	Notes    []string          `json:"notes,omitempty"`
+}
+
 // TargetModel is the full per-scan mental map.
 type TargetModel struct {
 	Target string `json:"target"`
@@ -115,6 +129,7 @@ type TargetModel struct {
 	Noise    NoiseProfile    `json:"noise"`
 	Playbook []string        `json:"playbook,omitempty"` // human-readable playbook summary
 	Checks   []PlaybookCheck `json:"playbook_checks,omitempty"`
+	Filters  []FilterProfile `json:"filters,omitempty"`
 
 	mu sync.Mutex `json:"-"` // guards mutation during the scan
 }
@@ -124,6 +139,34 @@ func (t *TargetModel) AddPlaybook(checks []PlaybookCheck) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.Checks = append(t.Checks, checks...)
+}
+
+// SetFilter records/merges one parameter's filter profile (strongest
+// observation wins: more survived chars = richer profile).
+func (t *TargetModel) SetFilter(fp FilterProfile) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := range t.Filters {
+		if t.Filters[i].Key == fp.Key {
+			if len(fp.Survived) >= len(t.Filters[i].Survived) {
+				t.Filters[i] = fp
+			}
+			return
+		}
+	}
+	t.Filters = append(t.Filters, fp)
+}
+
+// FilterFor returns the observed filter profile for url|param, or nil.
+func (t *TargetModel) FilterFor(key string) *FilterProfile {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := range t.Filters {
+		if t.Filters[i].Key == key {
+			return &t.Filters[i]
+		}
+	}
+	return nil
 }
 
 // AddTech records a technology detection, merging duplicates.

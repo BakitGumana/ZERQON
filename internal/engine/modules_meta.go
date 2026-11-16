@@ -325,6 +325,15 @@ var moduleMeta = map[string]ModuleInfo{
 		Probes:   []string{"GET /wp-json/wp/v2/users", "GET /actuator/env"},
 		FPGuards: []string{"Soft-404 baseline comparison; evidence substrings must match; only runs when the stack fingerprint activated the playbook"},
 	},
+	"ssti": {
+		Name: "ssti", Category: "vuln",
+		Summary:  "Server-side template injection via distinctive template-math canaries.",
+		Checks:   []string{"jinja2/twig ({{7*'7'}} → 7777777)", "freemarker/velocity", "erb/ejs", "ruby"},
+		How:      "Sends template-math canaries per parameter; a rendered 7777777 with the raw template absent proves engine evaluation.",
+		Where:    "Crawl-discovered parameters (token-like params skipped).",
+		Probes:   []string{"?q={{7*'7'}}", "?q=${7*'7'}"},
+		FPGuards: []string{"Raw template must be ABSENT from the response (literal reflection is safe); 7777777 is too specific to be coincidence; reproducibility rounds apply"},
+	},
 }
 
 // ModuleInfoFor returns the metadata for one module (zero value if unmapped —
