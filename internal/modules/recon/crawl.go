@@ -60,7 +60,22 @@ func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 				mc.Shared.AddPage(u)
 				for link, params := range extractLinks(u, resp.Body, mc) {
 					if len(params) > 0 {
-						mc.Shared.AddParams(link, params...)
+						// params key on the PATH (query stripped): /items?id=7
+						// and /items?id=9 are the same endpoint — keying on
+						// the full URL produced duplicate probe targets
+						if lp, err := url.Parse(link); err == nil {
+							pathOnly := lp.Scheme + "://" + lp.Host + lp.Path
+							mc.Shared.AddParams(pathOnly, params...)
+							// harvest observed param VALUES: the brain classifies
+							// by shape (id=42 vs token=<hex>), which feeds every
+							// attack module's targeting
+							q := lp.Query()
+							for _, name := range params {
+								if vs := q[name]; len(vs) > 0 && vs[0] != "" {
+									mc.Shared.AddParamSample(pathOnly, name, vs[0])
+								}
+							}
+						}
 					}
 					if !mc.Scope.InScope(link) || visited[link] {
 						continue

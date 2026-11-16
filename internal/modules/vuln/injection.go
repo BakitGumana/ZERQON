@@ -274,6 +274,11 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 				Prior:       0.85,
 				Baseline:    baseline, Payload: resp,
 				Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, payloadURL) },
+				Reasoning: []string{
+					fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped", p.name, p.u, role),
+					fmt.Sprintf("observation: %q payload produced a %s error the clean baseline does not contain", mark, dbErr.Engine),
+					"conclusion: input breaks SQL syntax — engine fingerprint names the stack for exploitation and remediation",
+				},
 			})
 		}
 	}
@@ -308,6 +313,11 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 					Remediation: "Use parameterized queries; never interpolate user input into SQL.",
 					Baseline:    baseline, Payload: trueResp,
 					Deterministic: true, Prior: 0.85,
+					Reasoning: []string{
+						fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped", p.name, p.u, role),
+						fmt.Sprintf("observation: true/false condition bodies differ %.2f (threshold %.2f accounts for the target's %.2f noise), true matches baseline (%.2f)", trueFalseDiff, diffThreshold, variance, trueSimBaseline),
+						"conclusion: the condition executes server-side — boolean oracle confirmed on a second independent round",
+					},
 				})
 			}
 		}
@@ -363,6 +373,11 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 			Deterministic: true, Prior: 0.9,
 			Baseline: &core.Probe{Status: baseline.Status, Body: fmt.Sprintf("baseline median %.2fs", median.Seconds())},
 			Payload:  &core.Probe{Status: resp.Status, Body: fmt.Sprintf("delayed %.2fs, %.2fs", first.Seconds(), second.Seconds())},
+			Reasoning: []string{
+				fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped; baseline timing median %.2fs", p.name, p.u, role, median.Seconds()),
+				fmt.Sprintf("observation: sleep payload delayed %.2fs then %.2fs (threshold %.2fs) — reproduced on an independent round", first.Seconds(), second.Seconds(), threshold.Seconds()),
+				"conclusion: the delay is injected server-side and reproducible — time oracle confirmed",
+			},
 		}); err != nil {
 			return err
 		}

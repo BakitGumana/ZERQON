@@ -316,6 +316,15 @@ var moduleMeta = map[string]ModuleInfo{
 		Probes:   []string{"GET /.env", "GET /.git/config"},
 		FPGuards: []string{"Only flags responses with unique, file-specific content — never generic 200 pages"},
 	},
+	"playbook": {
+		Name: "playbook", Category: "vuln",
+		Summary:  "Product-specific checks derived from the detected stack (the brain's playbooks).",
+		Checks:   []string{"WordPress: wp-json user enum, xmlrpc, debug.log", "Moodle: admin/token/version", "Drupal: registration/changelog", "Joomla admin", "Spring actuator env", "phpMyAdmin", "Django admin/.git"},
+		How:      "Probes playbook paths with a shared soft-404 baseline; playbook evidence substrings must appear in the body.",
+		Where:    "The target host root, paths chosen by the target model.",
+		Probes:   []string{"GET /wp-json/wp/v2/users", "GET /actuator/env"},
+		FPGuards: []string{"Soft-404 baseline comparison; evidence substrings must match; only runs when the stack fingerprint activated the playbook"},
+	},
 }
 
 // ModuleInfoFor returns the metadata for one module (zero value if unmapped —

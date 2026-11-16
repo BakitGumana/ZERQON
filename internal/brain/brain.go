@@ -31,7 +31,10 @@ func (Profiler) Profile(ctx context.Context, mc *core.ModuleContext, auth core.A
 	//    shared (slice 4 adds fingerprints of its own; for now carry over).
 	carryTech(mc, t)
 
-	// 4. Auth picture: login page seen during crawl?
+	// 4. Playbook: product-specific checks derived from the stack.
+	attachPlaybooks(mc, t)
+
+	// 5. Auth picture: login page seen during crawl?
 	detectAuth(mc, t)
 
 	reason(mc, "summary", fmt.Sprintf("target model ready: %d params classified, %d tech entries, %d cookies, auth tested=%v logged_in=%v",
@@ -40,19 +43,21 @@ func (Profiler) Profile(ctx context.Context, mc *core.ModuleContext, auth core.A
 }
 
 // classifyDiscovered classifies every parameter the crawler found (query
-// and form) into semantic roles. Sample values are usually unknown at this
-// point; name-based classification still carries most of the signal.
+// and form) into semantic roles. Where the crawl harvested a sample VALUE
+// (link params carry their values), classification uses the shape too —
+// id=42 and token=<64-hex> with the same name classify very differently.
 func classifyDiscovered(mc *core.ModuleContext, t *core.TargetModel) {
 	n := 0
+	samples := mc.Shared.ParamSamples()
 	for u, names := range mc.Shared.Params() {
 		for _, name := range names {
-			t.SetParam(ClassifyParam(u, name, "query", ""))
+			t.SetParam(ClassifyParam(u, name, "query", samples[u+"|"+name]))
 			n++
 		}
 	}
 	for action, fields := range mc.Shared.Forms() {
 		for _, f := range fields {
-			t.SetParam(ClassifyParam(action, f, "form", ""))
+			t.SetParam(ClassifyParam(action, f, "form", samples[action+"|"+f]))
 			n++
 		}
 	}

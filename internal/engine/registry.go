@@ -45,5 +45,6 @@ func DefaultRegistry() []core.Module {
 		vuln.GraphQL{},
 		vuln.Session{},
 		vuln.ExposedFiles{},
+		vuln.Playbook{},
 	}
 }

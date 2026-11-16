@@ -70,17 +70,25 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 
 	// targets: parameter pages (param + fragment variants), then pages
-	// without parameters (fragment only — hash sinks).
+	// without parameters (fragment only — hash sinks). "Param page" is
+	// decided by PATH: a crawl key /item?id=1 means the /item page gets
+	// param canaries, not fragment-only treatment.
 	var targets []domTarget
 	paged := map[string]bool{}
 	for u, names := range mc.Shared.Params() {
 		for _, n := range names {
 			targets = append(targets, domTarget{u: u, name: n})
-			paged[u] = true
+		}
+		if lp, err := url.Parse(u); err == nil {
+			paged[lp.Host+lp.Path] = true
 		}
 	}
 	for _, pg := range mc.Shared.Pages() {
-		if !paged[pg] {
+		fragOnly := true
+		if lp, err := url.Parse(pg); err == nil {
+			fragOnly = !paged[lp.Host+lp.Path]
+		}
+		if fragOnly {
 			targets = append(targets, domTarget{u: pg, fragOnly: true})
 		}
 	}

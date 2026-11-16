@@ -53,6 +53,12 @@ type Candidate struct {
 	// SimilarOK marks checks where the payload matching the baseline body
 	// is itself the signal (cache deception), disabling soft-404 suppression.
 	SimilarOK bool
+
+	// Reasoning is the module's case-file for THIS finding: the hypothesis,
+	// the discriminating observations, and the conclusion. The pipeline
+	// stores these as reasoning-kind evidence so the console can show WHY
+	// the finding is believed.
+	Reasoning []string
 }
 
 // Fingerprint returns a stable hash identifying this issue class.

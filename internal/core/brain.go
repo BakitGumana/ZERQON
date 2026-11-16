@@ -95,17 +95,35 @@ type NoiseProfile struct {
 	Samples int `json:"samples"` // how many requests profiling used
 }
 
+// PlaybookCheck is one product-specific probe the brain derived from the
+// detected stack (e.g. WordPress detected → wp-json user enumeration).
+type PlaybookCheck struct {
+	Path     string   `json:"path"`
+	Title    string   `json:"title"`
+	Severity Severity `json:"severity"`
+	Why      string   `json:"why"`
+	Evidence []string `json:"evidence,omitempty"` // substrings proving the check hit
+}
+
 // TargetModel is the full per-scan mental map.
 type TargetModel struct {
 	Target string `json:"target"`
 
-	Tech     []TechEntry  `json:"tech,omitempty"`
-	Params   []ParamSem   `json:"params,omitempty"`
-	Auth     AuthModel    `json:"auth"`
-	Noise    NoiseProfile `json:"noise"`
-	Playbook []string     `json:"playbook,omitempty"` // CMS/product-specific check ideas
+	Tech     []TechEntry     `json:"tech,omitempty"`
+	Params   []ParamSem      `json:"params,omitempty"`
+	Auth     AuthModel       `json:"auth"`
+	Noise    NoiseProfile    `json:"noise"`
+	Playbook []string        `json:"playbook,omitempty"` // human-readable playbook summary
+	Checks   []PlaybookCheck `json:"playbook_checks,omitempty"`
 
 	mu sync.Mutex `json:"-"` // guards mutation during the scan
+}
+
+// AddPlaybook appends product-specific checks derived from the stack.
+func (t *TargetModel) AddPlaybook(checks []PlaybookCheck) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.Checks = append(t.Checks, checks...)
 }
 
 // AddTech records a technology detection, merging duplicates.

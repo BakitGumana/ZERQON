@@ -75,10 +75,24 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 		}
 		return detection.SemanticNormalize(b, dyn)
 	}
-	brain.Reason(mc, "hypothesis", fmt.Sprintf("idor: %s %q (role %s) — fetching object ids %v to compare object shapes", u, name, role, idValues))
+	// chaining: probe values start from REAL ids the crawl observed (a link
+	// carried id=42 → neighbors 41/43 are actual objects), falling back to
+	// the generic list when nothing was harvested
+	vals := idValues
+	if sample, ok := mc.Shared.ParamSamples()[u+"|"+name]; ok && isNumeric(sample) {
+		n := atoi(sample)
+		vals = []string{itoa(n - 1), itoa(n + 1), sample}
+		if n <= 1 {
+			vals = []string{itoa(n + 1), sample, "2"}
+		}
+		brain.Reason(mc, "hypothesis", fmt.Sprintf("idor: %s %q — crawl observed %s=%s; probing neighboring real objects %v instead of blind guesses", u, name, name, sample, vals))
+	} else {
+		brain.Reason(mc, "hypothesis", fmt.Sprintf("idor: %s %q (role %s) — fetching object ids %v to compare object shapes", u, name, role, idValues))
+	}
 
 	var first, second *core.Probe
-	for _, v := range idValues {
+	var secondVal string
+	for _, v := range vals {
 		if !mc.CanRequest(ctx) {
 			break
 		}
@@ -94,6 +108,7 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 			first = resp
 		} else if second == nil {
 			second = resp
+			secondVal = v
 			break
 		}
 	}
@@ -108,7 +123,7 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 		brain.Reason(mc, "suppressed", fmt.Sprintf("idor: %s %q — ids returned %s bodies (sim %.2f); identical would be soft-404 noise, unrelated pages prove nothing", name, name, simWord(sim), sim))
 		return nil
 	}
-	probeURL := setParam(u, name, "2")
+	probeURL := setParam(u, name, secondVal)
 
 	prior := 0.55
 	desc := fmt.Sprintf("Changing %s=1 to %s=2 returns a different object with the same page template, without any authorization difference. Manual verification needed to confirm the data belongs to another user.", name, name)
@@ -122,11 +137,11 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 			switch {
 			case anon.Status == 200 && detection.Similarity(norm(anon.Body), norm(second.Body)) > 0.9:
 				prior = 0.85
-				desc = fmt.Sprintf("Object %s=2 is served IDENTICALLY without credentials (authenticated and anonymous responses match, %d). Object-level authorization is missing, not just weak.", name, anon.Status)
-				brain.Reason(mc, "conclusion", fmt.Sprintf("idor: %s %q — CONFIRMED strong: object 2 served to anonymous request too (200, sim > 0.9)", u, name))
+				desc = fmt.Sprintf("Object %s=%s is served IDENTICALLY without credentials (authenticated and anonymous responses match, %d). Object-level authorization is missing, not just weak.", name, secondVal, anon.Status)
+				brain.Reason(mc, "conclusion", fmt.Sprintf("idor: %s %q — CONFIRMED strong: object %s served to anonymous request too (200, sim > 0.9)", u, name, secondVal))
 			case anon.Status == 401 || anon.Status == 403 || anon.Status == 302:
 				prior = 0.5
-				desc = fmt.Sprintf("Object %s=2 requires a session (anonymous answered %d), but different ids return different user data for the same session. Verify the ids belong to other users.", name, anon.Status)
+				desc = fmt.Sprintf("Object %s=%s requires a session (anonymous answered %d), but different ids return different user data for the same session. Verify the ids belong to other users.", name, secondVal, anon.Status)
 				brain.Reason(mc, "belief", fmt.Sprintf("idor: %s %q — anonymous answered %d; id-switching within a session still worth manual review, prior lowered", u, name, anon.Status))
 			default:
 				brain.Reason(mc, "belief", fmt.Sprintf("idor: %s %q — anonymous answered %d; keeping moderate prior", u, name, anon.Status))
@@ -143,7 +158,53 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 		Prior:       prior,
 		Baseline:    first, Payload: second,
 		Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, probeURL) },
+		Reasoning: []string{
+			fmt.Sprintf("hypothesis: %s %q (role %s) identifies objects; probed %v", name, u, role, vals),
+			fmt.Sprintf("observation: two distinct objects (ids) both answered 200 with same-template bodies (similarity %.2f)", sim),
+		},
 	})
+}
+
+func isNumeric(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func atoi(s string) int {
+	n := 0
+	for _, c := range s {
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var b [20]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		b[i] = '-'
+	}
+	return string(b[i:])
 }
 
 func simWord(sim float64) string {

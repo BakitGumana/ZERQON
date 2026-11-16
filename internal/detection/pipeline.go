@@ -104,13 +104,13 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	//    single observation is conclusive by construction.
 	if cand.Deterministic {
 		if waf := DetectWAF(cand.Payload); waf != nil && waf.Blocked {
-			return s.build(cand, core.VerdictFiltered, 0.30, waf, nil), false, nil
+			return s.build(cand, core.VerdictFiltered, 0.30, waf, nil, ""), false, nil
 		}
 		prior := cand.Prior
 		if prior <= 0 {
 			prior = deterministicPrior
 		}
-		return s.build(cand, core.VerdictVulnerable, prior, nil, nil), false, nil
+		return s.build(cand, core.VerdictVulnerable, prior, nil, nil, ""), false, nil
 	}
 
 	// 3. Baseline vs payload similarity on normalized bodies.
@@ -149,7 +149,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	// 4. WAF interaction → honest "filtered", never "vulnerable".
 	waf := DetectWAF(cand.Payload)
 	if waf != nil && waf.Blocked {
-		return s.build(cand, core.VerdictFiltered, 0.30, waf, nil), false, nil
+		return s.build(cand, core.VerdictFiltered, 0.30, waf, nil, ""), false, nil
 	}
 
 	// 5. Reproducibility: re-send the payload probe and require it to
@@ -173,7 +173,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 			if err != nil {
 				timeline = append(timeline, fmt.Sprintf("[%s] resend %d/%d -> error: %v",
 					time.Now().Format("15:04:05.000"), i+1, rounds, err))
-				return s.build(cand, core.VerdictInconclusive, 0.25, nil, timeline), false, nil
+				return s.build(cand, core.VerdictInconclusive, 0.25, nil, timeline, ""), false, nil
 			}
 			ok := resp.Status == cand.Payload.Status &&
 				Similarity(norm(resp.Body), pay) >= reproSimThresh
@@ -190,13 +190,16 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 		reproRatio = float64(matched) / float64(rounds)
 	}
 
-	// 6. Calibrated confidence: blend module prior with request signals.
+	// 6. Calibrated confidence: blend module prior with request signals,
+	//    weighted per check family (execution-style checks lean on
+	//    reproducibility; body diffs on reflection-style checks).
 	simDelta := 1 - sim
 	statusDelta := 0.0
 	if !sameStatus {
 		statusDelta = 1
 	}
-	signals := wSimDelta*simDelta + wRepro*reproRatio + wStatusDelta*statusDelta
+	wSim, wRepro, wStatus := weightsFor(cand.Kind)
+	signals := wSim*simDelta + wRepro*reproRatio + wStatus*statusDelta
 	prior := cand.Prior
 	if prior <= 0 {
 		prior = defaultPrior
@@ -205,6 +208,8 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	if confidence > 1 {
 		confidence = 1
 	}
+	breakdown := fmt.Sprintf("confidence %.2f = 0.5×(body-difference %.2f×%.2f + reproducibility %.2f×%.2f + status-difference %.2f×%.2f) + 0.5×(module prior %.2f); thresholds: vulnerable ≥ %.2f, suspected ≥ %.2f",
+		confidence, wSim, simDelta, wRepro, reproRatio, wStatus, statusDelta, prior, verdictVuln, verdictSuspected)
 
 	var verdict core.Verdict
 	switch {
@@ -217,7 +222,19 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	default:
 		verdict = core.VerdictInconclusive
 	}
-	return s.build(cand, verdict, confidence, waf, timeline), false, nil
+	return s.build(cand, verdict, confidence, waf, timeline, breakdown), false, nil
+}
+
+// weightsFor returns the signal weights for a check family. Default is
+// the diff-based blend; execution-style checks (browser-rendered canaries,
+// out-of-band callbacks) lean on reproducibility because their payload
+// bodies are synthetic markers, not comparable pages. Unnamed returns:
+// named ones would shadow the wRepro package constant inside this body.
+func weightsFor(kind string) (float64, float64, float64) {
+	if strings.Contains(kind, "dom-xss") || strings.Contains(kind, "oob-") {
+		return 0.20, 0.60, 0.20
+	}
+	return wSimDelta, wRepro, wStatusDelta
 }
 
 // suppressReason records why the last candidate was suppressed (for events).
@@ -237,7 +254,7 @@ func (s *Sink) noiseContext(mc *core.ModuleContext) (dynamic []string, variance 
 	return b.Noise.DynamicTokens, b.Noise.BodyVariance
 }
 
-func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence float64, waf *WAF, timeline []string) *core.Finding {
+func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence float64, waf *WAF, timeline []string, breakdown string) *core.Finding {
 	f := &core.Finding{
 		ID:          cand.ID,
 		ScanID:      s.ScanID,
@@ -268,6 +285,12 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 				cand.URL, hostOf(cand.URL)),
 			Metadata: map[string]string{"module": cand.Module, "kind": cand.Kind},
 		})
+	}
+
+	// Reasoning evidence FIRST: the module's case file (hypothesis →
+	// observations → conclusion) so the console's Story tab leads with why.
+	for _, r := range cand.Reasoning {
+		f.Evidence = append(f.Evidence, core.Evidence{Kind: "reasoning", Content: r})
 	}
 
 	// Response evidence: status, notable headers and a body preview.
@@ -305,6 +328,11 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 		f.Evidence = append(f.Evidence, core.Evidence{
 			Kind: "timeline", Content: strings.Join(timeline, "\n"),
 		})
+	}
+
+	// Confidence evidence: the per-signal breakdown behind the verdict.
+	if breakdown != "" {
+		f.Evidence = append(f.Evidence, core.Evidence{Kind: "confidence", Content: breakdown})
 	}
 
 	if cand.URL != "" {

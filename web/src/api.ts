@@ -195,6 +195,14 @@ export type NoiseProfile = {
   samples: number;
 };
 
+export type PlaybookCheck = {
+  path: string;
+  title: string;
+  severity: string;
+  why: string;
+  evidence?: string[];
+};
+
 export type TargetModel = {
   target: string;
   tech?: TechEntry[];
@@ -202,6 +210,7 @@ export type TargetModel = {
   auth: AuthModel;
   noise: NoiseProfile;
   playbook?: string[];
+  checks?: PlaybookCheck[];
 };
 
 // ReasonRow is one persisted reasoning step (the Reasoning screen).

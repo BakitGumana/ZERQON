@@ -91,7 +91,8 @@ func TestCrawl(t *testing.T) {
 	if len(params[ts.URL]) < 2 || !contains(params[ts.URL], "q") {
 		t.Errorf("form params not captured: %v", params)
 	}
-	if !contains(params[ts.URL+"/blog?id=3"], "id") {
+	// params key on the PATH: /blog?id=3 and /blog?id=4 are one endpoint
+	if !contains(params[ts.URL+"/blog"], "id") {
 		t.Errorf("query param not captured: %v", params)
 	}
 }

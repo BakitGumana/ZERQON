@@ -61,7 +61,7 @@ async function copyAsCurl(f: Finding) {
   }
 }
 
-const TAB_ORDER = ["request", "response", "diff", "timeline", "note"] as const;
+const TAB_ORDER = ["story", "request", "response", "diff", "confidence", "timeline", "note"] as const;
 
 // TemplatesScreen lists loaded user YAML templates and any load errors.
 function TemplatesScreen() {
@@ -203,7 +203,7 @@ function EvidenceDrawer({
   onTriage: (fingerprint: string, status: string) => void;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<(typeof TAB_ORDER)[number]>("request");
+  const [tab, setTab] = useState<(typeof TAB_ORDER)[number]>("story");
   const [copied, setCopied] = useState(false);
 
   const evidence = finding.evidence ?? [];
@@ -228,6 +228,8 @@ function EvidenceDrawer({
   }, [finding, onTriage, onClose]);
 
   const tabs = TAB_ORDER.filter(has);
+  // a finding with reasoning evidence opens on Story by default
+  const effectiveTab = tabs.includes(tab) ? tab : tabs[0] ?? "request";
 
   return (
     <aside className="drawer">
@@ -252,15 +254,25 @@ function EvidenceDrawer({
         )}
         <div className="tabs">
           {tabs.map((t) => (
-            <div key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-              {t === "note" ? "Notes" : t[0].toUpperCase() + t.slice(1)}
+            <div key={t} className={`tab ${effectiveTab === t ? "active" : ""}`} onClick={() => setTab(t)}>
+              {t === "note" ? "Notes" : t === "story" ? "Story" : t === "confidence" ? "Confidence" : t[0].toUpperCase() + t.slice(1)}
             </div>
           ))}
         </div>
         {tabs.map((t) =>
-          tab === t ? (
+          effectiveTab === t ? (
             <div key={t} className="tabpane active">
-              {evFor(t).map((e, i) => (
+              {t === "story" && (
+                <ul className="echain">
+                  {evFor("reasoning").map((e, i) => (
+                    <li key={i}>{e.content}</li>
+                  ))}
+                </ul>
+              )}
+              {t === "confidence" && (
+                <pre className="evpre">{evFor("confidence").map((e) => e.content).join("\n\n")}</pre>
+              )}
+              {t !== "story" && t !== "confidence" && evFor(t).map((e, i) => (
                 <pre key={i} className={`evpre ${t === "diff" ? "diffpre" : ""}`}>
                   {t === "diff"
                     ? e.content.split("\n").map((line, j) => (

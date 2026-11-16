@@ -299,6 +299,11 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 			Prior:       priorFor(ctxName),
 			Baseline:    baseline, Payload: resp2,
 			Resend: func(rctx context.Context) (*core.Probe, error) { return send(v) },
+			Reasoning: []string{
+				fmt.Sprintf("hypothesis: marker probe showed %s reflection into %s context", p.name, ctxName),
+				fmt.Sprintf("observation: context breakout %q reflects raw (unescaped)", breakout),
+				"conclusion: a crafted link executes script in a victim's browser — context-appropriate payload confirmed raw",
+			},
 		}); err != nil {
 			return err
 		}

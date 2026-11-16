@@ -122,6 +122,11 @@ func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) erro
 			Prior:       0.85,
 			Baseline:    baseline, Payload: resp,
 			Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, probeURL) },
+			Reasoning: []string{
+				fmt.Sprintf("hypothesis: %s %q is a server-side fetch candidate (role-based targeting)", name, u),
+				fmt.Sprintf("observation: after requesting %s the response contains %q — content only the server could have fetched", pr.target, hit),
+				"conclusion: the server fetches attacker-controlled URLs — blind SSRF is covered separately by the out-of-band module",
+			},
 		}); err != nil {
 			return err
 		}

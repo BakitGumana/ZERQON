@@ -43,6 +43,7 @@ export function TargetScreen(props: { scanId: string | null; target: string }) {
   }
 
   const tech = model.tech ?? [];
+  const checks = model.checks ?? [];
   const byRole = groupByRole(model.params ?? []);
   const roleOrder = ["object-id", "sort", "redirect", "file", "search", "template", "user-ref", "email", "filter", "paging", "token", "language", "boolean", "numeric", "free-text"];
 
@@ -64,6 +65,21 @@ export function TargetScreen(props: { scanId: string | null; target: string }) {
               <div className="tname">{t.name}</div>
               {t.version && <div className="tver">{t.version}</div>}
               <div className="tevi">{t.evidence}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <h2 className="sect">Playbook ({checks.length})</h2>
+      {checks.length === 0 ? (
+        <p className="muted small">no product-specific playbook for the detected stack.</p>
+      ) : (
+        <div className="tcards">
+          {checks.map((c, i) => (
+            <div className="panel tcard" key={i}>
+              <div className="kind">playbook · {c.path}</div>
+              <div className="tname" style={{ fontSize: 13 }}>{c.title}</div>
+              <div className="tevi">{c.why}</div>
             </div>
           ))}
         </div>

@@ -19,6 +19,7 @@ type ScanShared struct {
 	encLevel  int32               // atomic: waf-adapt escalation ladder index
 	baselines map[string]*Probe   // url|param -> shared control response
 	techs     map[string]bool     // technology fingerprints (recon tech module)
+	samples   map[string]string   // url|param -> observed sample value (crawl)
 	brain     *TargetModel        // per-scan target model (internal/brain fills it)
 	OOB       OOBRecorder         // nil unless --oob-domain configured
 }
@@ -158,6 +159,35 @@ func (s *ScanShared) AddTech(name string) {
 		s.techs = map[string]bool{}
 	}
 	s.techs[name] = true
+}
+
+// AddParamSample records an observed param VALUE from a crawled URL, so
+// the brain classifies parameters by shape, not name alone (id=42 vs
+// token=<hex> classify very differently).
+func (s *ScanShared) AddParamSample(u, name, value string) {
+	if name == "" || value == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.samples == nil {
+		s.samples = map[string]string{}
+	}
+	key := u + "|" + name
+	if _, ok := s.samples[key]; !ok {
+		s.samples[key] = value
+	}
+}
+
+// ParamSamples returns observed url|param -> sample value.
+func (s *ScanShared) ParamSamples() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]string, len(s.samples))
+	for k, v := range s.samples {
+		out[k] = v
+	}
+	return out
 }
 
 // Techs returns the discovered technology names, sorted.

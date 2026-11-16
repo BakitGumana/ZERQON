@@ -108,6 +108,11 @@ func redirectProbe(ctx context.Context, mc *core.ModuleContext, u, name string) 
 				Prior:       0.85,
 				Baseline:    baseline, Payload: resp,
 				Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchNoRedirect(rctx, probeURL, nil) },
+				Reasoning: []string{
+					fmt.Sprintf("hypothesis: %s %q is a navigation target (redirect-role)", name, u),
+					"observation: benign internal value redirects on-site; escape value yields Location " + loc,
+					"conclusion: the redirect destination is input-driven — differential confirmed",
+				},
 			}); err != nil {
 				return err
 			}
