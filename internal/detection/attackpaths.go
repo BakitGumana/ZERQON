@@ -30,6 +30,9 @@ func AttackScenario(cand *core.Candidate) []string {
 
 	var steps []string
 	switch {
+	case kindFamily == "chain":
+		// the chain's Reasoning IS the narrative: rule match + ingredients
+		return append([]string{"The chain combines verified findings into one breach path:"}, cand.Reasoning...)
 	case kindFamily == "sqli-error":
 		engine := "sql"
 		if strings.Contains(cand.Title, ", ") {

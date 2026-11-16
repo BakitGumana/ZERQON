@@ -541,6 +541,22 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		}
 	}
 
+	// collect verified findings for the chaining engine (correlates after Run)
+	var chainMu sync.Mutex
+	var chainInput []core.Finding
+	finder := &detection.Sink{
+		Store:        s.Store,
+		ScanID:       scanID,
+		Bus:          bus,
+		VerifyRounds: settings.VerifyRounds,
+		Triage:       s.Store,
+		OnFinding: func(f *core.Finding) {
+			chainMu.Lock()
+			chainInput = append(chainInput, *f)
+			chainMu.Unlock()
+		},
+	}
+
 	eng := &core.Engine{
 		Registry:     registry,
 		Bus:          bus,
@@ -549,14 +565,8 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		Brain:        brain.Profiler{},
 		ProfileStore: s.Store,
 		ReasonStore:  s.Store,
-		Finder: &detection.Sink{
-			Store:        s.Store,
-			ScanID:       scanID,
-			Bus:          bus,
-			VerifyRounds: settings.VerifyRounds,
-			Triage:       s.Store,
-		},
-		Assets: &storeAssetSink{store: s.Store, scanID: scanID},
+		Finder:       finder,
+		Assets:       &storeAssetSink{store: s.Store, scanID: scanID},
 	}
 	eng.ScanID = scanID
 
@@ -602,6 +612,29 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	_ = s.Store.UpdateScanRequests(scanID, result.Requests)
 	_ = s.Store.FinishScan(result.ID, result.Status)
 	bus.Publish(core.Event{Kind: core.EventScanFinish, ScanID: scanID, Message: result.Status})
+
+	// chaining engine: correlate the verified findings into breach
+	// narratives (chains are findings too — they flow into counts/reports)
+	chainMu.Lock()
+	collected := chainInput
+	chainMu.Unlock()
+	profile, _ := s.Store.GetProfile(scanID)
+	if cands := detection.ChainFindings(detection.ChainInput{
+		Findings: collected,
+		Profile:  profile,
+		Requests: result.Requests,
+	}); len(cands) > 0 {
+		scope, serr := core.NewScope(settings.Target, false)
+		if serr == nil {
+			mcChain := core.NewModuleContext("chaining", settings, scope, bus, core.NewScanShared(), client, finder, nil)
+			bus.Publish(core.Event{Kind: core.EventReasoning, Module: "chaining", ScanID: scanID,
+				Message: fmt.Sprintf("chaining: correlated %d findings into %d breach narrative(s)", len(collected), len(cands)),
+				Data:    map[string]any{"step": "conclusion"}})
+			for i := range cands {
+				_ = mcChain.AddFinding(context.Background(), &cands[i])
+			}
+		}
+	}
 
 	// webhook notification (best-effort; configured in Settings → Network)
 	if settings.NotifyWebhook != "" {

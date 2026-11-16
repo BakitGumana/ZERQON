@@ -214,6 +214,7 @@ func executeScan(target string, opts *scanOptions) error {
 		}
 	}
 
+	var chainInput []core.Finding
 	eng := &core.Engine{
 		Registry:     registry,
 		OOB:          oobListener,
@@ -228,6 +229,9 @@ func executeScan(target string, opts *scanOptions) error {
 			Bus:          bus,
 			VerifyRounds: settings.VerifyRounds,
 			Triage:       st,
+			OnFinding: func(f *core.Finding) {
+				chainInput = append(chainInput, *f)
+			},
 		},
 		Assets: &storeAssetSink{store: st, scanID: pre.ID},
 	}
@@ -245,6 +249,23 @@ func executeScan(target string, opts *scanOptions) error {
 	if err != nil {
 		_ = st.FinishScan(pre.ID, "failed")
 		return err
+	}
+
+	// chaining engine: correlate verified findings into breach narratives
+	profile, _ := st.GetProfile(pre.ID)
+	if cands := detection.ChainFindings(detection.ChainInput{
+		Findings: chainInput,
+		Profile:  profile,
+		Requests: result.Requests,
+	}); len(cands) > 0 {
+		scope, serr := core.NewScope(settings.Target, false)
+		if serr == nil {
+			mcChain := core.NewModuleContext("chaining", &settings, scope, bus, core.NewScanShared(), httpClient, eng.Finder, nil)
+			fmt.Printf("chaining: %d breach narrative(s) correlated\n", len(cands))
+			for i := range cands {
+				_ = mcChain.AddFinding(ctx, &cands[i])
+			}
+		}
 	}
 	_ = st.UpdateScanRequests(pre.ID, result.Requests)
 	if err := st.FinishScan(result.ID, result.Status); err != nil {
