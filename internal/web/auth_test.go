@@ -52,6 +52,7 @@ func TestAuthTestEndpoint(t *testing.T) {
 			"auth_username": user, "auth_password": pass,
 		})
 		req := httptest.NewRequest("POST", "/api/auth/test", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, req)
 		if rec.Code != 200 {

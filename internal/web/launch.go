@@ -3,6 +3,8 @@ package web
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -37,6 +39,7 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 		return fmt.Errorf("no free port: %w", err)
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	token := newLaunchToken()
 
 	st, err := storage.Open()
 	if err != nil {
@@ -44,34 +47,35 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	}
 	defer st.Close()
 
-	fmt.Fprintln(stdout, "Roast My Website — v2 console")
+	fmt.Fprintln(stdout, "Roast My Website Ã¢â‚¬â€ v2 console")
 	fmt.Fprintln(stdout)
 
+	consoleURL := "http://" + addr + "/?rmw_token=" + token
 	if askYesNo(stdin, stdout, "Open the web console now? [Y/n]") {
-		openBrowser("http://" + addr)
+		openBrowser(consoleURL)
 	}
 
 	lanIP := lanAddress()
 	fmt.Fprintln(stdout)
-	fmt.Fprintf(stdout, "  Console ready:  http://%s\n", addr)
+	fmt.Fprintf(stdout, "  Console ready:  %s\n", consoleURL)
 	if lanIP != "" {
-		fmt.Fprintf(stdout, "  (bound to localhost only — not reachable from other devices as %s)\n", lanIP)
+		fmt.Fprintf(stdout, "  (bound to localhost only Ã¢â‚¬â€ not reachable from other devices as %s)\n", lanIP)
 	}
 	if staticDir == "" {
 		fmt.Fprintln(stdout)
-		fmt.Fprintln(stdout, "  NOTE: web/dist not found — the API works, but the UI is missing.")
+		fmt.Fprintln(stdout, "  NOTE: web/dist not found Ã¢â‚¬â€ the API works, but the UI is missing.")
 		fmt.Fprintln(stdout, "        Build it with:  npm install && npm run build  (inside web/)")
 	}
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, "  Press Ctrl+C (or close this window) to stop.")
 
-	srv := &http.Server{Addr: addr, Handler: New(st, staticDir).Handler()}
+	srv := &http.Server{Addr: addr, Handler: NewWithToken(st, staticDir, token).Handler()}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
 
 	select {
 	case <-stop:
-		fmt.Fprintln(stdout, "\nstopping…")
+		fmt.Fprintln(stdout, "\nstoppingÃ¢â‚¬Â¦")
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
@@ -131,6 +135,25 @@ func lanAddress() string {
 	defer conn.Close()
 	return conn.LocalAddr().(*net.UDPAddr).IP.String()
 }
+
+// newLaunchToken generates the per-launch console auth token: 32 random
+// bytes, hex-encoded. One token per launch Ã¢â‚¬â€ restarting the console
+// invalidates old links, which is the point.
+func newLaunchToken() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		// crypto/rand failure is unheard of; fall back to time-based
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+// NewLaunchToken is the exported form for the CLI web command.
+func NewLaunchToken() string { return newLaunchToken() }
+
+// FreePort asks the OS for an available localhost port (exported for the
+// CLI web command's random-port default).
+func FreePort() (int, error) { return freePort() }
 
 // askYesNo prompts on stdin; empty answer defaults to yes.
 func askYesNo(stdin io.Reader, stdout io.Writer, prompt string) bool {

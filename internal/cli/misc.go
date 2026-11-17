@@ -79,6 +79,21 @@ var webCmd = &cobra.Command{
 	Short: "Start the local web console (127.0.0.1)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		addr, _ := cmd.Flags().GetString("addr")
+		token, _ := cmd.Flags().GetString("token")
+
+		// default addr: random free port on 127.0.0.1 (fixed port only via
+		// the explicit flag) Ã¢â‚¬â€ a predictable port is drive-by surface
+		if addr == "" {
+			p, err := web.FreePort()
+			if err != nil {
+				return fmt.Errorf("no free port: %w", err)
+			}
+			addr = fmt.Sprintf("127.0.0.1:%d", p)
+		}
+		if token == "" {
+			token = web.NewLaunchToken()
+		}
+
 		st, err := openStore()
 		if err != nil {
 			return err
@@ -88,7 +103,9 @@ var webCmd = &cobra.Command{
 		if staticDir == "" {
 			staticDir = web.ResolveStaticDir()
 		}
-		return web.New(st, staticDir).ListenAndServe(addr)
+		fmt.Printf("  Console ready:  http://%s/?rmw_token=%s\n", addr, token)
+		fmt.Println("  (token required on every API call Ã¢â‚¬â€ restarting generates a new one)")
+		return web.NewWithToken(st, staticDir, token).ListenAndServe(addr)
 	},
 }
 
@@ -132,7 +149,8 @@ func init() {
 	reportCmd.Flags().String("scan-id", "", "scan to report on")
 	reportCmd.Flags().StringP("format", "f", "html", "html|json|markdown|sarif")
 	reportCmd.Flags().StringP("output", "o", "", "output file")
-	webCmd.Flags().String("addr", "127.0.0.1:8080", "listen address (localhost only by default)")
+	webCmd.Flags().String("addr", "", "listen address (default: 127.0.0.1 with a random free port)")
+	webCmd.Flags().String("token", "", "per-launch console auth token (auto-generated when omitted)")
 	webCmd.Flags().String("static", "", "directory with the built console UI (web/dist)")
 	rootCmd.AddCommand(reportCmd, templatesCmd, webCmd, tuiCmd, doctorCmd)
 }

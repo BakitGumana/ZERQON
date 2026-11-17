@@ -42,15 +42,24 @@ func TestRunLauncherServeAndStop(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() { errCh <- runLauncher(in, out, stop) }()
 
-	// wait for the "Console ready" line and extract the address
+	// wait for the "Console ready" line and extract the host:port + token
 	var addr string
+	var token string
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		s := out.String()
 		if i := strings.Index(s, "Console ready:  http://"); i >= 0 {
 			rest := s[i+len("Console ready:  http://"):]
 			if j := strings.IndexAny(rest, " \r\n"); j >= 0 {
-				addr = rest[:j]
+				full := rest[:j] // e.g. 127.0.0.1:PORT/?rmw_token=TOKEN
+				if k := strings.Index(full, "/?"); k >= 0 {
+					addr = full[:k]
+				} else {
+					addr = full
+				}
+				if k := strings.Index(full, "rmw_token="); k >= 0 {
+					token = full[k+len("rmw_token="):]
+				}
 				break
 			}
 		}
@@ -59,9 +68,12 @@ func TestRunLauncherServeAndStop(t *testing.T) {
 	if addr == "" {
 		t.Fatalf("launcher never printed an address; output:\n%s", out.String())
 	}
+	if token == "" {
+		t.Fatal("launcher did not print a per-launch token")
+	}
 
-	// the API must answer on the dynamic port
-	resp, err := http.Get("http://" + addr + "/api/scans")
+	// the API must answer on the dynamic port (with the per-launch token)
+	resp, err := http.Get("http://" + addr + "/api/scans?rmw_token=" + token)
 	if err != nil {
 		t.Fatalf("API not reachable on %s: %v", addr, err)
 	}
@@ -73,11 +85,11 @@ func TestRunLauncherServeAndStop(t *testing.T) {
 
 	// UI must be served when web/dist exists
 	if resolveStaticDir() != "" {
-		r, err := http.Get("http://" + addr + "/")
+		r, err := http.Get("http://" + addr + "/?rmw_token=" + token)
 		if err != nil {
 			t.Fatalf("UI not served: %v", err)
 		}
-		body := make([]byte, 200)
+		body := make([]byte, 400)
 		n, _ := r.Body.Read(body)
 		r.Body.Close()
 		if !strings.Contains(string(body[:n]), "<!doctype html>") && !strings.Contains(string(body[:n]), "<!DOCTYPE html>") {

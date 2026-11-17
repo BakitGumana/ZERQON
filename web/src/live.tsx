@@ -120,7 +120,8 @@ export function LiveScan({
   useEffect(() => {
     if (!scanId) return;
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/api/scans/${scanId}/events`);
+    const tok = window.RMW_TOKEN ? `?rmw_token=${encodeURIComponent(window.RMW_TOKEN)}` : "";
+    const ws = new WebSocket(`${proto}://${location.host}/api/scans/${scanId}/events${tok}`);
     wsRef.current = ws;
     ws.onopen = () => {
       setConnected(true);

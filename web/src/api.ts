@@ -236,8 +236,22 @@ export type ReasonRow = {
   created_at: string;
 };
 
+// per-launch console token, injected into index.html by the server
+declare global {
+  interface Window { RMW_TOKEN?: string }
+}
+function tokenQS(): string {
+  return window.RMW_TOKEN ? `rmw_token=${encodeURIComponent(window.RMW_TOKEN)}` : "";
+}
+function authInit(init?: RequestInit): RequestInit {
+  const merged: RequestInit = { ...init };
+  merged.headers = { ...(init?.headers ?? {}), ...(window.RMW_TOKEN ? { "X-RMW-Token": window.RMW_TOKEN } : {}) };
+  return merged;
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, init);
+  const sep = url.includes("?") ? "&" : "?";
+  const r = await fetch(url + sep + tokenQS(), authInit(init));
   if (!r.ok) {
     const body = await r.text();
     throw new Error(`${r.status}: ${body}`);

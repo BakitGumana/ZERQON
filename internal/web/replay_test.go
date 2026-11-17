@@ -50,6 +50,7 @@ func TestReplayInScope(t *testing.T) {
 		"headers": map[string]string{"X-Probe": "rmw"},
 	})
 	req := httptest.NewRequest("POST", "/api/replay", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != 200 {
@@ -80,6 +81,7 @@ func TestReplayOutOfScope(t *testing.T) {
 		"scan_id": scanID, "method": "GET", "url": "https://evil.example/steal",
 	})
 	req := httptest.NewRequest("POST", "/api/replay", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != 400 {
@@ -103,6 +105,7 @@ func TestReplayMethodWhitelist(t *testing.T) {
 		"scan_id": scanID, "method": "TRACE", "url": "https://real-target.example/",
 	})
 	req := httptest.NewRequest("POST", "/api/replay", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != 400 {
@@ -122,6 +125,7 @@ func TestReplayMissingScan(t *testing.T) {
 		"scan_id": "nope", "method": "GET", "url": "https://real-target.example/",
 	})
 	req := httptest.NewRequest("POST", "/api/replay", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != 404 {
