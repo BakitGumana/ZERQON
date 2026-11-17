@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"golang.org/x/sync/errgroup"
 
@@ -76,9 +79,29 @@ func (ExposedFiles) Run(ctx context.Context, mc *core.ModuleContext) error {
 		return nil // target unreachable or out of scope: skip quietly
 	}
 
+	// user wordlist packs: wordlists/exposed.txt next to the config dir —
+	// one path per line, appended to the built-in list (deduped)
+	paths := exposedPaths
+	if extra := loadUserWordlist("exposed"); len(extra) > 0 {
+		seen := map[string]bool{}
+		for _, ep := range paths {
+			seen[ep.path] = true
+		}
+		for _, line := range extra {
+			path := strings.TrimSpace(line)
+			if path == "" || !strings.HasPrefix(path, "/") || seen[path] {
+				continue
+			}
+			seen[path] = true
+			paths = append(paths, exposedPath{path: path, severity: core.SevMedium, kind: "user-wordlist",
+				desc: "User-supplied wordlist entry — assess what this endpoint exposes in the context of this application."})
+		}
+		mc.Logf("exposed_files: %d paths from user wordlist pack", len(extra))
+	}
+
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(mc.Settings.Concurrency)
-	for _, ep := range exposedPaths {
+	for _, ep := range paths {
 		ep := ep
 		g.Go(func() error {
 			if !mc.CanRequest(gctx) {
@@ -128,6 +151,29 @@ func (ExposedFiles) Run(ctx context.Context, mc *core.ModuleContext) error {
 
 func normalizeTarget(target string) (string, error) {
 	return core.BaseURL(target)
+}
+
+// loadUserWordlist reads wordlists/<name>.txt from the roastmywebsite
+// config directory (one path per line, '#' comments allowed). Missing
+// file = empty list, never an error: packs are optional.
+func loadUserWordlist(name string) []string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "roastmywebsite", "wordlists", name+".txt"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 func randToken() string {

@@ -55,6 +55,9 @@ type Client struct {
 	unreachable   bool   // fires once when the streak hits the threshold
 	probing       bool   // a liveness probe is running
 	OnUnreachable func() // set by runners: cancel the scan on dead target
+
+	reauthMu sync.Mutex
+	reauthed bool // session re-login ran at most once per scan (auth.go)
 }
 
 // maxConsecFails is the dead-target threshold: this many transport errors
@@ -398,6 +401,13 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, hea
 			// pause: wait and retry once via the retry loop
 			c.backoffPause(ctx)
 			lastErr = fmt.Errorf("httpclient: captcha challenge (action=pause)")
+			continue
+		}
+
+		// session expiry: a 401/403 during an authenticated scan triggers
+		// ONE re-login, then the retry rides the fresh session
+		if (resp.Status == 401 || resp.Status == 403) && attempt < maxRetries {
+			c.maybeReLogin(ctx, resp.Status)
 			continue
 		}
 

@@ -127,6 +127,29 @@ func (c *Client) formLogin(ctx context.Context, m core.AuthModel) *core.AuthMode
 	return &m
 }
 
+// maybeReLogin re-establishes the session after a 401/403: sessions expire
+// mid-scan, and silently testing unauthenticated after expiry produces
+// false "no vulnerability here" conclusions. Runs at most once per scan —
+// an app that keeps rejecting fresh logins is honest data, not something
+// to hammer. Raw-cookie auth cannot refresh (nothing to re-issue).
+func (c *Client) maybeReLogin(ctx context.Context, status int) {
+	if !c.st.AuthEnabled || c.st.AuthLoginURL == "" || c.st.AuthUsername == "" {
+		return
+	}
+	if status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return
+	}
+	c.reauthMu.Lock()
+	if c.reauthed {
+		c.reauthMu.Unlock()
+		return
+	}
+	c.reauthed = true
+	c.reauthMu.Unlock()
+
+	c.formLogin(ctx, core.AuthModel{})
+}
+
 // parseLoginForm extracts the action, all input fields (name -> value,
 // preserving hidden fields), and picks the username/password field names.
 func parseLoginForm(html string) (action string, fields map[string]string, userField, passField string) {

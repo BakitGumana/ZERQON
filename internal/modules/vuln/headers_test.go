@@ -78,7 +78,7 @@ func TestCVEVersionDisclosure(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("expected 1 finding, got %d", len(got))
 	}
-	if got[0].Severity != core.SevMedium {
-		t.Errorf("PHP 5.x should be medium, got %s", got[0].Severity)
+	if got[0].Severity != core.SevHigh {
+		t.Errorf("PHP 5.x is KEV-flagged (CVE-2019-11043 RCE) and should be high, got %s", got[0].Severity)
 	}
 }

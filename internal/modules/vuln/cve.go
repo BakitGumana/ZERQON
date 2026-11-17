@@ -2,13 +2,19 @@ package vuln
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 
+	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 )
 
-// CVE reports server version disclosures and flags known-outdated versions.
+// CVE reports software version disclosures and matches them against a
+// curated table of well-known, well-documented vulnerabilities with exact
+// version ranges — including CISA KEV (Known Exploited) entries, which
+// bump severity because they are actively exploited in the wild. Offline
+// and deterministic: no CVE feed fetching, only stable public facts.
 type CVE struct{}
 
 func (CVE) Name() string       { return "cve" }
@@ -16,26 +22,48 @@ func (CVE) MinMode() core.Mode { return core.ModeSafe }
 
 var versionHeaders = []string{"Server", "X-Powered-By", "X-AspNet-Version", "X-Generator"}
 
-var outdated = []struct {
-	prefix string
-	note   string
-}{
-	{"php/5.", "PHP 5.x is end-of-life and unpatched."},
-	{"php/7.0", "PHP 7.0 is end-of-life."},
-	{"php/7.1", "PHP 7.1 is end-of-life."},
-	{"php/7.2", "PHP 7.2 is end-of-life."},
-	{"php/7.3", "PHP 7.3 is end-of-life."},
-	{"nginx/1.1", "Legacy nginx branch."},
-	{"apache/2.2", "Apache 2.2 is end-of-life."},
-	{"asp.net/2.", "Legacy ASP.NET."},
-	{"openssh/6.", "Legacy OpenSSH."},
-	{"jquery 1.", "jQuery 1.x has known XSS advisories."},
-	{"jquery/1.", "jQuery 1.x has known XSS advisories."},
-	{"jquery 2.", "jQuery 2.x has known XSS advisories."},
-	{"jquery/2.", "jQuery 2.x has known XSS advisories."},
+// productVuln is one known-vulnerable product range with its flagship CVE.
+// kev=true marks CISA Known Exploited vulnerabilities.
+type productVuln struct {
+	prod    string // lowercase substring the version string must contain
+	version *regexp.Regexp
+	cve     string
+	kev     bool
+	note    string
+}
+
+var productVulns = []productVuln{
+	{prod: "php/5.", version: regexp.MustCompile(`(?i)php[/ ]5\.\d`), cve: "CVE-2019-11043", kev: true,
+		note: "PHP 5.x is end-of-life; CVE-2019-11043 is a known-exploited RCE in PHP-FPM."},
+	{prod: "php/7.0", version: regexp.MustCompile(`(?i)php[/ ]7\.0`), cve: "EOL", kev: false, note: "PHP 7.0 is end-of-life and unpatched."},
+	{prod: "php/7.1", version: regexp.MustCompile(`(?i)php[/ ]7\.1`), cve: "EOL", kev: false, note: "PHP 7.1 is end-of-life and unpatched."},
+	{prod: "php/7.2", version: regexp.MustCompile(`(?i)php[/ ]7\.2`), cve: "EOL", kev: false, note: "PHP 7.2 is end-of-life and unpatched."},
+	{prod: "php/7.3", version: regexp.MustCompile(`(?i)php[/ ]7\.3`), cve: "EOL", kev: false, note: "PHP 7.3 is end-of-life and unpatched."},
+	{prod: "nginx/1.1", version: regexp.MustCompile(`(?i)nginx[/ ]1\.[0-9]\.`), cve: "EOL-branch", kev: false, note: "Legacy nginx 1.0/1.1 branch."},
+	{prod: "apache/2.2", version: regexp.MustCompile(`(?i)apache[/ ]2\.2`), cve: "EOL", kev: false, note: "Apache 2.2 is end-of-life."},
+	{prod: "jquery 1.", version: regexp.MustCompile(`(?i)jquery[-/ ]1\.`), cve: "CVE-2020-11022", kev: false,
+		note: "jQuery 1.x contains known XSS via innerHTML (CVE-2020-11022)."},
+	{prod: "jquery 2.", version: regexp.MustCompile(`(?i)jquery[-/ ]2\.`), cve: "CVE-2020-11022", kev: false,
+		note: "jQuery 2.x (before 2.2.4) contains known XSS via innerHTML (CVE-2020-11022)."},
+	{prod: "openssh/6.", version: regexp.MustCompile(`(?i)openssh[/ ]6\.`), cve: "EOL", kev: false, note: "Legacy OpenSSH 6.x."},
+	{prod: "log4j 2", version: regexp.MustCompile(`(?i)log4j[/ ]?2\.(?:[0-9]|1[0-5])`), cve: "CVE-2021-44228", kev: true,
+		note: "Log4Shell (CVE-2021-44228) is a known-exploited RCE in Log4j 2 up to 2.15."},
 }
 
 var genRe = regexp.MustCompile(`(?i)<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)["']`)
+
+// matchProductVuln finds the first known-vulnerable product entry for a
+// version string.
+func matchProductVuln(version string) *productVuln {
+	low := strings.ToLower(version)
+	for i := range productVulns {
+		pv := &productVulns[i]
+		if (strings.Contains(low, pv.prod) || pv.version.MatchString(low)) && pv.version.MatchString(low) {
+			return pv
+		}
+	}
+	return nil
+}
 
 func (CVE) Run(ctx context.Context, mc *core.ModuleContext) error {
 	base, err := core.BaseURL(mc.Settings.Target)
@@ -47,32 +75,40 @@ func (CVE) Run(ctx context.Context, mc *core.ModuleContext) error {
 		return nil
 	}
 
+	// version disclosures from headers
 	for _, h := range versionHeaders {
 		val := strings.TrimSpace(probe.Headers.Get(h))
 		if val == "" {
 			continue
 		}
 		_ = mc.AddAsset(ctx, core.Asset{Value: val, AssetType: "tech", Metadata: map[string]string{"header": h}})
+		if mc.Shared != nil && mc.Shared.Brain() != nil {
+			mc.Shared.Brain().AddTech(core.TechEntry{Kind: "tech", Name: val, Evidence: h + " header", Sources: []string{"cve"}})
+		}
+		pv := matchProductVuln(val)
 		severity := core.SevInfo
-		var note string
-		low := strings.ToLower(val)
-		for _, o := range outdated {
-			if strings.HasPrefix(low, o.prefix) || strings.Contains(low, " "+o.prefix) {
+		desc := "The server discloses its software version via the " + h + " header: " + val
+		titleSuffix := ""
+		if pv != nil {
+			if pv.kev {
+				severity = core.SevHigh
+				titleSuffix = " — " + pv.cve + " (CISA KEV: actively exploited)"
+				desc = fmt.Sprintf("%s is disclosed and matches a KNOWN-EXPLOITED vulnerability: %s. %s", val, pv.cve, pv.note)
+			} else if strings.HasPrefix(pv.cve, "CVE") {
 				severity = core.SevMedium
-				note = o.note
-				break
+				titleSuffix = " — " + pv.cve
+				desc = fmt.Sprintf("%s is disclosed and matches a known vulnerability: %s. %s", val, pv.cve, pv.note)
+			} else {
+				severity = core.SevMedium
+				desc += ". " + pv.note
 			}
 		}
-		desc := "The server discloses its software version via the " + h + " header: " + val
-		if note != "" {
-			desc += ". " + note
-		}
 		if err := mc.AddFinding(ctx, &core.Candidate{
-			Title:         "Version disclosure: " + val,
+			Title:         "Version disclosure: " + val + titleSuffix,
 			Severity:      severity,
 			Asset:         "/",
 			URL:           base,
-			Kind:          "version-disclosure:" + low,
+			Kind:          "version-disclosure:" + strings.ToLower(val),
 			Description:   desc,
 			Remediation:   "Suppress version banners (ServerTokens Prod, expose_php=Off) and keep software patched.",
 			Deterministic: true,
@@ -82,8 +118,15 @@ func (CVE) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 	}
 
+	// generator meta + playbook version disclosures from the brain
 	if m := genRe.FindStringSubmatch(probe.Body); m != nil {
 		_ = mc.AddAsset(ctx, core.Asset{Value: m[1], AssetType: "tech", Metadata: map[string]string{"header": "meta-generator"}})
+		if mc.Shared != nil && mc.Shared.Brain() != nil {
+			mc.Shared.Brain().AddTech(core.TechEntry{Kind: "cms", Name: m[1], Evidence: "meta generator tag", Sources: []string{"cve"}})
+		}
+		if pv := matchProductVuln(m[1]); pv != nil {
+			brain.Reason(mc, "hypothesis", fmt.Sprintf("cve: generator meta %q matches known-vulnerable range — check the playbook/version findings", m[1]))
+		}
 	}
 	return nil
 }
