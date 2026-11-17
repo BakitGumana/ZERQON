@@ -379,6 +379,15 @@ var moduleMeta = map[string]ModuleInfo{
 		Probes:   []string{"5× POST /checkout (simultaneous)"},
 		FPGuards: []string{"Aggressive mode + permission flag only; action name must match race-sensitive patterns; acceptance count is the signal"},
 	},
+	"biz_logic": {
+		Name: "biz_logic", Category: "vuln",
+		Summary:  "Business-logic validation: negative quantities/prices on commerce forms.",
+		Checks:   []string{"negative qty", "negative price/amount", "zero-value orders", "client-side totals trusted"},
+		How:      "Positive-control submit first, then tampered submits (qty=-1, price=-100); acceptance with success markers and without rejection text is the signal. REALLY submits the form.",
+		Where:    "Crawl-discovered POST forms on commerce actions.",
+		Probes:   []string{"POST /checkout item=1 qty=-1"},
+		FPGuards: []string{"Positive control required; success markers must be present and rejection text absent; WAF-blocked probes skipped; suspected verdict pending object review"},
+	},
 }
 
 // ModuleInfoFor returns the metadata for one module (zero value if unmapped —

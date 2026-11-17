@@ -58,6 +58,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}/profile", s.getProfile)
 	mux.HandleFunc("GET /api/scans/{id}/reasoning", s.listReasoning)
 	mux.HandleFunc("GET /api/scans/{id}/report", s.downloadReport)
+	mux.HandleFunc("GET /api/scans/{id}/compare", s.compareScans)
 	mux.HandleFunc("GET /api/scans/{id}/events", s.scanEvents) // WebSocket
 	mux.HandleFunc("POST /api/scans/{id}/stop", s.stopScan)
 	mux.HandleFunc("GET /api/stats", s.stats)
@@ -246,6 +247,89 @@ func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(out)
+}
+
+// compareScans diffs one scan against another by fingerprint: which
+// findings are new, resolved, or changed (severity/verdict/confidence).
+// This is the continuous-monitoring view: re-scan weekly and read the delta.
+func (s *Server) compareScans(w http.ResponseWriter, r *http.Request) {
+	base := r.PathValue("id")
+	against := r.URL.Query().Get("against")
+	if against == "" {
+		writeErr(w, http.StatusBadRequest, "need ?against=<other scan id>")
+		return
+	}
+	if base == against {
+		writeErr(w, http.StatusBadRequest, "cannot compare a scan with itself")
+		return
+	}
+	baseFindings, err := s.Store.ListFindings(base)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	otherFindings, err := s.Store.ListFindings(against)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	byFP := func(fs []storage.Finding) map[string]storage.Finding {
+		m := map[string]storage.Finding{}
+		for _, f := range fs {
+			m[f.Fingerprint] = f
+		}
+		return m
+	}
+	baseMap, otherMap := byFP(baseFindings), byFP(otherFindings)
+
+	type delta struct {
+		Title      string  `json:"title"`
+		Severity   string  `json:"severity"`
+		Verdict    string  `json:"verdict"`
+		Confidence float64 `json:"confidence"`
+		Asset      string  `json:"asset,omitempty"`
+	}
+	var newF, resolvedF, changedF []delta
+	for fp, f := range baseMap {
+		o, ok := otherMap[fp]
+		if !ok {
+			newF = append(newF, delta{f.Title, string(f.Severity), string(f.Verdict), f.Confidence, f.Asset})
+			continue
+		}
+		if f.Severity != o.Severity || f.Verdict != o.Verdict || abs64(f.Confidence-o.Confidence) > 0.1 {
+			changedF = append(changedF, delta{
+				Title:    f.Title + fmt.Sprintf(" (%s→%s, %.0f%%→%.0f%%)", o.Severity, f.Severity, o.Confidence*100, f.Confidence*100),
+				Severity: string(f.Severity), Verdict: string(f.Verdict), Confidence: f.Confidence, Asset: f.Asset,
+			})
+		}
+	}
+	for fp, o := range otherMap {
+		if _, ok := baseMap[fp]; !ok {
+			resolvedF = append(resolvedF, delta{o.Title, string(o.Severity), string(o.Verdict), o.Confidence, o.Asset})
+		}
+	}
+	if newF == nil {
+		newF = []delta{}
+	}
+	if resolvedF == nil {
+		resolvedF = []delta{}
+	}
+	if changedF == nil {
+		changedF = []delta{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"base": base, "against": against,
+		"new": newF, "resolved": resolvedF, "changed": changedF,
+		"summary": fmt.Sprintf("%d new · %d resolved · %d changed", len(newF), len(resolvedF), len(changedF)),
+	})
+}
+
+func abs64(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // listModules returns metadata for every registered module.

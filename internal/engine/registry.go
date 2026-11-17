@@ -52,5 +52,6 @@ func DefaultRegistry() []core.Module {
 		vuln.HeaderRefl{},
 		vuln.ResetPoison{},
 		vuln.RaceDetect{},
+		vuln.BizLogic{},
 	}
 }

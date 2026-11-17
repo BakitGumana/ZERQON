@@ -7,6 +7,7 @@ import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
 import { IntelScreen } from "./screens/intel";
 import { ReasoningScreen } from "./screens/reasoning";
+import { CompareScreen } from "./screens/compare";
 import { SettingsScreen } from "./screens/settings";
 import { Toasts, showToast } from "./components/toast";
 import { Palette } from "./components/palette";
@@ -398,7 +399,7 @@ function EvidenceDrawer({
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<"landing" | "dashboard" | "scan" | "live" | "history" | "findings" | "modules" | "templates" | "settings" | "target" | "intel" | "reasoning">("landing");
+  const [screen, setScreen] = useState<"landing" | "dashboard" | "scan" | "live" | "history" | "findings" | "modules" | "templates" | "settings" | "target" | "intel" | "compare" | "reasoning">("landing");
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -500,7 +501,7 @@ export default function App() {
       const h = window.location.hash.replace(/^#\/?/, "");
       if (!h) return;
       const [scr, id] = h.split("/");
-      const keys = ["dashboard", "scan", "findings", "target", "intel", "reasoning", "history", "modules", "templates", "settings"];
+      const keys = ["dashboard", "scan", "findings", "target", "intel", "compare", "reasoning", "history", "modules", "templates", "settings"];
       if (keys.includes(scr)) setScreen(scr as typeof screen);
       if (scr === "findings" && id) void openScanById(id);
     };
@@ -766,6 +767,8 @@ export default function App() {
         {screen === "target" && <TargetScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
 
         {screen === "intel" && <IntelScreen scanId={openScan?.id ?? runningId} />}
+
+        {screen === "compare" && <CompareScreen scans={scans} baseId={openScan?.id ?? null} onOpenScan={openScanById} />}
 
         {screen === "reasoning" && <ReasoningScreen scanId={openScan?.id ?? runningId} />}
 
