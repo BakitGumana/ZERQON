@@ -259,6 +259,41 @@ func TestScanNotesAndBounty(t *testing.T) {
 	}
 }
 
+func TestScanDeletion(t *testing.T) {
+	api, st := wsTestServer(t)
+
+	res := &core.ScanResult{ID: "scan-del-1", Target: "https://t.example", Mode: "safe", Status: "completed"}
+	if err := st.CreateScan(res); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddFinding(&core.Finding{
+		ID: "fdel", ScanID: "scan-del-1", Title: "Old issue", Severity: core.SevLow,
+		Verdict: core.VerdictVulnerable, Confidence: 0.8, Module: "headers", Fingerprint: "fp-del",
+		Evidence: []core.Evidence{{Kind: "request", Content: "GET / HTTP/1.1"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.AddAsset("scan-del-1", core.Asset{Value: "https://t.example/", AssetType: "endpoint", Source: "crawl"})
+
+	// FK enforcement is ON: children must be cleaned by DeleteScan
+	resp, _ := doJSON(t, "DELETE", api.URL+"/api/scans/scan-del-1", nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("delete scan: %d", resp.StatusCode)
+	}
+	if scan, _ := st.GetScan("scan-del-1"); scan != nil {
+		t.Fatal("scan row survived deletion")
+	}
+	if fs, _ := st.ListFindings("scan-del-1"); len(fs) != 0 {
+		t.Fatalf("findings survived deletion: %d", len(fs))
+	}
+
+	// deleting a missing scan → 404
+	resp, _ = doJSON(t, "DELETE", api.URL+"/api/scans/scan-del-1", nil)
+	if resp.StatusCode != 404 {
+		t.Fatalf("second delete must 404, got %d", resp.StatusCode)
+	}
+}
+
 func TestWorkspaceRerun(t *testing.T) {
 	api, st := wsTestServer(t)
 

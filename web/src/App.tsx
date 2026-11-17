@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, defaultScanOptions, type Finding, type ModuleInfo, type Note, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
@@ -483,6 +483,7 @@ export default function App() {
   const [liveTarget, setLiveTarget] = useState("");
   const [liveMode, setLiveMode] = useState("safe");
   const [guard, setGuard] = useState(false); // "scan already running" modal
+  const [queueDepth, setQueueDepth] = useState(0); // scan queue (Session 4)
 
   // per-scan tuning + stealth options (Settings screen), persisted locally.
   // Credentials are NOT persisted: they live in memory only and must be
@@ -551,6 +552,11 @@ export default function App() {
     const t = setInterval(() => setRefresh((n) => n + 1), 5000);
     return () => clearInterval(t);
   }, [runningId]);
+  // keep the queue depth fresh while anything is queued or running
+  useEffect(() => {
+    if (queueDepth === 0 && !runningId) return;
+    api.listQueue().then((q) => setQueueDepth(q.depth)).catch(() => { /* ignore */ });
+  }, [runningId, refresh, queueDepth]);
 
   // ---- UX pass: palette, shortcuts, hash routing, onboarding flags ----
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -696,6 +702,27 @@ export default function App() {
     }
   };
 
+  // scan queue (Session 4): enqueue the current form when the slot is busy
+  const queueCurrent = async () => {
+    setError("");
+    if (!target.trim()) return;
+    try {
+      const r = await api.queueScan(target.trim(), mode, permission, opts, activeWs);
+      if (r.queued) {
+        setQueueDepth(Number(r.queue_depth ?? "0"));
+        showToast(`queued — ${r.queue_depth ?? 1} scan(s) waiting`, "ok");
+      } else if (r.scan_id) {
+        // nothing was running: it started immediately
+        setRunningId(r.scan_id);
+        setLiveTarget(target.trim());
+        setRefresh((n) => n + 1);
+        setScreen("live");
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
   const markTriage = async (fingerprint: string, status: string) => {
     try {
       await api.triage(fingerprint, status);
@@ -717,6 +744,23 @@ export default function App() {
   const stopScanById = async (id: string) => {
     try {
       await api.stopScan(id);
+    } catch (e) {
+      setError(String(e));
+    }
+    setRefresh((n) => n + 1);
+  };
+
+  // delete a completed/failed scan and all its children (audit P3:
+  // history could previously only grow)
+  const deleteScanById = async (id: string) => {
+    try {
+      await api.deleteScan(id);
+      showToast("scan deleted", "ok");
+      if (openScan?.id === id) {
+        setOpenScan(null);
+        setFindings([]);
+        setScreen("history");
+      }
     } catch (e) {
       setError(String(e));
     }
@@ -918,6 +962,14 @@ export default function App() {
               </select>
               <button className="btn-go" onClick={() => void runScan()}>GO</button>
               {runningId && (
+                <button className="btn-secondary" onClick={() => void queueCurrent()} title="add this target to the scan queue — it launches when the current scan finishes">
+                  + Queue
+                </button>
+              )}
+              {queueDepth > 0 && (
+                <span className="chip info mono small" title="scans waiting in the queue">{queueDepth} queued</span>
+              )}
+              {runningId && (
                 <div className="run-chip" onClick={() => setScreen("live")} title="view live scan">
                   <span className="dot-live small" />
                   <span className="mono small">running</span>
@@ -1007,10 +1059,12 @@ export default function App() {
                       <td className="mono">{s.requests.toLocaleString()}</td>
                       <td>
                         <StatusRing scan={s} />
-                        {s.status === "running" && (
-                          <button className="btn-stop small" title="stop scan" onClick={(e) => { e.stopPropagation(); void stopScanById(s.id); }}>
+                        {s.status === "running" ? (
+                          <button className="btn-stop small" aria-label="stop scan" title="stop scan" onClick={(e) => { e.stopPropagation(); void stopScanById(s.id); }}>
                             ■
                           </button>
+                        ) : (
+                          <button className="btn-back small" aria-label="delete scan" title="delete scan" onClick={(e) => { e.stopPropagation(); void deleteScanById(s.id); }}>✕</button>
                         )}
                       </td>
                       <td><SevCounts counts={s.counts} /></td>

@@ -101,7 +101,11 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	//    single observation is conclusive by construction.
 	if cand.Deterministic {
 		if waf := DetectWAF(cand.Payload); waf != nil && waf.Blocked {
-			return s.build(cand, core.VerdictFiltered, 0.30, waf, nil, ""), false, "waf-blocked", nil
+			reason := "waf-blocked"
+			if !waf.Signature {
+				reason = s.disambiguateBlock(cand)
+			}
+			return s.build(cand, core.VerdictFiltered, 0.30, waf, nil, ""), false, reason, nil
 		}
 		prior := cand.Prior
 		if prior <= 0 {
@@ -145,7 +149,11 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	// 4. WAF interaction Ã¢â€ â€™ honest "filtered", never "vulnerable".
 	waf := DetectWAF(cand.Payload)
 	if waf != nil && waf.Blocked {
-		return s.build(cand, core.VerdictFiltered, 0.30, waf, nil, ""), false, "waf-blocked", nil
+		reason := "waf-blocked"
+		if !waf.Signature {
+			reason = s.disambiguateBlock(cand)
+		}
+		return s.build(cand, core.VerdictFiltered, 0.30, waf, nil, ""), false, reason, nil
 	}
 
 	// 5. Reproducibility: re-send the payload probe and require it to
@@ -219,6 +227,27 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 		verdict = core.VerdictInconclusive
 	}
 	return s.build(cand, verdict, confidence, waf, timeline, breakdown), false, "", nil
+}
+
+// disambiguateBlock explains what a bare 403/429 (no WAF product
+// signature) actually means, using the baseline as the reference point.
+// Verdict stays filtered either way — a bare 403 is never proof — but the
+// REASON is honest about which of the three possibilities it is:
+//   - target-wide behavior (baseline also 403): no filter-specific signal
+//   - an access-control boundary (baseline 200): the server says forbidden,
+//     which is the access control working, not a WAF interacting
+//   - unknown (no baseline): cannot tell
+func (s *Sink) disambiguateBlock(cand *core.Candidate) string {
+	switch {
+	case cand.Baseline == nil:
+		return "403/429 without WAF signature (no baseline to disambiguate — treating as unproven, not filtered-by-filter)"
+	case cand.Baseline.Status == cand.Payload.Status:
+		return "target-wide " + fmt.Sprint(cand.Payload.Status) + " (baseline answers the same — no filter-specific signal)"
+	case cand.Payload.Status == 403:
+		return "403-forbidden on a " + fmt.Sprint(cand.Baseline.Status) + " baseline — access-control response, not a WAF filter"
+	default:
+		return "429 rate-limit without WAF signature — throttled, not proof either way"
+	}
 }
 
 // weightsFor returns the signal weights for a check family. Default is

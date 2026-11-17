@@ -69,7 +69,7 @@ export function Sidebar(props: {
           per workspace; the manager lives in Settings */}
       {props.workspaces && props.workspaces.length > 0 && props.onWorkspace && (
         <div className="ws-switch" title="workspace — its asset-value context drives impact phrasing in chains and reports">
-          <select
+          <select aria-label="active workspace"
             value={props.activeWorkspace ?? props.workspaces[0]?.id ?? ""}
             onChange={(e) => props.onWorkspace!(e.target.value)}
           >

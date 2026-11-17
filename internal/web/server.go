@@ -74,6 +74,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}/compare", s.compareScans)
 	mux.HandleFunc("GET /api/scans/{id}/events", s.scanEvents) // WebSocket
 	mux.HandleFunc("POST /api/scans/{id}/stop", s.stopScan)
+	mux.HandleFunc("DELETE /api/scans/{id}", s.deleteScan)
 	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("GET /api/modules", s.listModules)
 	mux.HandleFunc("GET /api/templates", s.listTemplates)
@@ -95,6 +96,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/scans/{id}/notes", s.addScanNote)
 	mux.HandleFunc("DELETE /api/notes/{id}", s.deleteNote)
 	mux.HandleFunc("GET /api/scans/{id}/bounty", s.bountyExport)
+	// scan queue (Session 4)
+	mux.HandleFunc("POST /api/queue", s.queueScan)
+	mux.HandleFunc("GET /api/queue", s.listQueue)
+	mux.HandleFunc("DELETE /api/queue/{id}", s.removeQueueItem)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(s.harden(mux))
 }
@@ -583,6 +588,9 @@ type startScanBody struct {
 	NotifyWebhook string `json:"notify_webhook"`
 	NotifyKind    string `json:"notify_kind"`
 
+	// Opt-in KEV enrichment: CISA known-exploited catalog URL (empty=off)
+	KEVFeed string `json:"kev_feed"`
+
 	// Workspace (Session 3a): the scan joins a workspace; its asset-value
 	// context drives impact phrasing in chains and reports.
 	WorkspaceID string `json:"workspace_id"`
@@ -662,6 +670,7 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 	settings.AuthPassword = body.AuthPassword
 	settings.NotifyWebhook = body.NotifyWebhook
 	settings.NotifyKind = body.NotifyKind
+	settings.KEVFeed = strings.TrimSpace(body.KEVFeed)
 	// workspace (Session 3a): validate and pull the asset-value context
 	// for impact economics
 	if ref := strings.TrimSpace(body.WorkspaceID); ref != "" {
@@ -749,6 +758,9 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		delete(s.live, scanID)
 		delete(s.cancels, scanID)
 		s.mu.Unlock()
+		// scan queue (Session 4): the slot just freed — launch the next
+		// queued scan, if the operator queued one
+		s.pumpQueue()
 	}()
 
 	// scope invariant: the shared client refuses redirects that leave the
@@ -965,6 +977,9 @@ func (s *Server) scanEvents(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	ch := bus.Subscribe(256)
+	// audit P3: a disconnected WS must leave the bus — otherwise dead
+	// channels accumulate for the lifetime of the scan process
+	defer bus.Unsubscribe(ch)
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	for {
@@ -999,6 +1014,35 @@ func (s *Server) sendEvent(ctx context.Context, conn *websocket.Conn, ev core.Ev
 		return err
 	}
 	return conn.Write(ctx, websocket.MessageText, b)
+}
+
+// deleteScan removes a scan and all its children from the store (audit P3:
+// the console previously could only accumulate scans forever). A running
+// scan is refused — stop it first.
+func (s *Server) deleteScan(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if s.liveBus(id) != nil {
+		writeErr(w, http.StatusConflict, "scan is running — stop it before deleting")
+		return
+	}
+	scan, err := s.Store.GetScan(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if scan == nil {
+		writeErr(w, http.StatusNotFound, "scan not found")
+		return
+	}
+	if scan.Status == "running" {
+		writeErr(w, http.StatusConflict, "scan is running in another process — force-stop it before deleting")
+		return
+	}
+	if err := s.Store.DeleteScan(id); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 
 // ListenAndServe runs the API server on addr (host:port).

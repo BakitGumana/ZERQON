@@ -194,7 +194,10 @@ func renderMarkdown(d *Data) string {
 	b.WriteString("\n## Findings\n\n")
 	fmt.Fprintf(&b, "| Severity | Verdict | Confidence | Title |\n|---|---|---|---|\n")
 	for _, f := range d.Findings {
-		fmt.Fprintf(&b, "| %s | %s | %.0f%% | %s |\n", f.Severity, f.Verdict, f.Confidence*100, f.Title)
+		// audit P3: finding titles carry user-influenced content (URLs,
+		// parameter names, header values) — escape pipes so they cannot
+		// break the table, and brackets so they cannot forge links
+		fmt.Fprintf(&b, "| %s | %s | %.0f%% | %s |\n", f.Severity, f.Verdict, f.Confidence*100, mdEscape(f.Title))
 	}
 
 	// ---- per-finding details with evidence chains and attack paths ----
@@ -301,6 +304,19 @@ func stageOf(f storage.Finding) string {
 		}
 	}
 	return ""
+}
+
+// mdEscape makes user-influenced strings safe inside the markdown report:
+// table pipes, link brackets, backticks and heading markers are neutralized
+// (audit P3 — titles/assets echo target-controlled values).
+func mdEscape(s string) string {
+	r := strings.NewReplacer(
+		"|", "\\|",
+		"[", "\\[",
+		"]", "\\]",
+		"`", "'",
+	)
+	return r.Replace(s)
 }
 
 // notesFor returns the notebook entries bound to a finding (by fingerprint).

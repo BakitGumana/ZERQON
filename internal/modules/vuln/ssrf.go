@@ -29,7 +29,17 @@ var ssrfProbes = []struct {
 	kind     string
 }{
 	{"http://169.254.169.254/latest/meta-data/", []string{"ami-id", "ami-launch", "instance-id", "iam/security-credentials"}, "ssrf-aws-metadata"},
+	// IMDSv2 (audit P3): hardened instances return 401 for plain GETs —
+	// that 401 is itself fingerprintable proof the metadata service was
+	// reached from the server's network position.
+	{"http://169.254.169.254/latest/api/token", []string{"401", "unauthorized"}, "ssrf-aws-imdsv2-present"},
 	{"http://100.100.100.200/latest/meta-data/", []string{"region", "instance"}, "ssrf-alibaba-metadata"},
+	{"http://metadata.google.internal/computeMetadata/v1/", []string{"metadata-flavor", "instance"}, "ssrf-gcp-metadata"},
+	// local services: loopback probes that only succeed if the SERVER
+	// fetched them (the scan client cannot reach the target's loopback)
+	{"http://127.0.0.1:80/", []string{"<!doctype", "<html", "server:", "index of"}, "ssrf-localhost-80"},
+	{"http://127.0.0.1:8080/", []string{"<!doctype", "<html", "server:", "index of"}, "ssrf-localhost-8080"},
+	{"http://[::1]/", []string{"<!doctype", "<html", "server:"}, "ssrf-localhost-v6"},
 	{"file:///etc/passwd", []string{"root:x:0:0", "root:*:0:0"}, "ssrf-file-read"},
 	{"file:///c:/windows/win.ini", []string{"[fonts]", "[extensions]"}, "ssrf-file-read-win"},
 }

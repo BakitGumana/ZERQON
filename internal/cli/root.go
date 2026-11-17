@@ -82,4 +82,5 @@ func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().StringVar(&opts.notifyWebhook, "notify-webhook", "", "POST a completion summary to this webhook URL (Discord/Slack/generic)")
 	cmd.Flags().StringVar(&opts.notifyKind, "notify-kind", "generic", "webhook payload style: generic|discord|slack")
 	cmd.Flags().StringVar(&opts.workspace, "workspace", "", "assign the scan to a workspace (id or name) — its asset-value context drives impact phrasing in chains/reports")
+	cmd.Flags().StringVar(&opts.kevFeed, "kev-feed", "", "opt-in CISA KEV catalog URL (JSON) — annotates CVE findings with known-exploitation facts")
 }

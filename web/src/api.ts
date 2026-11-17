@@ -150,6 +150,7 @@ export type ScanOptions = {
   auth_password: string;
   notify_webhook: string;
   notify_kind: string;
+  kev_feed: string; // opt-in CISA KEV catalog URL (empty = disabled)
 };
 
 // defaultScanOptions mirrors the engine defaults.
@@ -185,6 +186,7 @@ export const defaultScanOptions: ScanOptions = {
   auth_password: "",
   notify_webhook: "",
   notify_kind: "generic",
+  kev_feed: "",
 };
 
 export type ScanEvent = {
@@ -352,6 +354,7 @@ export const api = {
         auth_password: o.auth_password,
         notify_webhook: o.notify_webhook,
         notify_kind: o.notify_kind,
+        kev_feed: o.kev_feed,
       }),
     });
   },
@@ -360,6 +363,7 @@ export const api = {
   modules: () => req<ModuleInfo[]>("/api/modules"),
   stopScan: (id: string) =>
     req<{ scan_id: string; status: string }>(`/api/scans/${id}/stop`, { method: "POST" }),
+  deleteScan: (id: string) => req<{ deleted: string }>(`/api/scans/${id}`, { method: "DELETE" }),
   profile: (id: string) => req<{ profile: TargetModel | null }>(`/api/scans/${id}/profile`),
   reasoning: (id: string, module?: string) =>
     req<ReasonRow[]>(`/api/scans/${id}/reasoning${module ? `?module=${encodeURIComponent(module)}` : ""}`),
@@ -415,4 +419,34 @@ export const api = {
       body: JSON.stringify({ body, fingerprint: fingerprint ?? "" }),
     }),
   deleteNote: (id: string) => req<{ deleted: string }>(`/api/notes/${id}`, { method: "DELETE" }),
+
+  // scan queue (Session 4): enqueue when a scan is already running
+  queueScan: (target: string, mode: string, permission: boolean, opts?: Partial<ScanOptions>, workspaceId?: string) => {
+    const o = { ...defaultScanOptions, ...opts };
+    return req<{ queued?: string; scan_id?: string; queue_depth?: string }>("/api/queue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        target,
+        mode,
+        permission,
+        workspace_id: workspaceId || "",
+        rate: o.rate,
+        concurrency: o.concurrency,
+        timeout: o.timeout,
+        max_requests: o.max_requests,
+        max_pages: o.max_pages,
+        kev_feed: o.kev_feed,
+        auth_enabled: o.auth_enabled,
+        auth_cookie: o.auth_cookie,
+        auth_login_url: o.auth_login_url,
+        auth_username: o.auth_username,
+        auth_password: o.auth_password,
+        notify_webhook: o.notify_webhook,
+        notify_kind: o.notify_kind,
+      }),
+    });
+  },
+  listQueue: () => req<{ queue: Array<{ id: string; body: { target: string; mode: string } }>; depth: number }>("/api/queue"),
+  removeQueued: (id: string) => req<{ removed: string }>(`/api/queue/${id}`, { method: "DELETE" }),
 };

@@ -8,6 +8,7 @@ import (
 
 	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/roastmywebsite/internal/intel"
 )
 
 // CVE reports software version disclosures and matches them against a
@@ -75,6 +76,21 @@ func (CVE) Run(ctx context.Context, mc *core.ModuleContext) error {
 		return nil
 	}
 
+	// opt-in KEV enrichment (audit-grade): one fetch of the operator's
+	// configured feed; the catalog then annotates CVE findings with
+	// real-world exploitation facts. Empty setting = disabled entirely.
+	var kev *intel.KEV
+	if strings.TrimSpace(mc.Settings.KEVFeed) != "" {
+		if mc.CanRequest(ctx) {
+			if k, kerr := intel.FetchKEV(mc.Settings.KEVFeed); kerr == nil {
+				kev = k
+				brain.Reason(mc, "belief", fmt.Sprintf("cve: KEV catalog loaded (%s, %d entries) — CVE findings will be annotated with exploitation facts", k.CatalogVersion, k.Count))
+			} else {
+				brain.Reason(mc, "suppressed", "cve: KEV feed unavailable ("+kerr.Error()+") — enrichment skipped, findings unchanged")
+			}
+		}
+	}
+
 	// version disclosures from headers
 	for _, h := range versionHeaders {
 		val := strings.TrimSpace(probe.Headers.Get(h))
@@ -89,18 +105,36 @@ func (CVE) Run(ctx context.Context, mc *core.ModuleContext) error {
 		severity := core.SevInfo
 		desc := "The server discloses its software version via the " + h + " header: " + val
 		titleSuffix := ""
+		var refs []string
 		if pv != nil {
 			if pv.kev {
 				severity = core.SevHigh
-				titleSuffix = " — " + pv.cve + " (CISA KEV: actively exploited)"
+				titleSuffix = " - " + pv.cve + " (CISA KEV: actively exploited)"
 				desc = fmt.Sprintf("%s is disclosed and matches a KNOWN-EXPLOITED vulnerability: %s. %s", val, pv.cve, pv.note)
+				refs = append(refs, "https://nvd.nist.gov/vuln/detail/"+pv.cve)
 			} else if strings.HasPrefix(pv.cve, "CVE") {
 				severity = core.SevMedium
-				titleSuffix = " — " + pv.cve
+				titleSuffix = " - " + pv.cve
 				desc = fmt.Sprintf("%s is disclosed and matches a known vulnerability: %s. %s", val, pv.cve, pv.note)
+				refs = append(refs, "https://nvd.nist.gov/vuln/detail/"+pv.cve)
 			} else {
 				severity = core.SevMedium
 				desc += ". " + pv.note
+			}
+		}
+		// live KEV enrichment (opt-in): when the CVE id sits in the
+		// operator's catalog, the finding says so with the catalog's own
+		// facts — this is what makes a "medium version disclosure" a
+		// patch-today problem
+		if pv != nil && strings.HasPrefix(pv.cve, "CVE") {
+			if e, ok := kev.Lookup(pv.cve); ok {
+				severity = core.SevCritical
+				extra := fmt.Sprintf(" CISA KEV catalog: added %s", strings.TrimSpace(e.DateAdded))
+				if strings.EqualFold(e.Ransomware, "known") {
+					extra += "; used in KNOWN RANSOMWARE campaigns"
+				}
+				desc += "." + extra
+				titleSuffix += " (KEV-verified)"
 			}
 		}
 		if err := mc.AddFinding(ctx, &core.Candidate{
@@ -110,6 +144,7 @@ func (CVE) Run(ctx context.Context, mc *core.ModuleContext) error {
 			URL:           base,
 			Kind:          "version-disclosure:" + strings.ToLower(val),
 			Description:   desc,
+			References:    refs,
 			Remediation:   "Suppress version banners (ServerTokens Prod, expose_php=Off) and keep software patched.",
 			Deterministic: true,
 			Payload:       &core.Probe{Status: probe.Status, Headers: probe.Headers, Body: ""},

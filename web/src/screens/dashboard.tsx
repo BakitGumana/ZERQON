@@ -68,7 +68,7 @@ export function DashboardScreen(props: {
               )}
             </div>
             {props.onRerun && (
-              <button className="btn-secondary" onClick={props.onRerun} title="re-run this workspace's latest scan and diff it">
+              <button className="btn-secondary" onClick={props.onRerun} aria-label="re-run workspace scan" title="re-run this workspace's latest scan and diff it">
                 ⟳ Re-run workspace
               </button>
             )}

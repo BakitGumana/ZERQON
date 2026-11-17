@@ -36,9 +36,11 @@ func Open() (*Store, error) {
 	return OpenFile(filepath.Join(dir, "rmw.db"))
 }
 
-// OpenFile opens a specific database file (used by tests).
+// OpenFile opens a specific database file (used by tests). Foreign keys
+// are ENFORCED (audit P3): every scan/finding/asset/notes reference is a
+// real constraint from here on.
 func OpenFile(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("storage: open: %w", err)
 	}

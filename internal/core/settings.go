@@ -93,6 +93,12 @@ type ScanSettings struct {
 	// impact by what the target actually holds.
 	WorkspaceID  string `json:"workspace_id,omitempty"`
 	AssetContext string `json:"asset_context,omitempty"`
+
+	// KEVFeed (opt-in, audit-grade enrichment): URL of a CISA Known
+	// Exploited Vulnerabilities catalog JSON. Empty = disabled (the
+	// scanner makes NO external calls by default). When set, CVE findings
+	// are annotated with the catalog's facts (date added, ransomware use).
+	KEVFeed string `json:"kev_feed,omitempty"`
 }
 
 // DefaultSettings returns conservative, safe-by-default settings.

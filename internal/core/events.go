@@ -51,18 +51,49 @@ type Event struct {
 type EventBus struct {
 	mu          sync.Mutex
 	subscribers []chan Event
+	dropped     map[chan Event]int64 // per-subscriber drop counters (audit P3)
 }
 
 // Subscribe registers a new subscriber channel with the given buffer size.
-func (b *EventBus) Subscribe(buf int) <-chan Event {
+// The channel is returned bidirectional so the owner can Unsubscribe it —
+// treat it as receive-only in your code.
+func (b *EventBus) Subscribe(buf int) chan Event {
 	ch := make(chan Event, buf)
 	b.mu.Lock()
+	if b.dropped == nil {
+		b.dropped = map[chan Event]int64{}
+	}
 	b.subscribers = append(b.subscribers, ch)
 	b.mu.Unlock()
 	return ch
 }
 
-// Publish delivers an event to every subscriber; slow/full channels drop.
+// Unsubscribe removes a subscriber and closes its channel (audit P3:
+// WS disconnects must not leave dead channels on the bus — the dropped
+// counter also surfaces how lossy a subscription was).
+func (b *EventBus) Unsubscribe(ch chan Event) {
+	b.mu.Lock()
+	for i, sub := range b.subscribers {
+		if sub == ch {
+			b.subscribers = append(b.subscribers[:i], b.subscribers[i+1:]...)
+			break
+		}
+	}
+	delete(b.dropped, ch)
+	b.mu.Unlock()
+	close(ch)
+}
+
+// Dropped reports how many events were dropped for a subscriber
+// (0 when the channel is unknown). Slow-consumer visibility.
+func (b *EventBus) Dropped(ch chan Event) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.dropped[ch]
+}
+
+// Publish delivers an event to every subscriber; slow/full channels drop
+// (counted per subscriber, audit P3).
 func (b *EventBus) Publish(ev Event) {
 	ev.Timestamp = time.Now()
 	b.mu.Lock()
@@ -71,7 +102,10 @@ func (b *EventBus) Publish(ev Event) {
 	for _, ch := range subs {
 		select {
 		case ch <- ev:
-		default: // drop rather than stall the scan
+		default: // drop rather than stall the scan — but count it
+			b.mu.Lock()
+			b.dropped[ch]++
+			b.mu.Unlock()
 		}
 	}
 }

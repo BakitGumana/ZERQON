@@ -38,6 +38,35 @@ func (s *Store) FinishScan(id, status string) error {
 	return err
 }
 
+// DeleteScan removes a scan and all its children (findings, evidence,
+// assets, reasoning, profile, notes). FKs are enforced, so children go
+// first; a running scan must be stopped before deletion (caller checks).
+func (s *Store) DeleteScan(id string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // read-only after commit
+
+	// evidence hangs off findings
+	if _, err := tx.Exec(`DELETE FROM evidence WHERE finding_id IN (SELECT id FROM findings WHERE scan_id = ?)`, id); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		`DELETE FROM findings WHERE scan_id = ?`,
+		`DELETE FROM assets WHERE scan_id = ?`,
+		`DELETE FROM reasoning WHERE scan_id = ?`,
+		`DELETE FROM scan_profile WHERE scan_id = ?`,
+		`DELETE FROM notes WHERE scan_id = ?`,
+		`DELETE FROM scans WHERE id = ?`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // FailStaleRunningScans marks scans stuck in "running" (server died or
 // restarted mid-scan) as failed, so History never shows phantom live scans.
 // FailStaleWebRunningScans fails scans stuck in "running" when their owning

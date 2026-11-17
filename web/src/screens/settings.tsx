@@ -547,8 +547,19 @@ function NetworkTab({ opts, setOpt }: { opts: ScanOptions; setOpt: SetOpt }) {
           </select>
         </label>
         <p className="muted small">
-          Posts target, status, finding counts and the risk score. Best-effort — a webhook
+          Posts target, status, finding counts and the risk score. Best-effort - a webhook
           failure never affects the scan.
+        </p>
+      </Card>
+      <Card title="Threat-feed enrichment (opt-in)">
+        <label className="set-card-label">
+          CISA KEV catalog URL (JSON)
+          <input type="text" placeholder="https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json" value={opts.kev_feed ?? ""} onChange={(e) => setOpt("kev_feed", e.target.value)} />
+        </label>
+        <p className="muted small">
+          OFF by default: the scanner makes no external calls unless you set this. When configured,
+          one request downloads the Known Exploited Vulnerabilities catalog and CVE findings are
+          annotated with real-world exploitation facts (date added, ransomware campaign use).
         </p>
       </Card>
     </div>

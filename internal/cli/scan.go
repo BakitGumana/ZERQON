@@ -62,6 +62,7 @@ type scanOptions struct {
 	authUser         string
 	authPass         string
 	workspace        string // workspace id or name (Session 3a)
+	kevFeed          string // opt-in CISA KEV catalog URL
 }
 
 var scanCmd = &cobra.Command{
@@ -147,6 +148,7 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.AuthPassword = opts.authPass
 	settings.Modules = opts.modules
 	settings.Runner = "cli"
+	settings.KEVFeed = strings.TrimSpace(opts.kevFeed)
 	if err := settings.Valid(); err != nil {
 		return err
 	}

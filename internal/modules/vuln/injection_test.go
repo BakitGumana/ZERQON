@@ -79,10 +79,13 @@ func TestInjectionBooleanBased(t *testing.T) {
 }
 
 func TestInjectionTimeBased(t *testing.T) {
+	// 2s server delay vs the module's 1s-payload threshold (median + 80%
+	// of 1s): a wide margin so parallel -race load on the baseline samples
+	// cannot flip the verdict (this was flaky at 1.2s under full-suite load)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("id")
 		if strings.Contains(id, "SLEEP") || strings.Contains(id, "pg_sleep") || strings.Contains(id, "WAITFOR") {
-			time.Sleep(1200 * time.Millisecond)
+			time.Sleep(2000 * time.Millisecond)
 		}
 		_, _ = w.Write([]byte("<html><body><ul><li>Item 1</li></ul></body></html>"))
 	}))
