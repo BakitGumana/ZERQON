@@ -7,7 +7,48 @@ export type Scan = {
   finished_at: string | null;
   duration_seconds: number;
   requests: number;
+  workspace_id?: string;
   counts?: Record<string, number>;
+};
+
+// Workspace is the hunter's organizational unit (Session 3a): scope doc +
+// asset-value context that drives impact phrasing in chains and reports.
+export type Workspace = {
+  id: string;
+  name: string;
+  scope_doc: string;
+  asset_context: string;
+  created_at?: string | null;
+};
+
+export type Note = {
+  id: string;
+  workspace_id?: string;
+  scan_id?: string;
+  fingerprint?: string; // per-finding note when set
+  body: string;
+  created_at?: string | null;
+};
+
+export type ReconRow = {
+  value: string;
+  asset_type: string;
+  source?: string;
+  seen_count: number;
+  first_seen?: string | null;
+  last_seen?: string | null;
+};
+
+export type EcoGroup = {
+  host: string;
+  scripts: string[];
+  scans: number;
+};
+
+export type WorkspaceRecon = {
+  workspace: Workspace;
+  recon: ReconRow[];
+  ecosystem: EcoGroup[];
 };
 
 export type Stats = {
@@ -270,15 +311,16 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fingerprint, status, note: "" }),
     }),
-  startScan: (target: string, mode: string, permission: boolean, opts?: Partial<ScanOptions>) => {
+  startScan: (target: string, mode: string, permission: boolean, opts?: Partial<ScanOptions>, workspaceId?: string) => {
     const o = { ...defaultScanOptions, ...opts };
-    return req<{ scan_id: string }>("/api/scans", {
+    return req<{ scan_id: string; compare_to?: string; workspace_id?: string }>("/api/scans", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         target,
         mode,
         permission,
+        workspace_id: workspaceId || "",
         rate: o.rate,
         concurrency: o.concurrency,
         timeout: o.timeout,
@@ -333,4 +375,44 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
+
+  // ---- Session 3: workspaces, notebook, monitoring, bounty ----
+  listWorkspaces: () => req<Workspace[]>("/api/workspaces"),
+  createWorkspace: (w: { name: string; scope_doc?: string; asset_context?: string }) =>
+    req<Workspace>("/api/workspaces", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(w),
+    }),
+  updateWorkspace: (id: string, w: { name?: string; scope_doc?: string; asset_context?: string }) =>
+    req<Workspace>(`/api/workspaces/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(w),
+    }),
+  deleteWorkspace: (id: string) =>
+    req<{ deleted: string }>(`/api/workspaces/${id}`, { method: "DELETE" }),
+  workspaceScans: (id: string) => req<Scan[]>(`/api/workspaces/${id}/scans`),
+  workspaceRecon: (id: string) => req<WorkspaceRecon>(`/api/workspaces/${id}/recon`),
+  workspaceNotes: (id: string) => req<Note[]>(`/api/workspaces/${id}/notes`),
+  addWorkspaceNote: (id: string, body: string) =>
+    req<Note>(`/api/workspaces/${id}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ body }),
+    }),
+  rerunWorkspace: (id: string, permission: boolean) =>
+    req<{ scan_id: string; compare_to?: string }>(`/api/workspaces/${id}/rerun`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ permission }),
+    }),
+  scanNotes: (scanId: string) => req<Note[]>(`/api/scans/${scanId}/notes`),
+  addScanNote: (scanId: string, body: string, fingerprint?: string) =>
+    req<Note>(`/api/scans/${scanId}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ body, fingerprint: fingerprint ?? "" }),
+    }),
+  deleteNote: (id: string) => req<{ deleted: string }>(`/api/notes/${id}`, { method: "DELETE" }),
 };

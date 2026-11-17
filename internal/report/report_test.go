@@ -75,3 +75,98 @@ func TestBuildMissingScan(t *testing.T) {
 		t.Error("expected error for missing scan")
 	}
 }
+
+// TestReportImpactEconomicsAndNotes (Sessions 3b/3c/3f): the workspace's
+// asset-value context leads the executive summary, a chain's kill-chain
+// stage lands in the kill-chain section, and notes flow into the report.
+func TestReportImpactEconomicsAndNotes(t *testing.T) {
+	st := seed(t)
+	// workspace with asset context + scan attached
+	ws := &storage.Workspace{ID: "ws-1", Name: "LMS program", AssetContext: "LMS holding 40,000 student PII records"}
+	if err := st.CreateWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetScanWorkspace("scan-1", "ws-1"); err != nil {
+		t.Fatal(err)
+	}
+	// a chain finding with kill-chain evidence (as the pipeline persists it)
+	chain := &core.Finding{
+		ID: "c1", ScanID: "scan-1", Title: "Chained: bulk data extraction", Severity: core.SevCritical,
+		Verdict: core.VerdictVulnerable, Confidence: 0.9, Module: "chaining",
+		Fingerprint: "chain-bulk",
+		Description: "Impact first: this target holds \"LMS holding 40,000 student PII records\" — ...",
+	}
+	chain.Evidence = append(chain.Evidence,
+		core.Evidence{Kind: "reasoning", Content: "kill-chain stage: impact — a monetizable end state: data leaves, money moves, systems break"},
+		core.Evidence{Kind: "attack", Content: "1. enumerate IDs\n2. script the range"},
+	)
+	if err := st.AddFinding(chain); err != nil {
+		t.Fatal(err)
+	}
+	// notes: one per-finding, one run note
+	if err := st.AddNote(&storage.Note{ScanID: "scan-1", Fingerprint: "chain-bulk", Body: "confirmed manually with 3 accounts"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddNote(&storage.Note{ScanID: "scan-1", Body: "client approved retesting on the 20th"}); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := Build(st, "scan-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := Render(d, "markdown")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(md)
+	if !strings.Contains(s, "40,000 student PII records") {
+		t.Error("executive summary missing the asset-context line")
+	}
+	if !strings.Contains(s, "Kill chain") || !strings.Contains(s, "**impact**") {
+		t.Error("kill-chain section missing or stage tags absent")
+	}
+	if !strings.Contains(s, "confirmed manually with 3 accounts") {
+		t.Error("per-finding note missing from details")
+	}
+	if !strings.Contains(s, "Hunter's notebook") {
+		t.Error("notebook section missing")
+	}
+	html, err := Render(d, "html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(html), "40,000 student PII records") {
+		t.Error("html missing asset-context line")
+	}
+}
+
+// TestBountyTemplate (Session 3e): impact-first submission with suggested
+// severity, attack path, evidence and remediation.
+func TestBountyTemplate(t *testing.T) {
+	st := seed(t)
+	ws := &storage.Workspace{ID: "ws-2", Name: "Acme", AssetContext: "fintech app moving customer payments"}
+	if err := st.CreateWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetScanWorkspace("scan-1", "ws-2")
+	if err := st.AddNote(&storage.Note{ScanID: "scan-1", Body: "program pays bounties for auth issues"}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Build(st, "scan-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Bounty(d)
+	for _, want := range []string{
+		"# Vulnerability submission — https://demo.test",
+		"fintech app moving customer payments",
+		"## Impact", "## Suggested severity", "critical",
+		"## Attack path & reproduction", "## Remediation",
+		"program pays bounties for auth issues",
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("bounty template missing %q", want)
+		}
+	}
+}

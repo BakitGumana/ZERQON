@@ -720,3 +720,45 @@ th.sortable:hover { color: var(--accent); }
 ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 5px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.2); }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---- Session 3: workspace switcher, dashboard panel, notebook ---- */
+.ws-switch { padding: 10px 12px 4px; }
+.ws-switch select {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--text, #E8EBF2);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 12px;
+  backdrop-filter: blur(8px);
+}
+.ws-panel { margin-bottom: 14px; }
+.ws-mini { display: flex; gap: 8px; margin-top: 10px; color: var(--muted, #99A1B3); }
+.eco { word-break: break-all; }
+.ws-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.ws-row { border: 1px solid rgba(255,255,255,0.07); border-radius: 10px; padding: 12px; }
+.ws-view { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.ws-edit { display: flex; flex-direction: column; gap: 8px; }
+.notebox { margin: 10px 0; }
+.notes-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.note-row { color: var(--muted, #99A1B3); }
+.note-add { display: flex; gap: 6px; }
+.note-add input {
+  flex: 1;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.09);
+  color: inherit;
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 12px;
+}
+.ws-edit input, .ws-edit textarea {
+  width: 100%;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.09);
+  color: inherit;
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 12px;
+}

@@ -1,16 +1,25 @@
-import { useState } from "react";
-import { api, defaultScanOptions, type ScanOptions } from "../api";
+import { useEffect, useState } from "react";
+import { api, defaultScanOptions, type ScanOptions, type Workspace } from "../api";
 
-// Settings v2: a control room instead of an input wall. Four sub-tabs
-// (Scan defaults, Stealth & WAF, Authenticated, Network & OOB), sliders
-// with live values, a politeness meter, presets, real toggle switches,
-// and an auth test that actually verifies credentials against the target.
+// Settings v2: a control room instead of an input wall. Five sub-tabs
+// (Workspaces, Scan defaults, Stealth & WAF, Authenticated, Network & OOB),
+// sliders with live values, a politeness meter, presets, real toggle
+// switches, and an auth test that actually verifies credentials against
+// the target. The Workspaces tab (Session 3a) manages scope documents and
+// the asset-value context that drives impact phrasing.
 
-type Tab = "defaults" | "stealth" | "auth" | "network";
+type Tab = "workspaces" | "defaults" | "stealth" | "auth" | "network";
 
 type SetOpt = <K extends keyof ScanOptions>(k: K, v: ScanOptions[K]) => void;
 
-export function SettingsScreen(props: { opts: ScanOptions; setOpt: SetOpt; lastTarget: string }) {
+export function SettingsScreen(props: {
+  opts: ScanOptions;
+  setOpt: SetOpt;
+  lastTarget: string;
+  workspaces?: Workspace[];
+  activeWs?: string;
+  onWsChanged?: () => void;
+}) {
   const [tab, setTab] = useState<Tab>("defaults");
   const { opts, setOpt } = props;
 
@@ -21,16 +30,174 @@ export function SettingsScreen(props: { opts: ScanOptions; setOpt: SetOpt; lastT
         Per-scan defaults used by the GO button. Saved automatically in this browser.
       </p>
       <div className="tabs" style={{ marginBottom: 16 }}>
-        {([["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"]] as Array<[Tab, string]>).map(([k, label]) => (
+        {([["workspaces", "Workspaces"], ["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"]] as Array<[Tab, string]>).map(([k, label]) => (
           <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{label}</div>
         ))}
       </div>
 
+      {tab === "workspaces" && (
+        <WorkspacesTab workspaces={props.workspaces} activeWs={props.activeWs} onWsChanged={props.onWsChanged} />
+      )}
       {tab === "defaults" && <DefaultsTab opts={opts} setOpt={setOpt} />}
       {tab === "stealth" && <StealthTab opts={opts} setOpt={setOpt} />}
       {tab === "auth" && <AuthTab opts={opts} setOpt={setOpt} lastTarget={props.lastTarget} />}
       {tab === "network" && <NetworkTab opts={opts} setOpt={setOpt} />}
     </>
+  );
+}
+
+/* ---------- workspaces (Session 3a) ---------- */
+
+function WorkspacesTab(props: { workspaces?: Workspace[]; activeWs?: string; onWsChanged?: () => void }) {
+  const [wss, setWss] = useState<Workspace[]>(props.workspaces ?? []);
+  const [editing, setEditing] = useState<string>(""); // workspace id being edited
+  const [name, setName] = useState("");
+  const [scopeDoc, setScopeDoc] = useState("");
+  const [assetCtx, setAssetCtx] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    api.listWorkspaces().then(setWss).catch(() => setWss([]));
+  }, []);
+
+  const reload = () => {
+    api.listWorkspaces().then(setWss).catch(() => setWss([]));
+    props.onWsChanged?.();
+  };
+
+  const startEdit = (w: Workspace) => {
+    setEditing(w.id);
+    setCreating(false);
+    setName(w.name);
+    setScopeDoc(w.scope_doc);
+    setAssetCtx(w.asset_context);
+  };
+
+  const save = async (id: string) => {
+    setErr("");
+    try {
+      if (id === "new") {
+        await api.createWorkspace({ name: name.trim(), scope_doc: scopeDoc, asset_context: assetCtx });
+      } else {
+        await api.updateWorkspace(id, { name: name.trim(), scope_doc: scopeDoc, asset_context: assetCtx });
+      }
+      setEditing("");
+      setCreating(false);
+      reload();
+    } catch (e) {
+      setErr(String(e));
+    }
+  };
+
+  const remove = async (id: string) => {
+    setErr("");
+    try {
+      await api.deleteWorkspace(id);
+      reload();
+    } catch (e) {
+      setErr(String(e));
+    }
+  };
+
+  return (
+    <div className="set-grid">
+      <Card title="Workspaces">
+        <p className="muted small">
+          A workspace groups one program's scans. Its <b>asset-value context</b> ("fintech LMS holding 40,000
+          student PII records") is what the engine uses to phrase impact: chains, reports and bounty exports
+          lead with what the target actually holds, not with severity labels.
+        </p>
+        {err && <div className="panel err mono small">{err}</div>}
+        <div className="ws-list">
+          {wss.map((w) => (
+            <div key={w.id} className="ws-row">
+              {editing === w.id || (creating && w.id === "new") ? (
+                <div className="ws-edit">
+                  <label className="set-card-label">
+                    Name
+                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme program" />
+                  </label>
+                  <label className="set-card-label">
+                    Scope document
+                    <input type="text" value={scopeDoc} onChange={(e) => setScopeDoc(e.target.value)} placeholder="*.acme.com + api.acme.com (authorized)" />
+                  </label>
+                  <label className="set-card-label">
+                    Asset-value context (impact economics)
+                    <textarea
+                      value={assetCtx}
+                      onChange={(e) => setAssetCtx(e.target.value)}
+                      placeholder="fintech LMS holding 40,000 student PII records"
+                      rows={2}
+                    />
+                  </label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button className="btn-primary" onClick={() => void save(creating ? "new" : w.id)}>Save</button>
+                    <button className="btn-back" onClick={() => { setEditing(""); setCreating(false); }}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="ws-view">
+                  <div>
+                    <b>{w.name}</b>
+                    {w.id === "default" && <span className="chip info" style={{ marginLeft: 8 }}>default</span>}
+                    <div className="mono small muted">{w.asset_context || "no asset context"}</div>
+                    {w.scope_doc && <div className="mono small muted">scope: {w.scope_doc}</div>}
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button className="btn-curl" onClick={() => startEdit(w)}>Edit</button>
+                    {w.id !== "default" && (
+                      <button className="btn-stop" onClick={() => void remove(w.id)}>Delete</button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+          {creating && (
+            <div className="ws-row">
+              <div className="ws-edit">
+                <label className="set-card-label">
+                  Name
+                  <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme program" />
+                </label>
+                <label className="set-card-label">
+                  Scope document
+                  <input type="text" value={scopeDoc} onChange={(e) => setScopeDoc(e.target.value)} placeholder="*.acme.com + api.acme.com (authorized)" />
+                </label>
+                <label className="set-card-label">
+                  Asset-value context (impact economics)
+                  <textarea
+                    value={assetCtx}
+                    onChange={(e) => setAssetCtx(e.target.value)}
+                    placeholder="fintech LMS holding 40,000 student PII records"
+                    rows={2}
+                  />
+                </label>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button className="btn-primary" onClick={() => void save("new")}>Create</button>
+                  <button className="btn-back" onClick={() => setCreating(false)}>Cancel</button>
+                </div>
+              </div>
+            </div>
+          )}
+          {!creating && (
+            <button
+              className="btn-secondary"
+              onClick={() => {
+                setCreating(true);
+                setEditing("");
+                setName("");
+                setScopeDoc("");
+                setAssetCtx("");
+              }}
+            >
+              + New workspace
+            </button>
+          )}
+        </div>
+      </Card>
+    </div>
   );
 }
 

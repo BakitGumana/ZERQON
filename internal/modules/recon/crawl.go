@@ -137,7 +137,9 @@ func extractLinks(base, body string, mc *core.ModuleContext) map[string][]string
 		out[abs.String()] = params
 	}
 
-	// <script src="..."> → in-scope JS files for js_analysis
+	// <script src="..."> → in-scope JS files for js_analysis; OFF-scope
+	// scripts are the ecosystem inventory (Session 3h): third-party code
+	// the target loads — supply-chain visibility, zero extra requests
 	for _, m := range scriptSrcRe.FindAllStringSubmatch(body, -1) {
 		raw := strings.TrimSpace(m[1])
 		if raw == "" {
@@ -152,7 +154,17 @@ func extractLinks(base, body string, mc *core.ModuleContext) map[string][]string
 		abs.Fragment = ""
 		if mc.Scope.InScope(abs.String()) {
 			mc.Shared.AddJS(abs.String())
+			continue
 		}
+		if mc.Shared.Brain() != nil {
+			mc.Shared.Brain().AddIntel(core.IntelEntry{
+				Kind:  "third-party",
+				Value: abs.String(),
+				File:  base,
+				Feeds: []string{"ecosystem"},
+			})
+		}
+		_ = mc.AddAsset(context.Background(), core.Asset{Value: abs.String(), AssetType: "script", Source: "crawl"})
 	}
 
 	// <input name="..."> inside GET forms → params for the current page;

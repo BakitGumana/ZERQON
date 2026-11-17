@@ -86,6 +86,13 @@ type ScanSettings struct {
 	// Used at web-console startup to only fail scans that this server
 	// started (CLI scans may legitimately still be running elsewhere).
 	Runner string `json:"runner,omitempty"`
+
+	// Workspace (Session 3a): scans belong to a hunter workspace. The
+	// workspace's asset-value context rides along as AssetContext and
+	// drives the impact-economics layer — chains and reports phrase
+	// impact by what the target actually holds.
+	WorkspaceID  string `json:"workspace_id,omitempty"`
+	AssetContext string `json:"asset_context,omitempty"`
 }
 
 // DefaultSettings returns conservative, safe-by-default settings.

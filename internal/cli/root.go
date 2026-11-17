@@ -81,4 +81,5 @@ func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().StringVar(&opts.failOn, "fail-on", "", "CI mode: exit non-zero when a finding reaches this severity (low|medium|high|critical)")
 	cmd.Flags().StringVar(&opts.notifyWebhook, "notify-webhook", "", "POST a completion summary to this webhook URL (Discord/Slack/generic)")
 	cmd.Flags().StringVar(&opts.notifyKind, "notify-kind", "generic", "webhook payload style: generic|discord|slack")
+	cmd.Flags().StringVar(&opts.workspace, "workspace", "", "assign the scan to a workspace (id or name) — its asset-value context drives impact phrasing in chains/reports")
 }

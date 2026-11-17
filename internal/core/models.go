@@ -86,14 +86,15 @@ type Finding struct {
 
 // ScanResult is the top-level result of one scan.
 type ScanResult struct {
-	ID         string            `json:"id"`
-	Target     string            `json:"target"`
-	Mode       string            `json:"mode"`
-	Status     string            `json:"status"` // pending | running | completed | failed | cancelled
-	StartedAt  time.Time         `json:"started_at"`
-	FinishedAt time.Time         `json:"finished_at,omitempty"`
-	Requests   int64             `json:"requests"` // total budgeted HTTP requests made
-	Settings   map[string]string `json:"settings,omitempty"`
+	ID          string            `json:"id"`
+	Target      string            `json:"target"`
+	Mode        string            `json:"mode"`
+	Status      string            `json:"status"` // pending | running | completed | failed | cancelled
+	StartedAt   time.Time         `json:"started_at"`
+	FinishedAt  time.Time         `json:"finished_at,omitempty"`
+	Requests    int64             `json:"requests"` // total budgeted HTTP requests made
+	WorkspaceID string            `json:"workspace_id,omitempty"`
+	Settings    map[string]string `json:"settings,omitempty"`
 }
 
 // Counts summarizes severities/verdicts of a scan.

@@ -1,14 +1,30 @@
-import { type Scan, type Stats } from "../api";
+import { useEffect, useState } from "react";
+import { api, type EcoGroup, type ReconRow, type Scan, type Stats, type Workspace } from "../api";
 
 // Dashboard: the overview tab. What happened, how bad, and where to look
-// next. CSS-only distribution bars — no chart library.
+// next. CSS-only distribution bars — no chart library. When a workspace is
+// active it leads with the workspace panel (Session 3a/3d/3g/3h): asset
+// context, recon accumulation, ecosystem inventory and the monitoring rerun.
 export function DashboardScreen(props: {
   stats: Stats | null;
   scans: Scan[];
   onOpenScan: (id: string) => void;
   onGoScan: () => void;
+  workspace?: Workspace;
+  onRerun?: () => void;
 }) {
   const { stats, scans } = props;
+  const ws = props.workspace;
+  const [recon, setRecon] = useState<ReconRow[]>([]);
+  const [eco, setEco] = useState<EcoGroup[]>([]);
+  useEffect(() => {
+    if (!ws) return;
+    api.workspaceRecon(ws.id).then((r) => {
+      setRecon(r.recon ?? []);
+      setEco(r.ecosystem ?? []);
+    }).catch(() => { setRecon([]); setEco([]); });
+  }, [ws?.id, stats?.scan_id]);
+  const wsScans = ws ? scans.filter((s) => s.workspace_id === ws.id) : scans;
   const counts = stats?.counts ?? {};
   const sevOrder = ["critical", "high", "medium", "low", "info"] as const;
   const sevColors: Record<string, string> = {
@@ -35,6 +51,46 @@ export function DashboardScreen(props: {
         </div>
         <button className="btn-primary" onClick={props.onGoScan}>New scan</button>
       </div>
+
+      {ws && (
+        <div className="panel ws-panel">
+          <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <b>{ws.name}</b>
+              {ws.asset_context ? (
+                <p className="muted small" style={{ marginTop: 4 }}>
+                  <b>What this target holds:</b> {ws.asset_context} — chains and reports phrase impact against this.
+                </p>
+              ) : (
+                <p className="muted small" style={{ marginTop: 4 }}>
+                  No asset-value context yet — set it in Settings to rank findings by what an attacker would monetize.
+                </p>
+              )}
+            </div>
+            {props.onRerun && (
+              <button className="btn-secondary" onClick={props.onRerun} title="re-run this workspace's latest scan and diff it">
+                ⟳ Re-run workspace
+              </button>
+            )}
+          </div>
+          <div className="ws-mini mono small">
+            <span>{wsScans.length} scan{wsScans.length === 1 ? "" : "s"}</span>
+            <span>·</span>
+            <span>{recon.length} recon entries persisted</span>
+            <span>·</span>
+            <span>{eco.length} third-party script host{eco.length === 1 ? "" : "s"} (ecosystem)</span>
+          </div>
+          {eco.length > 0 && (
+            <div className="eco mono small muted" style={{ marginTop: 6 }}>
+              ecosystem: {eco.slice(0, 4).map((g) => `${g.host} (${g.scripts.length})`).join(" · ")}
+              {eco.length > 4 ? " · …" : ""}
+            </div>
+          )}
+          {ws.scope_doc && (
+            <div className="eco mono small muted" style={{ marginTop: 6 }}>scope: {ws.scope_doc}</div>
+          )}
+        </div>
+      )}
 
       <div className="stats">
         <div className="panel stat">
@@ -87,7 +143,7 @@ export function DashboardScreen(props: {
             <tr><th>Target</th><th>Mode</th><th>Date</th><th>Duration</th><th>Status</th><th>Severity</th></tr>
           </thead>
           <tbody>
-            {scans.slice(0, 8).map((s) => (
+            {wsScans.slice(0, 8).map((s) => (
               <tr key={s.id} className="clickable" onClick={() => props.onOpenScan(s.id)}>
                 <td className="mono">{s.target}</td>
                 <td><span className="chip info">{s.mode}</span></td>
@@ -97,8 +153,8 @@ export function DashboardScreen(props: {
                 <td><SevCounts counts={s.counts} /></td>
               </tr>
             ))}
-            {scans.length === 0 && (
-              <tr><td colSpan={6} className="muted">No scans yet — start one from the Scan tab.</td></tr>
+            {wsScans.length === 0 && (
+              <tr><td colSpan={6} className="muted">No scans in this workspace yet — start one from the Scan tab.</td></tr>
             )}
           </tbody>
         </table>

@@ -534,6 +534,10 @@ func (e *Engine) buildTargetModel(ctx context.Context, settings *ScanSettings, s
 	if model == nil {
 		return
 	}
+	// impact economics (Session 3b): the workspace's asset-value context
+	// joins the model so chains/reports phrase impact against what the
+	// target holds
+	model.AssetContext = settings.AssetContext
 	shared.SetBrain(model)
 	e.Bus.Publish(Event{Kind: EventProfile, ScanID: scanID, Module: "brain",
 		Message: "target model ready", Data: map[string]any{"model": model}})

@@ -61,6 +61,7 @@ type scanOptions struct {
 	authLoginURL     string
 	authUser         string
 	authPass         string
+	workspace        string // workspace id or name (Session 3a)
 }
 
 var scanCmd = &cobra.Command{
@@ -177,9 +178,26 @@ func executeScan(target string, opts *scanOptions) error {
 	}
 	defer st.Close()
 
+	// workspace resolution (Session 3a): --workspace accepts an id or a
+	// name; its asset-value context rides along for impact economics
+	if wsRef := strings.TrimSpace(opts.workspace); wsRef != "" {
+		ws, werr := resolveWorkspace(st, wsRef)
+		if werr != nil {
+			return werr
+		}
+		settings.WorkspaceID = ws.ID
+		settings.AssetContext = ws.AssetContext
+		fmt.Printf("workspace: %s", ws.Name)
+		if settings.AssetContext != "" {
+			fmt.Printf(" — asset context applied for impact phrasing")
+		}
+		fmt.Println()
+	}
+
 	// Persist the scan row first so module assets have a parent row.
 	pre := &core.ScanResult{ID: newScanID(), Target: settings.Target, Mode: string(settings.Mode), Status: "running",
-		Settings: map[string]string{"runner": settings.Runner}}
+		WorkspaceID: settings.WorkspaceID,
+		Settings:    map[string]string{"runner": settings.Runner}}
 	if err := st.CreateScan(pre); err != nil {
 		return fmt.Errorf("saving scan: %w", err)
 	}
@@ -267,9 +285,10 @@ func executeScan(target string, opts *scanOptions) error {
 	chainMu.Unlock()
 	profile, _ := st.GetProfile(pre.ID)
 	if cands := detection.ChainFindings(detection.ChainInput{
-		Findings: collected,
-		Profile:  profile,
-		Requests: result.Requests,
+		Findings:     collected,
+		Profile:      profile,
+		Requests:     result.Requests,
+		AssetContext: settings.AssetContext,
 	}); len(cands) > 0 {
 		scope, serr := core.NewScope(settings.Target, false)
 		if serr == nil {
@@ -340,4 +359,22 @@ func drainProgress(bus *core.EventBus) {
 			fmt.Fprintf(os.Stderr, "  · %s\n", ev.Message)
 		}
 	}
+}
+
+// resolveWorkspace finds a workspace by exact id first, then by
+// case-insensitive name (Session 3a).
+func resolveWorkspace(st *storage.Store, ref string) (*storage.Workspace, error) {
+	if ws, err := st.GetWorkspace(ref); err == nil && ws != nil {
+		return ws, nil
+	}
+	wss, err := st.ListWorkspaces()
+	if err != nil {
+		return nil, err
+	}
+	for i := range wss {
+		if strings.EqualFold(wss[i].Name, ref) {
+			return &wss[i], nil
+		}
+	}
+	return nil, fmt.Errorf("workspace %q not found (create one in the console Settings)", ref)
 }

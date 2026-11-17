@@ -18,22 +18,40 @@ func mustUnmarshalJSON(s string, v any) bool {
 
 // ScanRow is one scan summary for API listing.
 type ScanRow struct {
-	ID         string         `json:"id"`
-	Target     string         `json:"target"`
-	Mode       string         `json:"mode"`
-	Status     string         `json:"status"`
-	StartedAt  *time.Time     `json:"started_at"`
-	FinishedAt *time.Time     `json:"finished_at"`
-	Duration   float64        `json:"duration_seconds"`
-	Requests   int64          `json:"requests"`
-	Counts     map[string]int `json:"counts,omitempty"` // severity → count
+	ID          string         `json:"id"`
+	Target      string         `json:"target"`
+	Mode        string         `json:"mode"`
+	Status      string         `json:"status"`
+	StartedAt   *time.Time     `json:"started_at"`
+	FinishedAt  *time.Time     `json:"finished_at"`
+	Duration    float64        `json:"duration_seconds"`
+	Requests    int64          `json:"requests"`
+	WorkspaceID string         `json:"workspace_id,omitempty"`
+	Counts      map[string]int `json:"counts,omitempty"` // severity → count
 }
 
 // ListScans returns recent scans, newest first, with severity counts.
+// When workspaceID is non-empty only that workspace's scans are returned.
 func (s *Store) ListScans(limit int) ([]ScanRow, error) {
-	rows, err := s.db.Query(
-		`SELECT id, target, mode, status, started_at, finished_at, requests
-		 FROM scans ORDER BY started_at DESC LIMIT ?`, limit)
+	return s.listScans(limit, "")
+}
+
+// ListWorkspaceScans returns a workspace's scans, newest first.
+func (s *Store) ListWorkspaceScans(workspaceID string, limit int) ([]ScanRow, error) {
+	return s.listScans(limit, workspaceID)
+}
+
+func (s *Store) listScans(limit int, workspaceID string) ([]ScanRow, error) {
+	q := `SELECT id, target, mode, status, started_at, finished_at, requests, COALESCE(workspace_id, '')
+	      FROM scans`
+	args := []any{}
+	if workspaceID != "" {
+		q += ` WHERE workspace_id = ?`
+		args = append(args, workspaceID)
+	}
+	q += ` ORDER BY started_at DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +59,7 @@ func (s *Store) ListScans(limit int) ([]ScanRow, error) {
 	var out []ScanRow
 	for rows.Next() {
 		var r ScanRow
-		if err := rows.Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests); err != nil {
+		if err := rows.Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests, &r.WorkspaceID); err != nil {
 			return nil, err
 		}
 		if r.StartedAt != nil && r.FinishedAt != nil {
@@ -180,8 +198,8 @@ func (s *Store) LatestStats() (*Stats, error) {
 func (s *Store) GetScan(id string) (*ScanRow, error) {
 	var r ScanRow
 	err := s.db.QueryRow(
-		`SELECT id, target, mode, status, started_at, finished_at, requests FROM scans WHERE id = ?`, id,
-	).Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests)
+		`SELECT id, target, mode, status, started_at, finished_at, requests, COALESCE(workspace_id, '') FROM scans WHERE id = ?`, id,
+	).Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests, &r.WorkspaceID)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

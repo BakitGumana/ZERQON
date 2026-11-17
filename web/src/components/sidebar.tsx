@@ -1,6 +1,9 @@
 // Sidebar: the glass navigation rail with grouped categories.
-// Live is pinned above the groups while a scan runs; the live-scan chip
-// and attribution footer sit at the bottom.
+// Live is pinned above the groups while a scan runs; the workspace
+// switcher (Session 3a) sits under the logo; the live-scan chip and
+// attribution footer sit at the bottom.
+import { type Workspace } from "../api";
+
 export type ScreenKey =
   | "dashboard" | "scan" | "live" | "findings" | "target" | "intel" | "compare" | "reasoning"
   | "history" | "modules" | "templates" | "settings" | "landing";
@@ -48,6 +51,9 @@ export function Sidebar(props: {
   runningTarget: string;
   findingsCount: number;
   liveRequests?: number;
+  workspaces?: Workspace[];
+  activeWorkspace?: string;
+  onWorkspace?: (id: string) => void;
 }) {
   return (
     <aside className="sidebar">
@@ -58,6 +64,23 @@ export function Sidebar(props: {
           <small>local console · v2.0.0</small>
         </div>
       </div>
+
+      {/* workspace switcher (Session 3a): scans + impact economics are
+          per workspace; the manager lives in Settings */}
+      {props.workspaces && props.workspaces.length > 0 && props.onWorkspace && (
+        <div className="ws-switch" title="workspace — its asset-value context drives impact phrasing in chains and reports">
+          <select
+            value={props.activeWorkspace ?? props.workspaces[0]?.id ?? ""}
+            onChange={(e) => props.onWorkspace!(e.target.value)}
+          >
+            {props.workspaces.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       <nav className="side-nav">
         {props.runningId && (

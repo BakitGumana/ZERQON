@@ -16,15 +16,17 @@ import (
 
 // ChainInput is everything the correlator may reason about.
 type ChainInput struct {
-	Findings []core.Finding
-	Profile  *core.TargetModel // stack/auth context (nil-safe)
-	Requests int64             // total requests the scan made (rate-limit evidence)
+	Findings     []core.Finding
+	Profile      *core.TargetModel // stack/auth context (nil-safe)
+	Requests     int64             // total requests the scan made (rate-limit evidence)
+	AssetContext string            // workspace asset-value context (impact economics, Session 3b)
 }
 
 type chainRule struct {
 	id        string
 	title     string
 	severity  core.Severity
+	stage     KillStage // kill-chain classification (Session 3f)
 	narrative []string
 	// match inspects the findings/profile; ingredients = finding references
 	match func(fs []core.Finding, in ChainInput) (ingredients []string, ok bool)
@@ -65,6 +67,7 @@ func techHas(profile *core.TargetModel, substrings ...string) bool {
 var chainRules = []chainRule{
 	{
 		id: "bulk-extraction", title: "Chained: bulk data extraction", severity: core.SevCritical,
+		stage: StageImpact,
 		narrative: []string{
 			"1. The IDOR lets the attacker read other users' objects by changing an identifier.",
 			"2. The scan itself made hundreds of requests without a single rate-limit response — nothing throttles enumeration.",
@@ -81,6 +84,7 @@ var chainRules = []chainRule{
 	},
 	{
 		id: "admin-takeover", title: "Chained: admin account takeover", severity: core.SevCritical,
+		stage: StageEscalation,
 		narrative: []string{
 			"1. The password-reset flow composes its link from attacker-supplied headers — a reset token can be redirected to the attacker.",
 			"2. Alternatively, the reflected/scripted XSS runs in the admin's session, and session cookies without HttpOnly are readable by that script.",
@@ -105,6 +109,7 @@ var chainRules = []chainRule{
 	},
 	{
 		id: "cloud-takeover", title: "Chained: cloud infrastructure takeover", severity: core.SevCritical,
+		stage: StageImpact,
 		narrative: []string{
 			"1. The server fetches attacker-controlled URLs (SSRF confirmed).",
 			"2. The stack fingerprint places the app on a cloud provider — the instance metadata endpoint holds IAM role credentials.",
@@ -121,6 +126,7 @@ var chainRules = []chainRule{
 	},
 	{
 		id: "authed-exfil", title: "Chained: authenticated data exfiltration", severity: core.SevHigh,
+		stage: StageImpact,
 		narrative: []string{
 			"1. CORS reflects foreign origins (with credentials where configured).",
 			"2. Any website the victim visits can fetch the application and READ the authenticated responses.",
@@ -138,6 +144,7 @@ var chainRules = []chainRule{
 	},
 	{
 		id: "phishing", title: "Chained: credential phishing at scale", severity: core.SevHigh,
+		stage: StageInitialAccess,
 		narrative: []string{
 			"1. The open redirect lets any link on your domain hand the user to an attacker-controlled page.",
 			"2. The target has login flows (discovered during the scan) — the redirect lands on a cloned login page.",
@@ -154,6 +161,7 @@ var chainRules = []chainRule{
 	},
 	{
 		id: "immediate-compromise", title: "Chained: immediate compromise path", severity: core.SevCritical,
+		stage: StageInitialAccess,
 		narrative: []string{
 			"1. Credentials or configuration are already published (exposed file or hardcoded in JS).",
 			"2. The stack runs outdated software with known vulnerabilities — the published credentials are almost certainly reused there.",
@@ -171,6 +179,7 @@ var chainRules = []chainRule{
 	},
 	{
 		id: "admin-context-xss", title: "Chained: stored XSS in the admin context", severity: core.SevHigh,
+		stage: StageEscalation,
 		narrative: []string{
 			"1. Request headers are reflected into pages (confirmed with the canary).",
 			"2. An admin surface exists on the same application.",
@@ -193,6 +202,7 @@ var chainRules = []chainRule{
 	},
 	{
 		id: "forced-actions", title: "Chained: forced actions on authenticated users", severity: core.SevMedium,
+		stage: StageImpact,
 		narrative: []string{
 			"1. A state-changing form has no CSRF token.",
 			"2. The session cookies also lack SameSite/flags — the browser will send them on cross-site requests.",
@@ -234,7 +244,14 @@ func ChainFindings(in ChainInput) []core.Candidate {
 	fs := append([]core.Finding{}, in.Findings...)
 	sort.Slice(fs, func(i, j int) bool { return fs[i].ID < fs[j].ID })
 
-	var out []core.Candidate
+	// asset context may also live on the profile (persisted with the
+	// target model); the explicit field wins
+	ctx := in.EffectiveContext()
+	type staged struct {
+		cand core.Candidate
+		tier ImpactTier
+	}
+	var out []staged
 	seen := map[string]bool{}
 	for _, rule := range chainRules {
 		if seen[rule.id] {
@@ -254,18 +271,58 @@ func ChainFindings(in ChainInput) []core.Candidate {
 		}
 		// verdict gating: the weakest verified ingredient caps the chain
 		weakest := weakestIngredientLevel(ingredientsList, fs)
-		out = append(out, core.Candidate{
-			Title:       rule.title,
-			Severity:    cappedSeverity(rule.severity, weakest),
-			Asset:       primary.Asset,
-			Kind:        "chain:" + rule.id,
-			Description: fmt.Sprintf("%d verified findings combine into this breach narrative. %s", len(ingredientsList), strings.Join(narrativeBody(rule.narrative), " ")),
-			Remediation: rule.narrative[len(rule.narrative)-1],
-			Prior:       0.85, Deterministic: true,
-			Reasoning: append(append([]string{"rule: " + rule.id}, ingredientVerdicts(ingredientsList, fs)...), ingredientsList...),
+		// per-chain impact tier: infrastructure end states (cloud
+		// takeover) tier as infrastructure; everything else inherits the
+		// context's monetizable tier
+		tier := PrimaryTier(ctx)
+		if rule.id == "cloud-takeover" {
+			tier = TierInfrastructure
+		}
+		out = append(out, staged{
+			cand: core.Candidate{
+				Title:    rule.title,
+				Severity: cappedSeverity(rule.severity, weakest),
+				Asset:    primary.Asset,
+				Kind:     "chain:" + rule.id,
+				Description: fmt.Sprintf("%s %d verified findings combine into this breach narrative (%s stage). %s",
+					impactLead(ctx), len(ingredientsList), rule.stage, strings.Join(narrativeBody(rule.narrative), " ")),
+				Remediation: rule.narrative[len(rule.narrative)-1],
+				Prior:       0.85, Deterministic: true,
+				Reasoning: append(append([]string{
+					"rule: " + rule.id,
+					"kill-chain stage: " + string(rule.stage) + " — " + stageHelp[rule.stage],
+					"impact tier: " + tier.Name + " (asset-value context from the workspace)",
+				}, ingredientVerdicts(ingredientsList, fs)...), ingredientsList...),
+			},
+			tier: tier,
 		})
 	}
-	return out
+	// impact economics: chains sort by monetizable tier first, severity
+	// second — the PII/financial end states lead the list, exactly how an
+	// attacker (and a triage queue) ranks them
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].tier.Rank != out[j].tier.Rank {
+			return out[i].tier.Rank > out[j].tier.Rank
+		}
+		return core.SeverityRank[out[i].cand.Severity] > core.SeverityRank[out[j].cand.Severity]
+	})
+	cands := make([]core.Candidate, len(out))
+	for i, s := range out {
+		cands[i] = s.cand
+	}
+	return cands
+}
+
+// EffectiveContext resolves the effective asset context: the explicit
+// ChainInput field, falling back to the profile's persisted copy.
+func (in ChainInput) EffectiveContext() string {
+	if strings.TrimSpace(in.AssetContext) != "" {
+		return in.AssetContext
+	}
+	if in.Profile != nil {
+		return in.Profile.AssetContext
+	}
+	return ""
 }
 
 // ingredientVerdicts quotes each ingredient's verdict for the narrative.

@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState } from "react";
-import { api, defaultScanOptions, type Finding, type ModuleInfo, type Scan, type ScanOptions, type Stats, type TemplateT } from "./api";
+import { api, defaultScanOptions, type Finding, type ModuleInfo, type Note, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
 import { Sidebar } from "./components/sidebar";
@@ -264,20 +264,26 @@ function ModulesScreen() {  const [mods, setMods] = useState<ModuleInfo[]>([]);
 }
 
 // EvidenceDrawer is the right-hand evidence panel: tabs, copy-as-cURL,
-// triage footer with keyboard hints.
+// triage footer with keyboard hints, and the hunter's notebook (Session 3c):
+// per-finding notes that flow into reports and bounty exports.
 function EvidenceDrawer({
   finding,
   onTriage,
   onClose,
   onReplay,
+  notes,
+  onAddNote,
 }: {
   finding: Finding;
   onTriage: (fingerprint: string, status: string) => void;
   onClose: () => void;
   onReplay: (f: Finding) => void;
+  notes?: Note[];
+  onAddNote?: (body: string) => void;
 }) {
   const [tab, setTab] = useState<(typeof TAB_ORDER)[number]>("story");
   const [copied, setCopied] = useState(false);
+  const [noteDraft, setNoteDraft] = useState("");
 
   const evidence = finding.evidence ?? [];
   const evFor = (kind: string) => evidence.filter((e) => e.kind === kind);
@@ -324,6 +330,42 @@ function EvidenceDrawer({
         <p className="desc">{finding.description}</p>
         {finding.remediation && (
           <div className="remed"><b>Fix:</b> {finding.remediation}</div>
+        )}
+        {onAddNote && (
+          <div className="notebox">
+            {notes && notes.length > 0 && (
+              <div className="notes-list">
+                {notes.map((n) => (
+                  <div key={n.id} className="note-row mono small">✎ {n.body}</div>
+                ))}
+              </div>
+            )}
+            <div className="note-add">
+              <input
+                type="text"
+                placeholder="hunter's note on this finding (flows into reports + bounty)…"
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && noteDraft.trim()) {
+                    onAddNote(noteDraft);
+                    setNoteDraft("");
+                  }
+                }}
+              />
+              <button
+                className="btn-curl"
+                onClick={() => {
+                  if (noteDraft.trim()) {
+                    onAddNote(noteDraft);
+                    setNoteDraft("");
+                  }
+                }}
+              >
+                Note
+              </button>
+            </div>
+          </div>
         )}
         <div className="tabs">
           {tabs.map((t) => (
@@ -407,6 +449,30 @@ export default function App() {
   useEffect(() => {
     api.stats().then(setStats).catch(() => setStats(null));
   }, [refresh]);
+
+  // ---- workspaces (Session 3a): scans + impact economics are per
+  // workspace; the active one is remembered across restarts ----
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [activeWs, setActiveWs] = useState<string>(() => {
+    try { return localStorage.getItem("rmw.workspace") || ""; } catch { return ""; }
+  });
+  useEffect(() => {
+    api.listWorkspaces().then((ws) => {
+      setWorkspaces(ws);
+      setActiveWs((cur) => (cur && ws.some((w) => w.id === cur) ? cur : ws[0]?.id ?? ""));
+    }).catch(() => setWorkspaces([]));
+  }, [refresh]);
+  const pickWorkspace = (id: string) => {
+    setActiveWs(id);
+    try { localStorage.setItem("rmw.workspace", id); } catch { /* ignore */ }
+    setRefresh((n) => n + 1);
+  };
+
+  // notebook (Session 3c): notes for the open scan (loaded in openScanById)
+  const [scanNotes, setScanNotes] = useState<Note[]>([]);
+  const loadNotes = async (scanId: string) => {
+    try { setScanNotes(await api.scanNotes(scanId)); } catch { setScanNotes([]); }
+  };
 
   // scan form
   const [target, setTarget] = useState("");
@@ -577,6 +643,18 @@ export default function App() {
       setSelected(null);
       setScreen("findings");
       setFlag("openedFindings");
+      void loadNotes(id); // notebook (Session 3c)
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const addNote = async (body: string, fingerprint?: string) => {
+    if (!openScan?.id || !body.trim()) return;
+    try {
+      await api.addScanNote(openScan.id, body.trim(), fingerprint);
+      await loadNotes(openScan.id);
+      showToast("note saved — it flows into reports and bounty exports", "ok");
     } catch (e) {
       setError(String(e));
     }
@@ -590,12 +668,29 @@ export default function App() {
       return;
     }
     try {
-      const { scan_id } = await api.startScan(target.trim(), mode, permission, opts);
+      const { scan_id } = await api.startScan(target.trim(), mode, permission, opts, activeWs);
       setRunningId(scan_id);
       setLiveTarget(target.trim());
       setLiveMode(mode);
       setRefresh((n) => n + 1);
       setScreen("live");
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  // monitoring rerun (Session 3d): re-run the active workspace's latest
+  // completed scan and open the delta against the previous run
+  const rerunWs = async () => {
+    if (!activeWs) return;
+    const needsPermission = ["active", "aggressive", "roast"].includes(scans.find((s) => s.workspace_id === activeWs && s.status === "completed")?.mode ?? "");
+    try {
+      const { scan_id, compare_to } = await api.rerunWorkspace(activeWs, needsPermission);
+      setRunningId(scan_id);
+      setLiveTarget(scans.find((s) => s.id === compare_to)?.target ?? "");
+      setRefresh((n) => n + 1);
+      setScreen("live");
+      showToast(compare_to ? "monitoring run started — will compare against the previous scan" : "monitoring run started", "ok");
     } catch (e) {
       setError(String(e));
     }
@@ -692,6 +787,9 @@ export default function App() {
         runningTarget={liveTarget}
         findingsCount={findings.length || stats?.findings || 0}
         liveRequests={stats?.requests}
+        workspaces={workspaces}
+        activeWorkspace={activeWs}
+        onWorkspace={pickWorkspace}
       />
       <Palette
         open={paletteOpen}
@@ -768,6 +866,8 @@ export default function App() {
               scans={scans}
               onOpenScan={openScanById}
               onGoScan={() => setScreen("scan")}
+              workspace={workspaces.find((w) => w.id === activeWs)}
+              onRerun={() => void rerunWs()}
             />
           </>
         )}
@@ -927,7 +1027,14 @@ export default function App() {
         {screen === "templates" && <TemplatesScreen />}
 
         {screen === "settings" && (
-          <SettingsScreen opts={opts} setOpt={setOpt} lastTarget={scans[0]?.target ?? ""} />
+          <SettingsScreen
+            opts={opts}
+            setOpt={setOpt}
+            lastTarget={scans[0]?.target ?? ""}
+            workspaces={workspaces}
+            activeWs={activeWs}
+            onWsChanged={() => setRefresh((n) => n + 1)}
+          />
         )}
 
 
@@ -942,6 +1049,8 @@ export default function App() {
                   <span className="muted small mono" style={{ alignSelf: "center" }}>
                     {openScan.mode} · {openScan.requests.toLocaleString()} req · {fmtDuration(openScan.duration_seconds)}
                   </span>
+                  <a className="btn-curl" href={`/api/scans/${openScan.id}/bounty`} download
+                    onClick={() => { setFlag("exported"); showToast("bounty submission export started (impact-first)", "ok"); }}>↓ Bounty</a>
                   <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=md`} download
                     onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ Markdown</a>
                   <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=html`} download
@@ -1058,6 +1167,8 @@ export default function App() {
                 onTriage={markTriage}
                 onClose={() => setSelected(null)}
                 onReplay={(f) => setReplayFinding(f)}
+                notes={scanNotes.filter((n) => n.fingerprint === selected.fingerprint)}
+                onAddNote={(body) => void addNote(body, selected.fingerprint)}
               />
             )}
           </div>

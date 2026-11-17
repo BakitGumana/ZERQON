@@ -14,12 +14,26 @@ import (
 
 // Data is everything a renderer needs.
 type Data struct {
-	Scan     *storage.ScanRow
-	Findings []storage.Finding
-	Counts   map[string]int
-	Profile  *core.TargetModel `json:"profile,omitempty"` // target model when the scan ran with the reasoning layer
-	Now      string            `json:"now"`
-	Risk     int               `json:"risk"`
+	Scan      *storage.ScanRow
+	Findings  []storage.Finding
+	Counts    map[string]int
+	Profile   *core.TargetModel  `json:"profile,omitempty"`   // target model when the scan ran with the reasoning layer
+	Workspace *storage.Workspace `json:"workspace,omitempty"` // hunter workspace (impact economics, Session 3a)
+	Notes     []storage.Note     `json:"notes,omitempty"`     // hunter's notebook entries (Session 3c)
+	Now       string             `json:"now"`
+	Risk      int                `json:"risk"`
+}
+
+// AssetContext returns the effective asset-value context: the workspace's,
+// falling back to the profile's persisted copy (Session 3b).
+func (d *Data) AssetContext() string {
+	if d.Workspace != nil && strings.TrimSpace(d.Workspace.AssetContext) != "" {
+		return d.Workspace.AssetContext
+	}
+	if d.Profile != nil {
+		return d.Profile.AssetContext
+	}
+	return ""
 }
 
 // Build assembles report data from the store.
@@ -40,13 +54,20 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 		return nil, err
 	}
 	profile, _ := st.GetProfile(scanID)
+	var ws *storage.Workspace
+	if scan.WorkspaceID != "" {
+		ws, _ = st.GetWorkspace(scan.WorkspaceID)
+	}
+	notes, _ := st.ListNotes(scanID)
 	return &Data{
-		Scan:     scan,
-		Findings: findings,
-		Counts:   counts,
-		Profile:  profile,
-		Now:      time.Now().Format("2006-01-02 15:04"),
-		Risk:     storage.RiskScore(counts),
+		Scan:      scan,
+		Findings:  findings,
+		Counts:    counts,
+		Profile:   profile,
+		Workspace: ws,
+		Notes:     notes,
+		Now:       time.Now().Format("2006-01-02 15:04"),
+		Risk:      storage.RiskScore(counts),
 	}, nil
 }
 
@@ -94,8 +115,52 @@ func renderMarkdown(d *Data) string {
 	if len(vParts) > 0 {
 		fmt.Fprintf(&b, "Verdicts: %s.\n\n", strings.Join(vParts, ", "))
 	}
+	// asset-context line (Session 3b): findings framed against what the
+	// target actually holds
+	if ctx := d.AssetContext(); ctx != "" {
+		fmt.Fprintf(&b, "**What this target holds:** %s — findings below are ranked by what an attacker would actually monetize here.\n\n", ctx)
+	}
 	b.WriteString(postureSentence(d))
 	b.WriteString("\n")
+
+	// ---- kill chain (Session 3f): breach paths toward monetizable ends ----
+	// Chain findings carry their stage in the persisted reasoning evidence
+	// ("kill-chain stage: initial-access — …"), so the report reads it
+	// straight from the store — no re-correlation needed.
+	var chains []storage.Finding
+	for _, f := range d.Findings {
+		if f.Module == "chaining" {
+			chains = append(chains, f)
+		}
+	}
+	if len(chains) > 0 {
+		b.WriteString("\n## Kill chain — breach paths\n\n")
+		stageOrder := []string{"initial-access", "escalation", "persistence", "impact"}
+		stageHelp := map[string]string{
+			"initial-access": "an entry door: how the attacker first gets in",
+			"escalation":     "a step up: from access to more access (accounts, admin, cloud)",
+			"persistence":    "a foothold: the attacker stays after remediation misses it",
+			"impact":         "a monetizable end state: data leaves, money moves, systems break",
+		}
+		any := false
+		for _, st := range stageOrder {
+			var titles []string
+			for _, c := range chains {
+				if stageOf(c) == st {
+					titles = append(titles, c.Title)
+				}
+			}
+			if len(titles) == 0 {
+				continue
+			}
+			any = true
+			fmt.Fprintf(&b, "- **%s** (%s): %s\n", st, stageHelp[st], strings.Join(titles, "; "))
+		}
+		if !any {
+			b.WriteString("- none correlated in this scan\n")
+		}
+		b.WriteString("\nEach chain's full narrative is under Details.\n")
+	}
 
 	// ---- target model ----
 	if d.Profile != nil {
@@ -162,6 +227,33 @@ func renderMarkdown(d *Data) string {
 		if f.Remediation != "" {
 			fmt.Fprintf(&b, "**Remediation:** %s\n\n", f.Remediation)
 		}
+		// hunter's notebook (Session 3c): per-finding notes flow into reports
+		if notes := notesFor(d, f.Fingerprint); len(notes) > 0 {
+			b.WriteString("**Hunter's notes:**\n\n")
+			for _, n := range notes {
+				fmt.Fprintf(&b, "> %s\n", n.Body)
+			}
+			b.WriteString("\n")
+		}
+	}
+
+	// ---- hunter's notebook: scan/workspace-level notes (Session 3c) ----
+	var runNotes []storage.Note
+	for _, n := range d.Notes {
+		if n.Fingerprint == "" {
+			runNotes = append(runNotes, n)
+		}
+	}
+	if len(runNotes) > 0 {
+		b.WriteString("\n## Hunter's notebook\n\n")
+		for _, n := range runNotes {
+			ts := ""
+			if n.CreatedAt != nil {
+				ts = n.CreatedAt.Format("2006-01-02 15:04")
+			}
+			fmt.Fprintf(&b, "- %s%s\n", n.Body, ts)
+		}
+		b.WriteString("\n")
 	}
 
 	// ---- methodology appendix ----
@@ -189,6 +281,37 @@ func postureSentence(d *Data) string {
 	default:
 		return "Posture: no verified findings — clean run."
 	}
+}
+
+// stageOf extracts a chain finding's kill-chain stage from its persisted
+// reasoning evidence ("kill-chain stage: initial-access — …"). Unknown → "".
+func stageOf(f storage.Finding) string {
+	for _, ev := range f.EvidenceRows {
+		if ev.Kind != "reasoning" {
+			continue
+		}
+		for _, line := range strings.Split(ev.Content, "\n") {
+			line = strings.TrimSpace(line)
+			if rest, ok := strings.CutPrefix(line, "kill-chain stage: "); ok {
+				if i := strings.Index(rest, " "); i > 0 {
+					return rest[:i]
+				}
+				return rest
+			}
+		}
+	}
+	return ""
+}
+
+// notesFor returns the notebook entries bound to a finding (by fingerprint).
+func notesFor(d *Data, fingerprint string) []storage.Note {
+	var out []storage.Note
+	for _, n := range d.Notes {
+		if n.Fingerprint == fingerprint {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // SARIF 2.1.0 mapping: each finding becomes a result, severity → level.
@@ -281,6 +404,7 @@ const htmlTmpl = `<!DOCTYPE html>
 <div class="card">
   <span class="risk">{{.Risk}}/100</span>
   <p class="meta">critical {{index .Counts "critical"}} · high {{index .Counts "high"}} · medium {{index .Counts "medium"}} · low {{index .Counts "low"}} · vulnerable {{index .Counts "verdict:vulnerable"}} · suspected {{index .Counts "verdict:suspected"}} · filtered {{index .Counts "verdict:filtered"}} · inconclusive {{index .Counts "verdict:inconclusive"}}</p>
+  {{with .AssetContext}}<p class="ribbon">What this target holds: {{.}} — findings are ranked by what an attacker would actually monetize here.</p>{{end}}
 </div>
 
 {{if .Profile}}
@@ -291,6 +415,18 @@ const htmlTmpl = `<!DOCTYPE html>
   auth: login {{.Profile.Auth.HasLogin}} · session verified {{.Profile.Auth.AuthTested}} · logged in {{.Profile.Auth.LoggedIn}}<br>
   noise: p50 {{printf "%.0f" (mul .Profile.Noise.TimingP50 1000)}}ms · variance {{printf "%.0f" (mul .Profile.Noise.BodyVariance 100)}}% · soft-404 status {{.Profile.Noise.Soft404Status}}<br>
   parameters classified: {{len .Profile.Params}}
+  </p>
+</div>
+{{end}}
+
+<h2>Kill chain — breach paths</h2>
+{{$chains := 0}}{{range .Findings}}{{if eq .Module "chaining"}}{{$chains = add $chains 1}}{{end}}{{end}}
+{{if gt $chains 0}}
+<div class="card">
+  <p class="meta">
+  <b>initial-access</b> (entry door): {{range .Findings}}{{if and (eq .Module "chaining") (eq (stageOf .) "initial-access")}}{{.Title}} · {{end}}{{end}}<br>
+  <b>escalation</b> (step up): {{range .Findings}}{{if and (eq .Module "chaining") (eq (stageOf .) "escalation")}}{{.Title}} · {{end}}{{end}}<br>
+  <b>impact</b> (monetizable end state): {{range .Findings}}{{if and (eq .Module "chaining") (eq (stageOf .) "impact")}}{{.Title}} · {{end}}{{end}}
   </p>
 </div>
 {{end}}
@@ -321,6 +457,14 @@ const htmlTmpl = `<!DOCTYPE html>
 {{if $reasoning}}<p class="meta">Reasoning: {{$reasoning}}</p>{{end}}
 {{if $conf}}<p class="meta">{{$conf}}</p>{{end}}
 <p class="rem">Fix: {{.Remediation}}</p>
+{{range noteList .Fingerprint}}<div class="card"><span class="meta">Hunter's note</span><br>{{.}}</div>{{end}}
+{{end}}
+
+{{if .Notes}}
+<h2>Hunter's notebook</h2>
+<div class="card">
+{{range .Notes}}{{if not .Fingerprint}}<p>· {{.Body}}</p>{{end}}{{end}}
+</div>
 {{end}}
 
 <h2>Methodology</h2>
@@ -330,7 +474,10 @@ const htmlTmpl = `<!DOCTYPE html>
 func renderHTML(d *Data) ([]byte, error) {
 	funcs := template.FuncMap{
 		"mul":       func(a, b float64) float64 { return a * b },
+		"add":       func(a, b int) int { return a + b },
 		"splitList": func(s, sep string) []string { return strings.Split(s, sep) },
+		"stageOf":   func(f storage.Finding) string { return stageOf(f) },
+		"noteList":  func(fp string) []storage.Note { return notesFor(d, fp) },
 	}
 	t, err := template.New("r").Funcs(funcs).Parse(htmlTmpl)
 	if err != nil {

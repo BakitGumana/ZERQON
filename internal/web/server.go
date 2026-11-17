@@ -80,6 +80,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/triage", s.triage)
 	mux.HandleFunc("POST /api/auth/test", s.authTest)
 	mux.HandleFunc("POST /api/replay", s.replay)
+	// Session 3: workspaces, notebook, monitoring, bounty
+	mux.HandleFunc("GET /api/workspaces", s.listWorkspaces)
+	mux.HandleFunc("POST /api/workspaces", s.createWorkspace)
+	mux.HandleFunc("GET /api/workspaces/{id}", s.getWorkspaceHandler)
+	mux.HandleFunc("PUT /api/workspaces/{id}", s.updateWorkspace)
+	mux.HandleFunc("DELETE /api/workspaces/{id}", s.deleteWorkspace)
+	mux.HandleFunc("GET /api/workspaces/{id}/scans", s.workspaceScans)
+	mux.HandleFunc("GET /api/workspaces/{id}/recon", s.workspaceRecon)
+	mux.HandleFunc("GET /api/workspaces/{id}/notes", s.workspaceNotes)
+	mux.HandleFunc("POST /api/workspaces/{id}/notes", s.workspaceNotes)
+	mux.HandleFunc("POST /api/workspaces/{id}/rerun", s.rerunWorkspace)
+	mux.HandleFunc("GET /api/scans/{id}/notes", s.listScanNotes)
+	mux.HandleFunc("POST /api/scans/{id}/notes", s.addScanNote)
+	mux.HandleFunc("DELETE /api/notes/{id}", s.deleteNote)
+	mux.HandleFunc("GET /api/scans/{id}/bounty", s.bountyExport)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(s.harden(mux))
 }
@@ -329,9 +344,20 @@ func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
 // compareScans diffs one scan against another by fingerprint: which
 // findings are new, resolved, or changed (severity/verdict/confidence).
 // This is the continuous-monitoring view: re-scan weekly and read the delta.
+// Without ?against=, the baseline recorded by the workspace rerun
+// (metadata.compare_to, Session 3d) is used automatically.
 func (s *Server) compareScans(w http.ResponseWriter, r *http.Request) {
 	base := r.PathValue("id")
 	against := r.URL.Query().Get("against")
+	if against == "" {
+		var meta struct {
+			CompareTo string `json:"compare_to"`
+		}
+		if raw, err := s.Store.ScanMetadata(base); err == nil {
+			_ = json.Unmarshal([]byte(raw), &meta)
+			against = meta.CompareTo
+		}
+	}
 	if against == "" {
 		writeErr(w, http.StatusBadRequest, "need ?against=<other scan id>")
 		return
@@ -556,6 +582,14 @@ type startScanBody struct {
 	// Completion webhook
 	NotifyWebhook string `json:"notify_webhook"`
 	NotifyKind    string `json:"notify_kind"`
+
+	// Workspace (Session 3a): the scan joins a workspace; its asset-value
+	// context drives impact phrasing in chains and reports.
+	WorkspaceID string `json:"workspace_id"`
+
+	// CompareTo (monitoring, Session 3d): baseline scan id the console
+	// should auto-diff this run against; persisted in scan metadata.
+	CompareTo string `json:"compare_to,omitempty"`
 }
 
 func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
@@ -564,6 +598,13 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "need target")
 		return
 	}
+	s.launchScan(w, body)
+}
+
+// launchScan validates the body, wires the workspace context, and starts
+// the scan runner. Shared by POST /api/scans and the workspace rerun
+// (Session 3d monitoring) so both paths behave identically.
+func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 	if body.Mode == "" {
 		body.Mode = "safe"
 	}
@@ -621,6 +662,31 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	settings.AuthPassword = body.AuthPassword
 	settings.NotifyWebhook = body.NotifyWebhook
 	settings.NotifyKind = body.NotifyKind
+	// workspace (Session 3a): validate and pull the asset-value context
+	// for impact economics
+	if ref := strings.TrimSpace(body.WorkspaceID); ref != "" {
+		ws, err := s.Store.GetWorkspace(ref)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if ws == nil {
+			if wss, lerr := s.Store.ListWorkspaces(); lerr == nil {
+				for i := range wss {
+					if strings.EqualFold(wss[i].Name, ref) {
+						ws = &wss[i]
+						break
+					}
+				}
+			}
+		}
+		if ws == nil {
+			writeErr(w, http.StatusBadRequest, "workspace not found: "+ref)
+			return
+		}
+		settings.WorkspaceID = ws.ID
+		settings.AssetContext = ws.AssetContext
+	}
 	if err := settings.Valid(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -649,8 +715,13 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 
 	// runner lands in the scan metadata so a restarted console can clean up
 	// scans this process left behind
+	meta := map[string]string{"runner": settings.Runner}
+	if body.CompareTo != "" {
+		meta["compare_to"] = body.CompareTo
+	}
 	pre := &core.ScanResult{ID: scanID, Target: settings.Target, Mode: string(settings.Mode), Status: "running",
-		Settings: map[string]string{"runner": settings.Runner}}
+		WorkspaceID: settings.WorkspaceID,
+		Settings:    meta}
 	if err := s.Store.CreateScan(pre); err != nil {
 		s.mu.Lock()
 		delete(s.live, scanID)
@@ -659,8 +730,15 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go s.runScan(r.Context(), bus, httpClient, &settings, scanID)
-	writeJSON(w, http.StatusAccepted, map[string]string{"scan_id": scanID})
+	go s.runScan(context.Background(), bus, httpClient, &settings, scanID)
+	resp := map[string]string{"scan_id": scanID}
+	if body.CompareTo != "" {
+		resp["compare_to"] = body.CompareTo
+	}
+	if settings.WorkspaceID != "" {
+		resp["workspace_id"] = settings.WorkspaceID
+	}
+	writeJSON(w, http.StatusAccepted, resp)
 }
 
 // runScan executes one scan and cleans up its live bus when done.
@@ -787,9 +865,10 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	chainMu.Unlock()
 	profile, _ := s.Store.GetProfile(scanID)
 	if cands := detection.ChainFindings(detection.ChainInput{
-		Findings: collected,
-		Profile:  profile,
-		Requests: result.Requests,
+		Findings:     collected,
+		Profile:      profile,
+		Requests:     result.Requests,
+		AssetContext: settings.AssetContext,
 	}); len(cands) > 0 {
 		scope, serr := core.NewScope(settings.Target, false)
 		if serr == nil {

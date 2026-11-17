@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver: keeps the build CGo-free
 )
@@ -137,6 +138,26 @@ CREATE TABLE IF NOT EXISTS reasoning (
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_reasoning_scan ON reasoning(scan_id, id);
+
+CREATE TABLE IF NOT EXISTS workspaces (
+	id            TEXT PRIMARY KEY,
+	name          TEXT NOT NULL,
+	scope_doc     TEXT NOT NULL DEFAULT '',
+	asset_context TEXT NOT NULL DEFAULT '',
+	created_at    DATETIME
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+	id           TEXT PRIMARY KEY,
+	workspace_id TEXT REFERENCES workspaces(id),
+	scan_id      TEXT REFERENCES scans(id),
+	fingerprint  TEXT,
+	kind         TEXT NOT NULL DEFAULT 'note',
+	body         TEXT NOT NULL,
+	created_at   DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_notes_scan      ON notes(scan_id);
+CREATE INDEX IF NOT EXISTS idx_notes_workspace ON notes(workspace_id);
 `
 	_, err := s.db.Exec(schema)
 	if err != nil {
@@ -154,6 +175,19 @@ CREATE INDEX IF NOT EXISTS idx_reasoning_scan ON reasoning(scan_id, id);
 		if !strings.Contains(err.Error(), "duplicate column") {
 			return fmt.Errorf("storage: migrate heartbeat column: %w", err)
 		}
+	}
+	// workspace_id (Session 3a): every scan belongs to a workspace; NULL
+	// means the default workspace (scans predating workspaces).
+	if _, err := s.db.Exec(`ALTER TABLE scans ADD COLUMN workspace_id TEXT REFERENCES workspaces(id)`); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("storage: migrate workspace column: %w", err)
+		}
+	}
+	// default workspace exists once, forever
+	if _, err := s.db.Exec(
+		`INSERT OR IGNORE INTO workspaces (id, name, scope_doc, asset_context, created_at)
+		 VALUES (?, 'Default', '', '', ?)`, DefaultWorkspaceID, time.Now()); err != nil {
+		return fmt.Errorf("storage: default workspace: %w", err)
 	}
 	return nil
 }

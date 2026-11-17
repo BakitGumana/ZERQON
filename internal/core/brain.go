@@ -134,6 +134,12 @@ type IntelEntry struct {
 type TargetModel struct {
 	Target string `json:"target"`
 
+	// AssetContext is the workspace's asset-value description ("fintech
+	// LMS holding 40,000 student PII records", Session 3a/3b). The
+	// impact-economics layer phrases chain narratives and report impact
+	// against what the target actually holds.
+	AssetContext string `json:"asset_context,omitempty"`
+
 	Tech     []TechEntry     `json:"tech,omitempty"`
 	Params   []ParamSem      `json:"params,omitempty"`
 	Auth     AuthModel       `json:"auth"`

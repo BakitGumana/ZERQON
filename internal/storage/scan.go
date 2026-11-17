@@ -12,17 +12,22 @@ import (
 )
 
 // CreateScan inserts a new scan row. Zero StartedAt defaults to now so the
-// history table can sort and compute durations.
+// history table can sort and compute durations. WorkspaceID routes the
+// scan into a workspace (Session 3a); empty means the default workspace.
 func (s *Store) CreateScan(res *core.ScanResult) error {
 	started := res.StartedAt
 	if started.IsZero() {
 		started = time.Now()
 	}
+	ws := res.WorkspaceID
+	if ws == "" {
+		ws = DefaultWorkspaceID
+	}
 	_, err := s.db.Exec(
-		`INSERT INTO scans (id, target, mode, status, started_at, finished_at, metadata)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO scans (id, target, mode, status, started_at, finished_at, metadata, workspace_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		res.ID, res.Target, res.Mode, res.Status,
-		timePtr(started), timePtrOpt(res.FinishedAt), mustJSON(res.Settings),
+		timePtr(started), timePtrOpt(res.FinishedAt), mustJSON(res.Settings), ws,
 	)
 	return err
 }
