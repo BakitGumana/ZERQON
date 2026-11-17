@@ -18,6 +18,10 @@ func (Wayback) MinMode() core.Mode { return core.ModePassive }
 
 func (Wayback) Phase() int { return 0 }
 
+// waybackCdxBase is the CDX API endpoint (package var: tests point it at
+// a mock server).
+var waybackCdxBase = "http://web.archive.org/cdx/search/cdx"
+
 func (Wayback) Run(ctx context.Context, mc *core.ModuleContext) error {
 	host, err := core.NormalizeHost(mc.Settings.Target)
 	if err != nil {
@@ -26,7 +30,7 @@ func (Wayback) Run(ctx context.Context, mc *core.ModuleContext) error {
 	if !mc.CanRequest(ctx) {
 		return nil
 	}
-	u := "http://web.archive.org/cdx/search/cdx?url=" +
+	u := waybackCdxBase + "?url=" +
 		url.QueryEscape("*."+host+"/*") +
 		"&output=json&collapse=urlkey&fl=original&limit=500"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -52,6 +56,12 @@ func (Wayback) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 		orig := strings.TrimSpace(row[0])
 		if orig == "" {
+			continue
+		}
+		// scope invariant (audit H-3): CDX rows are attacker-influenceable
+		// archival URLs — never let one into Shared.Pages (browser
+		// navigation target) unless it is inside the scan scope and https
+		if !mc.Scope.InScope(orig) || !strings.HasPrefix(strings.ToLower(orig), "https://") {
 			continue
 		}
 		_ = mc.AddAsset(ctx, core.Asset{Value: orig, AssetType: "endpoint", Metadata: map[string]string{"source": "wayback"}})

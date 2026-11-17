@@ -299,7 +299,7 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 	if cand.Payload != nil {
 		var b strings.Builder
 		fmt.Fprintf(&b, "HTTP %d\n", cand.Payload.Status)
-		for _, h := range []string{"Content-Type", "Server", "Location", "Set-Cookie"} {
+		for _, h := range []string{"Content-Type", "Server", "Location"} {
 			if v := cand.Payload.Headers.Get(h); v != "" {
 				fmt.Fprintf(&b, "%s: %s\n", h, v)
 			}

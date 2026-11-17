@@ -64,17 +64,21 @@ func (Secrets) Run(ctx context.Context, mc *core.ModuleContext) error {
 			if match == "" {
 				continue
 			}
+			// mask at candidate creation (audit H-4): the full secret must
+			// never reach Payload.Body — it would be persisted into
+			// evidence, the DB, reports and the console
+			masked := maskSecret(match)
 			if err := mc.AddFinding(ctx, &core.Candidate{
 				Title:         sig.name + " in page source",
 				Severity:      sig.severity,
 				Asset:         u,
 				URL:           u,
 				Kind:          "secret:" + strings.ToLower(strings.ReplaceAll(sig.name, " ", "-")),
-				Description:   "A secret-looking string matched a known signature pattern on " + u + ".",
+				Description:   "A secret-looking string matched a known signature pattern on " + u + " (" + masked + ").",
 				Remediation:   "Rotate the credential immediately and remove it from the page source.",
 				Deterministic: true,
 				Baseline:      &core.Probe{Status: 200, Body: ""},
-				Payload:       &core.Probe{Status: probe.Status, Headers: probe.Headers, Body: match},
+				Payload:       &core.Probe{Status: probe.Status, Headers: probe.Headers, Body: masked},
 			}); err != nil {
 				return err
 			}

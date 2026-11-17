@@ -110,6 +110,12 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	brain.Reason(mc, "hypothesis", fmt.Sprintf("dom_xss: %d parameter pages + %d fragment-only pages queued for real-browser canary execution (max %d renders)", len(targets)-countFrag(targets), countFrag(targets), max))
 
 	render := func(u string) (bool, error) {
+		// scope invariant (audit H-3): never navigate the real browser to
+		// a URL outside the authorized target — a mixed http/https or
+		// off-target URL here would be an out-of-scope navigation.
+		if !mc.Scope.InScope(u) {
+			return false, fmt.Errorf("dom_xss: %s out of scope", u)
+		}
 		// If the SERVER already reflects the canary, this is reflected
 		// XSS (the xss module's domain) — not a client-side DOM sink.
 		if static, err := mc.FetchScoped(ctx, u); err == nil &&
