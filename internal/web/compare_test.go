@@ -55,7 +55,7 @@ func TestCompareScans(t *testing.T) {
 	_ = mcB.AddFinding(context.Background(), &core.Candidate{
 		Title: "Possible IDOR — id", Severity: core.SevHigh, Asset: "/item", Kind: "idor:id",
 		Deterministic: true, Prior: 0.55,
-		Payload:       &core.Probe{Status: 200, Body: "differs"},
+		Payload: &core.Probe{Status: 200, Body: "differs"},
 	})
 
 	req := httptest.NewRequest("GET", "/api/scans/scan-b/compare?against=scan-a", nil)

@@ -110,13 +110,13 @@ func TestProfileEndToEnd(t *testing.T) {
 
 	// subscribe BEFORE profiling: the bus drops events with no subscriber,
 	// and everything the brain publishes is published synchronously
-	reasoningEvents := 0
+	var reasoningEvents int64
 	sub := bus.Subscribe(64)
 	done := make(chan struct{})
 	go func() {
 		for ev := range sub {
 			if ev.Kind == core.EventReasoning {
-				reasoningEvents++
+				atomic.AddInt64(&reasoningEvents, 1)
 				select {
 				case <-done:
 				default:
@@ -164,7 +164,7 @@ func TestProfileEndToEnd(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no reasoning events published")
 	}
-	if reasoningEvents == 0 {
+	if atomic.LoadInt64(&reasoningEvents) == 0 {
 		t.Error("expected reasoning events on the bus")
 	}
 }

@@ -7,19 +7,40 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
 
+// lockWriter is a mutex-guarded bytes.Buffer: runLauncher writes from its
+// goroutine while the test reads snapshots concurrently. Production passes
+// os.Stdout, which is process-synchronized; the test needs its own guard.
+type lockWriter struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (w *lockWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *lockWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
 func TestRunLauncherServeAndStop(t *testing.T) {
 	// "n": do not open a browser during the test
 	in := strings.NewReader("n\n")
-	var out bytes.Buffer
+	out := &lockWriter{}
 	stop := make(chan os.Signal, 1)
 
 	errCh := make(chan error, 1)
-	go func() { errCh <- runLauncher(in, &out, stop) }()
+	go func() { errCh <- runLauncher(in, out, stop) }()
 
 	// wait for the "Console ready" line and extract the address
 	var addr string

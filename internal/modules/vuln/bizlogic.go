@@ -114,7 +114,7 @@ func bizProbe(ctx context.Context, mc *core.ModuleContext, action string, fields
 				// the acceptance signal lives in the status + markers, not in
 				// a body difference: identical success pages are expected
 				SimilarOK: true,
-				Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScopedForm(rctx, action, tampered) },
+				Resend:    func(rctx context.Context) (*core.Probe, error) { return mc.FetchScopedForm(rctx, action, tampered) },
 				Reasoning: []string{
 					fmt.Sprintf("hypothesis: %s trusts client-supplied numeric fields", action),
 					fmt.Sprintf("observation: %s=%s accepted (%d) with success markers; positive control also accepted — no validation layer", nf, tv, resp.Status),

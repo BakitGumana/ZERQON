@@ -55,7 +55,7 @@ func TestSinkSuppressesSoft404(t *testing.T) {
 		Baseline: &core.Probe{Status: 200, Body: base},
 		Payload:  &core.Probe{Status: 200, Body: payload},
 	}
-	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	f, suppressed, _, err := sink.verify(context.Background(), mc, cand)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestSinkVerifiesRealFinding(t *testing.T) {
 			return &core.Probe{Status: 200, Body: flagged}, nil // deterministic server
 		},
 	}
-	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	f, suppressed, _, err := sink.verify(context.Background(), mc, cand)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestSinkVerifiesRealFinding(t *testing.T) {
 		t.Fatal("real finding must not be suppressed")
 	}
 	if f.Verdict != core.VerdictVulnerable {
-		t.Errorf("reproducible + distinct → vulnerable, got %s (conf %.2f)", f.Verdict, f.Confidence)
+		t.Errorf("reproducible + distinct â†’ vulnerable, got %s (conf %.2f)", f.Verdict, f.Confidence)
 	}
 	if f.Confidence < verdictVuln {
 		t.Errorf("confidence should pass vulnerable threshold, got %.2f", f.Confidence)
@@ -122,7 +122,7 @@ func TestSinkInconclusiveOnFlakyServer(t *testing.T) {
 		Baseline: &core.Probe{Status: 200, Body: "<html>normal page</html>"},
 		Payload:  &core.Probe{Status: 200, Body: real},
 		Resend: func(ctx context.Context) (*core.Probe, error) {
-			// server alternates challenge/content → non-reproducible
+			// server alternates challenge/content â†’ non-reproducible
 			resp, err := http.Get(ts.URL)
 			if err != nil {
 				return nil, err
@@ -133,7 +133,7 @@ func TestSinkInconclusiveOnFlakyServer(t *testing.T) {
 			return &core.Probe{Status: resp.StatusCode, Body: string(buf[:n])}, nil
 		},
 	}
-	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	f, suppressed, _, err := sink.verify(context.Background(), mc, cand)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestSinkInconclusiveOnFlakyServer(t *testing.T) {
 		t.Fatal("flaky server must yield an inconclusive finding, not silence")
 	}
 	if f.Verdict != core.VerdictInconclusive {
-		t.Errorf("unstable server → inconclusive, got %s", f.Verdict)
+		t.Errorf("unstable server â†’ inconclusive, got %s", f.Verdict)
 	}
 }
 
@@ -157,7 +157,7 @@ func TestSinkFilteredByWAF(t *testing.T) {
 			Body:    "Attention Required! | Cloudflare",
 		},
 	}
-	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	f, suppressed, _, err := sink.verify(context.Background(), mc, cand)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestSinkFilteredByWAF(t *testing.T) {
 		t.Fatal("WAF-blocked probe must surface as filtered, not silence")
 	}
 	if f.Verdict != core.VerdictFiltered {
-		t.Errorf("WAF block → filtered, got %s", f.Verdict)
+		t.Errorf("WAF block â†’ filtered, got %s", f.Verdict)
 	}
 }
 
@@ -177,7 +177,7 @@ func TestSinkDeterministicSkipsRounds(t *testing.T) {
 		Deterministic: true,
 		Payload:       &core.Probe{Status: 200, Body: "no strict-transport-security here"},
 	}
-	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	f, suppressed, _, err := sink.verify(context.Background(), mc, cand)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,14 +201,14 @@ func TestSinkRespectsTriageMemory(t *testing.T) {
 		// fall back: implement TriageStatus by prefix match instead
 		sink.Triage = fakeTriagePrefix{cand.Fingerprint(): "false_positive"}
 	}
-	f, suppressed, err := sink.verify(context.Background(), mc, cand)
+	f, suppressed, reason, err := sink.verify(context.Background(), mc, cand)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !suppressed || f != nil {
 		t.Errorf("triaged FP must be suppressed: f=%v suppressed=%v", f, suppressed)
 	}
-	if sink.suppressReason == "" {
+	if reason == "" {
 		t.Error("suppress reason should be recorded for events")
 	}
 }

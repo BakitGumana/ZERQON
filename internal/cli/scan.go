@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -214,6 +215,7 @@ func executeScan(target string, opts *scanOptions) error {
 		}
 	}
 
+	var chainMu sync.Mutex
 	var chainInput []core.Finding
 	eng := &core.Engine{
 		Registry:     registry,
@@ -230,7 +232,9 @@ func executeScan(target string, opts *scanOptions) error {
 			VerifyRounds: settings.VerifyRounds,
 			Triage:       st,
 			OnFinding: func(f *core.Finding) {
+				chainMu.Lock()
 				chainInput = append(chainInput, *f)
+				chainMu.Unlock()
 			},
 		},
 		Assets: &storeAssetSink{store: st, scanID: pre.ID},
@@ -252,9 +256,12 @@ func executeScan(target string, opts *scanOptions) error {
 	}
 
 	// chaining engine: correlate verified findings into breach narratives
+	chainMu.Lock()
+	collected := chainInput
+	chainMu.Unlock()
 	profile, _ := st.GetProfile(pre.ID)
 	if cands := detection.ChainFindings(detection.ChainInput{
-		Findings: chainInput,
+		Findings: collected,
 		Profile:  profile,
 		Requests: result.Requests,
 	}); len(cands) > 0 {

@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
 
@@ -33,18 +35,22 @@ func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 	_ = probe
 
+	// All crawl state is guarded: batch workers run concurrently and touch
+	// visited/queue/pages. The mutex keeps the BFS state race-free; the
+	// atomic counter lets workers respect the page budget lock-free.
+	var mu sync.Mutex
 	visited := map[string]bool{seed: true}
 	queue := []string{seed}
-	pages := 0
+	var pages atomic.Int64
 
-	for len(queue) > 0 && pages < mc.Settings.MaxPages && ctx.Err() == nil {
+	for len(queue) > 0 && int(pages.Load()) < mc.Settings.MaxPages && ctx.Err() == nil {
 		batch := queue
 		queue = nil
 		g, gctx := errgroup.WithContext(ctx)
 		g.SetLimit(mc.Settings.Concurrency)
 		for _, u := range batch {
 			u := u
-			if pages+len(batch) > mc.Settings.MaxPages {
+			if int(pages.Load())+len(batch) > mc.Settings.MaxPages {
 				break
 			}
 			g.Go(func() error {
@@ -55,7 +61,7 @@ func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 				if err != nil {
 					return nil
 				}
-				pages++
+				pages.Add(1)
 				_ = mc.AddAsset(gctx, core.Asset{Value: u, AssetType: "url"})
 				mc.Shared.AddPage(u)
 				for link, params := range extractLinks(u, resp.Body, mc) {
@@ -77,11 +83,14 @@ func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 							}
 						}
 					}
+					mu.Lock()
 					if !mc.Scope.InScope(link) || visited[link] {
+						mu.Unlock()
 						continue
 					}
 					visited[link] = true
 					queue = append(queue, link)
+					mu.Unlock()
 				}
 				return nil
 			})
@@ -90,7 +99,7 @@ func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 			return err
 		}
 	}
-	mc.Logf("crawled %d pages", pages)
+	mc.Logf("crawled %d pages", int(pages.Load()))
 	return nil
 }
 

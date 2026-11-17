@@ -4,18 +4,23 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
 )
 
-// assetCollector records assets added during a test.
+// assetCollector records assets added during a test (mutex-guarded:
+// concurrent crawl workers append to it).
 type assetCollector struct {
+	mu    sync.Mutex
 	items []core.Asset
 }
 
 func (a *assetCollector) AddAsset(ctx context.Context, mc *core.ModuleContext, asset core.Asset) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.items = append(a.items, asset)
 	return nil
 }

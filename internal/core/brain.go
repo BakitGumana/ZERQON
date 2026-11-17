@@ -187,13 +187,16 @@ func (t *TargetModel) SetFilter(fp FilterProfile) {
 	t.Filters = append(t.Filters, fp)
 }
 
-// FilterFor returns the observed filter profile for url|param, or nil.
+// FilterFor returns a COPY of the observed filter profile for url|param
+// (a copy, not a pointer: the model mutex must not be escaped while
+// SetFilter may concurrently reallocate the slice). nil when unknown.
 func (t *TargetModel) FilterFor(key string) *FilterProfile {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for i := range t.Filters {
 		if t.Filters[i].Key == key {
-			return &t.Filters[i]
+			cp := t.Filters[i]
+			return &cp
 		}
 	}
 	return nil

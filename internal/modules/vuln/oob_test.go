@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,9 +23,9 @@ func TestHTTPOOBFinding(t *testing.T) {
 	defer l.Close()
 	listenAddr := l.Addr()
 
-	var gotParam string
+	var gotParam atomic.Value // string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotParam = r.URL.Query().Get("url")
+		gotParam.Store(r.URL.Query().Get("url"))
 		_, _ = w.Write([]byte("<html>ok</html>"))
 	}))
 	defer ts.Close()
@@ -46,8 +47,9 @@ func TestHTTPOOBFinding(t *testing.T) {
 	// wait until the module injects the canary, then simulate the callback
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(gotParam, ".canary.test/") {
-			id := gotParam[strings.Index(gotParam, "//")+2 : strings.Index(gotParam, ".canary")]
+		gp, _ := gotParam.Load().(string)
+		if strings.Contains(gp, ".canary.test/") {
+			id := gp[strings.Index(gp, "//")+2 : strings.Index(gp, ".canary")]
 			http.Get("http://" + listenAddr + "/" + id)
 			break
 		}
@@ -55,8 +57,9 @@ func TestHTTPOOBFinding(t *testing.T) {
 	}
 	<-done
 
-	if !strings.Contains(gotParam, ".canary.test/") {
-		t.Fatalf("canary URL should have been injected, got %q", gotParam)
+	gp, _ := gotParam.Load().(string)
+	if !strings.Contains(gp, ".canary.test/") {
+		t.Fatalf("canary URL should have been injected, got %q", gp)
 	}
 	got := rec.all()
 	if len(got) == 0 {
@@ -96,9 +99,9 @@ func TestDNSOOBFinding(t *testing.T) {
 	defer l.Close()
 	listenAddr := l.Addr()
 
-	var gotHost string
+	var gotHost atomic.Value // string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotHost = r.Host
+		gotHost.Store(r.Host)
 		_, _ = w.Write([]byte("<html>ok</html>"))
 	}))
 	defer ts.Close()
@@ -119,8 +122,9 @@ func TestDNSOOBFinding(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.HasSuffix(gotHost, ".canary.test") {
-			id := strings.TrimSuffix(gotHost, ".canary.test")
+		gh, _ := gotHost.Load().(string)
+		if strings.HasSuffix(gh, ".canary.test") {
+			id := strings.TrimSuffix(gh, ".canary.test")
 			http.Get("http://" + listenAddr + "/" + id)
 			break
 		}
@@ -128,8 +132,9 @@ func TestDNSOOBFinding(t *testing.T) {
 	}
 	<-done
 
-	if !strings.HasSuffix(gotHost, ".canary.test") {
-		t.Fatalf("Host header canary should have been injected, got %q", gotHost)
+	gh, _ := gotHost.Load().(string)
+	if !strings.HasSuffix(gh, ".canary.test") {
+		t.Fatalf("Host header canary should have been injected, got %q", gh)
 	}
 	got := rec.all()
 	if len(got) == 0 {

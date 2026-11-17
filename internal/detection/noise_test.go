@@ -40,7 +40,7 @@ func TestNoiseAwareSuppression(t *testing.T) {
 	// without brain: the naive comparison sees different bodies -> finding
 	mcPlain := &core.ModuleContext{Settings: func() *core.ScanSettings { s := core.DefaultSettings(); s.VerifyRounds = 0; return &s }(), Module: "test"}
 	sinkPlain := &Sink{}
-	_, suppressed, err := sinkPlain.verify(nil, mcPlain, &core.Candidate{
+	_, suppressed, _, err := sinkPlain.verify(nil, mcPlain, &core.Candidate{
 		Title: "noise FP", Kind: "x", Asset: "/a",
 		Baseline: &core.Probe{Status: 200, Body: page("18412")},
 		Payload:  &core.Probe{Status: 200, Body: page("39177")},
@@ -59,7 +59,7 @@ func TestNoiseAwareSuppression(t *testing.T) {
 		s.Noise.DynamicTokens = []string{"18412", "39177"}
 	}
 	sink := &Sink{}
-	_, suppressed, err = sink.verify(nil, mc, &core.Candidate{
+	_, suppressed, reason, err := sink.verify(nil, mc, &core.Candidate{
 		Title: "noise FP", Kind: "x", Asset: "/a",
 		Baseline: &core.Probe{Status: 200, Body: page("18412")},
 		Payload:  &core.Probe{Status: 200, Body: page("39177")},
@@ -70,7 +70,7 @@ func TestNoiseAwareSuppression(t *testing.T) {
 	if !suppressed {
 		t.Fatal("payload differing only by the target's measured churn was NOT suppressed")
 	}
-	if sink.suppressReason == "" {
+	if reason == "" {
 		t.Fatal("suppression must record a reason")
 	}
 }
@@ -86,7 +86,7 @@ func TestRealSignalSurvivesNoise(t *testing.T) {
 	sink := &Sink{}
 	base := page("18412")
 	payload := "<html><body><h1>500 Internal Server Error</h1><pre>admin credentials dump: root:toor</pre><p class=extra>secret data exfiltrated</p></body></html>"
-	f, suppressed, err := sink.verify(nil, mc, &core.Candidate{
+	f, suppressed, _, err := sink.verify(nil, mc, &core.Candidate{
 		Title: "real finding", Kind: "x", Asset: "/a",
 		Baseline: &core.Probe{Status: 200, Body: base},
 		Payload:  &core.Probe{Status: 200, Body: payload},
