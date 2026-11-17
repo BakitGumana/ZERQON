@@ -56,8 +56,18 @@ type Client struct {
 	probing       bool   // a liveness probe is running
 	OnUnreachable func() // set by runners: cancel the scan on dead target
 
+	scope *core.Scope // optional: when set, redirects may not leave the scope
+
 	reauthMu sync.Mutex
 	reauthed bool // session re-login ran at most once per scan (auth.go)
+}
+
+// SetScope attaches the scan scope so redirects cannot leave it (P0 audit
+// H-1: the transport previously followed 30x to ANY host).
+func (c *Client) SetScope(sc *core.Scope) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.scope = sc
 }
 
 // maxConsecFails is the dead-target threshold: this many transport errors
@@ -261,6 +271,15 @@ func New(settings *core.ScanSettings) (*Client, error) {
 		redirPolicy := func(req *http.Request, via []*http.Request) error {
 			if len(via) >= st.MaxRedirects {
 				return http.ErrUseLastResponse
+			}
+			// scope invariant: a redirect may never leave the authorized
+			// target. The client keeps its own copy of the scope (built
+			// from the same target); when set, every hop is checked.
+			c.mu.Lock()
+			sc := c.scope
+			c.mu.Unlock()
+			if sc != nil && !sc.InScope(req.URL.String()) {
+				return fmt.Errorf("httpclient: redirect to %s leaves the authorized scope", req.URL)
 			}
 			return nil
 		}

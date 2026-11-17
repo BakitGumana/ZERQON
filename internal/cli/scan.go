@@ -241,6 +241,12 @@ func executeScan(target string, opts *scanOptions) error {
 	}
 	eng.ScanID = pre.ID
 
+	// scope invariant: the shared client refuses redirects that leave the
+	// scan's authorized target
+	if sc, serr := core.NewScope(settings.Target, false); serr == nil {
+		httpClient.SetScope(sc)
+	}
+
 	// authenticated testing (CLI): establish the session before modules run
 	if settings.AuthEnabled {
 		authCtx, authCancel := context.WithTimeout(ctx, 45*time.Second)

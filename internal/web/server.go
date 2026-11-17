@@ -673,6 +673,12 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		s.mu.Unlock()
 	}()
 
+	// scope invariant: the shared client refuses redirects that leave the
+	// scan's authorized target
+	if sc, serr := core.NewScope(settings.Target, false); serr == nil {
+		client.SetScope(sc)
+	}
+
 	registry := engine.DefaultRegistry()
 	if s.Registry != nil {
 		registry = s.Registry
