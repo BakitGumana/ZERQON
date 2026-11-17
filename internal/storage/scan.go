@@ -183,7 +183,8 @@ func (s *Store) ListFindings(scanID string) ([]Finding, error) {
 	return out, rows.Err()
 }
 
-// CountFindings returns severity counts for a scan.
+// CountFindings returns severity AND verdict counts for a scan (verdict
+// keys are prefixed "verdict:" — the dashboard/reports render both).
 func (s *Store) CountFindings(scanID string) (map[string]int, error) {
 	rows, err := s.db.Query(`SELECT severity, COUNT(*) FROM findings WHERE scan_id = ? GROUP BY severity`, scanID)
 	if err != nil {
@@ -199,7 +200,20 @@ func (s *Store) CountFindings(scanID string) (map[string]int, error) {
 		}
 		counts[sev] = n
 	}
-	return counts, rows.Err()
+	vrows, err := s.db.Query(`SELECT verdict, COUNT(*) FROM findings WHERE scan_id = ? GROUP BY verdict`, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer vrows.Close()
+	for vrows.Next() {
+		var verdict string
+		var n int
+		if err := vrows.Scan(&verdict, &n); err != nil {
+			return nil, err
+		}
+		counts["verdict:"+verdict] = n
+	}
+	return counts, vrows.Err()
 }
 
 // Triage records a human decision on a finding fingerprint (triage memory).

@@ -5,6 +5,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -35,15 +36,16 @@ type findingMsg struct{ line string }
 type doneMsg struct{ err string }
 
 type model struct {
-	store    *storage.Store
-	input    textinput.Model
-	mode     int
-	events   []string
-	findings []string
-	running  bool
-	err      string
-	msgs     chan tea.Msg // background goroutines push view updates here
-	bus      *core.EventBus
+	store     *storage.Store
+	input     textinput.Model
+	mode      int
+	events    []string
+	findings  []string
+	running   bool
+	err       string
+	confirmed bool // permission gate for active/aggressive modes
+	msgs      chan tea.Msg
+	bus       *core.EventBus
 }
 
 func initialModel(st *storage.Store) model {
@@ -73,14 +75,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.running || strings.TrimSpace(m.input.Value()) == "" {
 				return m, nil
 			}
+			mode := modes[m.mode]
+			if mode != "passive" && mode != "safe" && !m.confirmed {
+				// first enter on an active/aggressive mode = confirm it
+				m.confirmed = true
+				m.err = fmt.Sprintf("mode %q performs active testing â€” press Enter again to confirm you are authorized to test %s", mode, strings.TrimSpace(m.input.Value()))
+				return m, nil
+			}
 			m.running = true
 			m.err = ""
 			m.events = nil
 			m.findings = nil
 			m.bus = &core.EventBus{}
 			target := strings.TrimSpace(m.input.Value())
-			mode := modes[m.mode]
-			go m.run(target, mode)
+			go m.run(target, mode, make(chan os.Signal, 1))
 			go m.drain()
 			return m, listenFor(m.msgs)
 		}
@@ -111,13 +119,13 @@ func (m *model) drain() {
 	for ev := range ch {
 		switch ev.Kind {
 		case core.EventModuleStart:
-			m.msgs <- eventMsg{line: "▶ " + ev.Module}
+			m.msgs <- eventMsg{line: "â–¶ " + ev.Module}
 		case core.EventModuleDone:
-			m.msgs <- eventMsg{line: "✔ " + ev.Module}
+			m.msgs <- eventMsg{line: "âœ” " + ev.Module}
 		case core.EventModuleError:
-			m.msgs <- eventMsg{line: "✖ " + ev.Module + ": " + ev.Message}
+			m.msgs <- eventMsg{line: "âœ– " + ev.Module + ": " + ev.Message}
 		case core.EventProgress:
-			m.msgs <- eventMsg{line: "· " + ev.Message}
+			m.msgs <- eventMsg{line: "Â· " + ev.Message}
 		case core.EventFinding:
 			if f, ok := ev.Data["finding"].(*core.Finding); ok {
 				m.msgs <- findingMsg{line: fmt.Sprintf("%-8s %.0f%%  %s", strings.ToUpper(string(f.Severity)), f.Confidence*100, f.Title)}
@@ -131,14 +139,22 @@ func (m *model) drain() {
 	m.msgs <- doneMsg{err: ""} // channel closed: scan goroutine finished
 }
 
-// run executes the scan against the store.
-func (m *model) run(target, mode string) {
+// run executes the scan against the store. The scan context is tied to
+// the TUI's quit signal (audit H-6: quitting must stop network activity),
+// and active/aggressive modes are permission-gated like the CLI/web.
+func (m *model) run(target, mode string, stop <-chan os.Signal) {
 	bus := m.bus
 	settings := core.DefaultSettings()
 	settings.Target = target
 	settings.Mode = core.Mode(mode)
 	if err := settings.Valid(); err != nil {
 		m.msgs <- doneMsg{err: err.Error()}
+		return
+	}
+	// permission gate (audit H-6): active/aggressive modes in the TUI
+	// previously required nothing â€” now they need explicit confirmation
+	if mode != "passive" && mode != "safe" && !m.confirmed {
+		m.msgs <- doneMsg{err: fmt.Sprintf("mode %q performs active testing â€” set RMW_PERMISSION=1 or use the CLI/web with permission confirmation", mode)}
 		return
 	}
 	client, err := httpclient.New(&settings)
@@ -183,7 +199,13 @@ func (m *model) run(target, mode string) {
 	eng.ScanID = scanID
 
 	bus.Publish(core.Event{Kind: core.EventScanStart, ScanID: scanID, Message: target})
-	result, err := eng.Run(context.Background(), &settings)
+	scanCtx, scanCancel := context.WithCancel(context.Background())
+	go func() {
+		<-stop // TUI quit must cancel the scan (audit H-6)
+		scanCancel()
+	}()
+	result, err := eng.Run(scanCtx, &settings)
+	scanCancel()
 	if err != nil {
 		_ = m.store.FinishScan(scanID, "failed")
 		m.msgs <- doneMsg{err: err.Error()}
@@ -205,12 +227,12 @@ func (a *tuiAssetSink) AddAsset(ctx context.Context, mc *core.ModuleContext, ass
 
 func (m model) View() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("Roast My Website — v2 console") + "\n")
-	b.WriteString(mutedStyle.Render("enter to scan · tab to change mode · q to quit") + "\n\n")
+	b.WriteString(titleStyle.Render("Roast My Website â€” v2 console") + "\n")
+	b.WriteString(mutedStyle.Render("enter to scan Â· tab to change mode Â· q to quit") + "\n\n")
 	b.WriteString(m.input.View())
 	b.WriteString("  " + goodStyle.Render("["+modes[m.mode]+"]"))
 	if m.running {
-		b.WriteString("  " + mutedStyle.Render("scanning…"))
+		b.WriteString("  " + mutedStyle.Render("scanningâ€¦"))
 	}
 	if m.err != "" {
 		b.WriteString("\n" + errStyle.Render(m.err))

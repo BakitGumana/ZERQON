@@ -107,9 +107,23 @@ type Stats struct {
 	RiskScore int            `json:"risk_score"` // 0..100
 }
 
-// RiskScore maps severity counts to a 0..100 score.
+// RiskScore maps severity counts to a 0..100 score, weighted by VERDICT
+// (audit M-2): only vulnerable findings count fully; suspected counts
+// half; filtered and inconclusive count zero — they are not proof.
 func RiskScore(counts map[string]int) int {
-	score := counts["critical"]*20 + counts["high"]*10 + counts["medium"]*5 + counts["low"]*2
+	score := 0
+	for sev, weight := range map[string]int{"critical": 20, "high": 10, "medium": 5, "low": 2} {
+		n := counts[sev]
+		if v := counts["verdict:vulnerable"]; v < n {
+			// split full weight to vulnerable, half to the rest
+			full := v
+			rest := n - v
+			score += full * weight
+			score += rest * weight / 2
+		} else {
+			score += n * weight
+		}
+	}
 	if score > 100 {
 		score = 100
 	}

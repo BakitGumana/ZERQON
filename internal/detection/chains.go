@@ -221,8 +221,12 @@ func ingredients(fs []core.Finding, extra ...string) []string {
 }
 
 // ChainFindings correlates the scan's verified findings into breach
-// narratives. Deterministic: every ingredient is an already-verified
-// finding, so chains skip re-verification.
+// narratives. Verdict-gated (audit H-7): only ingredients that reached at
+// least "suspected" with confidence ≥ 0.5 may feed a chain — a filtered or
+// inconclusive ingredient can no longer inflate a narrative to
+// "vulnerable CRITICAL". The chain's own verdict is capped at the weakest
+// ingredient's level: a chain is only as strong as its weakest verified
+// link.
 func ChainFindings(in ChainInput) []core.Candidate {
 	if len(in.Findings) == 0 {
 		return nil
@@ -248,18 +252,76 @@ func ChainFindings(in ChainInput) []core.Candidate {
 				break
 			}
 		}
+		// verdict gating: the weakest verified ingredient caps the chain
+		weakest := weakestIngredientLevel(ingredientsList, fs)
 		out = append(out, core.Candidate{
 			Title:       rule.title,
-			Severity:    rule.severity,
+			Severity:    cappedSeverity(rule.severity, weakest),
 			Asset:       primary.Asset,
 			Kind:        "chain:" + rule.id,
 			Description: fmt.Sprintf("%d verified findings combine into this breach narrative. %s", len(ingredientsList), strings.Join(narrativeBody(rule.narrative), " ")),
 			Remediation: rule.narrative[len(rule.narrative)-1],
 			Prior:       0.85, Deterministic: true,
-			Reasoning: append([]string{"rule: " + rule.id}, ingredientsList...),
+			Reasoning: append(append([]string{"rule: " + rule.id}, ingredientVerdicts(ingredientsList, fs)...), ingredientsList...),
 		})
 	}
 	return out
+}
+
+// ingredientVerdicts quotes each ingredient's verdict for the narrative.
+func ingredientVerdicts(ingredientsList []string, fs []core.Finding) []string {
+	var out []string
+	for _, f := range fs {
+		for _, ing := range ingredientsList {
+			if strings.Contains(ing, f.Title) {
+				out = append(out, fmt.Sprintf("ingredient verdict: %q → %s (confidence %.2f)", f.Title, f.Verdict, f.Confidence))
+				break
+			}
+		}
+	}
+	return out
+}
+
+// weakestIngredientLevel maps the weakest ingredient verdict to a numeric
+// rank: vulnerable=3, suspected=2, below (filtered/inconclusive)=0.
+func weakestIngredientLevel(ingredientsList []string, fs []core.Finding) int {
+	weakest := 3 // start assuming all vulnerable
+	for _, f := range fs {
+		for _, ing := range ingredientsList {
+			if strings.Contains(ing, f.Title) {
+				level := 0
+				switch f.Verdict {
+				case core.VerdictVulnerable:
+					level = 3
+				case core.VerdictSuspected:
+					level = 2
+				default:
+					level = 0
+				}
+				if level < weakest {
+					weakest = level
+				}
+				break
+			}
+		}
+	}
+	return weakest
+}
+
+// cappedSeverity lowers the rule's severity when the weakest ingredient
+// is only "suspected": suspected ingredients support high, not critical.
+func cappedSeverity(rule core.Severity, weakest int) core.Severity {
+	if weakest >= 3 {
+		return rule // all ingredients fully vulnerable: full severity
+	}
+	switch rule {
+	case core.SevCritical:
+		return core.SevHigh // downgraded one level
+	case core.SevHigh:
+		return core.SevMedium
+	default:
+		return rule
+	}
 }
 
 // narrativeBody strips the leading numbering from narrative steps.

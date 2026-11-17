@@ -1,22 +1,28 @@
-name: Security
+name: security
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
   schedule:
-    - cron: "0 0 * * 0"
+    - cron: "0 5 * * 1" # weekly govulncheck
 
 jobs:
-  codeql:
+  vulncheck:
     runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
     steps:
       - uses: actions/checkout@v4
-      - uses: github/codeql-action/init@v3
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27" }
+      - name: govulncheck
+        uses: golang/govulncheck-action@v1
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27" }
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
         with:
-          languages: python
-      - uses: github/codeql-action/analyze@v3
+          args: --timeout 5m

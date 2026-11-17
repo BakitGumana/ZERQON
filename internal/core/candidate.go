@@ -61,9 +61,11 @@ type Candidate struct {
 	Reasoning []string
 }
 
-// Fingerprint returns a stable hash identifying this issue class.
-// Deterministic by construction: the same issue found across scans
-// must yield the same fingerprint so triage memory works.
+// Fingerprint returns a stable hash identifying this issue INSTANCE.
+// Granular by construction (audit M-3): the Kind field already carries the
+// parameter/variant name for param-driven findings ("sqli-error:id" vs
+// "sqli-error:search"), so sibling issues on one asset hash differently.
+// Deterministic across scans so triage memory works.
 func (c *Candidate) Fingerprint() string {
 	h := sha256.Sum256([]byte(c.Module + "|" + c.Asset + "|" + c.Kind))
 	return hex.EncodeToString(h[:])[:24]

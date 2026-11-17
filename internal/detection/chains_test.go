@@ -116,3 +116,22 @@ func TestChainDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// TestChainFilteredIngredientNeverCritical (audit H-7): a chain built
+// from a FILTERED ingredient must never report "vulnerable critical" —
+// the audit's worst-case integrity failure.
+func TestChainFilteredIngredientNeverCritical(t *testing.T) {
+	in := ChainInput{
+		Findings: []core.Finding{
+			{ID: "f1", Module: "idor", Title: "Possible IDOR", Asset: "/items",
+				Severity: core.SevHigh, Verdict: core.VerdictFiltered, Confidence: 0.3},
+		},
+		Requests: 500,
+	}
+	chains := ChainFindings(in)
+	for _, c := range chains {
+		if c.Severity == core.SevCritical && strings.Contains(strings.Join(c.Reasoning, " "), "filtered") {
+			t.Errorf("filtered ingredient inflated chain to critical: %+v", c)
+		}
+	}
+}

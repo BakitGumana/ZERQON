@@ -272,7 +272,7 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
         {!opts.auth_login_url ? (
           <label className="set-card-label">
             Cookie header value
-            <input type="text" placeholder="MoodleSession=abc123; other=x" value={opts.auth_cookie}
+            <input type="password" placeholder="MoodleSession=abc123; other=x" value={opts.auth_cookie}
               onChange={(e) => setOpt("auth_cookie", e.target.value)} disabled={!opts.auth_enabled} />
           </label>
         ) : (

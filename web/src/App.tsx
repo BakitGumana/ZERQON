@@ -418,18 +418,26 @@ export default function App() {
   const [liveMode, setLiveMode] = useState("safe");
   const [guard, setGuard] = useState(false); // "scan already running" modal
 
-  // per-scan tuning + stealth options (Settings screen), persisted locally
+  // per-scan tuning + stealth options (Settings screen), persisted locally.
+  // Credentials are NOT persisted: they live in memory only and must be
+  // re-entered per scan (audit H-5 — plaintext credentials in localStorage
+  // were readable by any local process or browser extension).
   const [opts, setOpts] = useState<ScanOptions>(() => {
     try {
       const raw = localStorage.getItem("rmw.scanopts");
-      if (raw) return { ...defaultScanOptions, ...JSON.parse(raw) };
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return { ...defaultScanOptions, ...parsed, auth_cookie: "", auth_password: "" };
+      }
     } catch { /* fall through to defaults */ }
     return defaultScanOptions;
   });
   const setOpt = <K extends keyof ScanOptions>(k: K, v: ScanOptions[K]) => {
     setOpts((prev) => {
       const next = { ...prev, [k]: v };
-      try { localStorage.setItem("rmw.scanopts", JSON.stringify(next)); } catch { /* ignore */ }
+      // strip credentials before persisting: memory-only per audit H-5
+      const safe = { ...next, auth_cookie: "", auth_password: "" };
+      try { localStorage.setItem("rmw.scanopts", JSON.stringify(safe)); } catch { /* ignore */ }
       return next;
     });
   };
