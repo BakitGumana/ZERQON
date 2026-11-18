@@ -45,6 +45,13 @@ type ProfileStore interface {
 	SaveProfile(scanID string, t *TargetModel) error
 }
 
+// ProfileLoader is the OPTIONAL read side of ProfileStore (satisfied by
+// the storage Store via its GetProfile). The analyst→pentester handoff
+// uses it to inherit the parent scan's target model.
+type ProfileLoader interface {
+	LoadProfile(scanID string) (*TargetModel, error)
+}
+
 // ReasonStore persists reasoning steps for the console.
 type ReasonStore interface {
 	AddReasoning(scanID, module, step, message string, data map[string]any) error
@@ -378,12 +385,13 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 		id = newUUID()
 	}
 	result := &ScanResult{
-		ID:        id,
-		Target:    settings.Target,
-		Mode:      string(settings.Mode),
-		Mission:   string(settings.Mission),
-		Status:    "running",
-		StartedAt: now(),
+		ID:           id,
+		Target:       settings.Target,
+		Mode:         string(settings.Mode),
+		Mission:      string(settings.Mission),
+		ParentScanID: settings.ParentScanID,
+		Status:       "running",
+		StartedAt:    now(),
 	}
 	e.Bus.Publish(Event{Kind: EventScanStart, ScanID: id, Message: settings.Target})
 	e.watchReasoning(ctx, id)
@@ -408,6 +416,41 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 
 	shared := NewScanShared()
 	shared.OOB = e.OOB
+
+	// Analyst → Pentester handoff (Session 7): a child run INHERITS the
+	// parent's persisted target model — noise profile, filter profiles,
+	// parameter semantics — and skips re-profiling entirely, so its
+	// probes start calibrated from the first request. The focus manifest
+	// (the findings this run was sent to exploit) is published so the
+	// live stream shows the run's orders.
+	handoffInherited := false
+	if settings.ParentScanID != "" {
+		if pl, ok := e.ProfileStore.(ProfileLoader); ok {
+			if parent, lerr := pl.LoadProfile(settings.ParentScanID); lerr == nil && parent != nil {
+				parent.AssetContext = settings.AssetContext
+				shared.SetBrain(parent)
+				handoffInherited = true
+				msg := "handoff · target model inherited from " + settings.ParentScanID
+				if len(settings.ParentScanID) >= 8 {
+					msg = "handoff · target model inherited from " + settings.ParentScanID[:8]
+				}
+				e.Bus.Publish(Event{Kind: EventProfile, ScanID: id, Module: "brain",
+					Message: msg,
+					Data:    map[string]any{"parent_scan_id": settings.ParentScanID, "focus": settings.FocusFindings}})
+			} else if lerr != nil {
+				log.Printf("engine: handoff: parent model unavailable: %v", lerr)
+			}
+		}
+		if len(settings.FocusFindings) > 0 {
+			names := make([]string, 0, len(settings.FocusFindings))
+			for _, f := range settings.FocusFindings {
+				names = append(names, f.Title)
+			}
+			e.Bus.Publish(Event{Kind: EventScanStart, ScanID: id, Module: "brain",
+				Message: "focus · " + strings.Join(names, " · ")})
+		}
+	}
+
 	lim := settings.Concurrency
 	if lim < 1 {
 		lim = 1
@@ -494,7 +537,8 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	// brain classifies discovered parameters (free), profiles target noise
 	// (~5 requests), and records the auth picture. Attack modules read the
 	// model instead of guessing; the console renders it in the Target tab.
-	if e.Brain != nil && ctx.Err() == nil {
+	// Handoff runs skip this — they inherited the parent's model above.
+	if e.Brain != nil && ctx.Err() == nil && !handoffInherited {
 		e.buildTargetModel(ctx, settings, scope, shared, id)
 	}
 

@@ -552,6 +552,26 @@ export default function App() {
     if (openScan) void openScanById(openScan.id); // refresh triage states
   };
 
+  // analyst→pentester handoff (Session 7): send the selected findings to a
+  // pentester child run — it inherits this scan's target model (no
+  // re-profiling) and focuses on the selected assets
+  const pentestSelected = async () => {
+    const fps = bulkFingerprints();
+    if (!openScan || fps.length === 0) return;
+    try {
+      const { scan_id } = await api.pentestHandoff(openScan.id, fps);
+      setBulkSel({});
+      setRunningId(scan_id);
+      setLiveTarget(openScan.target);
+      setLiveMode("pentester");
+      setRefresh((n) => n + 1);
+      setScreen("live");
+      showToast(`pentester run launched — inherits this scan's target model · ${fps.length} finding${fps.length === 1 ? "" : "s"} focused`, "ok");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
   // restore a running scan after a page reload: re-attach the Live entry
   // (the server keeps the scan running; WS rejoins by scan id)
   useEffect(() => {
@@ -1148,6 +1168,11 @@ export default function App() {
                     onClick={() => { setFlag("exported"); showToast("PDF export started (uses headless Chrome)", "ok"); }}>↓ PDF</a>
                   <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/report?format=json`)} download
                     onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ JSON</a>
+                  <button className="btn-curl" title="select every vulnerable + suspected finding for the pentester handoff" onClick={() => {
+                    const next: Record<string, boolean> = {};
+                    findings.forEach((f) => { if (f.verdict === "vulnerable" || f.verdict === "suspected") next[f.id] = true; });
+                    setBulkSel(next);
+                  }}>Select vuln+suspected</button>
                 </span>
               </div>
               <div className="stats">
@@ -1202,6 +1227,9 @@ export default function App() {
                         <button className="btn-tri fp" onClick={() => void bulkTriage("false_positive")}>Mark FP</button>
                         <button className="btn-tri ignore" onClick={() => void bulkTriage("ignored")}>Ignore</button>
                         <button className="btn-tri confirm" onClick={() => void bulkTriage("confirmed")}>Confirm</button>
+                        <button className="btn-primary" style={{ padding: "6px 14px", fontSize: 12 }} title="launch a pentester child run for these findings — inherits this scan's target model, no re-profiling" onClick={() => void pentestSelected()}>
+                          ⛓ Pentest this
+                        </button>
                         <button className="btn-back" onClick={() => setBulkSel({})}>Clear</button>
                       </div>
                     )}

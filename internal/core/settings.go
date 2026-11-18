@@ -105,6 +105,23 @@ type ScanSettings struct {
 	// scanner makes NO external calls by default). When set, CVE findings
 	// are annotated with the catalog's facts (date added, ransomware use).
 	KEVFeed string `json:"kev_feed,omitempty"`
+
+	// Analyst → Pentester handoff (Session 7): a pentester run can be a
+	// CHILD of a completed analyst scan. It inherits the parent's target
+	// model (noise profile, filter profiles, parameter semantics — skips
+	// re-profiling entirely, so probes start calibrated) and carries the
+	// fingerprints of the findings it is sent to exploit. FocusRef pairs
+	// each fingerprint with its title/asset so the run can publish a
+	// handoff manifest without a findings-store read.
+	ParentScanID  string     `json:"parent_scan_id,omitempty"`
+	FocusFindings []FocusRef `json:"focus_findings,omitempty"`
+}
+
+// FocusRef is one parent finding a pentester child run is sent to exploit.
+type FocusRef struct {
+	Fingerprint string `json:"fingerprint"`
+	Title       string `json:"title"`
+	Asset       string `json:"asset"`
 }
 
 // DefaultSettings returns conservative, safe-by-default settings.

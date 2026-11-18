@@ -102,6 +102,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/queue", s.queueScan)
 	mux.HandleFunc("GET /api/queue", s.listQueue)
 	mux.HandleFunc("DELETE /api/queue/{id}", s.removeQueueItem)
+	// analyst→pentester handoff (Session 7)
+	mux.HandleFunc("POST /api/handoff", s.handoffScan)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(s.harden(mux))
 }
@@ -607,6 +609,11 @@ type startScanBody struct {
 	Rate       float64 `json:"rate"`
 	Permission bool    `json:"permission"`
 
+	// Analyst→pentester handoff (Session 7): a child run inherits the
+	// parent's target model and carries the focus manifest.
+	ParentScanID  string          `json:"parent_scan_id,omitempty"`
+	FocusFindings []core.FocusRef `json:"focus_findings,omitempty"`
+
 	// Tuning + stealth (all optional; zero = engine defaults)
 	Concurrency      int      `json:"concurrency"`
 	Timeout          float64  `json:"timeout"`
@@ -665,6 +672,68 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	s.launchScan(w, body)
 }
 
+// handoffScan launches a pentester CHILD run for selected findings of a
+// completed analyst scan (Session 7). The child inherits the parent's
+// target model (skips re-profiling) and carries the focus manifest. The
+// endpoint itself is the deliberate authorization act — the operator
+// picked specific findings from a run they own — so it supplies the
+// permission + confirmation on the operator's behalf; the parent scan
+// must exist, be completed, and own every focused fingerprint.
+func (s *Server) handoffScan(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ParentScanID string   `json:"parent_scan_id"`
+		Fingerprints []string `json:"fingerprints"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ParentScanID == "" {
+		writeErr(w, http.StatusBadRequest, "need parent_scan_id")
+		return
+	}
+	parent, err := s.Store.GetScan(body.ParentScanID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if parent == nil {
+		writeErr(w, http.StatusNotFound, "parent scan not found")
+		return
+	}
+	if parent.Status != "completed" {
+		writeErr(w, http.StatusConflict, "parent scan is "+parent.Status+" — handoff needs a completed analyst run")
+		return
+	}
+	if len(body.Fingerprints) == 0 {
+		writeErr(w, http.StatusBadRequest, "select at least one finding to hand off")
+		return
+	}
+	findings, err := s.Store.ListFindings(body.ParentScanID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	byFP := map[string]storage.Finding{}
+	for _, f := range findings {
+		byFP[f.Fingerprint] = f
+	}
+	var focus []core.FocusRef
+	for _, fp := range body.Fingerprints {
+		f, ok := byFP[fp]
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "fingerprint "+fp+" is not a finding of the parent scan")
+			return
+		}
+		focus = append(focus, core.FocusRef{Fingerprint: f.Fingerprint, Title: f.Title, Asset: f.Asset})
+	}
+	s.launchScan(w, startScanBody{
+		Target:        parent.Target,
+		Mission:       string(core.MissionPentester),
+		Permission:    true,
+		Confirm:       core.ConfirmPhrase, // the handoff action IS the deliberate authorization
+		WorkspaceID:   parent.WorkspaceID,
+		ParentScanID:  body.ParentScanID,
+		FocusFindings: focus,
+	})
+}
+
 // missionReject validates a scan body's mission field. Returns the HTTP
 // status + message to reject with, or nil-ok when the body is acceptable.
 // The pentester mission (exploitation) demands permission AND the typed
@@ -718,6 +787,10 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 	if settings.Mission == "" {
 		settings.Mission = core.MissionFromMode(settings.Mode)
 	}
+	// handoff lineage (Session 7): pentester child runs carry the parent
+	// scan id + the focus manifest into the engine and the scan record
+	settings.ParentScanID = body.ParentScanID
+	settings.FocusFindings = body.FocusFindings
 	if body.Rate > 0 {
 		settings.Rate = body.Rate
 	}
@@ -828,8 +901,10 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 		meta["compare_to"] = body.CompareTo
 	}
 	pre := &core.ScanResult{ID: scanID, Target: settings.Target, Mode: string(settings.Mode), Status: "running",
-		WorkspaceID: settings.WorkspaceID,
-		Settings:    meta}
+		Mission:      string(settings.Mission),
+		ParentScanID: settings.ParentScanID,
+		WorkspaceID:  settings.WorkspaceID,
+		Settings:     meta}
 	if err := s.Store.CreateScan(pre); err != nil {
 		s.mu.Lock()
 		delete(s.live, scanID)

@@ -20,17 +20,18 @@ func mustUnmarshalJSON(s string, v any) bool {
 
 // ScanRow is one scan summary for API listing.
 type ScanRow struct {
-	ID          string         `json:"id"`
-	Target      string         `json:"target"`
-	Mode        string         `json:"mode"`
-	Mission     string         `json:"mission,omitempty"` // brain mission; legacy scans map from Mode
-	Status      string         `json:"status"`
-	StartedAt   *time.Time     `json:"started_at"`
-	FinishedAt  *time.Time     `json:"finished_at"`
-	Duration    float64        `json:"duration_seconds"`
-	Requests    int64          `json:"requests"`
-	WorkspaceID string         `json:"workspace_id,omitempty"`
-	Counts      map[string]int `json:"counts,omitempty"` // severity → count
+	ID           string         `json:"id"`
+	Target       string         `json:"target"`
+	Mode         string         `json:"mode"`
+	Mission      string         `json:"mission,omitempty"` // brain mission; legacy scans map from Mode
+	Status       string         `json:"status"`
+	StartedAt    *time.Time     `json:"started_at"`
+	FinishedAt   *time.Time     `json:"finished_at"`
+	Duration     float64        `json:"duration_seconds"`
+	Requests     int64          `json:"requests"`
+	WorkspaceID  string         `json:"workspace_id,omitempty"`
+	ParentScanID string         `json:"parent_scan_id,omitempty"` // analyst→pentester handoff lineage
+	Counts       map[string]int `json:"counts,omitempty"`         // severity → count
 }
 
 // ListScans returns recent scans, newest first, with severity counts.
@@ -45,7 +46,7 @@ func (s *Store) ListWorkspaceScans(workspaceID string, limit int) ([]ScanRow, er
 }
 
 func (s *Store) listScans(limit int, workspaceID string) ([]ScanRow, error) {
-	q := `SELECT id, target, mode, status, started_at, finished_at, requests, COALESCE(workspace_id, ''), COALESCE(mission, '')
+	q := `SELECT id, target, mode, status, started_at, finished_at, requests, COALESCE(workspace_id, ''), COALESCE(mission, ''), COALESCE(parent_scan_id, '')
 	      FROM scans`
 	args := []any{}
 	if workspaceID != "" {
@@ -62,7 +63,7 @@ func (s *Store) listScans(limit int, workspaceID string) ([]ScanRow, error) {
 	var out []ScanRow
 	for rows.Next() {
 		var r ScanRow
-		if err := rows.Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests, &r.WorkspaceID, &r.Mission); err != nil {
+		if err := rows.Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests, &r.WorkspaceID, &r.Mission, &r.ParentScanID); err != nil {
 			return nil, err
 		}
 		if r.Mission == "" {
@@ -204,10 +205,13 @@ func (s *Store) LatestStats() (*Stats, error) {
 func (s *Store) GetScan(id string) (*ScanRow, error) {
 	var r ScanRow
 	err := s.db.QueryRow(
-		`SELECT id, target, mode, status, started_at, finished_at, requests, COALESCE(workspace_id, '') FROM scans WHERE id = ?`, id,
-	).Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests, &r.WorkspaceID)
+		`SELECT id, target, mode, status, started_at, finished_at, requests, COALESCE(workspace_id, ''), COALESCE(mission, ''), COALESCE(parent_scan_id, '') FROM scans WHERE id = ?`, id,
+	).Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests, &r.WorkspaceID, &r.Mission, &r.ParentScanID)
 	if err == sql.ErrNoRows {
 		return nil, nil
+	}
+	if r.Mission == "" {
+		r.Mission = string(core.MissionFromMode(core.Mode(r.Mode))) // legacy rows
 	}
 	if r.StartedAt != nil && r.FinishedAt != nil {
 		r.Duration = r.FinishedAt.Sub(*r.StartedAt).Seconds()

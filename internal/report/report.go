@@ -15,14 +15,15 @@ import (
 
 // Data is everything a renderer needs.
 type Data struct {
-	Scan      *storage.ScanRow
-	Findings  []storage.Finding
-	Counts    map[string]int
-	Profile   *core.TargetModel  `json:"profile,omitempty"`   // target model when the scan ran with the reasoning layer
-	Workspace *storage.Workspace `json:"workspace,omitempty"` // hunter workspace (impact economics, Session 3a)
-	Notes     []storage.Note     `json:"notes,omitempty"`     // hunter's notebook entries (Session 3c)
-	Now       string             `json:"now"`
-	Risk      int                `json:"risk"`
+	Scan         *storage.ScanRow
+	Findings     []storage.Finding
+	Counts       map[string]int
+	Profile      *core.TargetModel  `json:"profile,omitempty"`   // target model when the scan ran with the reasoning layer
+	Workspace    *storage.Workspace `json:"workspace,omitempty"` // hunter workspace (impact economics, Session 3a)
+	Notes        []storage.Note     `json:"notes,omitempty"`     // hunter's notebook entries (Session 3c)
+	Now          string             `json:"now"`
+	Risk         int                `json:"risk"`
+	ParentScanID string             `json:"parent_scan_id,omitempty"` // set when this run is a pentester verification of an analyst scan (Session 7)
 }
 
 // AssetContext returns the effective asset-value context: the workspace's,
@@ -61,14 +62,15 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 	}
 	notes, _ := st.ListNotes(scanID)
 	data := &Data{
-		Scan:      scan,
-		Findings:  findings,
-		Counts:    counts,
-		Profile:   profile,
-		Workspace: ws,
-		Notes:     notes,
-		Now:       time.Now().Format("2006-01-02 15:04"),
-		Risk:      storage.RiskScore(counts),
+		Scan:         scan,
+		Findings:     findings,
+		Counts:       counts,
+		Profile:      profile,
+		Workspace:    ws,
+		Notes:        notes,
+		Now:          time.Now().Format("2006-01-02 15:04"),
+		Risk:         storage.RiskScore(counts),
+		ParentScanID: scan.ParentScanID,
 	}
 	// PII redaction (Session 6): evidence copied from responses may
 	// contain scraped personal data. Every renderer (md/html/json/sarif)
@@ -129,7 +131,15 @@ func renderMarkdown(d *Data) string {
 	// asset-context line (Session 3b): findings framed against what the
 	// target actually holds
 	if ctx := d.AssetContext(); ctx != "" {
-		fmt.Fprintf(&b, "**What this target holds:** %s — findings below are ranked by what an attacker would actually monetize here.\n\n", ctx)
+		fmt.Fprintf(&b, "**What this target holds:** %s - findings below are ranked by what an attacker would actually monetize here.\n\n", ctx)
+	}
+	// handoff lineage (Session 7): this run verifies a parent analyst scan
+	if d.ParentScanID != "" {
+		parent := d.ParentScanID
+		if len(parent) > 8 {
+			parent = parent[:8]
+		}
+		fmt.Fprintf(&b, "**Handoff run:** this pentester run verified findings from analyst scan `%s` — it inherited that scan's target model and probed the focused assets.\n\n", parent)
 	}
 	b.WriteString(postureSentence(d))
 	b.WriteString("\n")

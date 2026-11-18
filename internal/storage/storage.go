@@ -192,6 +192,13 @@ CREATE INDEX IF NOT EXISTS idx_notes_workspace ON notes(workspace_id);
 			return fmt.Errorf("storage: migrate mission column: %w", err)
 		}
 	}
+	// parent_scan_id (Session 7): analyst→pentester handoff lineage —
+	// a pentester child run records the analyst scan it inherits from.
+	if _, err := s.db.Exec(`ALTER TABLE scans ADD COLUMN parent_scan_id TEXT`); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("storage: migrate parent column: %w", err)
+		}
+	}
 	// default workspace exists once, forever
 	if _, err := s.db.Exec(
 		`INSERT OR IGNORE INTO workspaces (id, name, scope_doc, asset_context, created_at)

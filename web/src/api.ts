@@ -517,5 +517,15 @@ export const api = {
     });
   },
   listQueue: () => req<{ queue: Array<{ id: string; body: { target: string; mode: string; mission?: string } }>; depth: number }>("/api/queue"),
+
+  // analyst→pentester handoff (Session 7): launch a pentester child run
+  // for selected findings of a completed scan — it inherits the parent's
+  // target model (no re-profiling) and carries the focus manifest
+  pentestHandoff: (parentScanId: string, fingerprints: string[]) =>
+    req<{ scan_id: string }>("/api/handoff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ parent_scan_id: parentScanId, fingerprints }),
+    }),
   removeQueued: (id: string) => req<{ removed: string }>(`/api/queue/${id}`, { method: "DELETE" }),
 };
