@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 )
 
 // ErrScanNotFound is returned when a scan id does not exist.
@@ -21,6 +23,7 @@ type ScanRow struct {
 	ID          string         `json:"id"`
 	Target      string         `json:"target"`
 	Mode        string         `json:"mode"`
+	Mission     string         `json:"mission,omitempty"` // brain mission; legacy scans map from Mode
 	Status      string         `json:"status"`
 	StartedAt   *time.Time     `json:"started_at"`
 	FinishedAt  *time.Time     `json:"finished_at"`
@@ -42,7 +45,7 @@ func (s *Store) ListWorkspaceScans(workspaceID string, limit int) ([]ScanRow, er
 }
 
 func (s *Store) listScans(limit int, workspaceID string) ([]ScanRow, error) {
-	q := `SELECT id, target, mode, status, started_at, finished_at, requests, COALESCE(workspace_id, '')
+	q := `SELECT id, target, mode, status, started_at, finished_at, requests, COALESCE(workspace_id, ''), COALESCE(mission, '')
 	      FROM scans`
 	args := []any{}
 	if workspaceID != "" {
@@ -59,8 +62,11 @@ func (s *Store) listScans(limit int, workspaceID string) ([]ScanRow, error) {
 	var out []ScanRow
 	for rows.Next() {
 		var r ScanRow
-		if err := rows.Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests, &r.WorkspaceID); err != nil {
+		if err := rows.Scan(&r.ID, &r.Target, &r.Mode, &r.Status, &r.StartedAt, &r.FinishedAt, &r.Requests, &r.WorkspaceID, &r.Mission); err != nil {
 			return nil, err
+		}
+		if r.Mission == "" {
+			r.Mission = string(core.MissionFromMode(core.Mode(r.Mode))) // legacy rows
 		}
 		if r.StartedAt != nil && r.FinishedAt != nil {
 			r.Duration = r.FinishedAt.Sub(*r.StartedAt).Seconds()

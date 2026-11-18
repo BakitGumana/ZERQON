@@ -601,7 +601,9 @@ func (s *Server) triage(w http.ResponseWriter, r *http.Request) {
 // startScanBody is the POST /api/scans payload.
 type startScanBody struct {
 	Target     string  `json:"target"`
-	Mode       string  `json:"mode"`
+	Mode       string  `json:"mode"`    // legacy ladder; missions preferred
+	Mission    string  `json:"mission"` // brain mission (Session 7): recon|analyst|pentester|auditor
+	Confirm    string  `json:"confirm"` // typed confirmation phrase (pentester mission)
 	Rate       float64 `json:"rate"`
 	Permission bool    `json:"permission"`
 
@@ -663,17 +665,59 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	s.launchScan(w, body)
 }
 
+// missionReject validates a scan body's mission field. Returns the HTTP
+// status + message to reject with, or nil-ok when the body is acceptable.
+// The pentester mission (exploitation) demands permission AND the typed
+// confirmation phrase — enforced HERE, server-side, not in the UI.
+func missionReject(body startScanBody) (int, string, bool) {
+	if body.Mission == "" {
+		return 0, "", false
+	}
+	m, ok := core.ParseMission(body.Mission)
+	if !ok {
+		return http.StatusBadRequest, "unknown mission " + body.Mission + " (recon|analyst|pentester|auditor)", true
+	}
+	spec, _ := m.Spec()
+	if spec.RequiresConfirmation {
+		if !body.Permission || strings.TrimSpace(body.Confirm) != core.ConfirmPhrase {
+			return http.StatusForbidden, "pentester mission requires permission=true and the typed confirmation \"" + core.ConfirmPhrase + "\"", true
+		}
+	}
+	return 0, "", false
+}
+
 // launchScan validates the body, wires the workspace context, and starts
 // the scan runner. Shared by POST /api/scans and the workspace rerun
 // (Session 3d monitoring) so both paths behave identically.
 func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
-	if body.Mode == "" {
-		body.Mode = "safe"
+	// ---- mission resolution (Session 7) ----
+	// A mission body resolves to the internal ladder; a legacy mode-only
+	// body keeps working unchanged.
+	if status, msg, reject := missionReject(body); reject {
+		writeErr(w, status, msg)
+		return
+	}
+
+	if body.Mission == "" && body.Mode == "" {
+		body.Mission = string(core.MissionAnalyst) // the default mission
 	}
 
 	settings := core.DefaultSettings()
 	settings.Target = body.Target
 	settings.Mode = core.Mode(body.Mode)
+	if body.Mission != "" {
+		m, _ := core.ParseMission(body.Mission)
+		if err := settings.ApplyMission(m); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else if settings.Mode == "" {
+		settings.Mode = core.ModeSafe
+	}
+	// record the mission for legacy mode-only bodies (history display)
+	if settings.Mission == "" {
+		settings.Mission = core.MissionFromMode(settings.Mode)
+	}
 	if body.Rate > 0 {
 		settings.Rate = body.Rate
 	}

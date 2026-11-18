@@ -381,6 +381,7 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 		ID:        id,
 		Target:    settings.Target,
 		Mode:      string(settings.Mode),
+		Mission:   string(settings.Mission),
 		Status:    "running",
 		StartedAt: now(),
 	}

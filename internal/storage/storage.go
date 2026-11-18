@@ -185,6 +185,13 @@ CREATE INDEX IF NOT EXISTS idx_notes_workspace ON notes(workspace_id);
 			return fmt.Errorf("storage: migrate workspace column: %w", err)
 		}
 	}
+	// mission (Session 7): the brain mission for the scan; empty for
+	// legacy scans (mapped from mode at read time for display).
+	if _, err := s.db.Exec(`ALTER TABLE scans ADD COLUMN mission TEXT NOT NULL DEFAULT ''`); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("storage: migrate mission column: %w", err)
+		}
+	}
 	// default workspace exists once, forever
 	if _, err := s.db.Exec(
 		`INSERT OR IGNORE INTO workspaces (id, name, scope_doc, asset_context, created_at)

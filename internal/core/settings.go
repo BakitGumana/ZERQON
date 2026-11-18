@@ -15,9 +15,11 @@ const (
 // the v1 codebase duplicated ~40 CLI flags across three commands; that
 // duplication is what this replaces.
 type ScanSettings struct {
-	// Target & mode
-	Target string `json:"target"`
-	Mode   Mode   `json:"mode"`
+	// Target & mode. Mission (Session 7) is the UI-facing choice; when
+	// set, Mode is RESOLVED from it (ApplyMission) and both are stored.
+	Target  string  `json:"target"`
+	Mode    Mode    `json:"mode"`
+	Mission Mission `json:"mission,omitempty"`
 
 	// Request budget
 	Rate        float64 `json:"rate"`         // requests per second
@@ -145,6 +147,11 @@ func (s *ScanSettings) Valid() error {
 	case ModePassive, ModeSafe, ModeActive, ModeAggressive, ModeRoast:
 	default:
 		return ErrBadMode
+	}
+	if s.Mission != "" {
+		if _, ok := ParseMission(string(s.Mission)); !ok {
+			return ErrBadMode // reuse: invalid enum
+		}
 	}
 	switch s.CaptchaAction {
 	case "", "skip", "pause", "abort":

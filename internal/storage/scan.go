@@ -24,10 +24,10 @@ func (s *Store) CreateScan(res *core.ScanResult) error {
 		ws = DefaultWorkspaceID
 	}
 	_, err := s.db.Exec(
-		`INSERT INTO scans (id, target, mode, status, started_at, finished_at, metadata, workspace_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO scans (id, target, mode, status, started_at, finished_at, metadata, workspace_id, mission)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		res.ID, res.Target, res.Mode, res.Status,
-		timePtr(started), timePtrOpt(res.FinishedAt), mustJSON(res.Settings), ws,
+		timePtr(started), timePtrOpt(res.FinishedAt), mustJSON(res.Settings), ws, res.Mission,
 	)
 	return err
 }

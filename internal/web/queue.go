@@ -78,10 +78,16 @@ func (q *scanQueue) depth() int {
 
 // queueScan adds a scan to the queue (POST /api/queue). If nothing is
 // running the scan starts immediately; otherwise it waits its turn.
+// Mission bodies are validated at ADD time too: a queued pentester item
+// without its confirmation must fail loudly here, not silently at pop.
 func (s *Server) queueScan(w http.ResponseWriter, r *http.Request) {
 	var body startScanBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Target == "" {
 		writeErr(w, http.StatusBadRequest, "need target")
+		return
+	}
+	if status, msg, reject := missionReject(body); reject {
+		writeErr(w, status, msg)
 		return
 	}
 	// nothing running (so nothing will ever pump the queue): start at once
