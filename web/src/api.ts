@@ -336,6 +336,17 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+// reqText is req for text endpoints (markdown previews, deltas) that must
+// NOT be JSON-parsed.
+export async function reqText(url: string): Promise<string> {
+  const sep = url.includes("?") ? "&" : "?";
+  const r = await fetch(url + sep + tokenQS(), authInit());
+  if (!r.ok) {
+    throw new Error(`${r.status}: ${await r.text()}`);
+  }
+  return r.text();
+}
+
 export const api = {
   listScans: () => req<Scan[]>("/api/scans"),
   getScan: (id: string) => req<{ scan: Scan; counts: Record<string, number> }>(`/api/scans/${id}`),

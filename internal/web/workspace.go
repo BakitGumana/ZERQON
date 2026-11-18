@@ -423,3 +423,55 @@ func (s *Server) bountyExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="bounty-`+id[:8]+`.md"`)
 	_, _ = w.Write([]byte(report.Bounty(d)))
 }
+
+// workspaceBounty renders the WORKSPACE-level submission (Session 6):
+// the latest completed scan per distinct target, composed with the
+// workspace's asset context and notes — the version handed to a bug
+// bounty program that covers several targets. ?preview=1 serves it
+// inline for the console's preview pane; default is a download.
+func (s *Server) workspaceBounty(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.workspaceOr404(w, r)
+	if !ok {
+		return
+	}
+	scans, err := s.Store.ListWorkspaceScans(ws.ID, 100)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	seen := map[string]bool{}
+	var datas []*report.Data
+	for _, sc := range scans {
+		if sc.Status != "completed" || seen[sc.Target] {
+			continue
+		}
+		seen[sc.Target] = true
+		d, err := report.Build(s.Store, sc.ID)
+		if err != nil {
+			continue // a corrupt scan must not sink the whole submission
+		}
+		datas = append(datas, d)
+	}
+	if len(datas) == 0 {
+		writeErr(w, http.StatusConflict, "no completed scans in this workspace to build a submission from")
+		return
+	}
+	notes, err := s.Store.ListWorkspaceNotes(ws.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	md := report.WorkspaceBounty(ws, datas, notes)
+	if r.URL.Query().Get("preview") == "1" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(md))
+		return
+	}
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	safeID := ws.ID
+	if len(safeID) > 8 {
+		safeID = safeID[:8]
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="bounty-workspace-`+safeID+`.md"`)
+	_, _ = w.Write([]byte(md))
+}

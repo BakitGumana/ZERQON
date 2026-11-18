@@ -1,0 +1,191 @@
+import { useEffect, useMemo, useState } from "react";
+import { reqText, type Scan } from "../api";
+import { Skeleton } from "../components/skeleton";
+
+// Export screen (Session 6): every deliverable in one place.
+//   Bounty — the WORKSPACE-level submission: latest completed scan per
+//            target, asset context leading, workspace notes attached.
+//            Rendered markdown preview + inline editing before download,
+//            and it shows exactly which asset-context phrase was used.
+//   Report — per-scan reports (md/html/json/pdf) for any completed scan.
+//   Delta  — the markdown changelog between two scans (what's new,
+//            resolved, changed) for monitoring engagements.
+type Tab = "bounty" | "report" | "delta";
+
+const BOUNTY_HINT = "one submission, every target — the version a bug-bounty program covering several assets receives";
+
+export function ExportScreen(props: {
+  workspaceId: string | null;
+  workspaceName?: string;
+  assetContext?: string;
+  scans: Scan[];
+}) {
+  const [tab, setTab] = useState<Tab>("bounty");
+  const scans = useMemo(() => props.scans.filter((s) => s.status === "completed"), [props.scans]);
+
+  // ---- bounty tab state ----
+  const [bounty, setBounty] = useState<string | null>(null);
+  const [bountyLoading, setBountyLoading] = useState(false);
+  const [bountyErr, setBountyErr] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [edited, setEdited] = useState("");
+
+  useEffect(() => {
+    if (tab !== "bounty" || !props.workspaceId) return;
+    setBountyLoading(true);
+    setBountyErr("");
+    reqText(`/api/workspaces/${props.workspaceId}/bounty?preview=1`)
+      .then((md) => { setBounty(md); setEdited(md); setEditing(false); })
+      .catch((e) => setBountyErr(String(e.message || e)))
+      .finally(() => setBountyLoading(false));
+  }, [tab, props.workspaceId]);
+
+  // ---- report tab state ----
+  const [scanId, setScanId] = useState<string>(scans[0]?.id ?? "");
+  useEffect(() => {
+    if (!scans.some((s) => s.id === scanId)) setScanId(scans[0]?.id ?? "");
+  }, [scans, scanId]);
+
+  // ---- delta tab state ----
+  const [baseId, setBaseId] = useState<string>(scans[0]?.id ?? "");
+  const [againstId, setAgainstId] = useState<string>(scans[1]?.id ?? "");
+  const [delta, setDelta] = useState<string | null>(null);
+  const [deltaLoading, setDeltaLoading] = useState(false);
+  const [deltaErr, setDeltaErr] = useState("");
+  useEffect(() => {
+    if (tab !== "delta" || !baseId || !againstId || baseId === againstId) {
+      setDelta(null);
+      return;
+    }
+    setDeltaLoading(true);
+    setDeltaErr("");
+    reqText(`/api/scans/${baseId}/compare?compare_to=${againstId}&format=md`)
+      .then(setDelta)
+      .catch((e) => setDeltaErr(String(e.message || e)))
+      .finally(() => setDeltaLoading(false));
+  }, [tab, baseId, againstId]);
+
+  // download the (possibly edited) bounty as a client-side blob
+  const downloadBounty = () => {
+    const blob = new Blob([editing ? edited : bounty ?? ""], { type: "text/markdown;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "bounty-workspace.md";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  if (!props.workspaceId) {
+    return (
+      <>
+        <h2 className="sect">Export</h2>
+        <div className="panel soon"><p><b>No workspace active.</b></p>
+          <p className="muted">Pick a workspace in the sidebar — exports are per-program.</p></div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <h2 className="sect">Export</h2>
+      <p className="muted small" style={{ marginBottom: 14 }}>
+        deliverables for workspace <span className="mono">{props.workspaceName ?? props.workspaceId}</span> · {scans.length} completed scan{scans.length === 1 ? "" : "s"}
+      </p>
+      <div className="tabs" style={{ marginBottom: 16 }}>
+        {([["bounty", "Bounty", BOUNTY_HINT], ["report", "Report", "per-scan reports"], ["delta", "Delta", "what changed between two scans"]] as Array<[Tab, string, string]>).map(([k, label, hint]) => (
+          <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)} title={hint}>{label}</div>
+        ))}
+      </div>
+
+      {tab === "bounty" && (
+        <>
+          {props.assetContext ? (
+            <p className="muted small" style={{ marginBottom: 10 }}>
+              asset context used for impact phrasing: <span className="chip info mono">{props.assetContext}</span>
+              {" "}— edit it on the <b>Workspaces</b> screen to change the narrative.
+            </p>
+          ) : (
+            <p className="muted small" style={{ marginBottom: 10 }}>
+              no asset context set on this workspace — the submission falls back to severity labels. Add one on the <b>Workspaces</b> screen to lead with what the target holds.
+            </p>
+          )}
+          {bountyLoading && <Skeleton lines={8} />}
+          {bountyErr && <div className="panel err mono small">{bountyErr}</div>}
+          {!bountyLoading && bounty && (
+            <>
+              <div style={{ display: "flex", gap: 8, marginBottom: 10, alignItems: "center" }}>
+                <button className="btn-primary" onClick={downloadBounty}>Download .md</button>
+                {editing ? (
+                  <>
+                    <button className="btn-curl" onClick={() => { setEdited(bounty); setEditing(false); }}>Revert</button>
+                    <span className="muted small">editing — changes apply to the download</span>
+                  </>
+                ) : (
+                  <button className="btn-curl" onClick={() => { setEditing(true); }}>Edit inline</button>
+                )}
+              </div>
+              {editing ? (
+                <textarea value={edited} onChange={(e) => setEdited(e.target.value)} rows={22}
+                  style={{ width: "100%", fontFamily: "var(--mono, monospace)", fontSize: 12 }} />
+              ) : (
+                <div className="panel mono small" style={{ whiteSpace: "pre-wrap", maxHeight: 520, overflow: "auto" }}>{bounty}</div>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {tab === "report" && (
+        <>
+          <div className="set-card-label" style={{ maxWidth: 420, marginBottom: 14 }}>
+            Scan
+            <select className="ws-switch" value={scanId} onChange={(e) => setScanId(e.target.value)} style={{ width: "100%" }}>
+              {scans.map((s) => (
+                <option key={s.id} value={s.id}>{s.target} — {s.mode} — {s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}</option>
+              ))}
+            </select>
+          </div>
+          {scans.length === 0 ? (
+            <div className="panel soon"><p><b>No completed scans in this workspace.</b></p></div>
+          ) : (
+            <div className="pill-row" style={{ flexWrap: "wrap", gap: 8 }}>
+              <a className="btn-curl" href={`/api/scans/${scanId}/report?format=md`} download>Markdown</a>
+              <a className="btn-curl" href={`/api/scans/${scanId}/report?format=html`} download>HTML</a>
+              <a className="btn-curl" href={`/api/scans/${scanId}/report?format=json`} download>JSON</a>
+              <a className="btn-curl" href={`/api/scans/${scanId}/report?format=pdf`} download>PDF (headless Chrome)</a>
+              <a className="btn-curl" href={`/api/scans/${scanId}/bounty`} download>Bounty (per-scan)</a>
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === "delta" && (
+        <>
+          <div style={{ display: "flex", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
+            <div className="set-card-label" style={{ minWidth: 260 }}>
+              Base scan
+              <select className="ws-switch" value={baseId} onChange={(e) => setBaseId(e.target.value)} style={{ width: "100%" }}>
+                {scans.map((s) => <option key={s.id} value={s.id}>{s.target} — {s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}</option>)}
+              </select>
+            </div>
+            <div className="set-card-label" style={{ minWidth: 260 }}>
+              Compared against
+              <select className="ws-switch" value={againstId} onChange={(e) => setAgainstId(e.target.value)} style={{ width: "100%" }}>
+                {scans.map((s) => <option key={s.id} value={s.id}>{s.target} — {s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}</option>)}
+              </select>
+            </div>
+          </div>
+          {baseId === againstId ? (
+            <p className="muted small">pick two different scans — the delta is what's new, resolved and changed between them.</p>
+          ) : deltaLoading ? (
+            <Skeleton lines={5} />
+          ) : deltaErr ? (
+            <div className="panel err mono small">{deltaErr}</div>
+          ) : delta ? (
+            <div className="panel mono small" style={{ whiteSpace: "pre-wrap", maxHeight: 520, overflow: "auto" }}>{delta}</div>
+          ) : null}
+        </>
+      )}
+    </>
+  );
+}

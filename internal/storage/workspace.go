@@ -165,10 +165,12 @@ func (s *Store) ListNotes(scanID string) ([]Note, error) {
 		FROM notes WHERE scan_id = ? ORDER BY created_at`, scanID)
 }
 
-// ListWorkspaceNotes returns the workspace-level notebook.
+// ListWorkspaceNotes returns the workspace-level notebook. Note: notes
+// are stored with a NULL scan_id when workspace-only (nullIfEmpty), so
+// the filter must match NULL as well as ”.
 func (s *Store) ListWorkspaceNotes(workspaceID string) ([]Note, error) {
 	return s.queryNotes(`SELECT id, COALESCE(workspace_id, ''), COALESCE(scan_id, ''), COALESCE(fingerprint, ''), body, created_at
-		FROM notes WHERE workspace_id = ? AND scan_id = '' ORDER BY created_at`, workspaceID)
+		FROM notes WHERE workspace_id = ? AND (scan_id IS NULL OR scan_id = '') ORDER BY created_at`, workspaceID)
 }
 
 // DeleteNote removes one note.

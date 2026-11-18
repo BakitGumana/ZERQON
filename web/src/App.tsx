@@ -13,6 +13,8 @@ import { CompareScreen } from "./screens/compare";
 import { SettingsScreen } from "./screens/settings";
 import { HistoryScreen } from "./screens/history";
 import { WorkspacesScreen } from "./screens/workspaces";
+import { NotebookScreen } from "./screens/notebook";
+import { ExportScreen } from "./screens/export";
 import { Toasts, showToast } from "./components/toast";
 import { Palette } from "./components/palette";
 import { Repeater } from "./components/repeater";
@@ -585,7 +587,7 @@ export default function App() {
       const h = window.location.hash.replace(/^#\/?/, "");
       if (!h) return;
       const [scr, id] = h.split("/");
-      const keys = ["dashboard", "scan", "workspaces", "findings", "target", "brain", "extracted", "compare", "reasoning", "history", "modules", "templates", "settings"];
+      const keys = ["dashboard", "scan", "workspaces", "findings", "target", "brain", "extracted", "compare", "notebook", "export", "reasoning", "history", "modules", "templates", "settings"];
       if (keys.includes(scr)) setScreen(scr as typeof screen);
       if (scr === "findings" && id) void openScanById(id);
     };
@@ -622,7 +624,8 @@ export default function App() {
         window.clearTimeout(gTimer);
         const map: Record<string, typeof screen> = {
           d: "dashboard", s: "scan", w: "workspaces", f: "findings", t: "target",
-          b: "brain", e: "extracted", r: "reasoning", h: "history", m: "modules", g: "settings",
+          b: "brain", e: "extracted", n: "notebook", x: "export",
+          r: "reasoning", h: "history", m: "modules", g: "settings",
         };
         const dest = map[e.key.toLowerCase()];
         if (dest) { e.preventDefault(); setScreen(dest); }
@@ -911,6 +914,19 @@ export default function App() {
         {screen === "brain" && <BrainScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
 
         {screen === "extracted" && <ExtractedScreen workspaceId={activeWs} scanId={openScan?.id ?? null} />}
+
+        {screen === "notebook" && (
+          <NotebookScreen workspaceId={activeWs} workspaceName={workspaces.find((w) => w.id === activeWs)?.name} />
+        )}
+
+        {screen === "export" && (
+          <ExportScreen
+            workspaceId={activeWs}
+            workspaceName={workspaces.find((w) => w.id === activeWs)?.name}
+            assetContext={workspaces.find((w) => w.id === activeWs)?.asset_context}
+            scans={scans.filter((s) => s.workspace_id === activeWs)}
+          />
+        )}
         {screen === "compare" && <CompareScreen scans={scans} baseId={openScan?.id ?? null} onOpenScan={openScanById} />}
 
         {screen === "reasoning" && <ReasoningScreen scanId={openScan?.id ?? runningId} />}

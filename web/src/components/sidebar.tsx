@@ -5,8 +5,8 @@
 import { type Workspace } from "../api";
 
 export type ScreenKey =
-  | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "brain" | "extracted" | "compare" | "reasoning"
-  | "history" | "modules" | "templates" | "settings" | "landing";
+  | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "brain" | "extracted" | "compare"
+  | "notebook" | "export" | "reasoning" | "history" | "modules" | "templates" | "settings" | "landing";
 
 type NavItem = { key: ScreenKey; label: string; icon: string };
 
@@ -32,6 +32,8 @@ const GROUPS: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { key: "findings", label: "Findings", icon: "⚑" },
       { key: "compare", label: "Compare", icon: "⇄" },
+      { key: "notebook", label: "Notebook", icon: "✎" },
+      { key: "export", label: "Export", icon: "⬒" },
       { key: "history", label: "History", icon: "≡" },
     ],
   },
@@ -68,7 +70,7 @@ export function Sidebar(props: {
       </div>
 
       {/* workspace switcher (Session 3a): scans + impact economics are
-          per workspace; the manager lives in Settings */}
+          per workspace; the manager is the Workspaces screen */}
       {props.workspaces && props.workspaces.length > 0 && props.onWorkspace && (
         <div className="ws-switch" title="workspace — its asset-value context drives impact phrasing in chains and reports">
           <select aria-label="active workspace"
