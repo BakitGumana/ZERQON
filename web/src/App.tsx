@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, defaultScanOptions, type Finding, type ModuleInfo, type Note, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
-import { Sidebar } from "./components/sidebar";
+import { Sidebar, type ScreenKey } from "./components/sidebar";
 import { ShortcutsModal } from "./components/shortcuts";
 import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
@@ -11,6 +11,7 @@ import { ReasoningScreen } from "./screens/reasoning";
 import { CompareScreen } from "./screens/compare";
 import { SettingsScreen } from "./screens/settings";
 import { HistoryScreen } from "./screens/history";
+import { WorkspacesScreen } from "./screens/workspaces";
 import { Toasts, showToast } from "./components/toast";
 import { Palette } from "./components/palette";
 import { Repeater } from "./components/repeater";
@@ -443,7 +444,7 @@ function EvidenceDrawer({
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<"landing" | "dashboard" | "scan" | "live" | "history" | "findings" | "modules" | "templates" | "settings" | "target" | "intel" | "compare" | "reasoning">("landing");
+  const [screen, setScreen] = useState<ScreenKey>("landing");
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -619,7 +620,7 @@ export default function App() {
         gPending = false;
         window.clearTimeout(gTimer);
         const map: Record<string, typeof screen> = {
-          d: "dashboard", s: "scan", f: "findings", t: "target",
+          d: "dashboard", s: "scan", w: "workspaces", f: "findings", t: "target",
           r: "reasoning", h: "history", m: "modules", g: "settings",
         };
         const dest = map[e.key.toLowerCase()];
@@ -1038,6 +1039,15 @@ export default function App() {
           />
         )}
 
+        {screen === "workspaces" && (
+          <WorkspacesScreen
+            workspaces={workspaces}
+            activeWs={activeWs}
+            onWorkspace={pickWorkspace}
+            onWsChanged={() => setRefresh((n) => n + 1)}
+          />
+        )}
+
         {screen === "modules" && <ModulesScreen />}
 
         {screen === "templates" && <TemplatesScreen />}
@@ -1047,9 +1057,6 @@ export default function App() {
             opts={opts}
             setOpt={setOpt}
             lastTarget={scans[0]?.target ?? ""}
-            workspaces={workspaces}
-            activeWs={activeWs}
-            onWsChanged={() => setRefresh((n) => n + 1)}
           />
         )}
 

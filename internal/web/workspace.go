@@ -187,6 +187,89 @@ func (s *Server) workspaceRecon(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ---- extracted-information inventory (Session 6) ----
+
+// workspaceExtracted aggregates the loot across every scan in the
+// workspace: intel entries from the persisted target models (endpoints,
+// hidden parameters, DOM sinks, secrets baked into bundles, source maps,
+// third-party scripts) plus secret/exposed-file findings. Deduped by
+// kind+value, newest scan wins. Values stay as the source stored them —
+// secrets were masked at detection time, and no scraped PII is included:
+// this is inventory + proofs, not harvested content.
+func (s *Server) workspaceExtracted(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.workspaceOr404(w, r)
+	if !ok {
+		return
+	}
+	scans, err := s.Store.ListWorkspaceScans(ws.ID, 100)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	type extractedEntry struct {
+		Kind    string `json:"kind"`
+		Value   string `json:"value"`
+		File    string `json:"file,omitempty"`
+		Context string `json:"context,omitempty"`
+		ScanID  string `json:"scan_id"`
+		Target  string `json:"target"`
+		When    string `json:"when,omitempty"`
+	}
+	entries := []extractedEntry{}
+	counts := map[string]int{}
+	seen := map[string]bool{}
+	add := func(kind, value, file, context, scanID, target, when string) {
+		key := kind + "|" + value
+		if value == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		entries = append(entries, extractedEntry{
+			Kind: kind, Value: value, File: file, Context: context,
+			ScanID: scanID, Target: target, When: when,
+		})
+		counts[kind]++
+	}
+	for _, sc := range scans {
+		when := ""
+		if sc.StartedAt != nil {
+			when = sc.StartedAt.Format("2006-01-02 15:04")
+		}
+		if profile, _ := s.Store.GetProfile(sc.ID); profile != nil {
+			for _, e := range profile.Intel {
+				add(e.Kind, e.Value, e.File, e.Context, sc.ID, sc.Target, when)
+			}
+		}
+		// secret and exposed-file findings are inventory material too
+		// (secrets are masked at detection time — the finding carries the
+		// masked form, never the raw value)
+		if fs, _ := s.Store.ListFindings(sc.ID); fs != nil {
+			for _, f := range fs {
+				switch f.Module {
+				case "secrets":
+					v := f.Title
+					if f.Asset != "" {
+						v = f.Title + " — " + f.Asset
+					}
+					add("secret", v, f.Asset, "", sc.ID, sc.Target, when)
+				case "exposed_files":
+					add("exposed-file", f.Asset, f.Asset, f.Title, sc.ID, sc.Target, when)
+				}
+			}
+		}
+	}
+	if entries == nil {
+		entries = []extractedEntry{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"workspace": ws,
+		"entries":   entries,
+		"counts":    counts,
+		"scans":     len(scans),
+	})
+}
+
 func hostOf(raw string) string {
 	i := strings.Index(raw, "://")
 	rest := raw

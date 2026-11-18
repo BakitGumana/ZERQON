@@ -30,7 +30,8 @@ export function Palette(props: {
   const items = useMemo<Item[]>(() => {
     const nav: Item[] = (
       [
-        ["dashboard", "Go to Dashboard"], ["scan", "Go to Scan"], ["findings", "Go to Findings"],
+        ["dashboard", "Go to Dashboard"], ["scan", "Go to Scan"], ["workspaces", "Go to Workspaces"],
+        ["findings", "Go to Findings"],
         ["target", "Go to Target model"], ["reasoning", "Go to Reasoning"], ["history", "Go to History"],
         ["modules", "Go to Modules"], ["templates", "Go to Templates"], ["settings", "Go to Settings"],
       ] as Array<[ScreenKey, string]>

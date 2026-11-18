@@ -1,0 +1,184 @@
+import { useEffect, useState } from "react";
+import { api, type Scan, type Workspace } from "../api";
+
+// Workspaces screen (Session 6): promoted from a Settings tab to a
+// first-class screen. A workspace groups one program's scans; its
+// asset-value context is the impact-economics input — chains, reports
+// and bounty exports lead with what the target actually holds. Each
+// card shows live counts (scans, notes, recon entries, third-party
+// ecosystem hosts) and a "use" action that switches the whole console
+// to that workspace.
+export function WorkspacesScreen(props: {
+  workspaces?: Workspace[];
+  activeWs?: string;
+  onWorkspace?: (id: string) => void;
+  onWsChanged?: () => void;
+}) {
+  const [wss, setWss] = useState<Workspace[]>(props.workspaces ?? []);
+  const [scans, setScans] = useState<Scan[]>([]);
+  const [counts, setCounts] = useState<Record<string, { scans: number; notes: number; recon: number; eco: number }>>({});
+  const [editing, setEditing] = useState<string>(""); // workspace id being edited
+  const [name, setName] = useState("");
+  const [scopeDoc, setScopeDoc] = useState("");
+  const [assetCtx, setAssetCtx] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    api.listWorkspaces().then(setWss).catch(() => setWss([]));
+    api.listScans().then(setScans).catch(() => setScans([]));
+  }, []);
+
+  useEffect(() => {
+    // per-workspace counts: scans come from the already-loaded list;
+    // notes and recon come from their per-workspace endpoints.
+    let cancelled = false;
+    const load = async () => {
+      const next: typeof counts = {};
+      await Promise.all(
+        wss.map(async (w) => {
+          const [notes, recon] = await Promise.all([
+            api.workspaceNotes(w.id).catch(() => []),
+            api.workspaceRecon(w.id).catch(() => ({ recon: [], ecosystem: [] })),
+          ]);
+          if (cancelled) return;
+          next[w.id] = {
+            scans: scans.filter((s) => s.workspace_id === w.id).length,
+            notes: (notes as unknown[]).length,
+            recon: (recon.recon ?? []).length,
+            eco: (recon.ecosystem ?? []).length,
+          };
+        }),
+      );
+      if (!cancelled) setCounts(next);
+    };
+    void load();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wss, scans]);
+
+  const reload = () => {
+    api.listWorkspaces().then(setWss).catch(() => setWss([]));
+    props.onWsChanged?.();
+  };
+
+  const startEdit = (w: Workspace) => {
+    setEditing(w.id);
+    setCreating(false);
+    setName(w.name);
+    setScopeDoc(w.scope_doc);
+    setAssetCtx(w.asset_context);
+  };
+
+  const blank = () => {
+    setName(""); setScopeDoc(""); setAssetCtx("");
+  };
+
+  const save = async (id: string) => {
+    setErr("");
+    try {
+      if (id === "new") {
+        await api.createWorkspace({ name: name.trim(), scope_doc: scopeDoc, asset_context: assetCtx });
+      } else {
+        await api.updateWorkspace(id, { name: name.trim(), scope_doc: scopeDoc, asset_context: assetCtx });
+      }
+      setEditing("");
+      setCreating(false);
+      reload();
+    } catch (e) {
+      setErr(String(e));
+    }
+  };
+
+  const remove = async (id: string) => {
+    setErr("");
+    try {
+      await api.deleteWorkspace(id);
+      reload();
+    } catch (e) {
+      setErr(String(e));
+    }
+  };
+
+  const wsEditForm = (id: string) => (
+    <div className="ws-edit">
+      <label className="set-card-label">
+        Name
+        <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme program" />
+      </label>
+      <label className="set-card-label">
+        Scope document
+        <input type="text" value={scopeDoc} onChange={(e) => setScopeDoc(e.target.value)} placeholder="*.acme.com + api.acme.com (authorized)" />
+      </label>
+      <label className="set-card-label">
+        Asset-value context (impact economics)
+        <textarea
+          value={assetCtx}
+          onChange={(e) => setAssetCtx(e.target.value)}
+          placeholder="fintech LMS holding 40,000 student PII records"
+          rows={2}
+        />
+        <span className="muted small">What the target holds — the engine phrases chain narratives, reports and bounty submissions against this.</span>
+      </label>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button className="btn-primary" onClick={() => void save(id)}>{id === "new" ? "Create" : "Save"}</button>
+        <button className="btn-back" onClick={() => { setEditing(""); setCreating(false); }}>Cancel</button>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <h2 className="sect">Workspaces</h2>
+      <p className="muted small" style={{ marginBottom: 14 }}>
+        One workspace per program. The active workspace (pickable in the sidebar) drives the asset-value
+        context used by impact economics, the monitoring baseline, and the workspace-wide inventory.
+      </p>
+      {err && <div className="panel err mono small">{err}</div>}
+      <div className="lgrid">
+        {wss.map((w) => {
+          const c = counts[w.id] ?? { scans: 0, notes: 0, recon: 0, eco: 0 };
+          const active = w.id === props.activeWs;
+          return (
+            <div key={w.id} className={`lcard ${active ? "ws-active" : ""}`}>
+              {editing === w.id ? (
+                wsEditForm(w.id)
+              ) : (
+                <>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                    <b style={{ fontSize: 14 }}>{w.name}</b>
+                    {w.id === "default" && <span className="chip info">default</span>}
+                    {active && <span className="chip ok">active</span>}
+                  </div>
+                  <div className="mono small" style={{ marginBottom: 4 }}>
+                    {w.asset_context || <span className="muted">no asset context — impact phrasing falls back to severity labels</span>}
+                  </div>
+                  {w.scope_doc && <div className="mono small muted" style={{ marginBottom: 4 }}>scope: {w.scope_doc}</div>}
+                  <div className="mono small muted" style={{ marginBottom: 12 }}>
+                    {c.scans} scan{c.scans === 1 ? "" : "s"} · {c.notes} note{c.notes === 1 ? "" : "s"} · {c.recon} recon · {c.eco} third-party host{c.eco === 1 ? "" : "s"}
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {!active && props.onWorkspace && (
+                      <button className="btn-curl" onClick={() => props.onWorkspace!(w.id)}>Use</button>
+                    )}
+                    <button className="btn-curl" onClick={() => startEdit(w)}>Edit</button>
+                    {w.id !== "default" && (
+                      <button className="btn-stop" onClick={() => void remove(w.id)}>Delete</button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {creating ? (
+        <div className="panel set-card" style={{ marginTop: 14, maxWidth: 560 }}>{wsEditForm("new")}</div>
+      ) : (
+        <button className="btn-secondary" style={{ marginTop: 14 }} onClick={() => { setCreating(true); setEditing(""); blank(); }}>
+          + New workspace
+        </button>
+      )}
+    </>
+  );
+}

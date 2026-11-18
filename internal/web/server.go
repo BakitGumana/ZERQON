@@ -89,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/workspaces/{id}", s.deleteWorkspace)
 	mux.HandleFunc("GET /api/workspaces/{id}/scans", s.workspaceScans)
 	mux.HandleFunc("GET /api/workspaces/{id}/recon", s.workspaceRecon)
+	mux.HandleFunc("GET /api/workspaces/{id}/extracted", s.workspaceExtracted)
 	mux.HandleFunc("GET /api/workspaces/{id}/notes", s.workspaceNotes)
 	mux.HandleFunc("POST /api/workspaces/{id}/notes", s.workspaceNotes)
 	mux.HandleFunc("POST /api/workspaces/{id}/rerun", s.rerunWorkspace)

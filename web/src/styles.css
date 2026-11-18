@@ -807,6 +807,10 @@ th.sortable:hover { color: var(--accent); }
   background: rgba(108, 123, 255, 0.35);
   color: #FFFFFF;
 }
+.lcard.ws-active {
+  border-color: rgba(108, 123, 255, 0.55);
+  box-shadow: 0 0 0 1px rgba(108, 123, 255, 0.35), var(--shadow);
+}
 .ws-panel { margin-bottom: 14px; }
 .ws-mini { display: flex; gap: 8px; margin-top: 10px; color: var(--muted, #99A1B3); }
 .eco { word-break: break-all; }
