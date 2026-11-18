@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { authedURL } from "./api";
 
 // Terminal script shown in the landing hero: the reasoning layer at work —
 // target model, playbooks, honest suppression with reasons, impact-economics
@@ -115,7 +116,7 @@ export default function Landing({
   // live module count from the engine registry
   const [moduleCount, setModuleCount] = useState(42);
   useEffect(() => {
-    fetch("/api/modules")
+    fetch(authedURL("/api/modules"))
       .then((r) => r.json())
       .then((m) => Array.isArray(m) && m.length > 0 && setModuleCount(m.length))
       .catch(() => {});

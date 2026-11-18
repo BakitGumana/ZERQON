@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type Scan } from "../api";
+import { authedURL, type Scan } from "../api";
 import { Skeleton } from "../components/skeleton";
 
 type Delta = { title: string; severity: string; verdict: string; confidence: number; asset?: string; module?: string };
@@ -42,7 +42,7 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
     setData(null);
     setErr("");
     // empty against = let the server use the scan's recorded rerun baseline
-    fetch(`/api/scans/${baseId}/compare${againstId ? `?against=${encodeURIComponent(againstId)}` : ""}`)
+    fetch(authedURL(`/api/scans/${baseId}/compare${againstId ? `?against=${encodeURIComponent(againstId)}` : ""}`))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`api ${r.status}`))))
       .then((d: CompareData) => setData(d))
       .catch((e) => setErr(String(e.message || e)));
@@ -83,7 +83,7 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
           ))}
         </select>
         {data && baseId && (
-          <a className="btn-curl" href={`/api/scans/${baseId}/compare?${againstId ? `against=${encodeURIComponent(againstId)}&` : ""}format=md`} download
+          <a className="btn-curl" href={authedURL(`/api/scans/${baseId}/compare?${againstId ? `against=${encodeURIComponent(againstId)}&` : ""}format=md`)} download
             title="export the delta as a markdown changelog">↓ Delta MD</a>
         )}
       </div>

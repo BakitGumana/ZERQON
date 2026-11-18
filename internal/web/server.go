@@ -159,6 +159,16 @@ func (s *Server) tokenOK(r *http.Request) bool {
 	return r.URL.Query().Get("rmw_token") == s.Token
 }
 
+// shortID keeps the first 8 chars of a scan/workspace id for download
+// filenames — safe on short ids (tests, manual rows) where a bare [:8]
+// slice would panic.
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -341,7 +351,7 @@ func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
 	if ext == "" {
 		ext = "txt"
 	}
-	name := fmt.Sprintf("rmw-report-%s.%s", data.Scan.ID[:8], ext)
+	name := fmt.Sprintf("rmw-report-%s.%s", shortID(data.Scan.ID), ext)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.WriteHeader(http.StatusOK)
@@ -427,7 +437,7 @@ func (s *Server) compareScans(w http.ResponseWriter, r *http.Request) {
 	if strings.EqualFold(r.URL.Query().Get("format"), "md") {
 		md := renderCompareMarkdown(base, against, newF, resolvedF, changedF)
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="delta-%s-vs-%s.md"`, base[:8], against[:8]))
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="delta-%s-vs-%s.md"`, shortID(base), shortID(against)))
 		_, _ = w.Write([]byte(md))
 		return
 	}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Scan } from "../api";
+import { authedURL, type Scan } from "../api";
 import type { ScreenKey } from "./sidebar";
 
 // Command palette (Ctrl+K): jump to screens, scans and actions with a
@@ -46,7 +46,7 @@ export function Palette(props: {
     }
     if (props.scans[0]) {
       actions.push({ label: "Export latest report (Markdown)", hint: props.scans[0].target, run: () => {
-        window.open(`/api/scans/${props.scans[0].id}/report?format=md`, "_blank");
+        window.open(authedURL(`/api/scans/${props.scans[0].id}/report?format=md`), "_blank");
       } });
     }
     const scanItems: Item[] = props.scans.slice(0, 20).map((s) => ({

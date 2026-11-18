@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, defaultScanOptions, type Finding, type ModuleInfo, type Note, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
+import { api, authedURL, defaultScanOptions, type Finding, type ModuleInfo, type Note, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
 import { Sidebar, type ScreenKey } from "./components/sidebar";
@@ -146,7 +146,7 @@ function TemplatesScreen() {
   const [data, setData] = useState<{ templates: TemplateT[]; errors: string[] } | null>(null);
 
   useEffect(() => {
-    fetch("/api/templates")
+    fetch(authedURL("/api/templates"))
       .then((r) => {
         if (!r.ok) throw new Error(`api ${r.status}`);
         return r.json();
@@ -1100,15 +1100,15 @@ export default function App() {
                   <span className="muted small mono" style={{ alignSelf: "center" }}>
                     {openScan.mode} · {openScan.requests.toLocaleString()} req · {fmtDuration(openScan.duration_seconds)}
                   </span>
-                  <a className="btn-curl" href={`/api/scans/${openScan.id}/bounty`} download
+                  <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/bounty`)} download
                     onClick={() => { setFlag("exported"); showToast("bounty submission export started (impact-first)", "ok"); }}>↓ Bounty</a>
-                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=md`} download
+                  <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/report?format=md`)} download
                     onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ Markdown</a>
-                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=html`} download
+                  <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/report?format=html`)} download
                     onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ HTML</a>
-                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=pdf`} download
+                  <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/report?format=pdf`)} download
                     onClick={() => { setFlag("exported"); showToast("PDF export started (uses headless Chrome)", "ok"); }}>↓ PDF</a>
-                  <a className="btn-curl" href={`/api/scans/${openScan.id}/report?format=json`} download
+                  <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/report?format=json`)} download
                     onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ JSON</a>
                 </span>
               </div>

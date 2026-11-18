@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { reqText, type Scan } from "../api";
+import { authedURL, reqText, type Scan } from "../api";
 import { Skeleton } from "../components/skeleton";
 
 // Export screen (Session 6): every deliverable in one place.
@@ -149,11 +149,11 @@ export function ExportScreen(props: {
             <div className="panel soon"><p><b>No completed scans in this workspace.</b></p></div>
           ) : (
             <div className="pill-row" style={{ flexWrap: "wrap", gap: 8 }}>
-              <a className="btn-curl" href={`/api/scans/${scanId}/report?format=md`} download>Markdown</a>
-              <a className="btn-curl" href={`/api/scans/${scanId}/report?format=html`} download>HTML</a>
-              <a className="btn-curl" href={`/api/scans/${scanId}/report?format=json`} download>JSON</a>
-              <a className="btn-curl" href={`/api/scans/${scanId}/report?format=pdf`} download>PDF (headless Chrome)</a>
-              <a className="btn-curl" href={`/api/scans/${scanId}/bounty`} download>Bounty (per-scan)</a>
+              <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=md`)} download>Markdown</a>
+              <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=html`)} download>HTML</a>
+              <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=json`)} download>JSON</a>
+              <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=pdf`)} download>PDF (headless Chrome)</a>
+              <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/bounty`)} download>Bounty (per-scan)</a>
             </div>
           )}
         </>

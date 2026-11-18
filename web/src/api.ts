@@ -347,6 +347,15 @@ export async function reqText(url: string): Promise<string> {
   return r.text();
 }
 
+// authedURL is for plain <a href> links (report/bounty downloads, exports):
+// anchor clicks can't carry the X-RMW-Token header, so the per-launch token
+// rides in the query string, which the server's tokenOK() also accepts.
+// Without it every download button 403s ("file wasn't available on site").
+export function authedURL(path: string): string {
+  const sep = path.includes("?") ? "&" : "?";
+  return path + sep + tokenQS();
+}
+
 export const api = {
   listScans: () => req<Scan[]>("/api/scans"),
   getScan: (id: string) => req<{ scan: Scan; counts: Record<string, number> }>(`/api/scans/${id}`),

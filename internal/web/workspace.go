@@ -420,7 +420,7 @@ func (s *Server) bountyExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="bounty-`+id[:8]+`.md"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="bounty-`+shortID(id)+`.md"`)
 	_, _ = w.Write([]byte(report.Bounty(d)))
 }
 
@@ -468,10 +468,6 @@ func (s *Server) workspaceBounty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	safeID := ws.ID
-	if len(safeID) > 8 {
-		safeID = safeID[:8]
-	}
-	w.Header().Set("Content-Disposition", `attachment; filename="bounty-workspace-`+safeID+`.md"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="bounty-workspace-`+shortID(ws.ID)+`.md"`)
 	_, _ = w.Write([]byte(md))
 }
