@@ -70,6 +70,7 @@ func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().StringVar(&opts.oobListen, "oob-listen", "", "OOB callback listener address (default 127.0.0.1:8943)")
 	cmd.Flags().BoolVar(&opts.authEnabled, "auth", false, "use provided credentials for authenticated testing")
 	cmd.Flags().StringVar(&opts.authCookie, "auth-cookie", "", "raw Cookie header for authenticated requests")
+	cmd.Flags().StringVar(&opts.authCookieB, "auth-cookie-b", "", "second role's cookie — enables the multi-role A/B authorization matrix (auth_matrix module)")
 	cmd.Flags().StringVar(&opts.authLoginURL, "auth-login-url", "", "login page URL for form login")
 	cmd.Flags().StringVar(&opts.authUser, "auth-user", "", "username for form login")
 	cmd.Flags().StringVar(&opts.authPass, "auth-pass", "", "password for form login")

@@ -145,6 +145,7 @@ export type ScanOptions = {
   oob_listen: string;
   auth_enabled: boolean;
   auth_cookie: string;
+  auth_cookie_b: string; // second role's cookie — multi-role A/B (auth_matrix)
   auth_login_url: string;
   auth_username: string;
   auth_password: string;
@@ -181,6 +182,7 @@ export const defaultScanOptions: ScanOptions = {
   oob_listen: "",
   auth_enabled: false,
   auth_cookie: "",
+  auth_cookie_b: "",
   auth_login_url: "",
   auth_username: "",
   auth_password: "",
@@ -349,6 +351,7 @@ export const api = {
         oob_listen: o.oob_listen,
         auth_enabled: o.auth_enabled,
         auth_cookie: o.auth_cookie,
+        auth_cookie_b: o.auth_cookie_b,
         auth_login_url: o.auth_login_url,
         auth_username: o.auth_username,
         auth_password: o.auth_password,
@@ -439,6 +442,7 @@ export const api = {
         kev_feed: o.kev_feed,
         auth_enabled: o.auth_enabled,
         auth_cookie: o.auth_cookie,
+        auth_cookie_b: o.auth_cookie_b,
         auth_login_url: o.auth_login_url,
         auth_username: o.auth_username,
         auth_password: o.auth_password,

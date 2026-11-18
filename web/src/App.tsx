@@ -3,12 +3,14 @@ import { api, defaultScanOptions, type Finding, type ModuleInfo, type Note, type
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
 import { Sidebar } from "./components/sidebar";
+import { ShortcutsModal } from "./components/shortcuts";
 import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
 import { IntelScreen } from "./screens/intel";
 import { ReasoningScreen } from "./screens/reasoning";
 import { CompareScreen } from "./screens/compare";
 import { SettingsScreen } from "./screens/settings";
+import { HistoryScreen } from "./screens/history";
 import { Toasts, showToast } from "./components/toast";
 import { Palette } from "./components/palette";
 import { Repeater } from "./components/repeater";
@@ -845,21 +847,7 @@ export default function App() {
         runningTarget={liveTarget}
         onStopScan={(id) => { void stopScanById(id); showToast("scan stop requested", "info"); }}
       />
-      {shortcutsOpen && (
-        <div className="modal-back" onClick={() => setShortcutsOpen(false)}>
-          <div className="modal panel" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head"><h3>Keyboard shortcuts</h3></div>
-            <div className="modal-body kv">
-              <div><b className="mono">Ctrl/⌘ K</b> — command palette</div>
-              <div><b className="mono">g d/s/f/t/r/h/m/g</b> — go to dashboard/scan/findings/target/reasoning/history/modules/settings</div>
-              <div><b className="mono">?</b> — this overlay</div>
-              <div><b className="mono">Esc</b> — close overlays & drawer</div>
-              <div>In the evidence drawer: <b className="mono">Enter</b> confirm · <b className="mono">F</b> false-positive · <b className="mono">I</b> ignore · <b className="mono">C</b> copy probe</div>
-            </div>
-            <div className="modal-foot"><button className="btn-back" onClick={() => setShortcutsOpen(false)}>Close</button></div>
-          </div>
-        </div>
-      )}
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
       <Toasts />
       {replayFinding && (
         <Repeater
@@ -1042,38 +1030,12 @@ export default function App() {
         )}
 
         {screen === "history" && (
-          <>
-            <h2 className="sect">History</h2>
-            <div className="panel">
-              <table>
-                <thead>
-                  <tr><th>Target</th><th>Mode</th><th>Date</th><th>Duration</th><th>Requests</th><th>Status</th><th>Severity</th></tr>
-                </thead>
-                <tbody>
-                  {scans.map((s) => (
-                    <tr key={s.id} className="clickable" onClick={() => openScanById(s.id)}>
-                      <td className="mono">{s.target}</td>
-                      <td><span className="chip info">{s.mode}</span></td>
-                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
-                      <td className="mono">{fmtDuration(s.duration_seconds)}</td>
-                      <td className="mono">{s.requests.toLocaleString()}</td>
-                      <td>
-                        <StatusRing scan={s} />
-                        {s.status === "running" ? (
-                          <button className="btn-stop small" aria-label="stop scan" title="stop scan" onClick={(e) => { e.stopPropagation(); void stopScanById(s.id); }}>
-                            ■
-                          </button>
-                        ) : (
-                          <button className="btn-back small" aria-label="delete scan" title="delete scan" onClick={(e) => { e.stopPropagation(); void deleteScanById(s.id); }}>✕</button>
-                        )}
-                      </td>
-                      <td><SevCounts counts={s.counts} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
+          <HistoryScreen
+            scans={scans}
+            onOpenScan={openScanById}
+            onStop={(id) => void stopScanById(id)}
+            onDelete={(id) => void deleteScanById(id)}
+          />
         )}
 
         {screen === "modules" && <ModulesScreen />}

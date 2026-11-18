@@ -58,6 +58,7 @@ type scanOptions struct {
 	oobListen        string
 	authEnabled      bool
 	authCookie       string
+	authCookieB      string // second role's cookie (multi-role A/B)
 	authLoginURL     string
 	authUser         string
 	authPass         string
@@ -143,6 +144,7 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.OOBListen = opts.oobListen
 	settings.AuthEnabled = opts.authEnabled
 	settings.AuthCookie = opts.authCookie
+	settings.AuthCookieB = strings.TrimSpace(opts.authCookieB)
 	settings.AuthLoginURL = opts.authLoginURL
 	settings.AuthUsername = opts.authUser
 	settings.AuthPassword = opts.authPass

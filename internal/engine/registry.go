@@ -32,6 +32,7 @@ func DefaultRegistry() []core.Module {
 		vuln.SSRF{},
 		vuln.IDOR{},
 		vuln.Auth{},
+		vuln.AuthMatrix{},
 		vuln.Browser{},
 		vuln.DOMXSS{},
 		vuln.HTTPOOB{},

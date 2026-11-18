@@ -32,11 +32,19 @@ const canaryJS = "window.__rmwCanary=1337"
 // in one: whichever DOM sink consumes it, the marker gets set.
 const canaryPayload = `"><img src=x onerror="` + canaryJS + `"><script>` + canaryJS + `</script>`
 
+// execCanaryPayload is the JS-context variant for EXEC sinks (eval, new
+// Function, string setTimeout): when the site's own JS passes the source
+// to such a sink, the bare assignment executes and sets the marker —
+// no HTML breakout needed (Session 5: sink-targeted payloads).
+const execCanaryPayload = "window.__rmwCanary=1337"
+
 // domTarget is one injection point.
 type domTarget struct {
 	u        string
 	name     string
-	fragOnly bool // page without parameters: fragment canary only
+	fragOnly bool   // page without parameters: fragment canary only
+	fromJS   bool   // discovered from the site's own JS intel (Session 5)
+	sinkKind string // html | exec | "" (unknown) — from intel sink analysis
 }
 
 // errBrowserDead lives in browser_setup.go (shared with the browser module).
@@ -102,6 +110,16 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 		return targets[i].u < targets[j].u
 	})
+
+	// Session 5: sink-targeted targeting. The brain's JS intel records the
+	// parameters the site's OWN client-side code reads (searchParams.get
+	// etc.) and the DOM sinks it feeds. Those params are the textbook DOM
+	// XSS sources — render them in their own pass (own budget) with a
+	// payload variant chosen by sink class.
+	intelTg, sinkKind := intelDomTargets(mc)
+	if len(intelTg) > 0 {
+		brain.Reason(mc, "hypothesis", fmt.Sprintf("dom_xss: %d JS-intel parameter(s) queued as sink-targeted sources (the site's own code reads them; sink class %q)", len(intelTg), sinkKind))
+	}
 
 	// one tab for the whole module run, bounded by a module deadline:
 	// per-render cancellation poisons a shared tab (chromedp v0.23).
@@ -231,6 +249,53 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 		}
 	}
+
+	// Pass 3 (Session 5): JS-intel sources — parameters the site's own
+	// client-side code reads. Own budget so the earlier passes can't
+	// starve them; when the intel shows EXEC sinks (eval/new Function/
+	// string setTimeout) and the HTML canary did not execute, retry with
+	// the JS-context canary, which is what those sinks can consume.
+	intelBudget := max / 4
+	intelRenders := 0
+	for _, tg := range intelTg {
+		if intelRenders >= intelBudget || ctx.Err() != nil || bctx.Err() != nil || !mc.CanRequest(ctx) {
+			return nil
+		}
+		intelRenders++
+		probeURL, _ := url.Parse(tg.u)
+		q := probeURL.Query()
+		q.Set(tg.name, canaryPayload)
+		probeURL.RawQuery = q.Encode()
+		u := probeURL.String()
+		ok, err := render(u)
+		if err != nil {
+			if errors.Is(err, errBrowserDead) {
+				return nil
+			}
+			continue
+		}
+		if ok {
+			brain.Reason(mc, "conclusion", fmt.Sprintf("dom_xss: %s %q — canary EXECUTED (JS-intel source, sink class %q), confirmed twice by real execution", tg.u, tg.name, tg.sinkKind))
+			if err := report(tg, "js-intel", u); err != nil {
+				return err
+			}
+			continue
+		}
+		// exec-sink variant: bare JS assignment (no HTML breakout)
+		if tg.sinkKind != "exec" || intelRenders >= intelBudget || bctx.Err() != nil {
+			continue
+		}
+		intelRenders++
+		q.Set(tg.name, execCanaryPayload)
+		probeURL.RawQuery = q.Encode()
+		ue := probeURL.String()
+		if ok, err := render(ue); err == nil && ok {
+			brain.Reason(mc, "conclusion", fmt.Sprintf("dom_xss: %s %q — EXEC-sink canary executed via the JS-context payload (site code passes this source into an eval-family sink)", tg.u, tg.name))
+			if err := report(tg, "js-intel-exec", ue); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -242,4 +307,80 @@ func countFrag(targets []domTarget) int {
 		}
 	}
 	return n
+}
+
+// intelDomTargets derives sink-targeted sources from the brain's JS intel
+// (Session 5): parameters the site's own code reads become injection
+// points on the pages that plausibly host them, and the detected sink
+// class picks the payload variant. Returns (targets, dominant sink class).
+// Pure: no I/O, unit-testable.
+func intelDomTargets(mc *core.ModuleContext) ([]domTarget, string) {
+	b := mc.Shared.Brain()
+	if b == nil {
+		return nil, ""
+	}
+	sinkKind := classifySinks(b.Intel)
+	covered := map[string]bool{}
+	for u, names := range mc.Shared.Params() {
+		for _, n := range names {
+			covered[u+"|"+n] = true
+		}
+	}
+	pages := mc.Shared.Pages()
+	var out []domTarget
+	seenParam := map[string]bool{}
+	for _, e := range b.Intel {
+		if e.Kind != "param" || e.Value == "" || seenParam[e.Value] {
+			continue
+		}
+		seenParam[e.Value] = true
+		placed := false
+		for _, pg := range pages {
+			if covered[pg+"|"+e.Value] {
+				continue // already a crawl-level target
+			}
+			if len(out) >= 5 {
+				return out, sinkKind
+			}
+			// one intel source per page at most: the site's JS usually
+			// reads params on the page that loads it
+			if !placed {
+				out = append(out, domTarget{u: pg, name: e.Value, fromJS: true, sinkKind: sinkKind})
+				placed = true
+			}
+		}
+		if !placed && len(out) < 5 {
+			// no page context: the base target still exercises the source
+			if base, err := core.BaseURL(mc.Settings.Target); err == nil && !covered[base+"|"+e.Value] {
+				out = append(out, domTarget{u: base, name: e.Value, fromJS: true, sinkKind: sinkKind})
+			}
+		}
+	}
+	return out, sinkKind
+}
+
+// classifySinks inspects intel sink expressions: exec sinks (eval/new
+// Function/string setTimeout) take the JS-context canary; everything else
+// (innerHTML/outerHTML/document.write/insertAdjacentHTML) is an HTML sink.
+func classifySinks(intel []core.IntelEntry) string {
+	kind := ""
+	for _, e := range intel {
+		if e.Kind != "sink" {
+			continue
+		}
+		v := strings.ToLower(e.Value)
+		switch {
+		case strings.Contains(v, "eval") ||
+			strings.Contains(v, "new function") ||
+			strings.Contains(v, "settimeout(\"") || strings.Contains(v, "settimeout('") ||
+			strings.Contains(v, "setinterval(\"") || strings.Contains(v, "setinterval('"):
+			if kind != "html" {
+				kind = "exec" // html wins only when both exist; keep first non-html
+			}
+		case strings.Contains(v, "innerhtml") || strings.Contains(v, "outerhtml") ||
+			strings.Contains(v, "document.write") || strings.Contains(v, "insertadjacenthtml"):
+			kind = "html"
+		}
+	}
+	return kind
 }

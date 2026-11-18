@@ -68,8 +68,12 @@ type ScanSettings struct {
 	// user copies their session) or login credentials (form login is
 	// attempted once at scan start). Credentials stay local to this
 	// machine's config/db and are never written into reports.
+	// AuthCookieB (Session 5, multi-role A/B): an OPTIONAL second session
+	// cookie for a different role — the auth_matrix module diffs access
+	// between role A, role B and anonymous on privileged URLs.
 	AuthEnabled  bool   `json:"auth_enabled"`
 	AuthCookie   string `json:"auth_cookie,omitempty"`    // raw Cookie header value
+	AuthCookieB  string `json:"auth_cookie_b,omitempty"`  // second role's cookie (A/B testing)
 	AuthLoginURL string `json:"auth_login_url,omitempty"` // form login page
 	AuthUsername string `json:"auth_username,omitempty"`
 	AuthPassword string `json:"auth_password,omitempty"`

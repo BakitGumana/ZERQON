@@ -11,7 +11,7 @@ Authorised website vulnerability assessment — with a **verification engine** t
 
 ## What it does
 
-- **41 modules** — 9 recon (DNS, subdomains, CT logs, Wayback, crawl, tech, ports, secrets, JS analysis) + 32 vulnerability checks (headers, CVEs, TLS, API discovery, cloud buckets, email security, SQLi, XSS, DOM XSS, SSRF, IDOR, open redirect, CORS, CSRF, GraphQL, subdomain takeover, exposed files, auth, host header, cache deception, session, browser rendering, brain, playbooks, SSTI, prototype pollution, mass assignment, header reflection, reset poisoning, race detection, business logic)
+- **42 modules** — 9 recon (DNS, subdomains, CT logs, Wayback, crawl, tech, ports, secrets, JS analysis) + 33 vulnerability checks (headers, CVEs, TLS, API discovery, cloud buckets, email security, SQLi, XSS, DOM XSS, SSRF, IDOR, open redirect, CORS, CSRF, GraphQL, subdomain takeover, exposed files, auth, host header, cache deception, session, browser rendering, brain, playbooks, SSTI, prototype pollution, mass assignment, header reflection, reset poisoning, race detection, business logic, auth matrix)
 - **Verification engine** — every candidate is verified before it becomes a finding: baseline diffing, soft-404 suppression, WAF detection, and re-send reproducibility rounds
 - **Honest verdicts** — `vulnerable`, `suspected`, `inconclusive`, or `filtered`, each with a calibrated confidence score
 - **DOM XSS by execution** — the `dom_xss` module renders pages in headless Chrome/Edge and only reports canaries that actually execute in a DOM sink, confirmed twice

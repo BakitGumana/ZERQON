@@ -391,30 +391,24 @@ func (s *Server) compareScans(w http.ResponseWriter, r *http.Request) {
 	}
 	baseMap, otherMap := byFP(baseFindings), byFP(otherFindings)
 
-	type delta struct {
-		Title      string  `json:"title"`
-		Severity   string  `json:"severity"`
-		Verdict    string  `json:"verdict"`
-		Confidence float64 `json:"confidence"`
-		Asset      string  `json:"asset,omitempty"`
-	}
+	type delta = scanDelta
 	var newF, resolvedF, changedF []delta
 	for fp, f := range baseMap {
 		o, ok := otherMap[fp]
 		if !ok {
-			newF = append(newF, delta{f.Title, string(f.Severity), string(f.Verdict), f.Confidence, f.Asset})
+			newF = append(newF, delta{f.Title, string(f.Severity), string(f.Verdict), f.Confidence, f.Asset, f.Module})
 			continue
 		}
 		if f.Severity != o.Severity || f.Verdict != o.Verdict || abs64(f.Confidence-o.Confidence) > 0.1 {
 			changedF = append(changedF, delta{
 				Title:    f.Title + fmt.Sprintf(" (%s→%s, %.0f%%→%.0f%%)", o.Severity, f.Severity, o.Confidence*100, f.Confidence*100),
-				Severity: string(f.Severity), Verdict: string(f.Verdict), Confidence: f.Confidence, Asset: f.Asset,
+				Severity: string(f.Severity), Verdict: string(f.Verdict), Confidence: f.Confidence, Asset: f.Asset, Module: f.Module,
 			})
 		}
 	}
 	for fp, o := range otherMap {
 		if _, ok := baseMap[fp]; !ok {
-			resolvedF = append(resolvedF, delta{o.Title, string(o.Severity), string(o.Verdict), o.Confidence, o.Asset})
+			resolvedF = append(resolvedF, delta{o.Title, string(o.Severity), string(o.Verdict), o.Confidence, o.Asset, o.Module})
 		}
 	}
 	if newF == nil {
@@ -426,11 +420,58 @@ func (s *Server) compareScans(w http.ResponseWriter, r *http.Request) {
 	if changedF == nil {
 		changedF = []delta{}
 	}
+
+	// markdown delta export (compare polish, Session 5)
+	if strings.EqualFold(r.URL.Query().Get("format"), "md") {
+		md := renderCompareMarkdown(base, against, newF, resolvedF, changedF)
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="delta-%s-vs-%s.md"`, base[:8], against[:8]))
+		_, _ = w.Write([]byte(md))
+		return
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"base": base, "against": against,
 		"new": newF, "resolved": resolvedF, "changed": changedF,
+		"counts":  map[string]int{"new": len(newF), "resolved": len(resolvedF), "changed": len(changedF)},
 		"summary": fmt.Sprintf("%d new · %d resolved · %d changed", len(newF), len(resolvedF), len(changedF)),
 	})
+}
+
+// renderCompareMarkdown renders the delta as a markdown changelog.
+func renderCompareMarkdown(base, against string, newF, resolvedF, changedF []scanDelta) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Scan delta — %s vs %s\n\n", base, against)
+	fmt.Fprintf(&b, "**%d new · %d resolved · %d changed**\n\n", len(newF), len(resolvedF), len(changedF))
+	section := func(name string, items []scanDelta) {
+		fmt.Fprintf(&b, "## %s (%d)\n\n", name, len(items))
+		if len(items) == 0 {
+			b.WriteString("- none\n\n")
+			return
+		}
+		for _, d := range items {
+			fmt.Fprintf(&b, "- **[%s/%s %.0f%%]** %s", d.Severity, d.Verdict, d.Confidence*100, d.Title)
+			if d.Asset != "" {
+				fmt.Fprintf(&b, " — `%s`", d.Asset)
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
+	section("New", newF)
+	section("Resolved", resolvedF)
+	section("Changed", changedF)
+	return b.String()
+}
+
+// scanDelta is one compared finding in the monitoring delta view.
+type scanDelta struct {
+	Title      string  `json:"title"`
+	Severity   string  `json:"severity"`
+	Verdict    string  `json:"verdict"`
+	Confidence float64 `json:"confidence"`
+	Asset      string  `json:"asset,omitempty"`
+	Module     string  `json:"module,omitempty"`
 }
 
 func abs64(v float64) float64 {
@@ -580,6 +621,7 @@ type startScanBody struct {
 	// Authenticated testing (local-only; never echoed into reports)
 	AuthEnabled  bool   `json:"auth_enabled"`
 	AuthCookie   string `json:"auth_cookie"`
+	AuthCookieB  string `json:"auth_cookie_b"` // second role's cookie (multi-role A/B)
 	AuthLoginURL string `json:"auth_login_url"`
 	AuthUsername string `json:"auth_username"`
 	AuthPassword string `json:"auth_password"`
@@ -665,6 +707,7 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 	}
 	settings.AuthEnabled = body.AuthEnabled
 	settings.AuthCookie = body.AuthCookie
+	settings.AuthCookieB = strings.TrimSpace(body.AuthCookieB)
 	settings.AuthLoginURL = body.AuthLoginURL
 	settings.AuthUsername = body.AuthUsername
 	settings.AuthPassword = body.AuthPassword

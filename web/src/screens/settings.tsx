@@ -437,11 +437,23 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
         </div>
 
         {!opts.auth_login_url ? (
-          <label className="set-card-label">
-            Cookie header value
-            <input type="password" placeholder="MoodleSession=abc123; other=x" value={opts.auth_cookie}
-              onChange={(e) => setOpt("auth_cookie", e.target.value)} disabled={!opts.auth_enabled} />
-          </label>
+          <>
+            <label className="set-card-label">
+              Cookie header value (role A)
+              <input type="password" placeholder="MoodleSession=abc123; other=x" value={opts.auth_cookie}
+                onChange={(e) => setOpt("auth_cookie", e.target.value)} disabled={!opts.auth_enabled} />
+            </label>
+            <label className="set-card-label">
+              Second role's cookie (role B — optional, enables the multi-role A/B matrix)
+              <input type="password" placeholder="session=…; a DIFFERENT role's cookie" value={opts.auth_cookie_b}
+                onChange={(e) => setOpt("auth_cookie_b", e.target.value)} disabled={!opts.auth_enabled} />
+            </label>
+            <p className="muted small">
+              With two roles configured, the auth_matrix module diffs access on privileged URLs:
+              anonymous access to authenticated pages (high) and identical content across roles (medium)
+              become findings; working separation is recorded as confirmation, not noise.
+            </p>
+          </>
         ) : (
           <>
             <label className="set-card-label">

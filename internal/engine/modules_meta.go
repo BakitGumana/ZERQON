@@ -388,6 +388,15 @@ var moduleMeta = map[string]ModuleInfo{
 		Probes:   []string{"POST /checkout item=1 qty=-1"},
 		FPGuards: []string{"Positive control required; success markers must be present and rejection text absent; WAF-blocked probes skipped; suspected verdict pending object review"},
 	},
+	"auth_matrix": {
+		Name: "auth_matrix", Category: "vuln",
+		Summary:  "Multi-role A/B: diffs access to privileged URLs across role A, role B and anonymous.",
+		Checks:   []string{"anonymous access to authenticated pages", "no role separation between the two configured sessions", "role separation working (recorded as confirmation)"},
+		How:      "Fetches each privileged-looking URL three ways — the configured session (role A), the optional second cookie (role B), and deliberately anonymous — and diffs status + normalized body similarity.",
+		Where:    "Privileged-looking crawl results (admin/user/profile/settings/dashboard/account paths).",
+		Probes:   []string{"GET /admin as role A", "GET /admin with Cookie: (empty)", "GET /admin with Cookie: <role B>"},
+		FPGuards: []string{"Similarity threshold absorbs 200-with-login-page responses; role-separation successes are recorded as beliefs, never findings; requires a configured session to run at all"},
+	},
 }
 
 // ModuleInfoFor returns the metadata for one module (zero value if unmapped —

@@ -416,9 +416,13 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 			fmt.Sprintf("(SELECT SLEEP(%d))", sleep),
 		)
 	}
-	median := in.baselineTiming(ctx, mc, p)
+	median, terr := in.baselineTiming(ctx, mc, p)
+	if terr != nil {
+		brain.Reason(mc, "suppressed", fmt.Sprintf("injection: %s %q - baseline timing samples failed (%v), skipping time-based probes honestly", p.u, p.name, terr))
+		return nil
+	}
 	if median <= 0 || median > 2*time.Second {
-		brain.Reason(mc, "suppressed", fmt.Sprintf("injection: %s %q — baseline timing unstable (%v), skipping time-based probes honestly", p.u, p.name, median))
+		brain.Reason(mc, "suppressed", fmt.Sprintf("injection: %s %q - baseline timing unstable (%v), skipping time-based probes honestly", p.u, p.name, median))
 		return nil
 	}
 	threshold := median + time.Duration(sleep)*time.Second*8/10
@@ -463,23 +467,24 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 	return nil
 }
 
-func (in Injection) baselineTiming(ctx context.Context, mc *core.ModuleContext, p param) time.Duration {
-	// the first sample reuses the shared baseline ("1") fetched earlier
+func (in Injection) baselineTiming(ctx context.Context, mc *core.ModuleContext, p param) (time.Duration, error) {
+	// three REAL fetches (the shared baseline cache would contribute a ~0
+	// sample that drags the median down). Windows timer quantization can
+	// measure a real sub-millisecond round trip as exactly 0 — such
+	// samples are floored to 1ms so the median reflects a network round
+	// trip, never a clock artifact.
 	var samples []time.Duration
 	for i := 0; i < 3; i++ {
 		start := time.Now()
-		if _, err := mc.Baseline(p.u+"|"+p.name+"|1", func() (*core.Probe, error) {
-			return mc.FetchScoped(ctx, setParam(p.u, p.name, "1"))
-		}); err != nil {
-			return 0
+		if _, err := mc.FetchScoped(ctx, setParam(p.u, p.name, "1")); err != nil {
+			return 0, fmt.Errorf("sample %d fetch: %w", i, err)
 		}
-		if i > 0 {
-			if _, err := mc.FetchScoped(ctx, setParam(p.u, p.name, "1")); err != nil {
-				return 0
-			}
+		d := time.Since(start)
+		if d <= 0 {
+			d = time.Millisecond
 		}
-		samples = append(samples, time.Since(start))
+		samples = append(samples, d)
 	}
 	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
-	return samples[1]
+	return samples[1], nil
 }
