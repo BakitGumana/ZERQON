@@ -1041,6 +1041,11 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		return
 	}
 	_ = s.Store.UpdateScanRequests(scanID, result.Requests)
+	// module coverage (Session 8): the engine's per-module outcome map
+	// lands in the scan metadata for the report's coverage section
+	if _, hasCoverage := result.Settings["coverage"]; hasCoverage {
+		_ = s.Store.UpdateScanMetadata(scanID, result.Settings)
+	}
 	_ = s.Store.FinishScan(result.ID, result.Status)
 	bus.Publish(core.Event{Kind: core.EventScanFinish, ScanID: scanID, Message: result.Status})
 

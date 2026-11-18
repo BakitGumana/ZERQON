@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/url"
@@ -11,6 +12,15 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+// ModuleCoverage records what one registry module did in a scan — the
+// auditor mission's completeness picture (Session 8).
+type ModuleCoverage struct {
+	Name    string `json:"name"`
+	Ran     bool   `json:"ran"`
+	Error   bool   `json:"error,omitempty"`
+	Skipped string `json:"skipped,omitempty"` // why it did not run
+}
 
 // HTTPDoer is the request interface modules use. Satisfied by
 // internal/httpclient.Client (built by the CLI, not by core, to avoid an
@@ -554,6 +564,44 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	}
 
 	result.Requests = shared.TotalRequests()
+
+	// Module coverage (Session 8): what every registry module did in this
+	// scan — ran, errored, or skipped WITH its reason. This is the
+	// auditor mission's completeness picture and it goes into the scan
+	// metadata for the report's coverage section.
+	if len(e.Registry) > 0 {
+		stMu.Lock()
+		snap := make(map[string]string, len(states))
+		for k, v := range states {
+			snap[k] = v
+		}
+		stMu.Unlock()
+		cov := make([]ModuleCoverage, 0, len(e.Registry))
+		for _, m := range e.Registry {
+			c := ModuleCoverage{Name: m.Name()}
+			if modeRank(m.MinMode()) > modeRank(settings.Mode) {
+				c.Skipped = "mode gate (" + string(m.MinMode()) + " above " + string(settings.Mode) + ")"
+			} else if len(allowed) > 0 && !allowed[m.Name()] {
+				c.Skipped = "excluded by user module set"
+			} else {
+				switch snap[m.Name()] {
+				case "done":
+					c.Ran = true
+				case "error":
+					c.Error = true
+				default:
+					c.Skipped = "not executed"
+				}
+			}
+			cov = append(cov, c)
+		}
+		if b, jerr := json.Marshal(cov); jerr == nil {
+			if result.Settings == nil {
+				result.Settings = map[string]string{}
+			}
+			result.Settings["coverage"] = string(b)
+		}
+	}
 
 	// A cancelled context means the user stopped the scan; keep partial
 	// results but report the honest status.

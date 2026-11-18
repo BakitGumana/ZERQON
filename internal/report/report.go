@@ -18,12 +18,14 @@ type Data struct {
 	Scan         *storage.ScanRow
 	Findings     []storage.Finding
 	Counts       map[string]int
-	Profile      *core.TargetModel  `json:"profile,omitempty"`   // target model when the scan ran with the reasoning layer
-	Workspace    *storage.Workspace `json:"workspace,omitempty"` // hunter workspace (impact economics, Session 3a)
-	Notes        []storage.Note     `json:"notes,omitempty"`     // hunter's notebook entries (Session 3c)
-	Now          string             `json:"now"`
-	Risk         int                `json:"risk"`
-	ParentScanID string             `json:"parent_scan_id,omitempty"` // set when this run is a pentester verification of an analyst scan (Session 7)
+	Profile      *core.TargetModel     `json:"profile,omitempty"`   // target model when the scan ran with the reasoning layer
+	Workspace    *storage.Workspace    `json:"workspace,omitempty"` // hunter workspace (impact economics, Session 3a)
+	Notes        []storage.Note        `json:"notes,omitempty"`     // hunter's notebook entries (Session 3c)
+	Now          string                `json:"now"`
+	Risk         int                   `json:"risk"`
+	ParentScanID string                `json:"parent_scan_id,omitempty"` // set when this run is a pentester verification of an analyst scan (Session 7)
+	Mission      string                `json:"mission,omitempty"`        // brain mission (Session 7)
+	Coverage     []core.ModuleCoverage `json:"coverage,omitempty"`       // per-module outcome map (Session 8)
 }
 
 // AssetContext returns the effective asset-value context: the workspace's,
@@ -71,6 +73,15 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 		Now:          time.Now().Format("2006-01-02 15:04"),
 		Risk:         storage.RiskScore(counts),
 		ParentScanID: scan.ParentScanID,
+		Mission:      scan.Mission,
+	}
+	// module coverage (Session 8): the engine's per-module outcome map
+	// rides in the scan metadata
+	if raw := scan.Metadata["coverage"]; raw != "" {
+		var cov []core.ModuleCoverage
+		if json.Unmarshal([]byte(raw), &cov) == nil {
+			data.Coverage = cov
+		}
 	}
 	// PII redaction (Session 6): evidence copied from responses may
 	// contain scraped personal data. Every renderer (md/html/json/sarif)
@@ -140,6 +151,9 @@ func renderMarkdown(d *Data) string {
 			parent = parent[:8]
 		}
 		fmt.Fprintf(&b, "**Handoff run:** this pentester run verified findings from analyst scan `%s` — it inherited that scan's target model and probed the focused assets.\n\n", parent)
+	}
+	if d.Mission != "" {
+		fmt.Fprintf(&b, "**Mission:** %s.\n\n", d.Mission)
 	}
 	b.WriteString(postureSentence(d))
 	b.WriteString("\n")
@@ -276,6 +290,43 @@ func renderMarkdown(d *Data) string {
 				ts = n.CreatedAt.Format("2006-01-02 15:04")
 			}
 			fmt.Fprintf(&b, "- %s%s\n", n.Body, ts)
+		}
+		b.WriteString("\n")
+	}
+
+	// ---- module coverage (Session 8): the auditor's completeness picture ----
+	if len(d.Coverage) > 0 {
+		ran, errored, skipped := 0, 0, 0
+		for _, c := range d.Coverage {
+			switch {
+			case c.Error:
+				errored++
+			case c.Ran:
+				ran++
+			default:
+				skipped++
+			}
+		}
+		fmt.Fprintf(&b, "\n## Module coverage\n\n")
+		fmt.Fprintf(&b, "%d of %d modules ran (%d errored, %d skipped).\n\n", ran, len(d.Coverage), errored, skipped)
+		for _, c := range d.Coverage {
+			switch {
+			case c.Error:
+				fmt.Fprintf(&b, "- %s — **errored**\n", c.Name)
+			case c.Ran:
+				// ran cleanly: listed compactly, no per-module prose
+			default:
+				fmt.Fprintf(&b, "- %s — *skipped: %s*\n", c.Name, c.Skipped)
+			}
+		}
+		if ran > 0 {
+			var ranList []string
+			for _, c := range d.Coverage {
+				if c.Ran {
+					ranList = append(ranList, c.Name)
+				}
+			}
+			fmt.Fprintf(&b, "\nRan: %s.\n", strings.Join(ranList, ", "))
 		}
 		b.WriteString("\n")
 	}
@@ -434,8 +485,8 @@ const htmlTmpl = `<!DOCTYPE html>
  ol li { margin-bottom: 6px; font-size: 13px; }
  .ribbon { font-size: 11px; color:#E58A45; border:1px solid rgba(229,138,69,.35); border-radius:6px; padding:6px 10px; margin: 8px 0; }
 </style></head><body>
-<h1>Scan report — {{.Scan.Target}}</h1>
-<p class="meta">ID {{.Scan.ID}} · mode {{.Scan.Mode}} · status {{.Scan.Status}} · {{len .Findings}} findings · generated {{.Now}}</p>
+<h1>Scan report - {{.Scan.Target}}</h1>
+<p class="meta">ID {{.Scan.ID}} · mode {{.Scan.Mode}}{{if .Mission}} · mission {{.Mission}}{{end}} · status {{.Scan.Status}} · {{len .Findings}} findings · generated {{.Now}}</p>
 
 <h2>Executive summary</h2>
 <div class="card">
@@ -453,6 +504,16 @@ const htmlTmpl = `<!DOCTYPE html>
   noise: p50 {{printf "%.0f" (mul .Profile.Noise.TimingP50 1000)}}ms · variance {{printf "%.0f" (mul .Profile.Noise.BodyVariance 100)}}% · soft-404 status {{.Profile.Noise.Soft404Status}}<br>
   parameters classified: {{len .Profile.Params}}
   </p>
+</div>
+{{end}}
+
+{{if .Coverage}}
+<h2>Module coverage</h2>
+<div class="card">
+  <p class="meta">{{$ran := 0}}{{$err := 0}}{{$skip := 0}}{{range .Coverage}}{{if .Error}}{{$err = add $err 1}}{{else if .Ran}}{{$ran = add $ran 1}}{{else}}{{$skip = add $skip 1}}{{end}}{{end}}
+  {{$ran}} of {{len .Coverage}} modules ran · {{$err}} errored · {{$skip}} skipped (mode gates and user exclusions are the honest reasons a module did not run).
+  </p>
+  {{if $skip}}<p class="meta"><b>Skipped:</b> {{range .Coverage}}{{if not (or .Ran .Error)}}{{.Name}} ({{.Skipped}}) · {{end}}{{end}}</p>{{end}}
 </div>
 {{end}}
 

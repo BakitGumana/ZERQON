@@ -57,7 +57,7 @@ func MissionSpecs() []MissionSpec {
 		},
 		{
 			Mission: MissionPentester, Ladder: ModeActive, BudgetMul: 1.2,
-			Emphasis:             []string{"chaining", "extraction", "injection", "auth_matrix"},
+			Emphasis:             []string{"injection", "idor", "auth_matrix", "ssrf", "ssti", "biz_logic"},
 			RequiresConfirmation: true,
 			Description:          "Proof of impact — chains, breach paths, read-only extraction evidence.",
 		},

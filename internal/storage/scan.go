@@ -38,6 +38,26 @@ func (s *Store) FinishScan(id, status string) error {
 	return err
 }
 
+// UpdateScanMetadata merges key/value pairs into the scan's metadata JSON
+// (Session 8: module coverage from the engine lands here).
+func (s *Store) UpdateScanMetadata(id string, kv map[string]string) error {
+	var raw string
+	if err := s.db.QueryRow(`SELECT COALESCE(metadata, '{}') FROM scans WHERE id = ?`, id).Scan(&raw); err != nil {
+		return err
+	}
+	meta := map[string]string{}
+	_ = json.Unmarshal([]byte(raw), &meta)
+	for k, v := range kv {
+		meta[k] = v
+	}
+	b, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE scans SET metadata = ? WHERE id = ?`, string(b), id)
+	return err
+}
+
 // DeleteScan removes a scan and all its children (findings, evidence,
 // assets, reasoning, profile, notes). FKs are enforced, so children go
 // first; a running scan must be stopped before deletion (caller checks).
