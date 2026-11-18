@@ -408,21 +408,21 @@ func renderSARIF(d *Data) ([]byte, error) {
 const htmlTmpl = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>RMW Report — {{.Scan.Target}}</title>
 <style>
- body { background:#0B0E14; color:#E8EBF2; font-family: system-ui, sans-serif; margin: 0 auto; max-width: 940px; padding: 30px; }
- h1 { font-size: 20px; } h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color:#99A1B3; margin-top: 30px; } h3 { margin-top: 24px; font-size: 15px; }
- .meta { color:#99A1B3; font-size: 13px; }
+ body { background:#0F172A; color:#E2E8F0; font-family: system-ui, sans-serif; margin: 0 auto; max-width: 940px; padding: 30px; }
+ h1 { font-size: 20px; } h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color:#94A3B8; margin-top: 30px; } h3 { margin-top: 24px; font-size: 15px; }
+ .meta { color:#94A3B8; font-size: 13px; }
  .risk { font-size: 34px; font-weight: 700; font-family: monospace; }
  table { width: 100%; border-collapse: collapse; margin-top: 16px; }
- th { text-align:left; color:#99A1B3; font-size: 11px; text-transform: uppercase; padding: 8px; border-bottom: 1px solid #232A38; }
- td { padding: 10px 8px; border-bottom: 1px solid #232A38; font-size: 13px; vertical-align: top; }
+ th { text-align:left; color:#94A3B8; font-size: 11px; text-transform: uppercase; padding: 8px; border-bottom: 1px solid #273449; }
+ td { padding: 10px 8px; border-bottom: 1px solid #273449; font-size: 13px; vertical-align: top; }
  .chip { padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; font-family: monospace; }
- .critical { background:#FF5C74; color:#160907; } .high { background:#FF9346; color:#180f06; }
- .medium { background:#F5C542; color:#171204; } .low { background:#4DA8FF; color:#081019; }
- .info { background:transparent; color:#99A1B3; border: 1px solid #232A38; }
- .rem { color:#3DD68C; font-size: 12px; }
- .card { background:#11151D; border:1px solid #232A38; border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
+ .critical { background:#DC6262; color:#FFFFFF; } .high { background:#E58A45; color:#FFFFFF; }
+ .medium { background:#D6A64F; color:#0F172A; } .low { background:#5B9BD5; color:#FFFFFF; }
+ .info { background:transparent; color:#8493A8; border: 1px solid #273449; }
+ .rem { color:#4EAD83; font-size: 12px; }
+ .card { background:#172033; border:1px solid #273449; border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
  ol li { margin-bottom: 6px; font-size: 13px; }
- .ribbon { font-size: 11px; color:#FF9346; border:1px solid rgba(255,147,70,.35); border-radius:6px; padding:6px 10px; margin: 8px 0; }
+ .ribbon { font-size: 11px; color:#E58A45; border:1px solid rgba(229,138,69,.35); border-radius:6px; padding:6px 10px; margin: 8px 0; }
 </style></head><body>
 <h1>Scan report — {{.Scan.Target}}</h1>
 <p class="meta">ID {{.Scan.ID}} · mode {{.Scan.Mode}} · status {{.Scan.Status}} · {{len .Findings}} findings · generated {{.Now}}</p>
