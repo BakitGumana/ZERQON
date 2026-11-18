@@ -80,7 +80,7 @@ export function Sidebar(props: {
         <span className="dot" />
         <div>
           <b>Roast My Website</b>
-          <small>local console · v2.0.0</small>
+          <small>local console · v2.1.0</small>
         </div>
       </div>
 

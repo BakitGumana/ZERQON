@@ -2,19 +2,20 @@ import { useEffect, useRef, useState } from "react";
 
 // Terminal script shown in the landing hero: the reasoning layer at work —
 // target model, playbooks, honest suppression with reasons, impact-economics
-// narratives. Mirrors what the engine actually logs during a scan.
-const TERM_SCRIPT: Array<[string, string]> = [
+// narratives. Mirrors what the engine actually logs during a scan. Lines
+// stay under ~52 chars so the window never wraps mid-story.
+const termScript = (modules: number): Array<[string, string]> => [
   ["in", "$ rmw roast https://target.example --i-have-permission"],
-  ["start", "scan started · 42 modules queued · budget 5000"],
-  ["info", "brain · 14 params classified · 2 object-ids · 1 sort · 1 redirect"],
-  ["info", "brain · noise profile · p50 42ms · variance 3% · soft-404: custom page"],
-  ["info", "workspace · Acme LMS — asset context: 40,000 student PII records"],
-  ["ok", "playbook · /wp-json/wp/v2/users exposed · user enumeration"],
-  ["info", "injection · /search — boolean split 0.41 vs noise floor 0.06"],
-  ["ok", "injection · SQLi (error-based, mysql) · verified 0.92"],
-  ["warn", "idor · /item — anonymous read blocked · prior lowered honestly"],
-  ["ok", "chain · bulk extraction — impact first: 40,000 PII records"],
-  ["ok", "scan complete · 12 findings · every verdict carries its evidence"],
+  ["start", `scan started · ${modules} modules · budget 5000`],
+  ["info", "brain · 14 params classified · 2 object-ids"],
+  ["info", "brain · noise p50 42ms · variance 3%"],
+  ["info", "workspace · Acme LMS · 40,000 student PII records"],
+  ["ok", "playbook · /wp-json/wp/v2/users exposed"],
+  ["info", "injection · /search split 0.41 vs floor 0.06"],
+  ["ok", "injection · SQLi (mysql) · verified 0.92"],
+  ["warn", "idor · anonymous read blocked · prior lowered"],
+  ["ok", "chain · bulk extraction · impact first: 40k PII"],
+  ["ok", "scan complete · 12 findings · evidence on each"],
 ];
 
 const TERM_CLASS: Record<string, string> = {
@@ -22,17 +23,18 @@ const TERM_CLASS: Record<string, string> = {
 };
 
 // Terminal is the animated typing window in the hero.
-function Terminal() {
+function Terminal(props: { modules: number }) {
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [lines, setLines] = useState<Array<{ cls: string; text: string; typing: boolean }>>([]);
 
   useEffect(() => {
+    const script = termScript(props.modules);
     let li = 0, ch = 0;
     let timer: number;
     let mode: "type" | "hold" = "type";
 
     const step = () => {
-      const line = TERM_SCRIPT[li];
+      const line = script[li];
       if (mode === "type") {
         ch += 1;
         setLines((prev) => {
@@ -55,14 +57,14 @@ function Terminal() {
           return next;
         });
         mode = "type"; ch = 0;
-        const last = line[0] === "ok" && li === TERM_SCRIPT.length - 1;
-        li = (li + 1) % TERM_SCRIPT.length;
+        const last = line[0] === "ok" && li === script.length - 1;
+        li = (li + 1) % script.length;
         timer = window.setTimeout(step, last ? 2400 : 720);
       }
     };
     timer = window.setTimeout(step, 400);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [props.modules]);
 
   useEffect(() => {
     const el = bodyRef.current;
@@ -86,22 +88,20 @@ function Terminal() {
 
 // Pipeline: how a scan thinks, four deterministic stages.
 const PIPELINE: Array<[string, string, string]> = [
-  ["01", "Recon & profile", "Crawl, DNS, CT logs, JS analysis — then measure the target's noise so thresholds calibrate to THIS server, not to a textbook."],
-  ["02", "Target model", "Stack, auth picture, what every parameter actually does (object-id, redirect, sort…), product playbooks derived from the fingerprint."],
-  ["03", "Hypothesis-driven probes", "Attack modules read the model and adapt: filter survival shapes the next payload, WAF interactions are recorded, budgets are respected."],
-  ["04", "Honest verdicts", "Baseline diffing, soft-404 suppression, re-send reproducibility, calibrated confidence — vulnerable, suspected, filtered or inconclusive. Never a bare guess."],
+  ["01", "Recon & profile", "Crawl, DNS, CT logs, JS analysis — then measure the server's own noise so every threshold calibrates to THIS target."],
+  ["02", "Target model", "Stack, auth picture, what each parameter actually does (object-id, redirect, sort…), playbooks derived from the fingerprint."],
+  ["03", "Adaptive probes", "Modules read the model and adapt: filter survival shapes the next payload, WAF interactions are recorded, budgets respected."],
+  ["04", "Honest verdicts", "Baseline diffing, soft-404 suppression, re-send reproducibility: vulnerable, suspected, filtered or inconclusive — never a guess."],
 ];
 
-// Feature cards: what v2 actually does, one line each.
+// Feature cards: the workbench around the scan — six, one line each.
 const FEATURES: Array<[string, string, string]> = [
-  ["◈", "Workspaces & impact economics", "Group each program, set the asset-value context — chains and reports then lead with what the target actually holds, not a severity label."],
-  ["⛓", "Kill-chain narratives", "Correlated chains are tagged initial-access → impact; the report reads like breach paths toward monetizable ends."],
-  ["✎", "Hunter's notebook", "Per-finding and per-workspace notes flow straight into reports and bounty submissions — your context travels with the evidence."],
-  ["⇄", "Monitoring & compare", "Re-run a workspace, read the delta — new, resolved, changed — with the baseline recorded automatically."],
-  ["⚑", "Bounty export", "An impact-first submission template: attack path, reproduction, captured evidence, suggested severity."],
-  ["◐", "Multi-role matrix", "Two sessions plus anonymous: missing access control and missing role separation become findings; working separation becomes confirmation."],
-  ["⚖", "Honest verdicts", "vulnerable, suspected, filtered or inconclusive — calibrated confidence, never a bare guess."],
-  ["◉", "Local & private", "Binds to 127.0.0.1, stores in local SQLite, zero telemetry, random port + per-launch token. Your scans never leave this machine."],
+  ["◈", "Workspaces & impact economics", "Group each program and set the asset-value context — reports lead with what the target holds, not a severity label."],
+  ["⛓", "From finding to submission", "Kill-chain narratives and an impact-first bounty export with attack path, reproduction and captured evidence."],
+  ["✎", "Hunter's notebook", "Per-finding and per-workspace notes flow straight into reports and bounty exports — your context travels with the evidence."],
+  ["⇄", "Monitoring & compare", "Re-run a workspace and read the delta — new, resolved, changed — with the baseline recorded automatically."],
+  ["◐", "Multi-role matrix", "Two sessions plus anonymous: missing access control and missing role separation become findings, working separation becomes confirmation."],
+  ["◉", "Local & private", "Binds to 127.0.0.1, stores in local SQLite, zero telemetry, random port + per-launch token. Nothing leaves this machine."],
 ];
 
 // Landing is the full-screen welcome view shown on every launch.
@@ -131,7 +131,7 @@ export default function Landing({
         <div className="land-brand">
           <span className="dot" />
           <b>Roast My Website</b>
-          <span className="land-ver mono">v2.1</span>
+          <span className="land-ver mono">v2.1.0</span>
         </div>
         <div className="land-nav-actions">
           <button className="land-link" onClick={onModules}>Modules</button>
@@ -139,50 +139,45 @@ export default function Landing({
         </div>
       </nav>
 
+      {/* authorised-use strip: the one thing that must always be visible */}
+      <div className="comply-strip">
+        ⚠ <b>Authorised use only</b> — run it against targets you have written permission to test. Active modes ask for explicit confirmation.
+      </div>
+
       <div className="hero">
         <div className="hero-left">
-          <span className="badge-pill">◆ v2.1 · reasoning engine · {moduleCount} modules</span>
-          <h1>It <em>thinks</em> like a pentester.<br />It <em>reports</em> like one too.</h1>
+          <span className="badge-pill">◆ v2.1.0 · reasoning engine · {moduleCount} modules</span>
+          <h1>It scans like a machine.<br />It <em>thinks</em> like a pentester.</h1>
           <p className="lead">
-            The scanner builds a model of your target, classifies every parameter by what it
-            actually does, and probes with hypotheses — not payload spam. Verification comes
-            first: baseline diffing, noise profiling, soft-404 suppression and re-send
-            reproducibility. Then the workbench takes over: workspaces, impact economics,
-            kill-chain narratives, hunter's notes and bounty-ready exports.
+            It models the target first — every parameter's role, the server's
+            noise floor, the stack's known weaknesses — then probes with
+            hypotheses instead of payload spam. Every verdict ships with the
+            evidence that earned it.
           </p>
-          <div className="statline">
-            <span><b>{moduleCount}</b> modules</span>
-            <span className="sdot">·</span>
-            <span><b>5</b> scan modes</span>
-            <span className="sdot">·</span>
-            <span><b>evidence</b> on every verdict</span>
-            <span className="sdot">·</span>
-            <span><b>localhost</b> only</span>
+          <div className="stats-row">
+            <div className="stat"><b className="mono">{moduleCount}</b><span>attack modules</span></div>
+            <div className="stat"><b className="mono">5</b><span>scan modes</span></div>
+            <div className="stat"><b className="mono">4</b><span>verdict kinds, each evidenced</span></div>
           </div>
           <div className="landing-actions">
             <button className="btn-primary" onClick={onLaunch}>Launch console →</button>
-            <button className="btn-secondary" onClick={onModules}>See what we check</button>
-          </div>
-          <div className="warnbox">
-            ⚠ <b>Authorised use only.</b> Only scan targets you have written
-            permission to test. Active modes require explicit confirmation.
+            <button className="btn-secondary" onClick={onModules}>See what it checks</button>
           </div>
         </div>
         <div className="hero-right">
-          <Terminal />
+          <Terminal modules={moduleCount} />
         </div>
       </div>
 
       <div className="lsection">
         <h2>How a scan thinks</h2>
-        <p className="lsub">Four deterministic stages — the same loop a good pentester runs, automated without the guesswork.</p>
+        <p className="lsub">Four deterministic stages — the loop a good pentester runs, automated without the guesswork.</p>
         <div className="pipeline">
-          {PIPELINE.map(([num, title, body], i) => (
+          {PIPELINE.map(([num, title, body]) => (
             <div className="pstep" key={num}>
               <div className="pnum mono">{num}</div>
               <b>{title}</b>
               <p>{body}</p>
-              {i < PIPELINE.length - 1 && <span className="pline" />}
             </div>
           ))}
         </div>
@@ -190,7 +185,7 @@ export default function Landing({
 
       <div className="lsection">
         <h2>The hunter's workbench</h2>
-        <p className="lsub">Beyond the scan: everything between "found it" and "submitted it".</p>
+        <p className="lsub">Everything between <i>found it</i> and <i>submitted it</i>.</p>
         <div className="lgrid">
           {FEATURES.map(([icon, title, body]) => (
             <div className="lcard" key={title}>
@@ -205,8 +200,8 @@ export default function Landing({
       <div className="lsection">
         <div className="cta-band">
           <div>
-            <h2>Your next roast is one click away.</h2>
-            <p className="muted">Local console · your machine's data stays your machine's data · every verdict carries its evidence.</p>
+            <h2>Ready when the target is.</h2>
+            <p className="muted">Local console · zero telemetry · your data never leaves this machine.</p>
           </div>
           <button className="btn-primary" onClick={onLaunch}>Launch console →</button>
         </div>
