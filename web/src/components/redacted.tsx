@@ -44,7 +44,7 @@ export function Redacted(props: { text: string }) {
     return (
       <>
         {props.text}{" "}
-        <button className="btn-back" style={{ fontSize: 10, padding: "1px 6px" }} onClick={() => setRevealed(false)}>
+        <button className="btn-back" style={{ fontSize: 11, padding: "1px 7px" }} onClick={() => setRevealed(false)}>
           re-mask
         </button>
       </>
@@ -55,7 +55,7 @@ export function Redacted(props: { text: string }) {
       {masked}{" "}
       <button
         className="btn-curl"
-        style={{ fontSize: 10, padding: "1px 6px" }}
+        style={{ fontSize: 11, padding: "1px 7px" }}
         title="show the raw value stored locally (this instance only)"
         onClick={() => setRevealed(true)}
       >
