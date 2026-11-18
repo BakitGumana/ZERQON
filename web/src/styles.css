@@ -512,6 +512,12 @@ td .asset { color: var(--muted); margin-top: 3px; word-break: break-all; }
 .ln .t { color: var(--muted); flex: none; width: 66px; font-size: 10.5px; }
 .ln .m { color: var(--accent); flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ln .ok { color: var(--ok); }
+/* live message coloring — same language as the landing terminal (Phase 3B) */
+.ln .msg { color: var(--text); }
+.ln.k-finding .msg { color: var(--ok); }
+.ln.k-warn .msg { color: var(--med); }
+.ln.k-err .msg { color: var(--crit); }
+.ln.k-start .msg { color: var(--accent); }
 .ln.dim { opacity: 0.55; }
 .ln > *:last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 

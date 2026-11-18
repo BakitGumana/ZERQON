@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Finding, type Scan, type ScanEvent } from "./api";
+import { TypeLine, lineClass } from "./components/typingstream";
 
 type ModState = "running" | "done" | "error" | "queued";
 
@@ -76,6 +77,7 @@ export function LiveScan({
   const reconnect = useRef<number | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   const lastReq = useRef({ count: 0, at: Date.now() });
+  const arrivalsRef = useRef<number[]>([]); // event arrival times for burst detection (Phase 3B)
 
   // real start time so rejoining shows the correct elapsed clock
   useEffect(() => {
@@ -186,6 +188,7 @@ export function LiveScan({
         onFinish(ev.message || "completed");
       }
       setEvents((prev) => [...prev.slice(-300), ev]);
+      arrivalsRef.current = [...arrivalsRef.current.slice(-9), Date.now()];
     };
     return () => {
       if (reconnect.current) window.clearTimeout(reconnect.current);
@@ -266,14 +269,30 @@ export function LiveScan({
         </div>
         <div className="stream mono" ref={streamRef}>
           {events.length === 0 && <p className="muted">waiting for events…</p>}
-          {events.map((e, i) => (
-            <div key={i} className={`ln ${e.kind === "candidate" ? "dim" : ""}`}>
-              <span className="t">[{stamp(e.timestamp)}]</span>{" "}
-              {e.module && <span className="m">{e.module}</span>}{" "}
-              {e.kind === "module_done" && <span className="ok">done</span>}
-              {e.message}
-            </div>
-          ))}
+          {(() => {
+            // render cap keeps hour-long scans smooth; the TAIL line types
+            // landing-style unless a burst is underway (catch-up rule:
+            // >3 arrivals in the last second → everything snaps instantly)
+            const rendered = events.slice(-200);
+            const now = Date.now();
+            const burst = arrivalsRef.current.filter((t) => now - t < 1200).length >= 4;
+            return rendered.map((e, i) => {
+              const isTail = i === rendered.length - 1;
+              const kc = lineClass(e.kind, e.message || "");
+              return (
+                <div key={i} className={`ln ${kc} ${e.kind === "candidate" ? "dim" : ""}`}>
+                  <span className="t">[{stamp(e.timestamp)}]</span>{" "}
+                  {e.module && <span className="m">{e.module}</span>}{" "}
+                  {e.kind === "module_done" && <span className="ok">done</span>}
+                  <span className="msg">
+                    {isTail && !finished
+                      ? <TypeLine text={e.message || ""} live instant={burst} />
+                      : e.message}
+                  </span>
+                </div>
+              );
+            });
+          })()}
         </div>
         <aside className="feed">
           <h3>Live findings {findings.length > 0 && `(${findings.length})`}</h3>
