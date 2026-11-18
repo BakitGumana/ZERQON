@@ -4,7 +4,8 @@ import { authedURL } from "./api";
 // Terminal script shown in the landing hero: the reasoning layer at work —
 // target model, playbooks, honest suppression with reasons, impact-economics
 // narratives. Mirrors what the engine actually logs during a scan. Lines
-// stay under ~52 chars so the window never wraps mid-story.
+// stay under ~52 chars so the window never wraps mid-story. Written
+// mission-agnostic; Phase 6 re-words the log lines to mission language.
 const termScript = (modules: number): Array<[string, string]> => [
   ["in", "$ rmw roast https://target.example --i-have-permission"],
   ["start", `scan started · ${modules} modules · budget 5000`],
@@ -87,22 +88,25 @@ function Terminal(props: { modules: number }) {
   );
 }
 
-// Pipeline: how a scan thinks, four deterministic stages.
-const PIPELINE: Array<[string, string, string]> = [
-  ["01", "Recon & profile", "Crawl, DNS, CT logs, JS analysis — then measure the server's own noise so every threshold calibrates to THIS target."],
-  ["02", "Target model", "Stack, auth picture, what each parameter actually does (object-id, redirect, sort…), playbooks derived from the fingerprint."],
-  ["03", "Adaptive probes", "Modules read the model and adapt: filter survival shapes the next payload, WAF interactions are recorded, budgets respected."],
-  ["04", "Honest verdicts", "Baseline diffing, soft-404 suppression, re-send reproducibility: vulnerable, suspected, filtered or inconclusive — never a guess."],
+// One scan, four moves: the timeline replaces a card row — a vertical
+// spine with four markers, one sentence each, plus a real log-line from
+// the engine so every claim on this page is something the tool prints.
+const STAGES: Array<[string, string, string, string, string]> = [
+  ["01", "recon", "Recon & profile", "Crawl, DNS, certificates, JS bundles — then measure the server's own noise so every threshold calibrates to this target.", "brain · noise p50 42ms · variance 3%"],
+  ["02", "model", "Target model", "Stack, auth picture, and what every parameter actually does — object-ids, redirects, sorts — with playbooks from the fingerprint.", "brain · 14 params classified · 2 object-ids"],
+  ["03", "probes", "Adaptive probes", "Modules read the model and adapt: filter survival shapes the next payload, WAF interactions are recorded, budgets respected.", "injection · /search split 0.41 vs floor 0.06"],
+  ["04", "verdicts", "Honest verdicts", "Baseline diffing, soft-404 suppression, re-send reproducibility — vulnerable, suspected, filtered or inconclusive, each with evidence.", "chain · bulk extraction · impact first: 40k PII"],
 ];
 
-// Feature cards: the workbench around the scan — six, one line each.
+// The workbench: a typographic two-column list with hairline rules —
+// no cards, six rows, one line each.
 const FEATURES: Array<[string, string, string]> = [
-  ["◈", "Workspaces & impact economics", "Group each program and set the asset-value context — reports lead with what the target holds, not a severity label."],
-  ["⛓", "From finding to submission", "Kill-chain narratives and an impact-first bounty export with attack path, reproduction and captured evidence."],
-  ["✎", "Hunter's notebook", "Per-finding and per-workspace notes flow straight into reports and bounty exports — your context travels with the evidence."],
-  ["⇄", "Monitoring & compare", "Re-run a workspace and read the delta — new, resolved, changed — with the baseline recorded automatically."],
-  ["◐", "Multi-role matrix", "Two sessions plus anonymous: missing access control and missing role separation become findings, working separation becomes confirmation."],
-  ["◉", "Local & private", "Binds to 127.0.0.1, stores in local SQLite, zero telemetry, random port + per-launch token. Nothing leaves this machine."],
+  ["◈", "Workspaces & impact economics", "Set the asset-value context; reports lead with what the target holds."],
+  ["⛓", "From finding to submission", "Kill-chain narratives and an impact-first bounty export with full evidence."],
+  ["✎", "Hunter's notebook", "Notes flow into reports and bounty exports — context travels with evidence."],
+  ["⇄", "Monitoring & compare", "Re-run a workspace and read the delta: new, resolved, changed."],
+  ["◐", "Multi-role matrix", "Two sessions plus anonymous: missing access control and role separation become findings."],
+  ["◉", "Local & private", "127.0.0.1 only, local SQLite, zero telemetry. Nothing leaves this machine."],
 ];
 
 // Landing is the full-screen welcome view shown on every launch.
@@ -154,10 +158,10 @@ export default function Landing({
             hypotheses instead of payload spam. Every verdict ships with the
             evidence that earned it.
           </p>
-          <div className="stats-row">
-            <div className="stat"><b className="mono">{moduleCount}</b><span>attack modules</span></div>
-            <div className="stat"><b className="mono">5</b><span>scan modes</span></div>
-            <div className="stat"><b className="mono">4</b><span>verdict kinds, each evidenced</span></div>
+          <div className="stat-strip">
+            <span className="st"><b className="mono">{moduleCount}</b> attack modules</span>
+            <span className="st"><b className="mono">5</b> scan modes</span>
+            <span className="st"><b className="mono">4</b> verdict kinds, each evidenced</span>
           </div>
           <div className="landing-actions">
             <button className="btn-primary" onClick={onLaunch}>Launch console →</button>
@@ -170,28 +174,37 @@ export default function Landing({
       </div>
 
       <div className="lsection">
-        <h2>How a scan thinks</h2>
-        <p className="lsub">Four deterministic stages — the loop a good pentester runs, automated without the guesswork.</p>
-        <div className="pipeline">
-          {PIPELINE.map(([num, title, body]) => (
-            <div className="pstep" key={num}>
-              <div className="pnum mono">{num}</div>
-              <b>{title}</b>
-              <p>{body}</p>
+        <h2>One scan, four moves</h2>
+        <p className="lsub">The loop a good pentester runs — automated without the guesswork.</p>
+        <div className="scanline">
+          {STAGES.map(([num, kicker, title, body, log], i) => (
+            <div className="stage" key={num}>
+              <div className="stage-rail">
+                <span className={`stage-dot ${i === STAGES.length - 1 ? "last" : ""}`} />
+                {i < STAGES.length - 1 && <span className="stage-line" />}
+              </div>
+              <div className="stage-body">
+                <div className="stage-kicker mono">{num} · {kicker}</div>
+                <b>{title}</b>
+                <p>{body}</p>
+                <div className="stage-log mono">{log}</div>
+              </div>
             </div>
           ))}
         </div>
       </div>
 
       <div className="lsection">
-        <h2>The hunter's workbench</h2>
-        <p className="lsub">Everything between <i>found it</i> and <i>submitted it</i>.</p>
-        <div className="lgrid">
+        <h2>Between <i>found it</i> and <i>submitted it</i></h2>
+        <p className="lsub">The workbench around the scan — six things, one line each.</p>
+        <div className="feat-list">
           {FEATURES.map(([icon, title, body]) => (
-            <div className="lcard" key={title}>
-              <span className="li">{icon}</span>
-              <b>{title}</b>
-              <p>{body}</p>
+            <div className="feat" key={title}>
+              <span className="feat-ic">{icon}</span>
+              <div className="feat-txt">
+                <b>{title}</b>
+                <p>{body}</p>
+              </div>
             </div>
           ))}
         </div>
