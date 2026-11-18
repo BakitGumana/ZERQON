@@ -94,7 +94,24 @@ Then open **http://127.0.0.1:8080** in your browser. The console is bound to `12
 - **Windows SmartScreen blocked the exe** — it's unsigned; click *More info* → *Run anyway*, or build it yourself as above.
 - **Chrome/Edge not found** — the browser modules skip themselves honestly; install Chrome or point `rmw` at your browser if prompted.
 
-## Scan modes
+## Brain missions (web console)
+
+In the console you don't pick an aggression ladder — you tell the brain what to **do**. Each mission resolves to an internal module ladder and a budget footprint:
+
+| Mission | What the brain does | Budget | Authorization |
+| --- | --- | --- | --- |
+| **Recon** | Map only — assets, JS intel, stack, extracted inventory. Zero probing. | ¼ | none |
+| **Analyst** (default) | Find and verify — honest verdicts, baseline-diffed, no exploitation emphasis. | 1× | none |
+| **Pentester** | Proof of impact — chains, breach paths, read-only extraction evidence. | 1.2× | permission checkbox **+ typed confirmation** |
+| **Auditor** | Everything — full crawl, every module, maximum coverage with a completeness report. | 2× | permission checkbox |
+
+The **analyst → pentester handoff**: select findings on the Findings screen (one click selects all vulnerable + suspected) and hit **⛓ Pentest this**. The child run inherits the parent's target model — noise profile, filter profiles, parameter semantics — so its probes start calibrated with zero re-profiling, and the report records the lineage.
+
+The pentester mission has a hard read-only ceiling, enforced by a guardlist test: proof of access and extraction through captured request/response evidence — never writes, deletes, or volume that could damage the target.
+
+## Scan modes (CLI)
+
+The CLI keeps the classic ladder; the console missions resolve to these internally.
 
 | Mode | Command | Runs |
 | --- | --- | --- |
