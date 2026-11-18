@@ -2,6 +2,7 @@
 // Live is pinned above the groups while a scan runs; the workspace
 // switcher (Session 3a) sits under the logo; the live-scan chip and
 // attribution footer sit at the bottom.
+import { useState } from "react";
 import { type Workspace } from "../api";
 
 export type ScreenKey =
@@ -58,7 +59,21 @@ export function Sidebar(props: {
   workspaces?: Workspace[];
   activeWorkspace?: string;
   onWorkspace?: (id: string) => void;
+  queueDepth?: number;  // Session 4 queue: badge on Scan
+  noteCount?: number;   // workspace notebook: badge on Notebook (Session 6)
 }) {
+  // the Engine group collapses to keep the rail calm (Session 6);
+  // remembered across restarts like the active workspace.
+  const [engineOpen, setEngineOpen] = useState<boolean>(() => {
+    try { return localStorage.getItem("rmw.engineOpen") !== "0"; } catch { return true; }
+  });
+  const toggleEngine = () => {
+    setEngineOpen((v) => {
+      try { localStorage.setItem("rmw.engineOpen", v ? "0" : "1"); } catch { /* ignore */ }
+      return !v;
+    });
+  };
+
   return (
     <aside className="sidebar">
       <div className="logo" onClick={() => props.onGo("landing")}>
@@ -93,24 +108,41 @@ export function Sidebar(props: {
             Live
           </div>
         )}
-        {GROUPS.map((g) => (
-          <div key={g.label}>
-            <div className="side-label">{g.label}</div>
-            {g.items.map((n) => (
+        {GROUPS.map((g) => {
+          // Engine (Session 6) is collapsible; the others always render.
+          const collapsed = g.label === "Engine" && !engineOpen;
+          return (
+            <div key={g.label}>
               <div
-                key={n.key}
-                className={`nav-item ${props.screen === n.key ? "active" : ""}`}
-                onClick={() => props.onGo(n.key)}
+                className={`side-label ${g.label === "Engine" ? "collapsible" : ""}`}
+                onClick={g.label === "Engine" ? toggleEngine : undefined}
+                title={g.label === "Engine" ? (engineOpen ? "collapse engine screens" : "expand engine screens") : undefined}
               >
-                <span className="ic">{n.icon}</span>
-                {n.label}
-                {n.key === "findings" && props.findingsCount > 0 && (
-                  <span className="count">{props.findingsCount}</span>
-                )}
+                {g.label}
+                {g.label === "Engine" && <span className={`chev ${engineOpen ? "open" : ""}`}>▾</span>}
               </div>
-            ))}
-          </div>
-        ))}
+              {!collapsed && g.items.map((n) => (
+                <div
+                  key={n.key}
+                  className={`nav-item ${props.screen === n.key ? "active" : ""}`}
+                  onClick={() => props.onGo(n.key)}
+                >
+                  <span className="ic">{n.icon}</span>
+                  {n.label}
+                  {n.key === "findings" && props.findingsCount > 0 && (
+                    <span className="count">{props.findingsCount}</span>
+                  )}
+                  {n.key === "scan" && (props.queueDepth ?? 0) > 0 && (
+                    <span className="count" title="scans waiting in the queue">{props.queueDepth}</span>
+                  )}
+                  {n.key === "notebook" && (props.noteCount ?? 0) > 0 && (
+                    <span className="count" title="notes in this workspace's notebook">{props.noteCount}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          );
+        })}
       </nav>
 
       <div className="side-bottom">

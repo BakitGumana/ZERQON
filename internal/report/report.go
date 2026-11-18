@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
 )
 
@@ -59,7 +60,7 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 		ws, _ = st.GetWorkspace(scan.WorkspaceID)
 	}
 	notes, _ := st.ListNotes(scanID)
-	return &Data{
+	data := &Data{
 		Scan:      scan,
 		Findings:  findings,
 		Counts:    counts,
@@ -68,7 +69,17 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 		Notes:     notes,
 		Now:       time.Now().Format("2006-01-02 15:04"),
 		Risk:      storage.RiskScore(counts),
-	}, nil
+	}
+	// PII redaction (Session 6): evidence copied from responses may
+	// contain scraped personal data. Every renderer (md/html/json/sarif)
+	// and the bounty compose from these rows, so redacting here means no
+	// exported artifact can carry them; the raw bytes stay in SQLite.
+	for i := range data.Findings {
+		for j := range data.Findings[i].EvidenceRows {
+			data.Findings[i].EvidenceRows[j].Content = detection.RedactPII(data.Findings[i].EvidenceRows[j].Content)
+		}
+	}
+	return data, nil
 }
 
 // Render renders d in the given format: html|json|markdown|sarif.

@@ -811,6 +811,21 @@ th.sortable:hover { color: var(--accent); }
   border-color: rgba(108, 123, 255, 0.55);
   box-shadow: 0 0 0 1px rgba(108, 123, 255, 0.35), var(--shadow);
 }
+.side-label.collapsible {
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.side-label.collapsible:hover { color: var(--text); }
+.side-label .chev {
+  display: inline-block;
+  font-size: 10px;
+  transition: transform 0.15s ease;
+  opacity: 0.7;
+}
+.side-label .chev.open { transform: rotate(-90deg); }
 .ws-panel { margin-bottom: 14px; }
 .ws-mini { display: flex; gap: 8px; margin-top: 10px; color: var(--muted, #99A1B3); }
 .eco { word-break: break-all; }

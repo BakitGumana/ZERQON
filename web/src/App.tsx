@@ -18,6 +18,7 @@ import { ExportScreen } from "./screens/export";
 import { Toasts, showToast } from "./components/toast";
 import { Palette } from "./components/palette";
 import { Repeater } from "./components/repeater";
+import { Redacted } from "./components/redacted";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -386,7 +387,7 @@ function EvidenceDrawer({
               {t === "story" && (
                 <ul className="echain">
                   {evFor("reasoning").map((e, i) => (
-                    <li key={i}>{e.content}</li>
+                    <li key={i}><Redacted text={e.content} /></li>
                   ))}
                 </ul>
               )}
@@ -395,7 +396,7 @@ function EvidenceDrawer({
                   <div className="ribbon">⚠ Authorised testing only — steps derived from your own scan evidence; the defender's priority closes every path.</div>
                   <ul className="echain attack">
                     {(evFor("attack")[0]?.content ?? "").split("\n").filter(Boolean).map((step, i) => (
-                      <li key={i}>{step}</li>
+                      <li key={i}><Redacted text={step} /></li>
                     ))}
                   </ul>
                 </div>
@@ -411,10 +412,10 @@ function EvidenceDrawer({
                           key={j}
                           className={line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : ""}
                         >
-                          {line || " "}
+                          <Redacted text={line || " "} />
                         </div>
                       ))
-                    : e.content}
+                    : <Redacted text={e.content} />}
                 </pre>
               ))}
               {t === "request" && (
@@ -479,6 +480,13 @@ export default function App() {
   const loadNotes = async (scanId: string) => {
     try { setScanNotes(await api.scanNotes(scanId)); } catch { setScanNotes([]); }
   };
+
+  // notebook badge (Session 6): workspace-level note count for the sidebar
+  const [wsNoteCount, setWsNoteCount] = useState(0);
+  useEffect(() => {
+    if (!activeWs) { setWsNoteCount(0); return; }
+    api.workspaceNotes(activeWs).then((n) => setWsNoteCount(n.length)).catch(() => setWsNoteCount(0));
+  }, [activeWs, refresh]);
 
   // scan form
   const [target, setTarget] = useState("");
@@ -841,6 +849,8 @@ export default function App() {
         workspaces={workspaces}
         activeWorkspace={activeWs}
         onWorkspace={pickWorkspace}
+        queueDepth={queueDepth}
+        noteCount={wsNoteCount}
       />
       <Palette
         open={paletteOpen}
