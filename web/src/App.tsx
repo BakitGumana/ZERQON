@@ -6,7 +6,8 @@ import { Sidebar, type ScreenKey } from "./components/sidebar";
 import { ShortcutsModal } from "./components/shortcuts";
 import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
-import { IntelScreen } from "./screens/intel";
+import { BrainScreen } from "./screens/brain";
+import { ExtractedScreen } from "./screens/extracted";
 import { ReasoningScreen } from "./screens/reasoning";
 import { CompareScreen } from "./screens/compare";
 import { SettingsScreen } from "./screens/settings";
@@ -584,7 +585,7 @@ export default function App() {
       const h = window.location.hash.replace(/^#\/?/, "");
       if (!h) return;
       const [scr, id] = h.split("/");
-      const keys = ["dashboard", "scan", "findings", "target", "intel", "compare", "reasoning", "history", "modules", "templates", "settings"];
+      const keys = ["dashboard", "scan", "workspaces", "findings", "target", "brain", "extracted", "compare", "reasoning", "history", "modules", "templates", "settings"];
       if (keys.includes(scr)) setScreen(scr as typeof screen);
       if (scr === "findings" && id) void openScanById(id);
     };
@@ -621,7 +622,7 @@ export default function App() {
         window.clearTimeout(gTimer);
         const map: Record<string, typeof screen> = {
           d: "dashboard", s: "scan", w: "workspaces", f: "findings", t: "target",
-          r: "reasoning", h: "history", m: "modules", g: "settings",
+          b: "brain", e: "extracted", r: "reasoning", h: "history", m: "modules", g: "settings",
         };
         const dest = map[e.key.toLowerCase()];
         if (dest) { e.preventDefault(); setScreen(dest); }
@@ -907,8 +908,9 @@ export default function App() {
 
         {screen === "target" && <TargetScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
 
-        {screen === "intel" && <IntelScreen scanId={openScan?.id ?? runningId} />}
+        {screen === "brain" && <BrainScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
 
+        {screen === "extracted" && <ExtractedScreen workspaceId={activeWs} scanId={openScan?.id ?? null} />}
         {screen === "compare" && <CompareScreen scans={scans} baseId={openScan?.id ?? null} onOpenScan={openScanById} />}
 
         {screen === "reasoning" && <ReasoningScreen scanId={openScan?.id ?? runningId} />}

@@ -5,7 +5,7 @@
 import { type Workspace } from "../api";
 
 export type ScreenKey =
-  | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "intel" | "compare" | "reasoning"
+  | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "brain" | "extracted" | "compare" | "reasoning"
   | "history" | "modules" | "templates" | "settings" | "landing";
 
 type NavItem = { key: ScreenKey; label: string; icon: string };
@@ -23,7 +23,8 @@ const GROUPS: Array<{ label: string; items: NavItem[] }> = [
     label: "Surface",
     items: [
       { key: "target", label: "Target", icon: "◈" },
-      { key: "intel", label: "Intel", icon: "⌗" },
+      { key: "brain", label: "Brain", icon: "◐" },
+      { key: "extracted", label: "Extracted", icon: "⌗" },
     ],
   },
   {

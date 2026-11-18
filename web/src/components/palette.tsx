@@ -32,7 +32,8 @@ export function Palette(props: {
       [
         ["dashboard", "Go to Dashboard"], ["scan", "Go to Scan"], ["workspaces", "Go to Workspaces"],
         ["findings", "Go to Findings"],
-        ["target", "Go to Target model"], ["reasoning", "Go to Reasoning"], ["history", "Go to History"],
+        ["target", "Go to Target"], ["brain", "Go to Brain"], ["extracted", "Go to Extracted"],
+        ["reasoning", "Go to Reasoning"], ["history", "Go to History"],
         ["modules", "Go to Modules"], ["templates", "Go to Templates"], ["settings", "Go to Settings"],
       ] as Array<[ScreenKey, string]>
     ).map(([key, label]) => ({ label, hint: "navigate", run: () => props.onGo(key) }));

@@ -51,6 +51,26 @@ export type WorkspaceRecon = {
   ecosystem: EcoGroup[];
 };
 
+// ExtractedEntry is one piece of workspace-aggregated loot: intel from
+// the persisted target models plus secrets/exposed-files findings,
+// deduped by kind+value with the newest scan winning (Session 6).
+export type ExtractedEntry = {
+  kind: string; // secret | exposed-file | sourcemap | endpoint | param | sink | third-party
+  value: string;
+  file?: string;
+  context?: string;
+  scan_id: string;
+  target: string;
+  when?: string;
+};
+
+export type WorkspaceExtracted = {
+  workspace: Workspace;
+  entries: ExtractedEntry[];
+  counts: Record<string, number>;
+  scans: number;
+};
+
 export type Stats = {
   scan_id: string;
   target: string;
@@ -260,6 +280,17 @@ export type IntelEntry = {
   feeds?: string[];
 };
 
+// FilterProfile mirrors core.FilterProfile: what the injection canary
+// survived per url|param — the filter model the payload shaper adapts to.
+export type FilterProfile = {
+  key: string; // url|param
+  survived: string; // chars reflected raw
+  stripped: string; // chars absent after reflection
+  encoded?: Record<string, string>; // char -> encoding seen ("'" -> "&#39;")
+  math_eval?: string; // template engine detected ("jinja2")
+  notes?: string[];
+};
+
 export type TargetModel = {
   target: string;
   tech?: TechEntry[];
@@ -269,6 +300,7 @@ export type TargetModel = {
   playbook?: string[];
   checks?: PlaybookCheck[];
   intel?: IntelEntry[];
+  filters?: FilterProfile[];
 };
 
 // ReasonRow is one persisted reasoning step (the Reasoning screen).
@@ -401,6 +433,7 @@ export const api = {
     req<{ deleted: string }>(`/api/workspaces/${id}`, { method: "DELETE" }),
   workspaceScans: (id: string) => req<Scan[]>(`/api/workspaces/${id}/scans`),
   workspaceRecon: (id: string) => req<WorkspaceRecon>(`/api/workspaces/${id}/recon`),
+  workspaceExtracted: (id: string) => req<WorkspaceExtracted>(`/api/workspaces/${id}/extracted`),
   workspaceNotes: (id: string) => req<Note[]>(`/api/workspaces/${id}/notes`),
   addWorkspaceNote: (id: string, body: string) =>
     req<Note>(`/api/workspaces/${id}/notes`, {
