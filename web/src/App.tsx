@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, authedURL, defaultScanOptions, type Finding, type ModuleInfo, type Note, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
+import { api, authedURL, defaultScanOptions, MISSIONS, type Finding, type ModuleInfo, type Note, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
 import { Sidebar, type ScreenKey } from "./components/sidebar";
@@ -488,9 +488,11 @@ export default function App() {
     api.workspaceNotes(activeWs).then((n) => setWsNoteCount(n.length)).catch(() => setWsNoteCount(0));
   }, [activeWs, refresh]);
 
-  // scan form
+  // scan form — the brain MISSION is the user-facing choice now; the
+  // aggression ladder is internal (resolved server-side from the mission)
   const [target, setTarget] = useState("");
-  const [mode, setMode] = useState("safe");
+  const [mission, setMission] = useState("analyst");
+  const [confirmPhrase, setConfirmPhrase] = useState("");
   const [permission, setPermission] = useState(false);
   const [error, setError] = useState("");
   const [runningId, setRunningId] = useState("");
@@ -557,7 +559,7 @@ export default function App() {
     if (running && !runningId) {
       setRunningId(running.id);
       setLiveTarget(running.target);
-      setLiveMode(running.mode);
+      setLiveMode(running.mission || running.mode);
     }
   }, [scans, runningId]);
   // poll the scan list every 5s while a scan runs, so History/Live stay fresh
@@ -689,10 +691,10 @@ export default function App() {
       return;
     }
     try {
-      const { scan_id } = await api.startScan(target.trim(), mode, permission, opts, activeWs);
+      const { scan_id } = await api.startScan(target.trim(), mission, permission, opts, activeWs, mission === "pentester" ? confirmPhrase : undefined);
       setRunningId(scan_id);
       setLiveTarget(target.trim());
-      setLiveMode(mode);
+      setLiveMode(mission);
       setRefresh((n) => n + 1);
       setScreen("live");
     } catch (e) {
@@ -704,7 +706,8 @@ export default function App() {
   // completed scan and open the delta against the previous run
   const rerunWs = async () => {
     if (!activeWs) return;
-    const needsPermission = ["active", "aggressive", "roast"].includes(scans.find((s) => s.workspace_id === activeWs && s.status === "completed")?.mode ?? "");
+    const last = scans.find((s) => s.workspace_id === activeWs && s.status === "completed");
+    const needsPermission = ["pentester", "auditor"].includes(last?.mission ?? "") || ["active", "aggressive", "roast"].includes(last?.mode ?? "");
     try {
       const { scan_id, compare_to } = await api.rerunWorkspace(activeWs, needsPermission);
       setRunningId(scan_id);
@@ -722,7 +725,7 @@ export default function App() {
     setError("");
     if (!target.trim()) return;
     try {
-      const r = await api.queueScan(target.trim(), mode, permission, opts, activeWs);
+      const r = await api.queueScan(target.trim(), mission, permission, opts, activeWs, mission === "pentester" ? confirmPhrase : undefined);
       if (r.queued) {
         setQueueDepth(Number(r.queue_depth ?? "0"));
         showToast(`queued — ${r.queue_depth ?? 1} scan(s) waiting`, "ok");
@@ -921,7 +924,7 @@ export default function App() {
 
         {screen === "target" && <TargetScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
 
-        {screen === "brain" && <BrainScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
+        {screen === "brain" && <BrainScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} mission={openScan?.mission} />}
 
         {screen === "extracted" && <ExtractedScreen workspaceId={activeWs} scanId={openScan?.id ?? null} />}
 
@@ -970,16 +973,9 @@ export default function App() {
                 onChange={(e) => setTarget(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && runScan()}
               />
-              <select value={mode} onChange={(e) => setMode(e.target.value)}>
-                <option value="passive">Passive</option>
-                <option value="safe">Safe</option>
-                <option value="active">Active</option>
-                <option value="aggressive">Aggressive</option>
-                <option value="roast">Roast (full pipeline)</option>
-              </select>
               <button className="btn-go" onClick={() => void runScan()}>GO</button>
               {runningId && (
-                <button className="btn-secondary" onClick={() => void queueCurrent()} title="add this target to the scan queue — it launches when the current scan finishes">
+                <button className="btn-secondary" onClick={() => void queueCurrent()} title="add this target to the scan queue - it launches when the current scan finishes">
                   + Queue
                 </button>
               )}
@@ -1000,7 +996,49 @@ export default function App() {
                 </div>
               )}
             </div>
-            {(permission || mode === "active" || mode === "aggressive" || mode === "roast") && (
+
+            <p className="msec">What should the brain do?</p>
+            <div className="mission-grid">
+              {MISSIONS.map((m) => (
+                <div
+                  key={m.key}
+                  className={`mission-card ${mission === m.key ? "on" : ""}`}
+                  onClick={() => { setMission(m.key); if (m.key !== "pentester") setConfirmPhrase(""); }}
+                >
+                  <div className="row1">
+                    <span className="m-ic">{m.icon}</span>
+                    <b>{m.name}</b>
+                    <span className="chip info mono">{m.budget}</span>
+                    {m.key === "pentester" && <span className="chip warn mono" title="requires typed authorization">auth</span>}
+                  </div>
+                  <p>{m.blurb}</p>
+                </div>
+              ))}
+            </div>
+
+            {mission === "pentester" && (
+              <div className="panel pentest-gate">
+                <label className="perm mono" style={{ padding: 0 }}>
+                  <input type="checkbox" checked={permission} onChange={(e) => setPermission(e.target.checked)} />
+                  I have permission to actively test this target
+                </label>
+                <div className="set-card-label" style={{ marginBottom: 0 }}>
+                  Type <b className="mono">I have permission</b> to unlock the exploitation mission
+                  <input
+                    type="text"
+                    value={confirmPhrase}
+                    onChange={(e) => setConfirmPhrase(e.target.value)}
+                    placeholder="I have permission"
+                    spellCheck={false}
+                  />
+                </div>
+                <p className="muted small" style={{ margin: "8px 0 0" }}>
+                  Pentester mode goes for proof of impact: chains, breach paths and read-only extraction evidence.
+                  It never writes, deletes or floods — evidence is captured request/response proof.
+                </p>
+              </div>
+            )}
+            {mission === "auditor" && (
               <label className="perm mono">
                 <input type="checkbox" checked={permission} onChange={(e) => setPermission(e.target.checked)} />
                 I have permission to actively test this target

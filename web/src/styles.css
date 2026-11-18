@@ -284,6 +284,32 @@ td .asset { color: var(--muted); margin-top: 3px; word-break: break-all; }
 }
 .perm { display: flex; align-items: center; gap: 8px; padding: 0 14px 14px; color: var(--muted); font-size: 12px; }
 .perm input { accent-color: var(--primary); }
+
+/* mission picker (Session 7): what should the brain do? */
+.mission-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px;
+  margin-bottom: 12px;
+}
+.mission-card {
+  padding: 13px 15px; border-radius: var(--radius); cursor: pointer; user-select: none;
+  background: var(--glass); backdrop-filter: var(--blur-sm); -webkit-backdrop-filter: var(--blur-sm);
+  border: 1px solid var(--glass-border);
+  transition: border-color .15s, box-shadow .15s, background .15s;
+}
+.mission-card:hover { border-color: rgba(59, 130, 246, 0.5); }
+.mission-card.on {
+  border-color: var(--primary);
+  background: rgba(59, 130, 246, 0.1);
+  box-shadow: inset 3px 0 0 var(--primary), 0 0 14px rgba(59, 130, 246, 0.15);
+}
+.mission-card .row1 { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+.mission-card .m-ic { font-size: 15px; color: var(--accent); }
+.mission-card b { font-size: 14px; }
+.mission-card .row1 .chip:last-child { margin-left: auto; }
+.mission-card p { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.mission-card.on p { color: var(--text); }
+.pentest-gate { padding: 14px 16px; margin-bottom: 12px; border-color: rgba(229, 138, 69, 0.45); }
+.pentest-gate .perm { padding: 0 0 10px; }
 .warnbox { color: var(--high); padding: 10px 14px 2px; font-size: 12px; }
 .term-head .tname { margin-left: 8px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

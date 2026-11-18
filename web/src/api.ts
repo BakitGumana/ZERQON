@@ -2,6 +2,7 @@ export type Scan = {
   id: string;
   target: string;
   mode: string;
+  mission?: string; // brain mission; legacy scans carry the server-mapped value
   status: string;
   started_at: string | null;
   finished_at: string | null;
@@ -10,6 +11,15 @@ export type Scan = {
   workspace_id?: string;
   counts?: Record<string, number>;
 };
+
+// Brain missions (Session 7): what the brain should DO. The aggression
+// ladder is internal now — the UI picks a mission.
+export const MISSIONS = [
+  { key: "recon", name: "Recon", icon: "◈", budget: "¼ budget", blurb: "Map only — assets, JS intel, stack, extracted inventory. Zero probing." },
+  { key: "analyst", name: "Analyst", icon: "◐", budget: "1× budget", blurb: "Find and verify — honest verdicts, baseline-diffed, no exploitation." },
+  { key: "pentester", name: "Pentester", icon: "⛓", budget: "1.2× budget", blurb: "Proof of impact — chains, breach paths, read-only extraction evidence." },
+  { key: "auditor", name: "Auditor", icon: "⚖", budget: "2× budget", blurb: "Everything — full crawl, every module, maximum coverage." },
+] as const;
 
 // Workspace is the hunter's organizational unit (Session 3a): scope doc +
 // asset-value context that drives impact phrasing in chains and reports.
@@ -367,15 +377,16 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fingerprint, status, note: "" }),
     }),
-  startScan: (target: string, mode: string, permission: boolean, opts?: Partial<ScanOptions>, workspaceId?: string) => {
+  startScan: (target: string, mission: string, permission: boolean, opts?: Partial<ScanOptions>, workspaceId?: string, confirm?: string) => {
     const o = { ...defaultScanOptions, ...opts };
     return req<{ scan_id: string; compare_to?: string; workspace_id?: string }>("/api/scans", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         target,
-        mode,
+        mission,
         permission,
+        confirm: confirm || "",
         workspace_id: workspaceId || "",
         rate: o.rate,
         concurrency: o.concurrency,
@@ -477,15 +488,16 @@ export const api = {
   deleteNote: (id: string) => req<{ deleted: string }>(`/api/notes/${id}`, { method: "DELETE" }),
 
   // scan queue (Session 4): enqueue when a scan is already running
-  queueScan: (target: string, mode: string, permission: boolean, opts?: Partial<ScanOptions>, workspaceId?: string) => {
+  queueScan: (target: string, mission: string, permission: boolean, opts?: Partial<ScanOptions>, workspaceId?: string, confirm?: string) => {
     const o = { ...defaultScanOptions, ...opts };
     return req<{ queued?: string; scan_id?: string; queue_depth?: string }>("/api/queue", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         target,
-        mode,
+        mission,
         permission,
+        confirm: confirm || "",
         workspace_id: workspaceId || "",
         rate: o.rate,
         concurrency: o.concurrency,
@@ -504,6 +516,6 @@ export const api = {
       }),
     });
   },
-  listQueue: () => req<{ queue: Array<{ id: string; body: { target: string; mode: string } }>; depth: number }>("/api/queue"),
+  listQueue: () => req<{ queue: Array<{ id: string; body: { target: string; mode: string; mission?: string } }>; depth: number }>("/api/queue"),
   removeQueued: (id: string) => req<{ removed: string }>(`/api/queue/${id}`, { method: "DELETE" }),
 };

@@ -8,7 +8,7 @@ import { Skeleton } from "../components/skeleton";
 // survive, what gets stripped or encoded), and the noise profile that
 // calibrates every threshold. Split out of the Target screen, which keeps
 // the recon results (technology, authentication).
-export function BrainScreen(props: { scanId: string | null; target: string }) {
+export function BrainScreen(props: { scanId: string | null; target: string; mission?: string }) {
   const [model, setModel] = useState<TargetModel | null>(null);
   const [missing, setMissing] = useState(false);
 
@@ -57,6 +57,15 @@ export function BrainScreen(props: { scanId: string | null; target: string }) {
       <p className="muted small" style={{ marginBottom: 16 }}>
         what the engine learned about <span className="mono">{model.target}</span> · {model.noise.samples} profiling requests
       </p>
+
+      {props.mission && (
+        <div className="panel" style={{ padding: "12px 16px", marginBottom: 16, borderColor: "rgba(59, 130, 246, 0.4)" }}>
+          <div className="row1">
+            <span className="chip info mono">mission · {props.mission}</span>
+            <span className="muted small">this run's orders — the ladder, budget and module emphasis derive from it</span>
+          </div>
+        </div>
+      )}
 
       <h2 className="sect">Playbook ({checks.length})</h2>
       {checks.length === 0 ? (

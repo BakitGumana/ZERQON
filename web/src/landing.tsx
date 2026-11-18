@@ -8,7 +8,7 @@ import { authedURL } from "./api";
 // mission-agnostic; Phase 6 re-words the log lines to mission language.
 const termScript = (modules: number): Array<[string, string]> => [
   ["in", "$ rmw roast https://target.example --i-have-permission"],
-  ["start", `scan started · ${modules} modules · budget 5000`],
+  ["start", `mission · analyst · ${modules} modules queued`],
   ["info", "brain · 14 params classified · 2 object-ids"],
   ["info", "brain · noise p50 42ms · variance 3%"],
   ["info", "workspace · Acme LMS · 40,000 student PII records"],
@@ -94,8 +94,8 @@ function Terminal(props: { modules: number }) {
 const STAGES: Array<[string, string, string, string, string]> = [
   ["01", "recon", "Recon & profile", "Crawl, DNS, certificates, JS bundles — then measure the server's own noise so every threshold calibrates to this target.", "brain · noise p50 42ms · variance 3%"],
   ["02", "model", "Target model", "Stack, auth picture, and what every parameter actually does — object-ids, redirects, sorts — with playbooks from the fingerprint.", "brain · 14 params classified · 2 object-ids"],
-  ["03", "probes", "Adaptive probes", "Modules read the model and adapt: filter survival shapes the next payload, WAF interactions are recorded, budgets respected.", "injection · /search split 0.41 vs floor 0.06"],
-  ["04", "verdicts", "Honest verdicts", "Baseline diffing, soft-404 suppression, re-send reproducibility — vulnerable, suspected, filtered or inconclusive, each with evidence.", "chain · bulk extraction · impact first: 40k PII"],
+  ["03", "probes", "Adaptive probes", "Modules read the model and adapt: filter survival shapes the next payload, WAF interactions are recorded, budgets respected.", "mission · analyst · probes stay within the verified ladder"],
+  ["04", "verdicts", "Honest verdicts", "Baseline diffing, soft-404 suppression, re-send reproducibility — vulnerable, suspected, filtered or inconclusive, each with evidence.", "verdict · suspected · reproducible 2/2 · evidence attached"],
 ];
 
 // The workbench: a typographic two-column list with hairline rules —

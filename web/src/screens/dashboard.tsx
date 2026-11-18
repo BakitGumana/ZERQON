@@ -140,13 +140,13 @@ export function DashboardScreen(props: {
       <div className="panel">
         <table>
           <thead>
-            <tr><th>Target</th><th>Mode</th><th>Date</th><th>Duration</th><th>Status</th><th>Severity</th></tr>
+            <tr><th>Target</th><th>Mission</th><th>Date</th><th>Duration</th><th>Status</th><th>Severity</th></tr>
           </thead>
           <tbody>
             {wsScans.slice(0, 8).map((s) => (
               <tr key={s.id} className="clickable" onClick={() => props.onOpenScan(s.id)}>
                 <td className="mono">{s.target}</td>
-                <td><span className="chip info">{s.mode}</span></td>
+                <td><span className="chip info" title={s.mission ? `ladder: ${s.mode}` : s.mode}>{s.mission || s.mode}</span></td>
                 <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
                 <td className="mono">{fmtDuration(s.duration_seconds)}</td>
                 <td><span className={`badge status-${s.status}`}>{s.status}</span></td>
