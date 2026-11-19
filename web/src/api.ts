@@ -381,6 +381,77 @@ export function authedURL(path: string): string {
   return path + sep + tokenQS();
 }
 
+// ---- standalone website scraper (docs/scraper-plan.md) ----
+
+export type ScrapeStatus = {
+  status: string; // none | running | finished | stopped | failed
+  stage?: string; // crawl | bundles | apis
+  scrape_id?: string;
+  target?: string;
+  pages_found: number;
+  pages_done: number;
+  bundles_done: number;
+  api_paths_done: number;
+  bytes: number;
+  current?: string;
+  started_at?: string | null;
+  elapsed_seconds: number;
+  stop_why?: string;
+};
+
+export type ScrapeRow = {
+  id: string;
+  target: string;
+  status: string;
+  stop_why?: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_seconds: number;
+  page_count: number;
+  bundle_count: number;
+  api_count: number;
+  total_bytes: number;
+};
+
+export type ScrapePageMeta = { id: number; url: string; kind: string; code: number; digest: string };
+export type ScrapeItem = { id: number; type: string; url?: string; data: string };
+
+export type ScrapeStartBody = {
+  target: string;
+  workspace_id?: string;
+  max_pages?: number;
+  max_total_mb?: number;
+  raw_html?: boolean;
+  probe_apis?: boolean;
+  probe_params?: boolean;
+  probe_options?: boolean;
+  cookie?: string;
+  bearer?: string;
+};
+
+// ScrapeDigest mirrors the Go scraper.Page digest (JSON per page).
+export type ScrapeDigest = {
+  url: string;
+  kind: string;
+  code: number;
+  title?: string;
+  meta_description?: string;
+  og?: Record<string, string>;
+  headings?: Array<{ level: number; text: string }>;
+  text_length: number;
+  links?: Array<{ href: string; text?: string; kind: string; internal: boolean }>;
+  images?: string[];
+  forms?: Array<{ action?: string; method?: string; fields?: Array<{ name: string; type?: string; required?: boolean }> }>;
+  comments?: string[];
+  emails?: Array<{ value: string; context?: string }>;
+  phones?: Array<{ value: string; context?: string }>;
+  socials?: string[];
+  scripts?: string[];
+  manifest?: string;
+  html_length: number;
+  fetched_at: string;
+};
+
 export const api = {
   listScans: () => req<Scan[]>("/api/scans"),
   getScan: (id: string) => req<{ scan: Scan; counts: Record<string, number> }>(`/api/scans/${id}`),
@@ -551,6 +622,28 @@ export const api = {
       body: JSON.stringify({}),
     }),
   captureAbort: () => req<{ status: string }>("/api/auth/capture", { method: "DELETE" }),
+
+  // standalone website scraper (docs/scraper-plan.md): read-only, same-host
+  scrapeStart: (body: ScrapeStartBody) =>
+    req<ScrapeStatus>("/api/scrape", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  scrapeStatus: () => req<ScrapeStatus>("/api/scrape"),
+  listScrapes: (workspaceID?: string) =>
+    req<ScrapeRow[]>(`/api/scrapes${workspaceID ? `?workspace_id=${encodeURIComponent(workspaceID)}` : ""}`),
+  getScrape: (id: string) =>
+    req<{ scrape: ScrapeRow; pages: ScrapePageMeta[]; bundles: ScrapeItem[]; apis: ScrapeItem[]; manifests: ScrapeItem[] }>(`/api/scrapes/${id}`),
+  getScrapePage: (id: string, pageID: number) =>
+    req<{ page: ScrapeDigest; html: string }>(`/api/scrapes/${id}/pages/${pageID}`),
+  scrapeStop: (id: string) =>
+    req<ScrapeStatus>(`/api/scrapes/${id}/stop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
+  deleteScrape: (id: string) => req<{ deleted: string }>(`/api/scrapes/${id}`, { method: "DELETE" }),
 
   // analyst→pentester handoff (Session 7): launch a pentester child run
   // for selected findings of a completed scan — it inherits the parent's

@@ -473,6 +473,13 @@ td .asset { color: var(--muted); margin-top: 3px; word-break: break-all; }
   font-family: var(--mono); color: var(--text); max-height: 420px; overflow-y: auto;
 }
 .diffpre .add { color: var(--ok); background: rgba(78, 173, 131, 0.08); display: block; }
+
+/* ---- scraper page drawer (overlay form of the evidence drawer) ---- */
+.scrape-drawer-overlay {
+  position: fixed; inset: 0; z-index: 90; display: flex; justify-content: flex-end;
+  background: rgba(9, 14, 26, 0.55);
+}
+.scrape-drawer-overlay .drawer { width: min(760px, 92vw); height: 100%; }
 .diffpre .del { color: var(--crit); background: rgba(220, 98, 98, 0.08); display: block; }
 .btn-tri {
   flex: 1; background: var(--glass-soft); border: 1px solid var(--glass-border); color: var(--muted);

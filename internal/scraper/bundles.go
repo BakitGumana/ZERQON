@@ -151,7 +151,11 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 	}
 
 	fingerprint = detectFingerprint(origins, allPaths)
-	candidates = deriveAPIPaths(fingerprint, entityNames, appID)
+	// candidates: fingerprint-derived paths PLUS every harvested path-shaped
+	// literal (fetch/axios call sites, /api/... strings). The first build of
+	// this returned only the derived set — a plain REST site (no BaaS
+	// grammar) walked nothing.
+	candidates = append(deriveAPIPaths(fingerprint, entityNames, appID), pathShaped(allPaths)...)
 	return candidates, fingerprint
 }
 
@@ -263,6 +267,19 @@ func deriveAPIPaths(fingerprint string, entityNames []string, appID string) []st
 	default: // firebase needs the project id; literals already carry real paths
 		return nil
 	}
+}
+
+// pathShaped keeps only path-shaped literals for the Stage C walk
+// (relative URLs starting with "/"); foreign origins were recorded but
+// never become candidates.
+func pathShaped(vals []string) []string {
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "//") {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // mustURL parses s or nil (parsing is always valid for URLs we produced).

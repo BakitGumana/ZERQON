@@ -18,16 +18,24 @@ func main() {
 		os.Exit(1)
 	}
 	url, out := os.Args[1], os.Args[2]
+	// Positional args after <out> are [clickText] [w] [h], but PowerShell
+	// strips EMPTY string arguments ("") when invoking native commands —
+	// callers omitting the click arg had the width silently become the
+	// click text and the height the width (900x900 captures). So: a numeric
+	// first extra arg means the click was omitted.
+	rest := os.Args[3:]
+	isNum := func(s string) bool { _, err := strconv.ParseInt(s, 10, 64); return err == nil }
 	click := ""
-	if len(os.Args) > 3 {
-		click = os.Args[3]
+	if len(rest) > 0 && !isNum(rest[0]) {
+		click = rest[0]
+		rest = rest[1:]
 	}
 	w, h := int64(1600), int64(900)
-	if len(os.Args) > 4 {
-		w, _ = strconv.ParseInt(os.Args[4], 10, 64)
+	if len(rest) > 0 {
+		w, _ = strconv.ParseInt(rest[0], 10, 64)
 	}
-	if len(os.Args) > 5 {
-		h, _ = strconv.ParseInt(os.Args[5], 10, 64)
+	if len(rest) > 1 {
+		h, _ = strconv.ParseInt(rest[1], 10, 64)
 	}
 
 	ctx, cancel := chromedp.NewExecAllocator(context.Background(),
@@ -64,7 +72,11 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	shot, err := chromedp.Run(ctx, chromedp.FullScreenshot(100))
+	// CaptureScreenshot (viewport) instead of FullScreenshot: the full-page
+	// capture re-applies window metrics at capture time, which re-renders
+	// the page at the DEFAULT window size — screenshots came out showing
+	// the mobile layout regardless of the emulated width.
+	shot, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
 	if err != nil {
 		fmt.Println("shot:", err)
 		os.Exit(1)

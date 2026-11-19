@@ -11,6 +11,7 @@ import { ExtractedScreen } from "./screens/extracted";
 import { ReasoningScreen } from "./screens/reasoning";
 import { CompareScreen } from "./screens/compare";
 import { SettingsScreen } from "./screens/settings";
+import { ScraperScreen } from "./screens/scraper";
 import { HistoryScreen } from "./screens/history";
 import { WorkspacesScreen } from "./screens/workspaces";
 import { NotebookScreen } from "./screens/notebook";
@@ -621,7 +622,7 @@ export default function App() {
       const h = window.location.hash.replace(/^#\/?/, "");
       if (!h) return;
       const [scr, id] = h.split("/");
-      const keys = ["dashboard", "scan", "workspaces", "findings", "target", "brain", "extracted", "compare", "notebook", "export", "reasoning", "history", "modules", "templates", "settings"];
+      const keys = ["dashboard", "scan", "workspaces", "findings", "target", "brain", "extracted", "scraper", "compare", "notebook", "export", "reasoning", "history", "modules", "templates", "settings"];
       if (keys.includes(scr)) setScreen(scr as typeof screen);
       if (scr === "findings" && id) void openScanById(id);
     };
@@ -1152,6 +1153,14 @@ export default function App() {
         {screen === "modules" && <ModulesScreen />}
 
         {screen === "templates" && <TemplatesScreen />}
+
+        {screen === "scraper" && (
+          <ScraperScreen
+            activeWs={activeWs}
+            lastTarget={scans[0]?.target ?? ""}
+            authCookie={opts.auth_cookie}
+          />
+        )}
 
         {screen === "settings" && (
           <SettingsScreen

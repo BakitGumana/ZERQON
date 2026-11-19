@@ -107,7 +107,18 @@ In the console you don't pick an aggression ladder — you tell the brain what t
 
 The **analyst → pentester handoff**: select findings on the Findings screen (one click selects all vulnerable + suspected) and hit **⛓ Pentest this**. The child run inherits the parent's target model — noise profile, filter profiles, parameter semantics — so its probes start calibrated with zero re-profiling, and the report records the lineage.
 
-The pentester mission has a hard read-only ceiling, enforced by a guardlist test: proof of access and extraction through captured request/response evidence — never writes, deletes, or volume that could damage the target.
+The pentester mission has a hard read-only ceiling, enforced by a guardlist test: proof of access and extraction through captured request/response evidence - never writes, deletes, or volume that could damage the target.
+
+## Website scraper (web console)
+
+The **Scraper** screen is a standalone website dump - separate from scans, own budget, read-only:
+
+- **Crawl** same-host pages (seeded from robots.txt sitemaps + sitemap.xml), each stored as a digest (title, headings, links, forms, comments, emails, phones, tech) plus gzipped raw HTML. Every page is classified honestly - `content`, `spa-shell`, `login`, `waf-empty` (a 200 with no text is a bot wall, not an empty site), `json`, `error`.
+- **Mine JS bundles**: URL literals, fetch/axios call sites, routes, entity names and credential-shaped secrets, each with a context window; sibling chunk discovery; source-map probes; backend fingerprinting (base44 / Supabase / Firebase / Hasura).
+- **Walk the same-host API surface**: one GET per discovered path, status taxonomy (200-data / 200-empty / 401 / 403 / 404), schema capture from the first record, tiny limit/skip/sort/fields probes, and the anon-vs-authed **permission map** when a session cookie or bearer is configured.
+- **Write tests are planned, never fired**: the scraper sends GET requests only. The empty-POST schema oracle is emitted as a probe plan you execute yourself (copy button, or paste into the Repeater).
+- Caps: 50 pages default (500 hard), 20 per path prefix, 2 MB HTML/page, 200 MB total, 20 bundles, 25 API paths. One scrape at a time; stoppable; partial results survive.
+- **Exports** (Markdown / JSON / CSV / ZIP with all raw HTML) are redacted server-side: emails, phones and secrets are masked in every export - full values are console-only.
 
 ## Scan modes (CLI)
 

@@ -1,0 +1,615 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, authedURL, type ScrapeDigest, type ScrapeItem, type ScrapePageMeta, type ScrapeRow, type ScrapeStatus } from "../api";
+import { showToast } from "../components/toast";
+
+// Scraper screen (docs/scraper-plan.md): standalone read-only website dump.
+// Empty state = launch form; running = polled live progress; results =
+// page table + drawer, bundles, API walk, probe plan, exports.
+// PII rule: full values render here (console-only); every export is
+// redacted server-side.
+
+const KIND_CHIP: Record<string, string> = {
+  "content": "chip ok",
+  "spa-shell": "chip info",
+  "login": "chip warn",
+  "json": "chip info",
+  "waf-empty": "chip high",
+  "error": "chip err",
+  "asset": "chip",
+};
+
+const STATUS_CHIP: Record<string, string> = {
+  "finished": "chip ok",
+  "running": "chip info",
+  "stopped": "chip warn",
+  "failed": "chip err",
+};
+
+function kindChip(kind: string) {
+  return KIND_CHIP[kind] || "chip";
+}
+
+function fmtBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function ScraperScreen(props: { activeWs: string; lastTarget: string; authCookie: string }) {
+  const [target, setTarget] = useState(props.lastTarget);
+  const [maxPages, setMaxPages] = useState(50);
+  const [rawHTML, setRawHTML] = useState(true);
+  const [probeAPIs, setProbeAPIs] = useState(true);
+  const [probeParams, setProbeParams] = useState(true);
+  const [bearer, setBearer] = useState(""); // memory-only: never persisted
+  const [live, setLive] = useState<ScrapeStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const [rows, setRows] = useState<ScrapeRow[]>([]);
+  const [openID, setOpenID] = useState<string>("");
+  const [detail, setDetail] = useState<{ scrape: ScrapeRow; pages: ScrapePageMeta[]; bundles: ScrapeItem[]; apis: ScrapeItem[] } | null>(null);
+  const [drawer, setDrawer] = useState<{ meta: ScrapePageMeta; page: ScrapeDigest; html: string } | null>(null);
+  const pollRef = useRef<number | null>(null);
+
+  const loadList = () => {
+    api.listScrapes(props.activeWs).then(setRows).catch(() => setRows([]));
+  };
+
+  useEffect(() => { loadList(); }, [props.activeWs]);
+
+  useEffect(() => () => { if (pollRef.current) window.clearInterval(pollRef.current); }, []);
+
+  const startPolling = () => {
+    if (pollRef.current) window.clearInterval(pollRef.current);
+    pollRef.current = window.setInterval(() => {
+      api.scrapeStatus().then((st) => {
+        setLive(st);
+        if (st.status !== "running") {
+          if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null; }
+          loadList();
+          if (st.status === "finished") showToast("scrape finished");
+          if (st.status === "stopped") showToast(`scrape stopped (${st.stop_why || "operator"})`);
+          if (st.status === "failed") showToast("scrape failed");
+        }
+      }).catch(() => {});
+    }, 1500);
+  };
+
+  const start = async () => {
+    if (!target.trim()) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const st = await api.scrapeStart({
+        target: target.trim(),
+        workspace_id: props.activeWs,
+        max_pages: maxPages,
+        raw_html: rawHTML,
+        probe_apis: probeAPIs,
+        probe_params: probeParams,
+        cookie: props.authCookie || "",
+        bearer: bearer || "",
+      });
+      setLive(st);
+      startPolling();
+    } catch (e) {
+      setErr(String((e as Error).message || e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stop = async () => {
+    try {
+      await api.scrapeStop(live?.scrape_id || "");
+      showToast("scrape stop requested");
+    } catch (e) {
+      showToast(String((e as Error).message || e));
+    }
+  };
+
+  const openDetail = async (id: string) => {
+    setOpenID(id);
+    setDrawer(null);
+    try {
+      const d = await api.getScrape(id);
+      setDetail({ scrape: d.scrape, pages: d.pages, bundles: d.bundles, apis: d.apis });
+    } catch (e) {
+      showToast(String((e as Error).message || e));
+    }
+  };
+
+  const openDrawer = async (meta: ScrapePageMeta) => {
+    try {
+      const r = await api.getScrapePage(openID, meta.id);
+      setDrawer({ meta, page: r.page, html: r.html });
+    } catch (e) {
+      showToast(String((e as Error).message || e));
+    }
+  };
+
+  const remove = async (id: string) => {
+    try {
+      await api.deleteScrape(id);
+      if (openID === id) { setOpenID(""); setDetail(null); }
+      loadList();
+    } catch (e) {
+      showToast(String((e as Error).message || e));
+    }
+  };
+
+  const running = live?.status === "running";
+
+  return (
+    <>
+      <h2 className="sect">Scraper</h2>
+      <p className="muted small" style={{ margin: "-6px 0 14px" }}>
+        Standalone website dump — pages, raw HTML, JS bundles, same-host API surface. Read-only
+        (GET only): write tests are <b>planned</b> for the Repeater, never fired automatically.
+        Full values visible here; exports are redacted.
+      </p>
+
+      {/* launch form */}
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="scanbar" style={{ marginBottom: 10 }}>
+          <input
+            type="text"
+            placeholder="https://target.com — same-host crawl"
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !running) void start(); }}
+            disabled={running}
+          />
+          {running ? (
+            <button className="btn-stop" onClick={() => void stop()}>Stop</button>
+          ) : (
+            <button className="btn-go" disabled={busy || !target.trim()} onClick={() => void start()}>
+              {busy ? "Starting…" : "Scrape"}
+            </button>
+          )}
+        </div>
+        <div className="set-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", alignItems: "start" }}>
+          <label className="set-card-label">
+            Max pages: <b>{maxPages}</b>
+            <input type="range" min={1} max={500} value={maxPages} disabled={running}
+              onChange={(e) => setMaxPages(Number(e.target.value))} />
+          </label>
+          <label className="set-toggle">
+            <input type="checkbox" checked={rawHTML} disabled={running} onChange={(e) => setRawHTML(e.target.checked)} />
+            Store raw HTML (gzip)
+          </label>
+          <label className="set-toggle">
+            <input type="checkbox" checked={probeAPIs} disabled={running} onChange={(e) => setProbeAPIs(e.target.checked)} />
+            Probe same-host API paths (GET)
+          </label>
+          <label className="set-toggle">
+            <input type="checkbox" checked={probeParams} disabled={running} onChange={(e) => setProbeParams(e.target.checked)} />
+            Parameter probes on readable paths
+          </label>
+          <label className="set-card-label">
+            Bearer token (optional, memory-only)
+            <input type="password" placeholder="eyJ… for token APIs" value={bearer} disabled={running}
+              onChange={(e) => setBearer(e.target.value)} />
+          </label>
+        </div>
+        {props.authCookie && (
+          <p className="muted small" style={{ margin: "8px 0 0" }}>
+            Session cookie from Settings rides along — gated pages and the permission map use it.
+          </p>
+        )}
+        {err && <p className="mono small" style={{ color: "var(--crit)", margin: "8px 0 0" }}>{err}</p>}
+        {running && (
+          <div className="panel" style={{ marginTop: 12, background: "var(--glass-soft)" }}>
+            <p className="mono small" style={{ margin: "0 0 6px" }}>
+              <span className="dot-live small" style={{ marginRight: 6 }} />
+              stage <b>{live?.stage || "…"}</b> · {live?.pages_done ?? 0}/{maxPages} pages ·{" "}
+              {live?.bundles_done ?? 0} bundles · {live?.api_paths_done ?? 0} api paths · {fmtBytes(live?.bytes ?? 0)} ·{" "}
+              {Math.round(live?.elapsed_seconds ?? 0)}s
+            </p>
+            <p className="mono small muted" style={{ margin: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+              {live?.current || "…"}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* past runs */}
+      <h3 className="sect">Scrape runs</h3>
+      <div className="panel">
+        {rows.length === 0 ? (
+          <p className="muted small" style={{ margin: 0 }}>No scrapes yet — pick a target above.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr><th>Target</th><th>Status</th><th>Pages</th><th>Bundles</th><th>API</th><th>Size</th><th>When</th><th></th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className="clickable" onClick={() => void openDetail(r.id)}>
+                  <td className="mono">{r.target}</td>
+                  <td>
+                    <span className={STATUS_CHIP[r.status] || "chip"}>{r.status}</span>
+                    {r.stop_why && <span className="muted small" style={{ marginLeft: 6 }}>{r.stop_why}</span>}
+                  </td>
+                  <td className="mono">{r.page_count}</td>
+                  <td className="mono">{r.bundle_count}</td>
+                  <td className="mono">{r.api_count}</td>
+                  <td className="mono">{fmtBytes(r.total_bytes)}</td>
+                  <td className="mono muted">{r.started_at ? new Date(r.started_at).toLocaleString() : "-"}</td>
+                  <td>
+                    <button className="btn-back small" style={{ padding: "2px 8px", fontSize: 11 }}
+                      onClick={(e) => { e.stopPropagation(); void remove(r.id); }}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* detail: one scrape */}
+      {detail && openID && (
+        <ScrapeDetail
+          detail={detail}
+          openID={openID}
+          onClose={() => { setOpenID(""); setDetail(null); }}
+          onOpenPage={(m) => void openDrawer(m)}
+        />
+      )}
+
+      {/* drawer: one page */}
+      {drawer && (
+        <PageDrawer
+          data={drawer}
+          onClose={() => setDrawer(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/* ---------- detail: pages + bundles + API + probe plan ---------- */
+
+function ScrapeDetail(props: {
+  detail: { scrape: ScrapeRow; pages: ScrapePageMeta[]; bundles: ScrapeItem[]; apis: ScrapeItem[] };
+  openID: string;
+  onClose: () => void;
+  onOpenPage: (m: ScrapePageMeta) => void;
+}) {
+  const { scrape, pages, bundles, apis } = props.detail;
+  const [fKind, setFKind] = useState("");
+  const [fText, setFText] = useState("");
+
+  const filtered = useMemo(() => {
+    const out: Array<{ meta: ScrapePageMeta; d: ScrapeDigest }> = [];
+    for (const pm of pages) {
+      try {
+        const d: ScrapeDigest = JSON.parse(pm.digest);
+        if (fKind && d.kind !== fKind) continue;
+        if (fText && !(`${d.url} ${d.title ?? ""}`.toLowerCase().includes(fText.toLowerCase()))) continue;
+        out.push({ meta: pm, d });
+      } catch { /* skip malformed */ }
+    }
+    return out;
+  }, [pages, fKind, fText]);
+
+  const withProbePlan = apis.map((it) => ({ it, ap: safeParse<APIPathItem>(it.data) })).filter((x) => x.ap?.write_probe);
+
+  return (
+    <>
+      <div className="panel" style={{ marginTop: 16 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+          <h3 style={{ margin: 0 }} className="mono small">{scrape.target}</h3>
+          <div className="pill-row">
+            <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
+              href={authedURL(`/api/scrapes/${props.openID}/export?format=md`)} download>MD</a>
+            <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
+              href={authedURL(`/api/scrapes/${props.openID}/export?format=json`)} download>JSON</a>
+            <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
+              href={authedURL(`/api/scrapes/${props.openID}/export?format=csv`)} download>CSV</a>
+            <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
+              href={authedURL(`/api/scrapes/${props.openID}/export?format=zip`)} download>ZIP</a>
+            <button className="btn-back" onClick={props.onClose}>Close</button>
+          </div>
+        </div>
+
+        <h4 className="sect" style={{ margin: "10px 0 6px" }}>Pages ({filtered.length}/{pages.length})</h4>
+        <div className="pill-row" style={{ marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
+          {["", "content", "spa-shell", "login", "json", "waf-empty", "error"].map((k) => (
+            <span key={k || "all"} className={`pchip ${fKind === k ? "on" : ""}`} onClick={() => setFKind(k)}>
+              {k || "all kinds"}
+            </span>
+          ))}
+          <input type="text" placeholder="filter pages…" value={fText} className="mono"
+            style={{ marginLeft: "auto", maxWidth: 220, padding: "3px 8px", fontSize: 12 }}
+            onChange={(e) => setFText(e.target.value)} />
+        </div>
+        <div style={{ maxHeight: 320, overflowY: "auto" }}>
+          <table>
+            <thead>
+              <tr><th>URL</th><th>Kind</th><th>Code</th><th>Title</th><th>Text</th><th>Emails</th><th>Forms</th></tr>
+            </thead>
+            <tbody>
+              {filtered.map(({ meta, d }) => (
+                <tr key={meta.id} className="clickable" onClick={() => props.onOpenPage(meta)}>
+                  <td className="mono" style={{ maxWidth: 300, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.url}</td>
+                  <td><span className={kindChip(d.kind)}>{d.kind}</span></td>
+                  <td className="mono">{d.code || "-"}</td>
+                  <td className="muted" style={{ maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.title || "-"}</td>
+                  <td className="mono">{fmtBytes(d.text_length)}</td>
+                  <td className="mono">{d.emails?.length ?? 0}</td>
+                  <td className="mono">{d.forms?.length ?? 0}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* bundles */}
+      {bundles.length > 0 && (
+        <div className="panel" style={{ marginTop: 14 }}>
+          <h3 style={{ margin: "0 0 8px" }}>JS bundles ({bundles.length})</h3>
+          <table>
+            <thead><tr><th>URL</th><th>SHA-256</th><th>Map</th><th>Literals</th><th>Secrets</th></tr></thead>
+            <tbody>
+              {bundles.map((it) => {
+                const b = safeParse<BundleItem>(it.data);
+                if (!b) return null;
+                return (
+                  <tr key={it.id}>
+                    <td className="mono" style={{ maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.url}</td>
+                    <td className="mono muted small">{(b.sha256 || "").slice(0, 12)}…</td>
+                    <td>{b.sourcemap_found ? <span className="chip high">shipped</span> : <span className="muted small">-</span>}</td>
+                    <td className="mono">{b.literals?.length ?? 0}</td>
+                    <td>{(b.secrets?.length ?? 0) > 0 ? <span className="chip err">{b.secrets!.length}</span> : <span className="muted small">0</span>}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <BundleEvidence bundles={bundles} />
+        </div>
+      )}
+
+      {/* API walk */}
+      {apis.length > 0 && (
+        <div className="panel" style={{ marginTop: 14 }}>
+          <h3 style={{ margin: "0 0 8px" }}>API surface (same-host, GET-only)</h3>
+          <table>
+            <thead><tr><th>Path</th><th>Anonymous</th><th>With session</th><th>Params</th><th>Schema</th></tr></thead>
+            <tbody>
+              {apis.map((it) => {
+                const ap = safeParse<APIPathItem>(it.data);
+                if (!ap) return null;
+                return (
+                  <tr key={it.id}>
+                    <td className="mono" style={{ maxWidth: 300, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ap.path}</td>
+                    <td><StatusWord word={ap.anon} /></td>
+                    <td>{ap.authed ? <StatusWord word={ap.authed} /> : <span className="muted small">-</span>}</td>
+                    <td className="mono small">{(ap.params_confirmed ?? []).join(", ") || "-"}</td>
+                    <td className="mono small muted">{ap.schema?.fields?.map((f) => `${f.name}:${f.type}`).slice(0, 6).join(", ") || "-"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <p className="muted small" style={{ margin: "8px 0 0" }}>
+            200 [] proves the route exists but row-level security hides rows; the flip 401→200 with
+            your session is the permission map.
+          </p>
+        </div>
+      )}
+
+      {/* probe plan: operator-executed only */}
+      {withProbePlan.length > 0 && (
+        <div className="panel" style={{ marginTop: 14, borderColor: "rgba(214,166,79,0.4)" }}>
+          <h3 style={{ margin: "0 0 6px" }}>Write-probe plan — operator-executed</h3>
+          <p className="muted small" style={{ margin: "0 0 10px" }}>
+            The scraper never sends state-changing requests. Each plan below is the exact empty-POST
+            the schema oracle needs: fire it yourself in the Repeater, with authorization.
+          </p>
+          {withProbePlan.map(({ it, ap }) => (
+            <div key={it.id} className="panel" style={{ padding: "10px 12px", marginBottom: 8, background: "var(--glass-soft)" }}>
+              <p className="mono small" style={{ margin: "0 0 4px" }}>
+                <b>{ap!.write_probe!.method}</b> {ap!.path} · body <b>{ap!.write_probe!.body}</b>
+                <button className="btn-curl small" style={{ marginLeft: 10, padding: "1px 8px", fontSize: 11 }}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(`${ap!.write_probe!.method} ${ap!.path}\n\n${ap!.write_probe!.body}`);
+                    showToast("probe copied — paste into the Repeater");
+                  }}>Copy</button>
+              </p>
+              <p className="muted small" style={{ margin: "0 0 2px" }}>expect: {ap!.write_probe!.expect}</p>
+              <p className="muted small" style={{ margin: 0, color: "var(--med)" }}>risk: {ap!.write_probe!.risk}</p>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function BundleEvidence(props: { bundles: ScrapeItem[] }) {
+  const [open, setOpen] = useState<number | "">("");
+  const items = props.bundles
+    .map((it) => ({ it, b: safeParse<BundleItem>(it.data) }))
+    .filter((x) => x.b && ((x.b.secrets?.length ?? 0) > 0 || (x.b.literals?.length ?? 0) > 0));
+  if (items.length === 0) return null;
+  return (
+    <div style={{ marginTop: 10 }}>
+      {items.map(({ it, b }) => (
+        <div key={it.id} style={{ marginBottom: 6 }}>
+          <span className="pchip" onClick={() => setOpen(open === it.id ? "" : it.id)}>
+            evidence: {b!.url.split("/").pop()}
+          </span>
+          {open === it.id && (
+            <div className="mono small" style={{ padding: "8px 10px", border: "1px solid var(--border)", borderRadius: 8, marginTop: 6, maxHeight: 260, overflowY: "auto" }}>
+              {(b!.secrets ?? []).map((s, i) => (
+                <p key={`s${i}`} style={{ margin: "0 0 6px" }}>
+                  <span className="chip err">{s.kind}</span> <b>{s.value}</b>
+                  <span className="muted"> — …{s.context.slice(0, 120)}</span>
+                </p>
+              ))}
+              {(b!.literals ?? []).map((l, i) => (
+                <p key={`l${i}`} style={{ margin: "0 0 6px" }}>
+                  <span className="chip info">{l.kind}</span> <b>{l.value}</b>
+                  <span className="muted"> — …{l.context.slice(0, 100)}</span>
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function StatusWord(props: { word: string }) {
+  const map: Record<string, string> = {
+    "200-data": "chip ok", "200-empty": "chip warn", "401": "chip err", "403": "chip err",
+    "404": "chip", "not-json": "chip", "err": "chip err",
+  };
+  return <span className={map[props.word] || "chip"}>{props.word}</span>;
+}
+
+/* ---------- drawer: one page's digest + raw HTML ---------- */
+
+const DRAWER_TABS = ["Overview", "Links", "Forms", "Contacts", "Comments", "Raw HTML"] as const;
+
+function PageDrawer(props: { data: { meta: ScrapePageMeta; page: ScrapeDigest; html: string }; onClose: () => void }) {
+  const { page } = props.data;
+  const [tab, setTab] = useState<(typeof DRAWER_TABS)[number]>("Overview");
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") props.onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <div className="scrape-drawer-overlay" onClick={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
+      <aside className="drawer">
+        <div className="drawer-head">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+            <span className="mono small" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{page.url}</span>
+            <button className="btn-back" style={{ flex: "none", padding: "3px 10px", fontSize: 11 }} onClick={props.onClose}>Esc</button>
+          </div>
+          <div className="meta">
+            <span className={kindChip(page.kind)}>{page.kind}</span>
+            <span className="chip">{page.code || "ERR"}</span>
+            <span className="muted small">{fmtBytes(page.html_length)} html · {fmtBytes(page.text_length)} text</span>
+          </div>
+        </div>
+        <div className="drawer-body">
+          <div className="tabs" style={{ margin: "0 0 10px" }}>
+            {DRAWER_TABS.map((t) => (
+              <span key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>{t}</span>
+            ))}
+          </div>
+          {tab === "Overview" && (
+            <>
+              {page.title && <p><b>{page.title}</b></p>}
+              {page.meta_description && <p className="muted small">{page.meta_description}</p>}
+              {page.og && Object.keys(page.og).length > 0 && (
+                <p className="mono small muted">{Object.entries(page.og).map(([k, v]) => `og:${k}=${v}`).join(" · ")}</p>
+              )}
+              {(page.headings ?? []).map((h, i) => (
+                <p key={i} style={{ margin: "2px 0", paddingLeft: (h.level - 1) * 12 }}>
+                  <span className="muted small">h{h.level}</span> {h.text}
+                </p>
+              ))}
+              {page.manifest && <p className="mono small">manifest: {page.manifest}</p>}
+              {(page.scripts ?? []).length > 0 && (
+                <p className="mono small muted">scripts: {page.scripts!.join(", ")}</p>
+              )}
+            </>
+          )}
+          {tab === "Links" && (
+            <table>
+              <thead><tr><th>Kind</th><th>Href</th><th>Text</th></tr></thead>
+              <tbody>
+                {(page.links ?? []).map((l, i) => (
+                  <tr key={i}>
+                    <td><span className={`chip ${l.internal ? "ok" : ""}`}>{l.kind}</span></td>
+                    <td className="mono" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis" }}>{l.href}</td>
+                    <td className="muted small">{l.text || "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {tab === "Forms" && (
+            (page.forms ?? []).length === 0 ? <p className="muted small">No forms on this page.</p> :
+            (page.forms ?? []).map((f, i) => (
+              <div key={i} className="panel" style={{ padding: "8px 12px", marginBottom: 8 }}>
+                <p className="mono small" style={{ margin: "0 0 4px" }}><b>{f.method || "GET"}</b> {f.action || "(self)"}</p>
+                {(f.fields ?? []).map((fl, j) => (
+                  <p key={j} className="mono small" style={{ margin: 0 }}>
+                    {fl.name} <span className="muted">{fl.type}</span>{fl.required ? <span className="chip warn">required</span> : null}
+                  </p>
+                ))}
+              </div>
+            ))
+          )}
+          {tab === "Contacts" && (
+            <>
+              {(page.emails ?? []).map((e, i) => (
+                <p key={`e${i}`} className="mono small" style={{ margin: "0 0 6px" }}>
+                  <span className="chip info">email</span> <b>{e.value}</b>
+                  {e.context && <span className="muted"> — …{e.context.slice(0, 90)}</span>}
+                </p>
+              ))}
+              {(page.phones ?? []).map((p, i) => (
+                <p key={`p${i}`} className="mono small" style={{ margin: "0 0 6px" }}>
+                  <span className="chip info">phone</span> <b>{p.value}</b>
+                  {p.context && <span className="muted"> — …{p.context.slice(0, 90)}</span>}
+                </p>
+              ))}
+              {(page.socials ?? []).map((s, i) => (
+                <p key={`s${i}`} className="mono small" style={{ margin: "0 0 6px" }}>
+                  <span className="chip">social</span> {s}
+                </p>
+              ))}
+              {(page.emails ?? []).length + (page.phones ?? []).length + (page.socials ?? []).length === 0 &&
+                <p className="muted small">No contacts on this page.</p>}
+            </>
+          )}
+          {tab === "Comments" && (
+            (page.comments ?? []).length === 0 ? <p className="muted small">No HTML comments.</p> :
+            (page.comments ?? []).map((c, i) => (
+              <p key={i} className="mono small" style={{ margin: "0 0 6px", padding: "6px 8px", border: "1px solid var(--border)", borderRadius: 6 }}>
+                <span className="muted">#{i + 1}</span> {c}
+              </p>
+            ))
+          )}
+          {tab === "Raw HTML" && (
+            props.data.html ?
+              <pre className="mono small" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", margin: 0 }}>{props.data.html}</pre> :
+              <p className="muted small">Raw HTML was not stored for this run (toggle was off).</p>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+/* ---------- shared ---------- */
+
+type BundleItem = {
+  url: string; sha256: string; status: number; size: number;
+  sourcemap_found: boolean; sourcemap_hint?: string;
+  literals?: Array<{ value: string; kind: string; context: string }>;
+  secrets?: Array<{ value: string; kind: string; context: string }>;
+};
+
+type APIPathItem = {
+  path: string; code: number; anon: string; authed?: string;
+  schema?: { fields?: Array<{ name: string; type: string; example?: string }>; is_sample?: boolean; sample?: string };
+  params_confirmed?: string[]; allow?: string;
+  write_probe?: { method: string; body: string; expect: string; risk: string; target_sample?: string };
+};
+
+function safeParse<T>(s: string): T | null {
+  try { return JSON.parse(s) as T; } catch { return null; }
+}
