@@ -164,6 +164,10 @@ body::after {
 /* panels whose content is NOT a full-bleed table (launch forms, note
    stacks): a consistent inner gutter so text never touches the border */
 .panel-pad { padding: 14px 16px; }
+/* mono preview cards (bounty/delta markdown, mono errors): the card is
+   its own scroll container, so it carries its own gutter — text never
+   touches the border, and the scroll ends inside the rounding */
+.panel.mono { padding: 12px 14px; }
 /* long unbreakable strings (failure reasons, URLs) must wrap inside cells */
 .wrap-anywhere { overflow-wrap: anywhere; word-break: break-word; }
 .sect { font-size: 13px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 14px 0 10px; }
