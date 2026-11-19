@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, defaultScanOptions, type ScanOptions } from "../api";
 
 // Settings v2: a control room instead of an input wall. Four sub-tabs
@@ -247,6 +247,13 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<{ logged_in: boolean; notes?: string } | null>(null);
   const [testTarget, setTestTarget] = useState(lastTarget);
+  // browser-assisted session capture (Session 8b): for Google/SSO/OAuth logins
+  const [capOpen, setCapOpen] = useState(false);
+  const [capLoginUrl, setCapLoginUrl] = useState("");
+  const [capStatus, setCapStatus] = useState<{ status: string; cookie_count: number; user_agent?: string } | null>(null);
+  const [capBusy, setCapBusy] = useState(false);
+  const [capUA, setCapUA] = useState(false);
+  const [capErr, setCapErr] = useState("");
 
   const runTest = () => {
     if (!testTarget) return;
@@ -262,6 +269,53 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
       .then(setResult)
       .catch((e) => setResult({ logged_in: false, notes: String(e.message || e) }))
       .finally(() => setTesting(false));
+  };
+
+  // capture flow: open a real browser window, the operator completes the
+  // Google/SSO login, "Use" harvests the session (memory-only — it never
+  // reaches localStorage, per audit H-5)
+  const pollRef = useRef<number | null>(null);
+  const startPolling = () => {
+    if (pollRef.current) window.clearInterval(pollRef.current);
+    pollRef.current = window.setInterval(() => {
+      api.captureStatus().then(setCapStatus).catch(() => {});
+    }, 2000);
+  };
+  const openCapture = async () => {
+    setCapErr("");
+    setCapBusy(true);
+    try {
+      const st = await api.captureStart(testTarget || lastTarget, capLoginUrl);
+      setCapStatus(st);
+      setCapOpen(true);
+      startPolling();
+    } catch (e: unknown) {
+      setCapErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCapBusy(false);
+    }
+  };
+  const finishCapture = async () => {
+    setCapErr("");
+    try {
+      const r = await api.captureFinish();
+      if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null; }
+      setCapStatus(r.status);
+      setCapOpen(false);
+      setOpt("auth_enabled", true);
+      setOpt("auth_cookie", r.result.cookie_header);
+      setOpt("auth_login_url", ""); // captured sessions are cookie sessions
+      if (capUA && r.result.user_agent) setOpt("user_agent", r.result.user_agent);
+      setResult({ logged_in: true, notes: `captured ${r.result.cookie_names.length} cookies for ${r.result.host}` });
+    } catch (e: unknown) {
+      setCapErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const abortCapture = async () => {
+    if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null; }
+    try { await api.captureAbort(); } catch { /* window already gone */ }
+    setCapOpen(false);
+    setCapStatus(null);
   };
 
   return (
@@ -284,6 +338,53 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
               <input type="password" placeholder="MoodleSession=abc123; other=x" value={opts.auth_cookie}
                 onChange={(e) => setOpt("auth_cookie", e.target.value)} disabled={!opts.auth_enabled} />
             </label>
+
+            {/* browser-assisted capture (Session 8b): Google/SSO/OAuth logins */}
+            <div className="panel" style={{ padding: "12px 14px", marginBottom: 12, background: "var(--glass-soft)" }}>
+              <b style={{ fontSize: 13 }}>Browser login</b>
+              <p className="muted small" style={{ margin: "4px 0 8px" }}>
+                The site only offers Google sign-in or another SSO? Open a real browser window, log in
+                yourself (2FA and all), and the console harvests the session. The scanner never automates
+                the identity provider — and never carries the IdP's own cookies.
+              </p>
+              {capOpen ? (
+                <div>
+                  <p className="mono small" style={{ marginBottom: 6 }}>
+                    <span className="dot-live small" style={{ marginRight: 6 }} />
+                    browser open · <b>{capStatus?.cookie_count ?? 0}</b> cookies captured{capStatus?.user_agent ? " · UA seen" : ""}
+                  </p>
+                  <div className="pill-row" style={{ flexWrap: "wrap", gap: 8 }}>
+                    <button className="btn-primary" style={{ padding: "7px 16px", fontSize: 12 }} disabled={capBusy} onClick={() => void finishCapture()}>
+                      Use these cookies
+                    </button>
+                    <button className="btn-back" disabled={capBusy} onClick={() => void abortCapture()}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <div className="set-card-label" style={{ marginBottom: 8 }}>
+                    Login page URL (defaults to the target itself)
+                    <input type="text" placeholder="https://target.com/login" value={capLoginUrl}
+                      onChange={(e) => setCapLoginUrl(e.target.value)} disabled={!opts.auth_enabled} />
+                  </div>
+                  <button className="btn-curl" disabled={capBusy || !opts.auth_enabled} onClick={() => void openCapture()}>
+                    {capBusy ? "Opening…" : "Open login window"}
+                  </button>
+                </div>
+              )}
+              {capStatus?.status === "open" && capStatus.user_agent && (
+                <label className="set-toggle" style={{ margin: "10px 0 0" }}>
+                  <input type="checkbox" checked={capUA} onChange={(e) => setCapUA(e.target.checked)} />
+                  Send the login browser's User-Agent with the scan (OAuth sessions are often UA-bound)
+                </label>
+              )}
+              {capErr && <p className="mono small" style={{ color: "var(--crit)", margin: "8px 0 0" }}>{capErr}</p>}
+              <p className="muted small" style={{ margin: "8px 0 0" }}>
+                Session lives in memory only (audit H-5) — re-capture after a console restart. Cookies stay
+                local; the scan never sends the IdP's own cookies.
+              </p>
+            </div>
+
             <label className="set-card-label">
               Second role's cookie (role B — optional, enables the multi-role A/B matrix)
               <input type="password" placeholder="session=…; a DIFFERENT role's cookie" value={opts.auth_cookie_b}

@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
+	"github.com/IloveSinigang666/roastmywebsite/internal/browserauth"
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
 	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
@@ -36,9 +37,10 @@ import (
 // Server is the console API server.
 type Server struct {
 	Store    *storage.Store
-	Static   string        // optional directory with the built React app
-	Registry []core.Module // nil = full default registry (tests may inject a smaller one)
-	Token    string        // per-launch auth token; empty = no token check (tests only)
+	Static   string               // optional directory with the built React app
+	Registry []core.Module        // nil = full default registry (tests may inject a smaller one)
+	Token    string               // per-launch auth token; empty = no token check (tests only)
+	Captures *browserauth.Manager // browser-assisted session capture (Session 8b); nil = feature off
 
 	mu      sync.Mutex
 	live    map[string]*core.EventBus     // running scans by id
@@ -54,7 +56,7 @@ func New(st *storage.Store, staticDir string) *Server {
 
 // NewWithToken builds the server with a per-launch auth token.
 func NewWithToken(st *storage.Store, staticDir, token string) *Server {
-	return &Server{Store: st, Static: staticDir, Token: token, live: map[string]*core.EventBus{}, cancels: map[string]context.CancelFunc{}}
+	return &Server{Store: st, Static: staticDir, Token: token, Captures: browserauth.NewManager(), live: map[string]*core.EventBus{}, cancels: map[string]context.CancelFunc{}}
 }
 
 // Handler assembles the routes with the security middleware in front:
@@ -104,6 +106,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/queue/{id}", s.removeQueueItem)
 	// analyst→pentester handoff (Session 7)
 	mux.HandleFunc("POST /api/handoff", s.handoffScan)
+	// browser-assisted session capture (Session 8b): OAuth/SSO logins
+	mux.HandleFunc("POST /api/auth/capture", s.startCapture)
+	mux.HandleFunc("GET /api/auth/capture", s.captureStatus)
+	mux.HandleFunc("POST /api/auth/capture/finish", s.finishCapture)
+	mux.HandleFunc("DELETE /api/auth/capture", s.abortCapture)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(s.harden(mux))
 }
@@ -646,6 +653,7 @@ type startScanBody struct {
 	AuthLoginURL string `json:"auth_login_url"`
 	AuthUsername string `json:"auth_username"`
 	AuthPassword string `json:"auth_password"`
+	UserAgent    string `json:"user_agent"` // empty = scanner default; browser-login capture sets it (UA-bound sessions)
 
 	// Completion webhook
 	NotifyWebhook string `json:"notify_webhook"`
@@ -840,6 +848,7 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 	settings.AuthLoginURL = body.AuthLoginURL
 	settings.AuthUsername = body.AuthUsername
 	settings.AuthPassword = body.AuthPassword
+	settings.UserAgent = strings.TrimSpace(body.UserAgent)
 	settings.NotifyWebhook = body.NotifyWebhook
 	settings.NotifyKind = body.NotifyKind
 	settings.KEVFeed = strings.TrimSpace(body.KEVFeed)

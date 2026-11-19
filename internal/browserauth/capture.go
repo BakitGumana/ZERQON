@@ -1,0 +1,278 @@
+// Package browserauth implements browser-assisted session capture:
+// for sites whose only login is a third-party identity provider (Google
+// sign-in, SSO, OAuth), the scanner does NOT automate the provider —
+// that breaks against bot detection, 2FA and device checks, and it is
+// out of scope by contract. Instead it opens a REAL, visible browser
+// window at the login page, the operator completes the login themselves,
+// and the console harvests the resulting session cookies over the
+// DevTools Protocol. A real browser also clears Cloudflare/JS login
+// challenges for free.
+package browserauth
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/chromedp"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/modules/vuln"
+)
+
+// pollEvery is how often the open browser's cookies are sampled while
+// the operator logs in — the console shows a live cookie count.
+const pollEvery = 2 * time.Second
+
+// Manager holds the console's single active capture (one browser window
+// at a time; starting a new capture aborts the previous one).
+type Manager struct {
+	mu     sync.Mutex
+	active *capture
+}
+
+// Status is a safe snapshot of the active capture for the console.
+type Status struct {
+	Status      string `json:"status"` // none | open | finished | aborted
+	TargetHost  string `json:"target_host,omitempty"`
+	LoginURL    string `json:"login_url,omitempty"`
+	CookieCount int    `json:"cookie_count"`
+	UA          string `json:"user_agent,omitempty"`
+}
+
+// Result is what a finished capture yields: the header to paste, the
+// browser's User-Agent (OAuth sessions are often UA-bound, so the scan
+// should send the SAME one), and the per-cookie detail.
+type Result struct {
+	CookieHeader string   `json:"cookie_header"`
+	UA           string   `json:"user_agent"`
+	Host         string   `json:"host"`
+	CookieNames  []string `json:"cookie_names"`
+}
+
+type capture struct {
+	ctx        context.Context
+	cancel     context.CancelFunc
+	teardown   func()
+	targetHost string
+	loginURL   string
+
+	mu          sync.Mutex
+	status      string
+	cookieCount int
+	ua          string
+	lastHeader  string
+	lastNames   []string
+}
+
+// NewManager builds the capture manager.
+func NewManager() *Manager { return &Manager{} }
+
+// Start opens a visible browser window at the login page and begins
+// sampling cookies scoped to the target's host.
+func (m *Manager) Start(target, loginURL string) (Status, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active != nil && m.active.status == "open" {
+		m.active.abortLocked()
+	}
+	execPath, ok := vuln.BrowserPath()
+	if !ok {
+		return Status{}, fmt.Errorf("no Chrome/Edge installed — browser login needs a real browser window")
+	}
+	if loginURL == "" {
+		loginURL = target
+	}
+	host, err := hostOf(target)
+	if err != nil {
+		return Status{}, fmt.Errorf("bad target: %w", err)
+	}
+
+	c := &capture{targetHost: host, loginURL: loginURL, status: "open"}
+	opts := append(chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.ExecPath(execPath),
+		// HEADED on purpose: the operator must see and complete the login.
+		chromedp.Flag("headless", false),
+		chromedp.Flag("no-first-run", true),
+		chromedp.Flag("disable-extensions", true),
+		chromedp.Flag("disable-gpu", true),
+		// a throwaway profile: nothing the operator does in this window
+		// touches their real browser profile
+		chromedp.UserDataDir(tempProfileDir()),
+		chromedp.WSURLReadTimeout(45*time.Second),
+	)
+	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
+	ctx, ctxCancel := chromedp.NewContext(allocCtx)
+	c.ctx = ctx
+	c.cancel = ctxCancel
+	c.teardown = func() {
+		done := make(chan struct{})
+		go func() { defer close(done); ctxCancel(); allocCancel() }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	}
+
+	// navigate to the login page (headed window appears on the operator's screen)
+	if _, err := chromedp.Run(ctx, chromedp.Navigate(loginURL)); err != nil {
+		c.teardown()
+		return Status{}, fmt.Errorf("browser window failed: %w", err)
+	}
+
+	// poller: sample cookies + UA while the operator works
+	go func() {
+		ticker := time.NewTicker(pollEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-c.ctx.Done():
+				return
+			case <-ticker.C:
+				if ua, err := chromedp.Run(c.ctx, chromedp.Evaluate[string]("navigator.userAgent")); err == nil && ua != "" {
+					c.mu.Lock()
+					c.ua = ua
+					c.mu.Unlock()
+				}
+				cookies, err := currentCookies(c.ctx)
+				if err != nil {
+					continue
+				}
+				mine := FilterCookies(cookies, c.targetHost)
+				c.mu.Lock()
+				c.cookieCount = len(mine)
+				c.mu.Unlock()
+			}
+		}
+	}()
+
+	m.active = c
+	return m.SnapshotLocked(), nil
+}
+
+// SnapshotLocked returns the active capture's status (caller holds m.mu).
+func (m *Manager) SnapshotLocked() Status {
+	c := m.active
+	if c == nil {
+		return Status{Status: "none"}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return Status{Status: c.status, TargetHost: c.targetHost, LoginURL: c.loginURL, CookieCount: c.cookieCount, UA: c.ua}
+}
+
+// Status returns the current capture status.
+func (m *Manager) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.SnapshotLocked()
+}
+
+// Finish stops sampling, harvests the final cookies scoped to the target,
+// closes the browser window, and returns the session header + UA.
+func (m *Manager) Finish() (Result, Status, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.active
+	if c == nil || c.status != "open" {
+		return Result{}, m.SnapshotLocked(), fmt.Errorf("no open capture to finish")
+	}
+	cookies, err := currentCookies(c.ctx)
+	var mine []*network.Cookie
+	if err == nil {
+		mine = FilterCookies(cookies, c.targetHost)
+	}
+	res := Result{
+		CookieHeader: headerOf(mine),
+		UA:           c.uaLocked(),
+		Host:         c.targetHost,
+		CookieNames:  namesOf(mine),
+	}
+	c.mu.Lock()
+	c.status = "finished"
+	c.cookieCount = len(mine)
+	c.lastHeader = res.CookieHeader
+	c.lastNames = res.CookieNames
+	c.mu.Unlock()
+	c.teardown()
+	m.active = nil
+	return res, Status{Status: "finished", TargetHost: res.Host, CookieCount: len(mine), UA: res.UA}, nil
+}
+
+// Abort closes the browser window and discards the capture.
+func (m *Manager) Abort() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active != nil && m.active.status == "open" {
+		m.active.abortLocked()
+		m.active = nil
+	}
+	return Status{Status: "none"}
+}
+
+func (c *capture) abortLocked() {
+	c.mu.Lock()
+	c.status = "aborted"
+	c.mu.Unlock()
+	c.teardown()
+}
+
+func (c *capture) uaLocked() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ua
+}
+
+// currentCookies reads every cookie the browser currently holds.
+func currentCookies(ctx context.Context) ([]*network.Cookie, error) {
+	return chromedp.Run(ctx, chromedp.Action[[]*network.Cookie](
+		func(ctx context.Context, t *chromedp.Target) ([]*network.Cookie, error) {
+			res, err := cdp.Call(ctx, t, network.GetCookies, network.GetCookiesParams{})
+			if err != nil {
+				return nil, err
+			}
+			return res.Cookies, nil
+		}))
+}
+
+// FilterCookies keeps the cookies a scan against host would send: exact
+// host matches plus parent-domain cookies (".example.com" applies to
+// app.example.com). Everything else — including the IdP's own cookies —
+// is dropped: the scan never carries identity-provider state.
+func FilterCookies(all []*network.Cookie, host string) []*network.Cookie {
+	host = strings.ToLower(host)
+	var out []*network.Cookie
+	for _, c := range all {
+		d := strings.ToLower(strings.TrimPrefix(c.Domain, "."))
+		if d == "" {
+			continue
+		}
+		if d == host || strings.HasSuffix(host, "."+d) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// headerOf serializes cookies into a Cookie header value.
+func headerOf(cookies []*network.Cookie) string {
+	parts := make([]string, 0, len(cookies))
+	for _, c := range cookies {
+		if c.Name == "" {
+			continue
+		}
+		parts = append(parts, c.Name+"="+c.Value)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func namesOf(cookies []*network.Cookie) []string {
+	out := make([]string, 0, len(cookies))
+	for _, c := range cookies {
+		out = append(out, c.Name)
+	}
+	return out
+}

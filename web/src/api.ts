@@ -175,10 +175,11 @@ export type ScanOptions = {
   oob_listen: string;
   auth_enabled: boolean;
   auth_cookie: string;
-  auth_cookie_b: string; // second role's cookie — multi-role A/B (auth_matrix)
+  auth_cookie_b: string; // second role's cookie - multi-role A/B (auth_matrix)
   auth_login_url: string;
   auth_username: string;
   auth_password: string;
+  user_agent: string; // empty = scanner default; set by browser-login capture (UA-bound sessions)
   notify_webhook: string;
   notify_kind: string;
   kev_feed: string; // opt-in CISA KEV catalog URL (empty = disabled)
@@ -191,6 +192,7 @@ export const defaultScanOptions: ScanOptions = {
   timeout: 10,
   max_requests: 5000,
   max_pages: 100,
+  user_agent: "",
   proxy: "",
   proxy_pool: "",
   waf_evasion: false,
@@ -418,6 +420,7 @@ export const api = {
         auth_login_url: o.auth_login_url,
         auth_username: o.auth_username,
         auth_password: o.auth_password,
+        user_agent: o.user_agent,
         notify_webhook: o.notify_webhook,
         notify_kind: o.notify_kind,
         kev_feed: o.kev_feed,
@@ -517,6 +520,24 @@ export const api = {
     });
   },
   listQueue: () => req<{ queue: Array<{ id: string; body: { target: string; mode: string; mission?: string } }>; depth: number }>("/api/queue"),
+
+  // browser-assisted session capture (Session 8b): for Google/SSO/OAuth
+  // logins — open a real browser window, the operator completes the login,
+  // the console harvests the session cookies
+  captureStart: (target: string, loginUrl?: string) =>
+    req<{ status: string; target_host: string; cookie_count: number; user_agent?: string }>("/api/auth/capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target, login_url: loginUrl || "" }),
+    }),
+  captureStatus: () => req<{ status: string; target_host?: string; cookie_count: number; user_agent?: string }>("/api/auth/capture"),
+  captureFinish: () =>
+    req<{ result: { cookie_header: string; user_agent: string; host: string; cookie_names: string[] }; status: { status: string; cookie_count: number } }>("/api/auth/capture/finish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
+  captureAbort: () => req<{ status: string }>("/api/auth/capture", { method: "DELETE" }),
 
   // analyst→pentester handoff (Session 7): launch a pentester child run
   // for selected findings of a completed scan — it inherits the parent's
