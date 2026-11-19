@@ -35,6 +35,12 @@ function fmtBytes(n: number) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// shortWhy keeps failure reasons readable in the table; the full text is
+// one hover away (title) and unchanged in exports.
+function shortWhy(s: string) {
+  return s.length > 90 ? s.slice(0, 90) + "…" : s;
+}
+
 export function ScraperScreen(props: { activeWs: string; lastTarget: string; authCookie: string }) {
   const [target, setTarget] = useState(props.lastTarget);
   const [maxPages, setMaxPages] = useState(50);
@@ -151,7 +157,7 @@ export function ScraperScreen(props: { activeWs: string; lastTarget: string; aut
       </p>
 
       {/* launch form */}
-      <div className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel panel-pad" style={{ marginBottom: 16 }}>
         <div className="scanbar" style={{ marginBottom: 10 }}>
           <input
             type="text"
@@ -198,9 +204,9 @@ export function ScraperScreen(props: { activeWs: string; lastTarget: string; aut
             Session cookie from Settings rides along — gated pages and the permission map use it.
           </p>
         )}
-        {err && <p className="mono small" style={{ color: "var(--crit)", margin: "8px 0 0" }}>{err}</p>}
+        {err && <p className="mono small wrap-anywhere" style={{ color: "var(--crit)", margin: "8px 0 0" }}>{err}</p>}
         {running && (
-          <div className="panel" style={{ marginTop: 12, background: "var(--glass-soft)" }}>
+          <div className="panel" style={{ marginTop: 12, background: "var(--glass-soft)", padding: "12px 14px" }}>
             <p className="mono small" style={{ margin: "0 0 6px" }}>
               <span className="dot-live small" style={{ marginRight: 6 }} />
               stage <b>{live?.stage || "…"}</b> · {live?.pages_done ?? 0}/{maxPages} pages ·{" "}
@@ -230,15 +236,19 @@ export function ScraperScreen(props: { activeWs: string; lastTarget: string; aut
                   <td className="mono">{r.target}</td>
                   <td>
                     <span className={STATUS_CHIP[r.status] || "chip"}>{r.status}</span>
-                    {r.stop_why && <span className="muted small" style={{ marginLeft: 6 }}>{r.stop_why}</span>}
+                    {r.stop_why && (
+                      <span className="muted small wrap-anywhere" style={{ marginLeft: 6 }} title={r.stop_why}>
+                        {shortWhy(r.stop_why)}
+                      </span>
+                    )}
                   </td>
-                  <td className="mono">{r.page_count}</td>
-                  <td className="mono">{r.bundle_count}</td>
-                  <td className="mono">{r.api_count}</td>
-                  <td className="mono">{fmtBytes(r.total_bytes)}</td>
-                  <td className="mono muted">{r.started_at ? new Date(r.started_at).toLocaleString() : "-"}</td>
-                  <td>
-                    <button className="btn-back small" style={{ padding: "2px 8px", fontSize: 11 }}
+                  <td className="mono" style={{ whiteSpace: "nowrap" }}>{r.page_count}</td>
+                  <td className="mono" style={{ whiteSpace: "nowrap" }}>{r.bundle_count}</td>
+                  <td className="mono" style={{ whiteSpace: "nowrap" }}>{r.api_count}</td>
+                  <td className="mono" style={{ whiteSpace: "nowrap" }}>{fmtBytes(r.total_bytes)}</td>
+                  <td className="mono muted" style={{ whiteSpace: "nowrap" }}>{r.started_at ? new Date(r.started_at).toLocaleString() : "-"}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>
+                    <button className="btn-back small" style={{ padding: "2px 8px", fontSize: 11, whiteSpace: "nowrap" }}
                       onClick={(e) => { e.stopPropagation(); void remove(r.id); }}>Delete</button>
                   </td>
                 </tr>
@@ -298,9 +308,8 @@ function ScrapeDetail(props: {
 
   return (
     <>
-      <div className="panel" style={{ marginTop: 16 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-          <h3 style={{ margin: 0 }} className="mono small">{scrape.target}</h3>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, margin: "16px 0 4px", flexWrap: "wrap" }}>
+        <h3 style={{ margin: 0 }} className="mono small wrap-anywhere">{scrape.target}</h3>
           <div className="pill-row">
             <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
               href={authedURL(`/api/scrapes/${props.openID}/export?format=md`)} download>MD</a>
@@ -312,10 +321,11 @@ function ScrapeDetail(props: {
               href={authedURL(`/api/scrapes/${props.openID}/export?format=zip`)} download>ZIP</a>
             <button className="btn-back" onClick={props.onClose}>Close</button>
           </div>
-        </div>
+      </div>
 
-        <h4 className="sect" style={{ margin: "10px 0 6px" }}>Pages ({filtered.length}/{pages.length})</h4>
-        <div className="pill-row" style={{ marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
+      <h3 className="sect">Pages ({filtered.length}/{pages.length})</h3>
+      <div className="panel">
+        <div className="pill-row" style={{ padding: "12px 14px", borderBottom: "1px solid var(--glass-border)", flexWrap: "wrap", gap: 6 }}>
           {["", "content", "spa-shell", "login", "json", "waf-empty", "error"].map((k) => (
             <span key={k || "all"} className={`pchip ${fKind === k ? "on" : ""}`} onClick={() => setFKind(k)}>
               {k || "all kinds"}
@@ -349,8 +359,9 @@ function ScrapeDetail(props: {
 
       {/* bundles */}
       {bundles.length > 0 && (
-        <div className="panel" style={{ marginTop: 14 }}>
-          <h3 style={{ margin: "0 0 8px" }}>JS bundles ({bundles.length})</h3>
+        <>
+          <h3 className="sect">JS bundles ({bundles.length})</h3>
+          <div className="panel">
           <table>
             <thead><tr><th>URL</th><th>SHA-256</th><th>Map</th><th>Literals</th><th>Secrets</th></tr></thead>
             <tbody>
@@ -370,13 +381,15 @@ function ScrapeDetail(props: {
             </tbody>
           </table>
           <BundleEvidence bundles={bundles} />
-        </div>
+          </div>
+        </>
       )}
 
       {/* API walk */}
       {apis.length > 0 && (
-        <div className="panel" style={{ marginTop: 14 }}>
-          <h3 style={{ margin: "0 0 8px" }}>API surface (same-host, GET-only)</h3>
+        <>
+          <h3 className="sect">API surface (same-host, GET-only)</h3>
+          <div className="panel">
           <table>
             <thead><tr><th>Path</th><th>Anonymous</th><th>With session</th><th>Params</th><th>Schema</th></tr></thead>
             <tbody>
@@ -395,17 +408,19 @@ function ScrapeDetail(props: {
               })}
             </tbody>
           </table>
-          <p className="muted small" style={{ margin: "8px 0 0" }}>
+          <p className="muted small" style={{ margin: "8px 14px 10px" }}>
             200 [] proves the route exists but row-level security hides rows; the flip 401→200 with
             your session is the permission map.
           </p>
-        </div>
+          </div>
+        </>
       )}
 
       {/* probe plan: operator-executed only */}
       {withProbePlan.length > 0 && (
-        <div className="panel" style={{ marginTop: 14, borderColor: "rgba(214,166,79,0.4)" }}>
-          <h3 style={{ margin: "0 0 6px" }}>Write-probe plan — operator-executed</h3>
+        <>
+          <h3 className="sect" style={{ color: "var(--med)" }}>Write-probe plan — operator-executed</h3>
+          <div className="panel panel-pad" style={{ borderColor: "rgba(214,166,79,0.4)" }}>
           <p className="muted small" style={{ margin: "0 0 10px" }}>
             The scraper never sends state-changing requests. Each plan below is the exact empty-POST
             the schema oracle needs: fire it yourself in the Repeater, with authorization.
@@ -424,7 +439,8 @@ function ScrapeDetail(props: {
               <p className="muted small" style={{ margin: 0, color: "var(--med)" }}>risk: {ap!.write_probe!.risk}</p>
             </div>
           ))}
-        </div>
+          </div>
+        </>
       )}
     </>
   );
@@ -437,7 +453,7 @@ function BundleEvidence(props: { bundles: ScrapeItem[] }) {
     .filter((x) => x.b && ((x.b.secrets?.length ?? 0) > 0 || (x.b.literals?.length ?? 0) > 0));
   if (items.length === 0) return null;
   return (
-    <div style={{ marginTop: 10 }}>
+    <div style={{ marginTop: 10, padding: "0 14px 12px" }}>
       {items.map(({ it, b }) => (
         <div key={it.id} style={{ marginBottom: 6 }}>
           <span className="pchip" onClick={() => setOpen(open === it.id ? "" : it.id)}>

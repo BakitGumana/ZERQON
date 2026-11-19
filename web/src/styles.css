@@ -161,6 +161,11 @@ body::after {
   background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
   border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow);
 }
+/* panels whose content is NOT a full-bleed table (launch forms, note
+   stacks): a consistent inner gutter so text never touches the border */
+.panel-pad { padding: 14px 16px; }
+/* long unbreakable strings (failure reasons, URLs) must wrap inside cells */
+.wrap-anywhere { overflow-wrap: anywhere; word-break: break-word; }
 .sect { font-size: 13px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 14px 0 10px; }
 .sect:first-child { margin-top: 0; }
 
@@ -232,7 +237,7 @@ th {
   text-align: left; padding: 10px 14px; color: var(--muted); font-size: 11px; font-weight: 600;
   letter-spacing: .06em; text-transform: uppercase; border-bottom: 1px solid var(--glass-border);
 }
-td { padding: 11px 14px; border-bottom: 1px solid rgba(39, 52, 73, 0.7); vertical-align: top; }
+td { padding: 11px 14px; border-bottom: 1px solid rgba(39, 52, 73, 0.7); vertical-align: top; overflow-wrap: anywhere; }
 tr:last-child td { border-bottom: none; }
 tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: rgba(59, 130, 246, 0.06); }

@@ -189,6 +189,14 @@ func newTransport(settings *core.ScanSettings, proxyURL string) (*http.Transport
 		MaxConnsPerHost:     settings.Concurrency,
 		IdleConnTimeout:     30 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
+		// A custom DialTLSContext silently disables Go's automatic HTTP/2,
+		// while our dial still OFFERS h2 in ALPN — a server that picks h2
+		// then answers with binary HTTP/2 frames that the HTTP/1.1 loop
+		// reads as "malformed HTTP response \x00\x00\x12\x04..." (seen live
+		// against base44.app). Force the attempt so the h2 offer is honest:
+		// negotiated h2 is spoken by the bundled http2 transport, and
+		// http/1.1 falls through as before.
+		ForceAttemptHTTP2: true,
 	}
 	if proxyURL != "" {
 		u, err := url.Parse(proxyURL)

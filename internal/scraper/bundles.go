@@ -63,8 +63,21 @@ var literalRes = []struct {
 }
 
 // appIDRe finds BaaS application ids embedded in harvested API paths
-// (e.g. /api/apps/000000000000000000000000/entities/...).
-var appIDRe = regexp.MustCompile(`/api/apps/([0-9a-fA-F]{8,})`)
+// (e.g. /api/apps/000000000000000000000000/entities/... or /apps/{id}/...).
+var appIDRe = regexp.MustCompile(`/(?:api/)?apps/([0-9a-fA-F]{8,})`)
+
+// hexIDRe is the fallback: base44-style app ids are 20-32 lowercase hex
+// characters that appear as string constants next to the API client.
+var hexIDRe = regexp.MustCompile(`[0-9a-f]{20,32}`)
+
+// appIDCtxRe anchors the id to its config key — far stronger than a bare
+// hex scan, which false-positives on float constants like 1.797e+292.
+// Case-insensitive on the KEY only (the bundle says appId, the grammar
+// says app_id); the id itself stays lowercase-hex.
+var appIDCtxRe = regexp.MustCompile(`(?i:app_?id)[^0-9a-z]{0,12}[\x60"']([0-9a-f]{20,32})[\x60"']`)
+
+// templateRe matches one ES template placeholder in a harvested path.
+var templateRe = regexp.MustCompile(`\$\{[^}]+\}`)
 
 // stageBundles fetches and mines same-host bundles. Returns the harvested
 // API path candidates (Stage C input) and the detected backend fingerprint.
@@ -81,6 +94,8 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 	var allPaths []string
 	seenEntity := map[string]bool{}
 	appID := ""
+	ctxID := "" // appId:`...` config anchor — wins over every other source
+	hexID := "" // last-resort hex constant
 	bundlesDone := 0
 	mapProbes := 0
 
@@ -111,6 +126,12 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 		var paths []string
 		b.Literals, entityNames, origins, paths = harvestLiterals(u, string(body), b.Literals, seenEntity, entityNames, origins)
 		allPaths = append(allPaths, paths...)
+		if ctxID == "" {
+			// strongest signal first: the id named in the SDK config
+			// (appId:`6ab8ec10...`). A bare hex scan runs LAST — it once
+			// grabbed a float constant and every entity probe 404'd.
+			ctxID = appIDFromContext(string(body))
+		}
 		if appID == "" {
 			for _, p := range paths {
 				if m := appIDRe.FindStringSubmatch(p); m != nil {
@@ -118,6 +139,9 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 					break
 				}
 			}
+		}
+		if hexID == "" {
+			hexID = appIDFromHex(string(body))
 		}
 		b.Secrets = harvestSecrets(string(body))
 
@@ -150,12 +174,31 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 		_ = r.store.SaveScrapeItem(r.id, "bundle", u, mustJSON(b))
 	}
 
+	// id priority: config anchor > path-embedded > bare hex constant
+	switch {
+	case ctxID != "":
+		appID = ctxID
+	case appID == "" && hexID != "":
+		appID = hexID
+	}
+
 	fingerprint = detectFingerprint(origins, allPaths)
-	// candidates: fingerprint-derived paths PLUS every harvested path-shaped
-	// literal (fetch/axios call sites, /api/... strings). The first build of
-	// this returned only the derived set — a plain REST site (no BaaS
-	// grammar) walked nothing.
-	candidates = append(deriveAPIPaths(fingerprint, entityNames, appID), pathShaped(allPaths)...)
+	// candidates: fingerprint-derived entity paths + RESOLVED templates +
+	// concrete path-shaped literals. Raw `${...}` templates are never
+	// probed as-is (25 garbage GETs on target.example taught that):
+	// the first placeholder is resolved with the discovered app id when
+	// one exists, and templates that stay unresolved are dropped.
+	derived := deriveAPIPaths(fingerprint, entityNames, appID, allPaths)
+	resolved := resolveTemplates(allPaths, appID)
+	concrete := pathShaped(allPaths)
+	// on base44 the backend mounts under /api/apps/ — /apps/{id}/... GETs
+	// are the SPA router's HTML fallback (200 + index.html). Once the API
+	// shape is proven present, drop the router shape from the walk.
+	if fingerprint == "base44" && hasAPIShape(derived) {
+		resolved = dropRouterShape(resolved)
+		concrete = dropRouterShape(concrete)
+	}
+	candidates = append(append(derived, resolved...), concrete...)
 	return candidates, fingerprint
 }
 
@@ -228,7 +271,7 @@ func detectFingerprint(origins, paths []string) string {
 	}
 	joined := strings.Join(origins, " ") + " " + strings.Join(paths, " ")
 	switch {
-	case strings.Contains(joined, "/api/apps/") && strings.Contains(joined, "/entities/"):
+	case strings.Contains(joined, "/apps/") && strings.Contains(joined, "/entities/"):
 		return "base44"
 	case strings.Contains(joined, "/rest/v1/"):
 		return "supabase"
@@ -245,15 +288,23 @@ func detectFingerprint(origins, paths []string) string {
 // into same-host candidate paths for Stage C. Everything stays on the
 // target origin; vendor hosts are never contacted. Templates without a
 // discoverable app id are dropped rather than probed blind.
-func deriveAPIPaths(fingerprint string, entityNames []string, appID string) []string {
+func deriveAPIPaths(fingerprint string, entityNames []string, appID string, paths []string) []string {
 	switch fingerprint {
 	case "base44":
 		if appID == "" {
 			return nil
 		}
+		// the backend mounts under /api/apps/ (the methodology's curl
+		// shape); /apps/{id}/... without it is the SPA router fallback.
+		// Some deployments differ, so /apps/ remains the fallback when no
+		// /api/apps/ literal was harvested.
+		prefix := "/api/apps/"
+		if !containsAPIShape(paths) {
+			prefix = "/apps/"
+		}
 		var out []string
 		for _, e := range entityNames {
-			out = append(out, "/api/apps/"+appID+"/entities/"+e+"?limit=1")
+			out = append(out, prefix+appID+"/entities/"+e+"?limit=1")
 		}
 		return out
 	case "supabase":
@@ -269,15 +320,107 @@ func deriveAPIPaths(fingerprint string, entityNames []string, appID string) []st
 	}
 }
 
-// pathShaped keeps only path-shaped literals for the Stage C walk
-// (relative URLs starting with "/"); foreign origins were recorded but
-// never become candidates.
+// pathShaped keeps only concrete path-shaped literals for the Stage C walk
+// (relative URLs starting with "/"); raw ES templates (${...}) and foreign
+// origins never become candidates — probing "/apps/${t}/x" verbatim is a
+// guaranteed-garbage GET.
 func pathShaped(vals []string) []string {
 	out := make([]string, 0, len(vals))
 	for _, v := range vals {
-		if strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "//") {
+		if strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "//") && !strings.Contains(v, "${") {
 			out = append(out, v)
 		}
+	}
+	return out
+}
+
+// containsAPIShape reports whether any harvested path already speaks the
+// /api/apps/ mount.
+func containsAPIShape(paths []string) bool {
+	for _, p := range paths {
+		if strings.Contains(p, "/api/apps/") {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAPIShape is containsAPIShape over derived candidates.
+func hasAPIShape(candidates []string) bool {
+	for _, c := range candidates {
+		if strings.HasPrefix(c, "/api/apps/") {
+			return true
+		}
+	}
+	return false
+}
+
+// dropRouterShape removes /apps/{id}/... paths — on base44 these hit the
+// SPA router's HTML fallback, not the API.
+func dropRouterShape(vals []string) []string {
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if !strings.HasPrefix(v, "/apps/") {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// appIDFromContext extracts the BaaS app id from its config key
+// (appId:`6ab8ec10...`) — the strongest signal.
+func appIDFromContext(body string) string {
+	if m := appIDCtxRe.FindStringSubmatch(body); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// appIDFromHex is the last-resort scan: a bare hex constant, requiring at
+// least three distinct a-f letters so float literals
+// (1.7976931348623157e+292) fail the match.
+func appIDFromHex(body string) string {
+	for _, m := range hexIDRe.FindAllString(body, 20) {
+		letters := map[rune]bool{}
+		for _, r := range m {
+			if r >= 'a' && r <= 'f' {
+				letters[r] = true
+			}
+		}
+		if len(letters) >= 3 {
+			return m
+		}
+	}
+	return ""
+}
+
+// resolveTemplates resolves ES template literals against the discovered
+// app id: the FIRST placeholder is the app id in the base44 grammar
+// (/apps/${t}/entities/...). Templates that still contain placeholders
+// after that (route-specific ids) are dropped — one bounded guess, not a
+// blind walk. Requires the methodology's premise: the app id rides as a
+// constant in the bundle.
+func resolveTemplates(vals []string, appID string) []string {
+	if appID == "" {
+		return nil
+	}
+	out := make([]string, 0, len(vals))
+	seen := map[string]bool{}
+	for _, v := range vals {
+		if !strings.HasPrefix(v, "/") || !strings.Contains(v, "${") {
+			continue
+		}
+		i := strings.Index(v, "${")
+		j := strings.Index(v[i:], "}")
+		if j < 0 {
+			continue
+		}
+		r := v[:i] + appID + v[i+j+1:]
+		if strings.Contains(r, "${") || seen[r] {
+			continue
+		}
+		seen[r] = true
+		out = append(out, r)
 	}
 	return out
 }

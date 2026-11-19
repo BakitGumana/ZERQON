@@ -214,12 +214,88 @@ func TestHarvestAndFingerprint(t *testing.T) {
 		t.Errorf("secret context window missing: %q", secrets[0].Context)
 	}
 
-	candidates := deriveAPIPaths("base44", entities, "abc123def456")
+	candidates := deriveAPIPaths("base44", entities, "abc123def456", paths)
 	if len(candidates) != 1 || !strings.Contains(candidates[0], "/api/apps/abc123def456/entities/Student") {
 		t.Errorf("derived %v", candidates)
 	}
-	if got := deriveAPIPaths("base44", entities, ""); got != nil {
+	if got := deriveAPIPaths("base44", entities, "", paths); got != nil {
 		t.Errorf("no app id must drop templates, got %v", got)
+	}
+}
+
+func TestTemplateResolution(t *testing.T) {
+	// target.example shape: every harvested path is an ES template;
+	// probing them raw is 25 guaranteed-garbage GETs
+	templates := []string{
+		"/apps/${t}/entities/User/me",
+		"/apps/${t}/integrations/custom/${n}/${r}",
+		"/apps/${t}/auth/login",
+	}
+	if got := pathShaped(templates); len(got) != 0 {
+		t.Errorf("raw templates must never become candidates: %v", got)
+	}
+	resolved := resolveTemplates(templates, "000000000000000000000000")
+	if len(resolved) != 2 {
+		t.Fatalf("resolved %v, want 2 (multi-placeholder templates stay dropped)", resolved)
+	}
+	if resolved[0] != "/apps/000000000000000000000000/entities/User/me" {
+		t.Errorf("first placeholder must become the app id: %q", resolved[0])
+	}
+	if got := resolveTemplates(templates, ""); got != nil {
+		t.Errorf("no app id = no resolution, got %v", got)
+	}
+}
+
+func TestBase44GrammarWithoutAPIPrefix(t *testing.T) {
+	// base44 apps mount /apps/{id}/entities directly on the app origin —
+	// the /api/apps/ shape is one variant, not the only one
+	paths := []string{"/apps/${t}/entities/User/me", "/apps/${t}/auth/login"}
+	if fp := detectFingerprint(nil, paths); fp != "base44" {
+		t.Errorf("fingerprint %q, want base44", fp)
+	}
+	got := deriveAPIPaths("base44", []string{"Customer"}, "abc123def4567890abcdef12", paths)
+	if len(got) != 1 || !strings.HasPrefix(got[0], "/apps/abc123def4567890abcdef12/entities/Customer") {
+		t.Errorf("derived %v, want /apps/{id}/entities/Customer", got)
+	}
+}
+
+func TestAppIDExtraction(t *testing.T) {
+	// the config-key anchor beats a bare hex scan: a float constant like
+	// 1.7976931348623157e+292 is hex-shaped and once got picked instead
+	bundle := `var cfg={appId:` + "`6ab8ec10ffc60a843c17c797`" + `,token:gp()};var MAX=1.7976931348623157e+292;`
+	if got := appIDFromContext(bundle); got != "6ab8ec10ffc60a843c17c797" {
+		t.Errorf("appIDFromContext %q, want the appId config value", got)
+	}
+	if got := appIDFromContext("var i=1.7976931348623157e+292;"); got != "" {
+		t.Errorf("float constants must not become app ids: %q", got)
+	}
+	if got := appIDFromHex("var i=1.7976931348623157e+292;"); got != "" {
+		t.Errorf("hex scan must skip float constants: %q", got)
+	}
+	if got := appIDFromHex(`var w="8af950def4751e50efcec517f3b5a031";`); got != "8af950def4751e50efcec517f3b5a031" {
+		t.Errorf("hex scan fallback: %q", got)
+	}
+}
+
+func TestBase44DropsSPARouterShape(t *testing.T) {
+	// once the /api/apps/ mount is proven present, /apps/{id}/... GETs are
+	// the SPA router's HTML fallback and must leave the walk
+	if !hasAPIShape([]string{"/api/apps/x/entities/User?limit=1"}) {
+		t.Fatal("api shape should be detected")
+	}
+	got := dropRouterShape([]string{
+		"/apps/8af9/entities/User/me",
+		"/api/apps/8af9/entities/User?limit=1",
+		"/api/v1/items",
+	})
+	want := []string{"/api/apps/8af9/entities/User?limit=1", "/api/v1/items"}
+	if len(got) != len(want) {
+		t.Fatalf("dropRouterShape %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("dropRouterShape %v, want %v", got, want)
+		}
 	}
 }
 
