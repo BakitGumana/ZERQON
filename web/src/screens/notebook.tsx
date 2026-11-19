@@ -64,7 +64,7 @@ export function NotebookScreen(props: { workspaceId: string | null; workspaceNam
         included in the workspace bounty export under <i>Notes from the assessment</i>, and survive scan deletion.
       </p>
 
-      <div className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel panel-pad" style={{ marginBottom: 16 }}>
         <textarea
           value={draft}
           onChange={(e) => setDraft(e.target.value)}

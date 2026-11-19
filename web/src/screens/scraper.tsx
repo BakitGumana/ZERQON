@@ -306,6 +306,11 @@ function ScrapeDetail(props: {
 
   const withProbePlan = apis.map((it) => ({ it, ap: safeParse<APIPathItem>(it.data) })).filter((x) => x.ap?.write_probe);
 
+  // a pure SPA serves ONE shell for every URL - the crawl is legitimately
+  // short, and the bundle/API sections below are the real surface. Say so,
+  // or the dump reads as broken.
+  const allShell = pages.length > 0 && pages.every((pm) => pm.kind === "spa-shell");
+
   return (
     <>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, margin: "16px 0 4px", flexWrap: "wrap" }}>
@@ -324,6 +329,15 @@ function ScrapeDetail(props: {
       </div>
 
       <h3 className="sect">Pages ({filtered.length}/{pages.length})</h3>
+      {allShell && (
+        <div className="panel panel-pad" style={{ marginBottom: 10, borderColor: "rgba(91,155,213,0.4)" }}>
+          <p className="muted small" style={{ margin: 0 }}>
+            <b>Single-page app detected.</b> The server returns one HTML shell for every URL and
+            renders content client-side — the crawl cannot follow JavaScript routes. The real
+            surface for this site is below: the mined bundles and the API walk.
+          </p>
+        </div>
+      )}
       <div className="panel">
         <div className="pill-row" style={{ padding: "12px 14px", borderBottom: "1px solid var(--glass-border)", flexWrap: "wrap", gap: 6 }}>
           {["", "content", "spa-shell", "login", "json", "waf-empty", "error"].map((k) => (
