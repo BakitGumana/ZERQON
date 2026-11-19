@@ -71,6 +71,28 @@ type capture struct {
 // NewManager builds the capture manager.
 func NewManager() *Manager { return &Manager{} }
 
+// allocatorOptions is the Chrome launch configuration for the login window.
+//
+// It is deliberately NOT chromedp's default: the defaults add
+// --enable-automation, which sets navigator.webdriver=true, and Google's
+// sign-in flow answers such a browser with "This browser or app may not be
+// secure" before the operator can type a password. VisibleWindow removes
+// --headless, --enable-automation, --hide-scrollbars, --mute-audio and
+// --disable-extensions, and starts the window maximized. The
+// AutomationControlled opt-out is belt and braces for launchers that re-add
+// the switch.
+func allocatorOptions(execPath string) []chromedp.ExecAllocatorOption {
+	return append(chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.ExecPath(execPath),
+		chromedp.VisibleWindow,
+		chromedp.Flag("disable-blink-features", "AutomationControlled"),
+		// a throwaway profile: nothing the operator does in this window
+		// touches their real browser profile
+		chromedp.UserDataDir(tempProfileDir()),
+		chromedp.WSURLReadTimeout(45*time.Second),
+	)
+}
+
 // Start opens a visible browser window at the login page and begins
 // sampling cookies scoped to the target's host.
 func (m *Manager) Start(target, loginURL string) (Status, error) {
@@ -92,18 +114,7 @@ func (m *Manager) Start(target, loginURL string) (Status, error) {
 	}
 
 	c := &capture{targetHost: host, loginURL: loginURL, status: "open"}
-	opts := append(chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(execPath),
-		// HEADED on purpose: the operator must see and complete the login.
-		chromedp.Flag("headless", false),
-		chromedp.Flag("no-first-run", true),
-		chromedp.Flag("disable-extensions", true),
-		chromedp.Flag("disable-gpu", true),
-		// a throwaway profile: nothing the operator does in this window
-		// touches their real browser profile
-		chromedp.UserDataDir(tempProfileDir()),
-		chromedp.WSURLReadTimeout(45*time.Second),
-	)
+	opts := allocatorOptions(execPath)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	ctx, ctxCancel := chromedp.NewContext(allocCtx)
 	c.ctx = ctx
@@ -173,6 +184,11 @@ func (m *Manager) Status() Status {
 
 // Finish stops sampling, harvests the final cookies scoped to the target,
 // closes the browser window, and returns the session header + UA.
+//
+// It fails loudly — with the window left open — when the browser holds no
+// cookies for the target: silently handing back an empty cookie header
+// would run the whole scan unauthenticated, and many Google-sign-in SPAs
+// keep their session in localStorage instead, which a scan cannot replay.
 func (m *Manager) Finish() (Result, Status, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -181,9 +197,13 @@ func (m *Manager) Finish() (Result, Status, error) {
 		return Result{}, m.SnapshotLocked(), fmt.Errorf("no open capture to finish")
 	}
 	cookies, err := currentCookies(c.ctx)
-	var mine []*network.Cookie
-	if err == nil {
-		mine = FilterCookies(cookies, c.targetHost)
+	if err != nil {
+		return Result{}, m.SnapshotLocked(), fmt.Errorf("could not read the browser's cookies: %w", err)
+	}
+	mine := FilterCookies(cookies, c.targetHost)
+	if len(mine) == 0 {
+		return Result{}, m.SnapshotLocked(), fmt.Errorf(
+			"no cookies for %s yet — complete the login in the browser window, then click Use again (a site that keeps its session in localStorage instead of cookies cannot be captured this way)", c.targetHost)
 	}
 	res := Result{
 		CookieHeader: headerOf(mine),
