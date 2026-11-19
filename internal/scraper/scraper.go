@@ -1,0 +1,212 @@
+// Package scraper implements the standalone website scraper: a read-only,
+// same-host crawler that dumps everything a target exposes — page digests,
+// raw HTML, JS-bundle intelligence, and the same-host API surface — into a
+// browsable, exportable archive.
+//
+// Contract (docs/scraper-plan.md):
+//   - GET requests only (plus an opt-in OPTIONS probe). Write tests are
+//     emitted as a probe PLAN for the operator to fire in the Repeater;
+//     the scraper itself never mutates target state. The phase-gate test
+//     asserts zero non-GET requests leave the process.
+//   - Same-host only. BaaS/vendor hosts are fingerprinted and recorded,
+//     but never contacted.
+//   - One active scrape per console (singleton manager, like session
+//     capture); cancellable; partial results survive a stop because pages
+//     and items are persisted as they are captured.
+//
+// One run has three stages:
+//
+//	A: crawl pages  (digest + gzip HTML, classified per page)
+//	B: mine bundles (literals, secrets, source maps, fingerprints, chunks)
+//	C: probe same-host APIs (walk, params, schemas, permission map, plan)
+package scraper
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+)
+
+// Options are the operator-tunable limits for one scrape. Zero values
+// normalize to the plan's defaults.
+type Options struct {
+	MaxPages    int  `json:"max_pages"`     // 1..500, default 50
+	MaxTotalMB  int  `json:"max_total_mb"`  // hard byte ceiling, default 200
+	RawHTML     bool `json:"raw_html"`      // store gzip'd HTML per page (default on)
+	ProbeAPIs   bool `json:"probe_apis"`    // Stage C: same-host API walk (default on)
+	ProbeParams bool `json:"probe_params"`  // limit/skip/fields variants on 200 paths
+	ProbeOpts   bool `json:"probe_options"` // opt-in OPTIONS Allow probe (default off)
+}
+
+// normalize fills defaults and clamps extremes so a bad request cannot
+// disable every cap.
+func (o Options) normalize() Options {
+	if o.MaxPages <= 0 {
+		o.MaxPages = 50
+	}
+	if o.MaxPages > 500 {
+		o.MaxPages = 500
+	}
+	if o.MaxTotalMB <= 0 {
+		o.MaxTotalMB = 200
+	}
+	if o.MaxTotalMB > 1024 {
+		o.MaxTotalMB = 1024
+	}
+	return o
+}
+
+// Stage caps from the locked plan. They are constants, not options: the
+// caps are the safety story, and the tests assert them.
+const (
+	// Stage A
+	defaultMaxPages = 50
+	maxPagesHardCap = 500
+	pagesPerPrefix  = 20      // per path-prefix, stops calendar/search explosions
+	maxHTMLPerPage  = 2 << 20 // 2 MB of raw HTML stored per page
+	shellMaxBody    = 8 << 10 // a body under 8 KB can still be content; shells need the markers below
+	wafEmptyText    = 512     // "200 with no text" = WAF/bot page, not an empty site
+	// Stage B
+	maxBundles     = 20      // entry + discovered chunks
+	maxMapProbes   = 20      // .map attempts
+	maxBundleBytes = 2 << 20 // read cap per bundle
+	// Stage C
+	maxAPIPaths     = 25 // one GET per candidate path
+	maxParamsPerPth = 4  // param variants per responding path
+	maxParamProbes  = 40 // total param GETs
+	// seeds always fetched: target, robots.txt, sitemap.xml, manifest.json
+)
+
+// Status is a live snapshot of the active (or last) scrape. The UI polls it.
+type Status struct {
+	Status       string     `json:"status"`          // none | running | finished | stopped | failed
+	Stage        string     `json:"stage,omitempty"` // crawl | bundles | apis
+	ScrapeID     string     `json:"scrape_id,omitempty"`
+	Target       string     `json:"target,omitempty"`
+	PagesFound   int        `json:"pages_found"`
+	PagesDone    int        `json:"pages_done"`
+	BundlesDone  int        `json:"bundles_done"`
+	APIPathsDone int        `json:"api_paths_done"`
+	Bytes        int64      `json:"bytes"`
+	Current      string     `json:"current,omitempty"` // URL in flight
+	Started      *time.Time `json:"started_at,omitempty"`
+	Elapsed      float64    `json:"elapsed_seconds"`
+	StopWhy      string     `json:"stop_why,omitempty"` // operator | budget | error
+}
+
+// ErrScrapeRunning is returned by Start when a scrape is already active;
+// the web layer maps it to 409.
+var ErrScrapeRunning = errors.New("a scrape is already running — stop it first")
+
+// Manager is the console's single active scrape. It persists incrementally
+// through the Store so a stop or crash keeps partial results.
+type Manager struct {
+	mu     sync.Mutex
+	active *Run
+	store  *storage.Store
+}
+
+// NewManager builds the scrape manager over an open store.
+func NewManager(st *storage.Store) *Manager { return &Manager{store: st} }
+
+// Start launches a scrape against target. Settings carries transport and
+// auth configuration (rate, UA, cookie, bearer) built by the web layer.
+func (m *Manager) Start(target, workspaceID string, opts Options, settings *ScrapeSettings) (Status, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active != nil && m.active.stat.Status == "running" {
+		return m.active.snapshotLocked(), ErrScrapeRunning
+	}
+	t := strings.TrimSpace(target)
+	if t == "" {
+		return Status{}, fmt.Errorf("need a target")
+	}
+	run, err := newRun(m.store, t, workspaceID, opts.normalize(), settings)
+	if err != nil {
+		return Status{}, err
+	}
+	m.active = run
+	go run.run()
+	return run.snapshotLocked(), nil
+}
+
+// Status returns the active scrape's snapshot (or "none").
+func (m *Manager) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active == nil {
+		return Status{Status: "none"}
+	}
+	return m.active.snapshotLocked()
+}
+
+// Stop cancels the active scrape; partial results are kept and the status
+// becomes "stopped" with stop_why=operator. Stopping a finished scrape is
+// a no-op.
+func (m *Manager) Stop() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active == nil {
+		return Status{Status: "none"}
+	}
+	m.active.stop("operator")
+	return m.active.snapshotLocked()
+}
+
+// Run is one scrape execution. All mutable state lives behind mu; the
+// stage goroutines only touch it through the small helpers below.
+type Run struct {
+	id         string
+	target     string // normalized base URL
+	host       string // lowercase hostname — the same-host boundary
+	wsID       string
+	opts       Options
+	store      *storage.Store
+	client     *httpclient.Client // carries the operator's session (cookie), if any
+	anonClient *httpclient.Client // never carries the session — the anonymous walk
+	authCookie string             // present? drives the permission-map re-walk
+	bearer     string             // optional Authorization: Bearer value (memory-only)
+	cancel     context.CancelFunc
+	ctx        context.Context
+
+	mu   sync.Mutex
+	stat Status
+}
+
+// snapshotLocked copies the current status (caller holds m.mu or r.mu).
+func (r *Run) snapshotLocked() Status {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.stat
+	if s.Started != nil {
+		s.Elapsed = time.Since(*s.Started).Seconds()
+	}
+	return s
+}
+
+func (r *Run) setStage(stage string) {
+	r.mu.Lock()
+	r.stat.Stage = stage
+	r.mu.Unlock()
+}
+
+func (r *Run) setCurrent(url string) {
+	r.mu.Lock()
+	r.stat.Current = url
+	r.mu.Unlock()
+}
+
+func (r *Run) stop(why string) {
+	r.mu.Lock()
+	if r.stat.Status == "running" {
+		r.stat.StopWhy = why
+	}
+	r.mu.Unlock()
+	r.cancel()
+}

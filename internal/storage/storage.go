@@ -160,6 +160,46 @@ CREATE TABLE IF NOT EXISTS notes (
 );
 CREATE INDEX IF NOT EXISTS idx_notes_scan      ON notes(scan_id);
 CREATE INDEX IF NOT EXISTS idx_notes_workspace ON notes(workspace_id);
+
+-- standalone scraper runs (docs/scraper-plan.md): pages + items persist
+-- incrementally, so a stop or crash keeps partial results.
+CREATE TABLE IF NOT EXISTS scrapes (
+	id           TEXT PRIMARY KEY,
+	workspace_id TEXT REFERENCES workspaces(id),
+	target       TEXT NOT NULL,
+	status       TEXT NOT NULL DEFAULT 'running',
+	options      TEXT,
+	started_at   DATETIME,
+	finished_at  DATETIME,
+	page_count   INTEGER NOT NULL DEFAULT 0,
+	bundle_count INTEGER NOT NULL DEFAULT 0,
+	api_count    INTEGER NOT NULL DEFAULT 0,
+	total_bytes  INTEGER NOT NULL DEFAULT 0,
+	stop_why     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_scrapes_ws ON scrapes(workspace_id, started_at);
+
+CREATE TABLE IF NOT EXISTS scrape_pages (
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	scrape_id TEXT NOT NULL REFERENCES scrapes(id) ON DELETE CASCADE,
+	url       TEXT NOT NULL,
+	kind      TEXT NOT NULL,
+	code      INTEGER,
+	digest    TEXT,
+	html_gz   BLOB,
+	UNIQUE(scrape_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_scrape_pages ON scrape_pages(scrape_id);
+
+CREATE TABLE IF NOT EXISTS scrape_items (
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	scrape_id TEXT NOT NULL REFERENCES scrapes(id) ON DELETE CASCADE,
+	type      TEXT NOT NULL,
+	url       TEXT,
+	data      TEXT,
+	UNIQUE(scrape_id, type, url)
+);
+CREATE INDEX IF NOT EXISTS idx_scrape_items ON scrape_items(scrape_id);
 `
 	_, err := s.db.Exec(schema)
 	if err != nil {

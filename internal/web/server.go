@@ -30,6 +30,7 @@ import (
 	"github.com/IloveSinigang666/roastmywebsite/internal/notify"
 	"github.com/IloveSinigang666/roastmywebsite/internal/oob"
 	"github.com/IloveSinigang666/roastmywebsite/internal/report"
+	"github.com/IloveSinigang666/roastmywebsite/internal/scraper"
 	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
 	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
 )
@@ -41,6 +42,7 @@ type Server struct {
 	Registry []core.Module        // nil = full default registry (tests may inject a smaller one)
 	Token    string               // per-launch auth token; empty = no token check (tests only)
 	Captures *browserauth.Manager // browser-assisted session capture (Session 8b); nil = feature off
+	Scrapes  *scraper.Manager     // standalone website scraper (docs/scraper-plan.md); nil = feature off
 
 	mu      sync.Mutex
 	live    map[string]*core.EventBus     // running scans by id
@@ -56,7 +58,7 @@ func New(st *storage.Store, staticDir string) *Server {
 
 // NewWithToken builds the server with a per-launch auth token.
 func NewWithToken(st *storage.Store, staticDir, token string) *Server {
-	return &Server{Store: st, Static: staticDir, Token: token, Captures: browserauth.NewManager(), live: map[string]*core.EventBus{}, cancels: map[string]context.CancelFunc{}}
+	return &Server{Store: st, Static: staticDir, Token: token, Captures: browserauth.NewManager(), Scrapes: scraper.NewManager(st), live: map[string]*core.EventBus{}, cancels: map[string]context.CancelFunc{}}
 }
 
 // Handler assembles the routes with the security middleware in front:
@@ -111,6 +113,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/capture", s.captureStatus)
 	mux.HandleFunc("POST /api/auth/capture/finish", s.finishCapture)
 	mux.HandleFunc("DELETE /api/auth/capture", s.abortCapture)
+
+	// standalone website scraper (docs/scraper-plan.md)
+	mux.HandleFunc("POST /api/scrape", s.startScrape)
+	mux.HandleFunc("GET /api/scrape", s.scrapeStatus)
+	mux.HandleFunc("GET /api/scrapes", s.listScrapes)
+	mux.HandleFunc("GET /api/scrapes/{id}", s.getScrape)
+	mux.HandleFunc("GET /api/scrapes/{id}/pages/{pid}", s.getScrapePage)
+	mux.HandleFunc("POST /api/scrapes/{id}/stop", s.stopScrape)
+	mux.HandleFunc("DELETE /api/scrapes/{id}", s.deleteScrape)
+	mux.HandleFunc("GET /api/scrapes/{id}/export", s.exportScrape)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(s.harden(mux))
 }

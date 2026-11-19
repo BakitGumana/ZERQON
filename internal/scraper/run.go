@@ -1,0 +1,420 @@
+package scraper
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+)
+
+// ScrapeSettings carries transport + auth configuration for the scrape's
+// HTTP client. The web layer builds it from the console's auth options.
+// Bearer is memory-only: it never touches the database and never appears
+// in an export.
+type ScrapeSettings struct {
+	Rate    float64 `json:"rate,omitempty"`    // requests/sec, default 2
+	Timeout float64 `json:"timeout,omitempty"` // per-request seconds, default 15
+	UA      string  `json:"user_agent,omitempty"`
+	Cookie  string  `json:"cookie,omitempty"` // raw Cookie header
+	Bearer  string  `json:"bearer,omitempty"` // Authorization: Bearer value
+}
+
+// newRun validates the target, builds the HTTP client, and records the
+// scrape row. The host (host:port) is the scope boundary for the whole run.
+func newRun(st *storage.Store, target, workspaceID string, opts Options, ss *ScrapeSettings) (*Run, error) {
+	t := target
+	if !strings.Contains(t, "://") {
+		t = "https://" + t
+	}
+	u, err := url.Parse(strings.TrimSpace(t))
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("bad target %q", target)
+	}
+	if u.Path == "" {
+		u.Path = "/" // canonical target URL: host alone gains the trailing slash
+	}
+	if ss == nil {
+		ss = &ScrapeSettings{}
+	}
+	rate := ss.Rate
+	if rate <= 0 {
+		rate = 2
+	}
+	timeout := ss.Timeout
+	if timeout <= 0 {
+		timeout = 15
+	}
+	cs := &core.ScanSettings{
+		Target:       u.String(),
+		Rate:         rate,
+		Concurrency:  1, // serialized: the scrape is a polite crawl
+		Timeout:      timeout,
+		MaxRedirects: 5,
+		UserAgent:    ss.UA,
+		AuthCookie:   ss.Cookie,
+	}
+	client, err := httpclient.New(cs)
+	if err != nil {
+		return nil, fmt.Errorf("http client: %w", err)
+	}
+	// the anonymous twin: identical transport, never authenticated — the
+	// Stage C walk uses it to record the unauthenticated view, then the
+	// authed client re-walks gated paths for the permission map.
+	cs.AuthCookie = ""
+	anonClient, err := httpclient.New(cs)
+	if err != nil {
+		return nil, fmt.Errorf("http client (anon): %w", err)
+	}
+	// generous request allowance: the stage caps below are the real
+	// budget; the scope ceiling just backstops a logic bug.
+	if sc, serr := core.NewScope(u.String(), false); serr == nil {
+		sc.MaxRequests = 2000
+		client.SetScope(sc)
+	}
+
+	id := uuid.NewString()
+	now := time.Now()
+	optJSON, _ := json.Marshal(opts)
+	if err := st.CreateScrape(id, workspaceID, u.String(), string(optJSON)); err != nil {
+		return nil, fmt.Errorf("record scrape: %w", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &Run{
+		id:         id,
+		target:     u.String(),
+		host:       u.Host,
+		wsID:       workspaceID,
+		opts:       opts,
+		store:      st,
+		client:     client,
+		anonClient: anonClient,
+		authCookie: ss.Cookie,
+		bearer:     ss.Bearer,
+		cancel:     cancel,
+		ctx:        ctx,
+	}
+	r.stat = Status{Status: "running", ScrapeID: id, Target: u.String(), Started: &now}
+	return r, nil
+}
+
+// run executes the three stages and finalizes the record. All stage
+// helpers are sequential — the scrape is deliberately serialized.
+func (r *Run) run() {
+	scripts, manifests := r.stageCrawl()
+	if r.ctx.Err() == nil {
+		apiCandidates, fingerprint := r.stageBundles(scripts)
+		if r.ctx.Err() == nil && r.opts.ProbeAPIs {
+			r.stageAPIs(apiCandidates, fingerprint)
+		}
+	}
+	r.fetchManifests(manifests)
+	r.finalize()
+}
+
+// finalize records the terminal status. Status precedence: explicit fail >
+// operator/budget stop > clean finish.
+func (r *Run) finalize() {
+	r.mu.Lock()
+	st := r.stat
+	switch {
+	case st.Status != "running":
+		// fail()/stop() already set the terminal state
+	case r.ctx.Err() != nil:
+		if st.StopWhy == "" {
+			st.StopWhy = "operator"
+		}
+		st.Status = "stopped"
+	default:
+		st.Status = "finished"
+	}
+	st.Current = ""
+	r.stat = st
+	r.mu.Unlock()
+
+	status := st.Status
+	why := st.StopWhy
+	r.mu.Lock()
+	pages, bundles, apis := r.stat.PagesDone, r.stat.BundlesDone, r.stat.APIPathsDone
+	bytes := r.stat.Bytes
+	r.mu.Unlock()
+	_ = r.store.FinishScrape(r.id, status, why, pages, bundles, apis, bytes)
+}
+
+// fail marks the run failed with a reason and cancels everything.
+func (r *Run) fail(err error) {
+	r.mu.Lock()
+	if r.stat.Status == "running" {
+		r.stat.Status = "failed"
+		r.stat.StopWhy = truncate(err.Error(), 300)
+	}
+	r.mu.Unlock()
+	r.cancel()
+}
+
+// addBytes accumulates stored volume and stops the run at the ceiling.
+func (r *Run) addBytes(n int64) {
+	r.mu.Lock()
+	r.stat.Bytes += n
+	over := r.opts.MaxTotalMB > 0 && r.stat.Bytes > int64(r.opts.MaxTotalMB)*1024*1024
+	r.mu.Unlock()
+	if over {
+		r.stop("budget")
+	}
+}
+
+// baseHeaders is the header set for every scrape GET. The client adds
+// User-Agent and the configured Cookie itself; Bearer rides here.
+func (r *Run) baseHeaders() map[string]string {
+	h := map[string]string{
+		"Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+	}
+	if r.bearer != "" {
+		h["Authorization"] = "Bearer " + r.bearer
+	}
+	return h
+}
+
+// ---- Stage A: crawl -------------------------------------------------------
+
+var (
+	sitemapLineRe = regexp.MustCompile(`(?im)^\s*Sitemap:\s*(\S+)`)
+	sitemapLocRe  = regexp.MustCompile(`(?is)<loc>\s*([^<\s]+)\s*</loc>`)
+)
+
+// stageCrawl BFS-crawls same-host pages, persisting digests + HTML as it
+// goes. It returns the collected same-host script URLs (Stage B input) and
+// manifest URLs (fetched at the end, off the critical path).
+func (r *Run) stageCrawl() (scripts []string, manifests []string) {
+	r.setStage("crawl")
+	base, err := url.Parse(r.target)
+	if err != nil {
+		r.fail(err)
+		return nil, nil
+	}
+
+	seen := map[string]bool{}
+	prefixCount := map[string]int{}
+	var queue []*url.URL
+
+	enqueue := func(u *url.URL) {
+		if u == nil || seen[u.String()] {
+			return
+		}
+		seen[u.String()] = true
+		queue = append(queue, u)
+	}
+
+	// the target itself is the first URL dequeued — an unreachable target
+	// must fail the run, not be masked behind seed requests. (The seen map
+	// starts EMPTY: pre-marking the target here is how it silently never
+	// got crawled.)
+	enqueue(base)
+	// seed URLs from robots.txt Sitemap lines + /sitemap.xml <loc> entries
+	// (advisory sources: an authorized engagement may crawl anywhere on
+	// the host; robots just hands us URLs we might have missed). Sitemaps
+	// are parsed inline and never enter the page queue themselves.
+	r.seedFromRobots(base, enqueue)
+	r.seedFromSitemap(base, enqueue)
+
+	seenScript := map[string]bool{}
+	seenManifest := map[string]bool{}
+	first := true
+
+	for len(queue) > 0 {
+		if r.ctx.Err() != nil {
+			return scripts, manifests
+		}
+		r.mu.Lock()
+		if r.stat.PagesDone >= r.opts.MaxPages {
+			r.mu.Unlock()
+			break
+		}
+		r.mu.Unlock()
+
+		u := queue[0]
+		queue = queue[1:]
+		if prefixCount[prefixKey(u)] >= pagesPerPrefix {
+			continue
+		}
+		r.setCurrent(u.String())
+		probe, err := r.client.Get(r.ctx, u.String(), r.baseHeaders())
+		if err != nil {
+			if first {
+				// the target itself unreachable: nothing to dump
+				r.fail(fmt.Errorf("target fetch failed: %v", err))
+				return scripts, manifests
+			}
+			r.savePage(&Page{URL: u.String(), Kind: kindError, Code: 0, FetchedAt: time.Now()}, nil)
+			first = false
+			continue
+		}
+		first = false
+		prefixCount[prefixKey(u)]++
+
+		body := []byte(probe.Body)
+		page := extractPage(body, u)
+		page.Code = probe.Status
+		page.Kind = classifyPage(probe.Status, probe.Headers.Get("Content-Type"), body, page)
+		r.addBytes(int64(len(body)))
+
+		htmlGz := []byte(nil)
+		if r.opts.RawHTML && page.Kind != kindAsset {
+			htmlGz = gzBytes(body)
+		}
+		r.savePage(page, htmlGz)
+
+		r.mu.Lock()
+		r.stat.PagesDone++
+		r.stat.PagesFound = r.stat.PagesDone
+		r.mu.Unlock()
+
+		for _, s := range page.Scripts {
+			if !seenScript[s] {
+				seenScript[s] = true
+				scripts = append(scripts, s)
+			}
+		}
+		if page.Manifest != "" && !seenManifest[page.Manifest] {
+			seenManifest[page.Manifest] = true
+			manifests = append(manifests, page.Manifest)
+		}
+		// follow only same-host page links; assets/external recorded not fetched
+		if page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin {
+			for _, l := range page.Links {
+				if l.Kind != "page" || !l.Internal {
+					continue
+				}
+				if lu, lerr := url.Parse(l.Href); lerr == nil {
+					enqueue(lu)
+				}
+			}
+		}
+	}
+	return scripts, manifests
+}
+
+// seedFromRobots harvests Sitemap: lines from robots.txt and pulls their
+// <loc> entries directly (sitemaps are URL sources, not crawl targets —
+// letting them into the queue stored them as waf-empty pages).
+func (r *Run) seedFromRobots(base *url.URL, enqueue func(*url.URL)) {
+	robots, err := url.Parse(base.String())
+	if err != nil {
+		return
+	}
+	robots.Path = "/robots.txt"
+	probe, err := r.client.Get(r.ctx, robots.String(), r.baseHeaders())
+	if err != nil || probe.Status >= 400 {
+		return
+	}
+	for _, m := range sitemapLineRe.FindAllStringSubmatch(probe.Body, 4) {
+		sm := sameHostURL(base, m[1])
+		if sm == nil {
+			continue
+		}
+		r.harvestSitemap(sm, enqueue)
+	}
+}
+
+// seedFromSitemap pulls <loc> URLs from /sitemap.xml (cap 200 entries).
+func (r *Run) seedFromSitemap(base *url.URL, enqueue func(*url.URL)) {
+	sm, err := url.Parse(base.String())
+	if err != nil {
+		return
+	}
+	sm.Path = "/sitemap.xml"
+	r.harvestSitemap(sm, enqueue)
+}
+
+// harvestSitemap fetches one sitemap and enqueues its <loc> URLs.
+func (r *Run) harvestSitemap(sm *url.URL, enqueue func(*url.URL)) {
+	probe, err := r.client.Get(r.ctx, sm.String(), r.baseHeaders())
+	if err != nil || probe.Status >= 400 {
+		return
+	}
+	for _, m := range sitemapLocRe.FindAllStringSubmatch(probe.Body, 200) {
+		if u := sameHostURL(sm, m[1]); u != nil {
+			enqueue(u)
+		}
+	}
+}
+
+// fetchManifests pulls referenced PWA manifests at the end (cheap, off the
+// critical path) and stores them as items.
+func (r *Run) fetchManifests(manifests []string) {
+	for _, m := range manifests {
+		if r.ctx.Err() != nil {
+			return
+		}
+		probe, err := r.client.Get(r.ctx, m, r.baseHeaders())
+		if err != nil || probe.Status >= 400 {
+			continue
+		}
+		r.addBytes(int64(len(probe.Body)))
+		_ = r.store.SaveScrapeItem(r.id, "manifest", m, []byte(probe.Body))
+	}
+}
+
+// savePage persists digest (+ optional gzip HTML); storage failures never
+// kill the run — they are recorded and the crawl continues.
+func (r *Run) savePage(p *Page, htmlGz []byte) {
+	digest, err := json.Marshal(p)
+	if err != nil {
+		return
+	}
+	_ = r.store.SaveScrapePage(r.id, p.URL, p.Kind, p.Code, digest, htmlGz)
+}
+
+// ---- helpers --------------------------------------------------------------
+
+// prefixKey is the first path segment — the per-prefix cap key that stops
+// calendar/search-style URL explosions from eating the page budget.
+func prefixKey(u *url.URL) string {
+	p := u.Path
+	if p == "" || p == "/" {
+		return "/"
+	}
+	for i := 1; i < len(p); i++ {
+		if p[i] == '/' {
+			return p[:i]
+		}
+	}
+	return p // single-segment path: its own prefix
+}
+
+func gzBytes(b []byte) []byte {
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	_, _ = w.Write(b)
+	_ = w.Close()
+	return buf.Bytes()
+}
+
+// Gunzip reverses gzBytes (export + page endpoint).
+func Gunzip(b []byte) []byte {
+	rd, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return nil
+	}
+	var out bytes.Buffer
+	_, _ = out.ReadFrom(rd)
+	return out.Bytes()
+}
+
+// sha256s is the bundle staleness hash.
+func sha256s(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}

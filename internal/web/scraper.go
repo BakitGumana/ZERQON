@@ -1,0 +1,206 @@
+package web
+
+// Standalone scraper endpoints (docs/scraper-plan.md). All ride the
+// hardened middleware (Origin + token + JSON-only POST). The scraper is
+// read-only by contract; these handlers only orchestrate runs and serve
+// stored results.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/scraper"
+	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+)
+
+// startScrape handles POST /api/scrape.
+func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Target      string  `json:"target"`
+		WorkspaceID string  `json:"workspace_id"`
+		MaxPages    int     `json:"max_pages"`
+		MaxTotalMB  int     `json:"max_total_mb"`
+		RawHTML     bool    `json:"raw_html"`
+		ProbeAPIs   bool    `json:"probe_apis"`
+		ProbeParams bool    `json:"probe_params"`
+		ProbeOpts   bool    `json:"probe_options"`
+		Rate        float64 `json:"rate"`
+		Timeout     float64 `json:"timeout"`
+		Cookie      string  `json:"cookie"`
+		Bearer      string  `json:"bearer"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Target) == "" {
+		writeErr(w, http.StatusBadRequest, "need target")
+		return
+	}
+	st, err := s.Scrapes.Start(body.Target, body.WorkspaceID, scraper.Options{
+		MaxPages:    body.MaxPages,
+		MaxTotalMB:  body.MaxTotalMB,
+		RawHTML:     body.RawHTML,
+		ProbeAPIs:   body.ProbeAPIs,
+		ProbeParams: body.ProbeParams,
+		ProbeOpts:   body.ProbeOpts,
+	}, &scraper.ScrapeSettings{
+		Rate:    body.Rate,
+		Timeout: body.Timeout,
+		Cookie:  body.Cookie,
+		Bearer:  body.Bearer,
+	})
+	if err != nil {
+		if errors.Is(err, scraper.ErrScrapeRunning) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "status": st.Status})
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, st)
+}
+
+// scrapeStatus handles GET /api/scrape — the live status the UI polls.
+func (s *Server) scrapeStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.Scrapes.Status())
+}
+
+// listScrapes handles GET /api/scrapes?workspace_id=&limit=
+func (s *Server) listScrapes(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	rows, err := s.Store.ListScrapes(r.URL.Query().Get("workspace_id"), limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rows == nil {
+		rows = []storage.ScrapeRow{}
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+// getScrape handles GET /api/scrapes/{id} — summary + page digests (no
+// HTML) + items.
+func (s *Server) getScrape(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	row, err := s.Store.GetScrape(id)
+	if err != nil {
+		writeScrapeErr(w, err)
+		return
+	}
+	pages, err := s.Store.ListScrapePages(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if pages == nil {
+		pages = []storage.ScrapePageMeta{}
+	}
+	bundles, _ := s.Store.ListScrapeItems(id, "bundle")
+	apis, _ := s.Store.ListScrapeItems(id, "apipath")
+	manifests, _ := s.Store.ListScrapeItems(id, "manifest")
+	for _, lst := range []*[]storage.ScrapeItem{&bundles, &apis, &manifests} {
+		if *lst == nil {
+			*lst = []storage.ScrapeItem{}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"scrape":    row,
+		"pages":     pages,
+		"bundles":   bundles,
+		"apis":      apis,
+		"manifests": manifests,
+	})
+}
+
+// getScrapePage handles GET /api/scrapes/{id}/pages/{pid} — one page's
+// full digest + raw HTML for the drawer. Full values: the console is the
+// only place PII is visible; exports redact.
+func (s *Server) getScrapePage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	pid, err := strconv.Atoi(r.PathValue("pid"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad page id")
+		return
+	}
+	digest, htmlGz, err := s.Store.GetScrapePage(id, pid)
+	if err != nil {
+		writeScrapeErr(w, err)
+		return
+	}
+	html := ""
+	if len(htmlGz) > 0 {
+		html = string(scraper.Gunzip(htmlGz))
+	}
+	var page any
+	if err := json.Unmarshal([]byte(digest), &page); err != nil {
+		page = map[string]any{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"page": page, "html": html})
+}
+
+// stopScrape handles POST /api/scrapes/{id}/stop. Only the ACTIVE scrape
+// can be stopped; everything else is already terminal.
+func (s *Server) stopScrape(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	st := s.Scrapes.Status()
+	if st.Status != "running" {
+		writeErr(w, http.StatusConflict, "no scrape is running")
+		return
+	}
+	if st.ScrapeID != id {
+		writeErr(w, http.StatusConflict, "that scrape is not the active one (active: "+st.ScrapeID+")")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, s.Scrapes.Stop())
+}
+
+// deleteScrape handles DELETE /api/scrapes/{id} — refuses while running
+// (stop first), otherwise drops the row and cascades pages/items.
+func (s *Server) deleteScrape(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if st := s.Scrapes.Status(); st.Status == "running" && st.ScrapeID == id {
+		writeErr(w, http.StatusConflict, "scrape is running — stop it before deleting")
+		return
+	}
+	if err := s.Store.DeleteScrape(id); err != nil {
+		writeScrapeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+// exportScrape handles GET /api/scrapes/{id}/export?format=json|md|csv|zip
+// — every format is redacted before it leaves the process.
+func (s *Server) exportScrape(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	format := r.URL.Query().Get("format")
+	if format == "" {
+		format = "json"
+	}
+	switch strings.ToLower(format) {
+	case "json", "md", "markdown", "csv", "zip":
+	default:
+		writeErr(w, http.StatusBadRequest, "unknown format "+format+" (json|md|csv|zip)")
+		return
+	}
+	exp, err := scraper.BuildExport(s.Store, id, format)
+	if err != nil {
+		writeScrapeErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", exp.ContentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+exp.Filename+`"`)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.Copy(w, bytes.NewReader(exp.Body))
+}
+
+func writeScrapeErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, storage.ErrScrapeNotFound) {
+		writeErr(w, http.StatusNotFound, "scrape not found")
+		return
+	}
+	writeErr(w, http.StatusInternalServerError, err.Error())
+}
