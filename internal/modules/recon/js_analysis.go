@@ -48,14 +48,14 @@ var endpointRes = []*regexp.Regexp{
 	regexp.MustCompile("[\"'`](/[A-Za-z0-9_\\-]+(?:/[A-Za-z0-9_\\-.]+){1,5}\\.(?:php|json|action))"),
 }
 
-// paramRes: parameters read from the URL/request in client code â€” these
+// paramRes: parameters read from the URL/request in client code — these
 // exist as attack surface even when no HTML form ever shows them.
 var paramRes = []*regexp.Regexp{
 	regexp.MustCompile("(?:params|searchParams|query)\\.get\\(\\s*[\"'`]([A-Za-z_][\\w.]{1,40})[\"'`]"),
 	regexp.MustCompile("\\b(?:body|payload|data|query)\\.([A-Za-z_][\\w.]{1,40})\\b"),
 }
 
-// sinkRes: dangerous DOM/JS sinks â€” where tainted input would execute.
+// sinkRes: dangerous DOM/JS sinks — where tainted input would execute.
 var sinkRes = []*regexp.Regexp{
 	regexp.MustCompile("(?i)\\.\\s*innerHTML\\s*="),
 	regexp.MustCompile("(?i)\\.\\s*outerHTML\\s*="),
@@ -187,7 +187,7 @@ func (m JSAnalysis) analyze(ctx context.Context, mc *core.ModuleContext, file st
 			masked := maskSecret(match)
 			addIntel("secret", sp.note+" ("+masked+")", file, "chaining")
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:    fmt.Sprintf("%s hardcoded in JavaScript â€” %s", sp.note, shortFile(file)),
+				Title:    fmt.Sprintf("%s hardcoded in JavaScript — %s", sp.note, shortFile(file)),
 				Severity: core.SevHigh,
 				Asset:    file, URL: file,
 				Kind:        "secret:js-" + strings.ToLower(strings.ReplaceAll(sp.note, " ", "-")),
@@ -212,7 +212,7 @@ func (m JSAnalysis) analyze(ctx context.Context, mc *core.ModuleContext, file st
 			if mapResp, merr := mc.FetchScoped(ctx, mapURL); merr == nil && strings.Contains(mapResp.Body, "sourcesContent") {
 				addIntel("sourcemap", mapURL, file, "recon")
 				if err := mc.AddFinding(ctx, &core.Candidate{
-					Title:    fmt.Sprintf("Source map exposed â€” %s", shortFile(mapURL)),
+					Title:    fmt.Sprintf("Source map exposed — %s", shortFile(mapURL)),
 					Severity: core.SevInfo,
 					Asset:    mapURL, URL: mapURL,
 					Kind:        "sourcemap",
@@ -237,8 +237,8 @@ func (m JSAnalysis) analyze(ctx context.Context, mc *core.ModuleContext, file st
 	}
 
 	if endpoints > 0 || paramsFound > 0 || sinks > 0 {
-		mc.Logf("js_analysis: %s â†’ %d endpoints, %d params, %d sinks", shortFile(file), endpoints, paramsFound, sinks)
-		brain.Reason(mc, "summary", fmt.Sprintf("js_analysis: %s extracted %d endpoints, %d parameters, %d sinks â€” the attack surface expanded beyond the HTML", shortFile(file), endpoints, paramsFound, sinks))
+		mc.Logf("js_analysis: %s → %d endpoints, %d params, %d sinks", shortFile(file), endpoints, paramsFound, sinks)
+		brain.Reason(mc, "summary", fmt.Sprintf("js_analysis: %s extracted %d endpoints, %d parameters, %d sinks — the attack surface expanded beyond the HTML", shortFile(file), endpoints, paramsFound, sinks))
 	}
 	return nil
 }
@@ -266,7 +266,7 @@ func clip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "â€¦"
+	return s[:n] + "…"
 }
 
 // maskSecret (shared with secrets.go) keeps the shape recognizable without

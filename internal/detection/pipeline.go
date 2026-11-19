@@ -14,7 +14,7 @@ import (
 
 // Thresholds for verdict decisions.
 const (
-	fpSimilarity    = 0.95 // payload Ã¢â€°Ë† baseline Ã¢â€ â€™ soft-404 / false positive
+	fpSimilarity    = 0.95 // payload ≈ baseline → soft-404 / false positive
 	reproSimilarity = 0.90 // re-send must resemble the original payload
 )
 
@@ -28,8 +28,8 @@ const (
 	defaultPrior       = 0.75 // neutral when a module doesn't set one
 	deterministicPrior = 0.95 // deterministic checks are conclusive
 
-	verdictVuln      = 0.70 // confidence Ã¢â€°Â¥ this + full reproducibility Ã¢â€ â€™ vulnerable
-	verdictSuspected = 0.50 // confidence Ã¢â€°Â¥ this Ã¢â€ â€™ suspected
+	verdictVuln      = 0.70 // confidence ≥ this + full reproducibility → vulnerable
+	verdictSuspected = 0.50 // confidence ≥ this → suspected
 )
 
 // TriageLookup is the triage-memory read side (satisfied by storage.Store).
@@ -97,7 +97,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 		}
 	}
 
-	// 2. Deterministic checks (missing header, exposed unique file, Ã¢â‚¬Â¦):
+	// 2. Deterministic checks (missing header, exposed unique file, …):
 	//    single observation is conclusive by construction.
 	if cand.Deterministic {
 		if waf := DetectWAF(cand.Payload); waf != nil && waf.Blocked {
@@ -119,7 +119,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	// soft-404 comparison; similarity counts as maximal difference.
 	// Noise-aware: when the brain profiled this target, comparisons run on
 	// semantically normalized bodies (the target's own measured churn is
-	// masked) and the thresholds slide with the measured variance Ã¢â‚¬â€ a
+	// masked) and the thresholds slide with the measured variance — a
 	// server that changes 25% between identical fetches cannot judge with
 	// a fixed 0.95 bar.
 	dyn, variance := s.noiseContext(mc)
@@ -146,7 +146,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 		pay = norm(cand.Payload.Body)
 	}
 
-	// 4. WAF interaction Ã¢â€ â€™ honest "filtered", never "vulnerable".
+	// 4. WAF interaction → honest "filtered", never "vulnerable".
 	waf := DetectWAF(cand.Payload)
 	if waf != nil && waf.Blocked {
 		reason := "waf-blocked"
@@ -157,7 +157,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	}
 
 	// 5. Reproducibility: re-send the payload probe and require it to
-	//    reproduce. Non-deterministic servers Ã¢â€ â€™ inconclusive.
+	//    reproduce. Non-deterministic servers → inconclusive.
 	//    Every re-send is logged for the evidence timeline.
 	rounds := s.VerifyRounds
 	matched := 0
@@ -212,7 +212,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	if confidence > 1 {
 		confidence = 1
 	}
-	breakdown := fmt.Sprintf("confidence %.2f = 0.5Ãƒâ€”(body-difference %.2fÃƒâ€”%.2f + reproducibility %.2fÃƒâ€”%.2f + status-difference %.2fÃƒâ€”%.2f) + 0.5Ãƒâ€”(module prior %.2f); thresholds: vulnerable Ã¢â€°Â¥ %.2f, suspected Ã¢â€°Â¥ %.2f",
+	breakdown := fmt.Sprintf("confidence %.2f = 0.5×(body-difference %.2f×%.2f + reproducibility %.2f×%.2f + status-difference %.2f×%.2f) + 0.5×(module prior %.2f); thresholds: vulnerable ≥ %.2f, suspected ≥ %.2f",
 		confidence, wSim, simDelta, wRepro, reproRatio, wStatus, statusDelta, prior, verdictVuln, verdictSuspected)
 
 	var verdict core.Verdict
@@ -312,8 +312,8 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 		})
 	}
 
-	// Reasoning evidence FIRST: the module's case file (hypothesis Ã¢â€ â€™
-	// observations Ã¢â€ â€™ conclusion) so the console's Story tab leads with why.
+	// Reasoning evidence FIRST: the module's case file (hypothesis →
+	// observations → conclusion) so the console's Story tab leads with why.
 	for _, r := range cand.Reasoning {
 		f.Evidence = append(f.Evidence, core.Evidence{Kind: "reasoning", Content: r})
 	}
@@ -335,7 +335,7 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 		}
 		body := cand.Payload.Body
 		if len(body) > 800 {
-			body = body[:800] + "\nÃ¢â‚¬Â¦ (truncated)"
+			body = body[:800] + "\n… (truncated)"
 		}
 		b.WriteString("\n")
 		b.WriteString(body)
@@ -381,7 +381,7 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 	if len(f.Evidence) == 0 {
 		f.Evidence = append(f.Evidence, core.Evidence{
 			Kind:    "note",
-			Content: "verified via DNS lookup Ã¢â‚¬â€ no HTTP request attached",
+			Content: "verified via DNS lookup — no HTTP request attached",
 		})
 	}
 	return f

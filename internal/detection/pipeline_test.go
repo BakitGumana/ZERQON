@@ -89,7 +89,7 @@ func TestSinkVerifiesRealFinding(t *testing.T) {
 		t.Fatal("real finding must not be suppressed")
 	}
 	if f.Verdict != core.VerdictVulnerable {
-		t.Errorf("reproducible + distinct â†’ vulnerable, got %s (conf %.2f)", f.Verdict, f.Confidence)
+		t.Errorf("reproducible + distinct → vulnerable, got %s (conf %.2f)", f.Verdict, f.Confidence)
 	}
 	if f.Confidence < verdictVuln {
 		t.Errorf("confidence should pass vulnerable threshold, got %.2f", f.Confidence)
@@ -122,7 +122,7 @@ func TestSinkInconclusiveOnFlakyServer(t *testing.T) {
 		Baseline: &core.Probe{Status: 200, Body: "<html>normal page</html>"},
 		Payload:  &core.Probe{Status: 200, Body: real},
 		Resend: func(ctx context.Context) (*core.Probe, error) {
-			// server alternates challenge/content â†’ non-reproducible
+			// server alternates challenge/content → non-reproducible
 			resp, err := http.Get(ts.URL)
 			if err != nil {
 				return nil, err
@@ -141,7 +141,7 @@ func TestSinkInconclusiveOnFlakyServer(t *testing.T) {
 		t.Fatal("flaky server must yield an inconclusive finding, not silence")
 	}
 	if f.Verdict != core.VerdictInconclusive {
-		t.Errorf("unstable server â†’ inconclusive, got %s", f.Verdict)
+		t.Errorf("unstable server → inconclusive, got %s", f.Verdict)
 	}
 }
 
@@ -165,7 +165,7 @@ func TestSinkFilteredByWAF(t *testing.T) {
 		t.Fatal("WAF-blocked probe must surface as filtered, not silence")
 	}
 	if f.Verdict != core.VerdictFiltered {
-		t.Errorf("WAF block â†’ filtered, got %s", f.Verdict)
+		t.Errorf("WAF block → filtered, got %s", f.Verdict)
 	}
 }
 

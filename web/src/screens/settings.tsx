@@ -284,6 +284,9 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
   const openCapture = async () => {
     setCapErr("");
     setCapBusy(true);
+    // the capture flow is an entry point to authenticated testing, not a
+    // sub-feature of it — enabling here avoids a chicken-and-egg dead end
+    if (!opts.auth_enabled) setOpt("auth_enabled", true);
     try {
       const st = await api.captureStart(testTarget || lastTarget, capLoginUrl);
       setCapStatus(st);
@@ -365,9 +368,9 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
                   <div className="set-card-label" style={{ marginBottom: 8 }}>
                     Login page URL (defaults to the target itself)
                     <input type="text" placeholder="https://target.com/login" value={capLoginUrl}
-                      onChange={(e) => setCapLoginUrl(e.target.value)} disabled={!opts.auth_enabled} />
+                      onChange={(e) => setCapLoginUrl(e.target.value)} />
                   </div>
-                  <button className="btn-curl" disabled={capBusy || !opts.auth_enabled} onClick={() => void openCapture()}>
+                  <button className="btn-curl" disabled={capBusy} onClick={() => void openCapture()}>
                     {capBusy ? "Opening…" : "Open login window"}
                   </button>
                 </div>

@@ -47,7 +47,7 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	}
 	defer st.Close()
 
-	fmt.Fprintln(stdout, "Roast My Website Ã¢â‚¬â€ v2 console")
+	fmt.Fprintln(stdout, "Roast My Website — v2 console")
 	fmt.Fprintln(stdout)
 
 	consoleURL := "http://" + addr + "/?rmw_token=" + token
@@ -59,11 +59,11 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	fmt.Fprintln(stdout)
 	fmt.Fprintf(stdout, "  Console ready:  %s\n", consoleURL)
 	if lanIP != "" {
-		fmt.Fprintf(stdout, "  (bound to localhost only Ã¢â‚¬â€ not reachable from other devices as %s)\n", lanIP)
+		fmt.Fprintf(stdout, "  (bound to localhost only — not reachable from other devices as %s)\n", lanIP)
 	}
 	if staticDir == "" {
 		fmt.Fprintln(stdout)
-		fmt.Fprintln(stdout, "  NOTE: web/dist not found Ã¢â‚¬â€ the API works, but the UI is missing.")
+		fmt.Fprintln(stdout, "  NOTE: web/dist not found — the API works, but the UI is missing.")
 		fmt.Fprintln(stdout, "        Build it with:  npm install && npm run build  (inside web/)")
 	}
 	fmt.Fprintln(stdout)
@@ -75,7 +75,7 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 
 	select {
 	case <-stop:
-		fmt.Fprintln(stdout, "\nstoppingÃ¢â‚¬Â¦")
+		fmt.Fprintln(stdout, "\nstopping…")
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
@@ -137,7 +137,7 @@ func lanAddress() string {
 }
 
 // newLaunchToken generates the per-launch console auth token: 32 random
-// bytes, hex-encoded. One token per launch Ã¢â‚¬â€ restarting the console
+// bytes, hex-encoded. One token per launch — restarting the console
 // invalidates old links, which is the point.
 func newLaunchToken() string {
 	b := make([]byte, 32)

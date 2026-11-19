@@ -79,7 +79,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if mode != "passive" && mode != "safe" && !m.confirmed {
 				// first enter on an active/aggressive mode = confirm it
 				m.confirmed = true
-				m.err = fmt.Sprintf("mode %q performs active testing â€” press Enter again to confirm you are authorized to test %s", mode, strings.TrimSpace(m.input.Value()))
+				m.err = fmt.Sprintf("mode %q performs active testing — press Enter again to confirm you are authorized to test %s", mode, strings.TrimSpace(m.input.Value()))
 				return m, nil
 			}
 			m.running = true
@@ -119,13 +119,13 @@ func (m *model) drain() {
 	for ev := range ch {
 		switch ev.Kind {
 		case core.EventModuleStart:
-			m.msgs <- eventMsg{line: "â–¶ " + ev.Module}
+			m.msgs <- eventMsg{line: "▶ " + ev.Module}
 		case core.EventModuleDone:
-			m.msgs <- eventMsg{line: "âœ” " + ev.Module}
+			m.msgs <- eventMsg{line: "✔ " + ev.Module}
 		case core.EventModuleError:
-			m.msgs <- eventMsg{line: "âœ– " + ev.Module + ": " + ev.Message}
+			m.msgs <- eventMsg{line: "✖ " + ev.Module + ": " + ev.Message}
 		case core.EventProgress:
-			m.msgs <- eventMsg{line: "Â· " + ev.Message}
+			m.msgs <- eventMsg{line: "· " + ev.Message}
 		case core.EventFinding:
 			if f, ok := ev.Data["finding"].(*core.Finding); ok {
 				m.msgs <- findingMsg{line: fmt.Sprintf("%-8s %.0f%%  %s", strings.ToUpper(string(f.Severity)), f.Confidence*100, f.Title)}
@@ -152,9 +152,9 @@ func (m *model) run(target, mode string, stop <-chan os.Signal) {
 		return
 	}
 	// permission gate (audit H-6): active/aggressive modes in the TUI
-	// previously required nothing â€” now they need explicit confirmation
+	// previously required nothing — now they need explicit confirmation
 	if mode != "passive" && mode != "safe" && !m.confirmed {
-		m.msgs <- doneMsg{err: fmt.Sprintf("mode %q performs active testing â€” set RMW_PERMISSION=1 or use the CLI/web with permission confirmation", mode)}
+		m.msgs <- doneMsg{err: fmt.Sprintf("mode %q performs active testing — set RMW_PERMISSION=1 or use the CLI/web with permission confirmation", mode)}
 		return
 	}
 	client, err := httpclient.New(&settings)
@@ -227,12 +227,12 @@ func (a *tuiAssetSink) AddAsset(ctx context.Context, mc *core.ModuleContext, ass
 
 func (m model) View() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("Roast My Website â€” v2 console") + "\n")
-	b.WriteString(mutedStyle.Render("enter to scan Â· tab to change mode Â· q to quit") + "\n\n")
+	b.WriteString(titleStyle.Render("Roast My Website — v2 console") + "\n")
+	b.WriteString(mutedStyle.Render("enter to scan · tab to change mode · q to quit") + "\n\n")
 	b.WriteString(m.input.View())
 	b.WriteString("  " + goodStyle.Render("["+modes[m.mode]+"]"))
 	if m.running {
-		b.WriteString("  " + mutedStyle.Render("scanningâ€¦"))
+		b.WriteString("  " + mutedStyle.Render("scanning…"))
 	}
 	if m.err != "" {
 		b.WriteString("\n" + errStyle.Render(m.err))

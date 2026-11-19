@@ -339,8 +339,21 @@ function authInit(init?: RequestInit): RequestInit {
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  // The server's CSRF guard rejects every POST without an application/json
+  // content type, including intentionally bodyless calls like "stop scan".
+  // Normalise here so a new POST call can't silently 415.
+  const merged: RequestInit = { ...init };
+  if ((merged.method ?? "GET").toUpperCase() === "POST") {
+    const headers: Record<string, string> = { ...(merged.headers as Record<string, string> | undefined) };
+    const hasJSON = Object.keys(headers).some((k) => k.toLowerCase() === "content-type");
+    if (!hasJSON) {
+      headers["Content-Type"] = "application/json";
+      merged.headers = headers;
+      merged.body = merged.body ?? "{}";
+    }
+  }
   const sep = url.includes("?") ? "&" : "?";
-  const r = await fetch(url + sep + tokenQS(), authInit(init));
+  const r = await fetch(url + sep + tokenQS(), authInit(merged));
   if (!r.ok) {
     const body = await r.text();
     throw new Error(`${r.status}: ${body}`);

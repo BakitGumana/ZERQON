@@ -227,7 +227,7 @@ function ModulesScreen() {  const [mods, setMods] = useState<ModuleInfo[]>([]);
         <span className="chip info">{m.min_mode}</span>
       </div>
       <p className="muted small">{m.summary}</p>
-      <div className="mchecks mono small muted">{m.checks.length} checks</div>
+      <div className="mchecks mono small muted">{m.checks.length} {m.checks.length === 1 ? "check" : "checks"}</div>
     </div>
   );
 
@@ -449,6 +449,7 @@ function EvidenceDrawer({
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenKey>("landing");
+  const [navOpen, setNavOpen] = useState(false); // mobile off-canvas rail
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -610,6 +611,9 @@ export default function App() {
   const [onboarded, setOnboarded] = useState(() => {
     try { return Boolean(localStorage.getItem("rmw.onboarded")); } catch { return false; }
   });
+
+  // close the mobile rail whenever the destination changes
+  useEffect(() => { setNavOpen(false); }, [screen]);
 
   // hash routing: #/screen or #/findings/<scanId> survives refresh
   useEffect(() => {
@@ -782,8 +786,10 @@ export default function App() {
   const stopScanById = async (id: string) => {
     try {
       await api.stopScan(id);
+      showToast("scan stop requested", "info");
     } catch (e) {
       setError(String(e));
+      showToast(String(e), "err");
     }
     setRefresh((n) => n + 1);
   };
@@ -861,7 +867,16 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className={`app ${navOpen ? "nav-open" : ""}`}>
+      <button
+        className="nav-toggle"
+        aria-label={navOpen ? "close navigation" : "open navigation"}
+        aria-expanded={navOpen}
+        onClick={() => setNavOpen((v) => !v)}
+      >
+        {navOpen ? "✕" : "☰"}
+      </button>
+      {navOpen && <div className="nav-scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
       <Sidebar
         screen={screen}
         onGo={setScreen}
@@ -1146,6 +1161,23 @@ export default function App() {
           />
         )}
 
+
+        {screen === "findings" && !openScan && (
+          <>
+            <h2 className="sect">Findings</h2>
+            <div className="panel soon">
+              <p><b>No scan open.</b></p>
+              <p className="muted">
+                Findings belong to a scan. Open one from <b>History</b>, follow a <b>live</b> scan, or
+                start a new one from the Scan screen.
+              </p>
+              <div className="pill-row" style={{ marginTop: 12 }}>
+                <button className="btn-primary" onClick={() => setScreen("history")}>Browse history</button>
+                <button className="btn-back" onClick={() => setScreen("scan")}>Start a scan</button>
+              </div>
+            </div>
+          </>
+        )}
 
         {screen === "findings" && openScan && (
           <div className={`ev ${selected ? "" : "no-drawer"}`}>

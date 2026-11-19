@@ -4,7 +4,7 @@ package detection
 // ("fintech LMS holding 40,000 student PII records") turns chain
 // narratives from abstract severity labels into concrete breach value.
 // A "medium" IDOR that exposes 40,000 PII records leads with the 40,000
-// records, not the label â€” this is how an attacker (and a defender's
+// records, not the label — this is how an attacker (and a defender's
 // budget holder) actually ranks findings.
 //
 // All logic is deterministic keyword classification over the free-text
@@ -42,7 +42,7 @@ var tierKeywords = []struct {
 }
 
 // ClassifyTiers returns every tier the asset context supports, most
-// monetizable first. Empty context â†’ general.
+// monetizable first. Empty context → general.
 func ClassifyTiers(assetContext string) []ImpactTier {
 	ctx := strings.ToLower(assetContext)
 	if strings.TrimSpace(ctx) == "" {
@@ -85,19 +85,19 @@ var monetization = map[string]string{
 	"financial":      "an attacker monetizes this directly through payment fraud, invoice manipulation or data ransom",
 	"pii":            "an attacker monetizes this by bulk-harvesting the records for identity fraud, phishing lists or a breach sale",
 	"infrastructure": "an attacker monetizes this by pivoting from systems access into persistence, ransomware staging or further internal compromise",
-	"general":        "an attacker monetizes this the usual way: access â†’ data â†’ resale or extortion",
+	"general":        "an attacker monetizes this the usual way: access → data → resale or extortion",
 }
 
 // impactLead builds the narrative OPENING for a chain, asset-value
 // weighted. The plan's example: "this IDOR exposes 40,000 student PII
-// records" leads the narrative â€” the tier and the context phrase do that.
+// records" leads the narrative — the tier and the context phrase do that.
 func impactLead(assetContext string) string {
 	tier := PrimaryTier(assetContext)
 	ctx := strings.TrimSpace(assetContext)
 	if ctx == "" {
 		return fmt.Sprintf("Impact first: %s.", monetization[tier.Name])
 	}
-	return fmt.Sprintf("Impact first: this target holds %q â€” %s.", ctx, monetization[tier.Name])
+	return fmt.Sprintf("Impact first: this target holds %q — %s.", ctx, monetization[tier.Name])
 }
 
 // ---- Kill-chain classification (Session 3f) ----
