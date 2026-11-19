@@ -12,13 +12,12 @@ import { ReasoningScreen } from "./screens/reasoning";
 import { CompareScreen } from "./screens/compare";
 import { SettingsScreen } from "./screens/settings";
 import { ScraperScreen } from "./screens/scraper";
+import { RepeaterScreen } from "./screens/repeater";
 import { HistoryScreen } from "./screens/history";
 import { WorkspacesScreen } from "./screens/workspaces";
-import { NotebookScreen } from "./screens/notebook";
 import { ExportScreen } from "./screens/export";
 import { Toasts, showToast } from "./components/toast";
 import { Palette } from "./components/palette";
-import { Repeater } from "./components/repeater";
 import { Redacted } from "./components/redacted";
 
 const SEV_CHIP: Record<string, string> = {
@@ -278,14 +277,14 @@ function EvidenceDrawer({
   finding,
   onTriage,
   onClose,
-  onReplay,
+  onSendToRepeater,
   notes,
   onAddNote,
 }: {
   finding: Finding;
   onTriage: (fingerprint: string, status: string) => void;
   onClose: () => void;
-  onReplay: (f: Finding) => void;
+  onSendToRepeater: (f: Finding) => void;
   notes?: Note[];
   onAddNote?: (body: string) => void;
 }) {
@@ -427,9 +426,6 @@ function EvidenceDrawer({
                   >
                     {copied ? "Copied ✓" : "Copy as cURL"}
                   </button>
-                  <button className="btn-curl" onClick={() => onReplay(finding)}>
-                    ↻ Replay
-                  </button>
                 </div>
               )}
             </div>
@@ -437,6 +433,7 @@ function EvidenceDrawer({
         )}
       </div>
       <div className="drawer-foot">
+        <button className="btn-tri" title="open this request in the Repeater workbench" onClick={() => onSendToRepeater(finding)}>⇥ Repeater</button>
         <button className={`btn-tri confirm ${finding.triage_status === "confirmed" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "confirmed")}>Confirm</button>
         <button className={`btn-tri fp ${finding.triage_status === "false_positive" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "false_positive")}>FP</button>
         <button className={`btn-tri ignore ${finding.triage_status === "ignored" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "ignored")}>Ignore</button>
@@ -483,14 +480,7 @@ export default function App() {
     try { setScanNotes(await api.scanNotes(scanId)); } catch { setScanNotes([]); }
   };
 
-  // notebook badge (Session 6): workspace-level note count for the sidebar
-  const [wsNoteCount, setWsNoteCount] = useState(0);
-  useEffect(() => {
-    if (!activeWs) { setWsNoteCount(0); return; }
-    api.workspaceNotes(activeWs).then((n) => setWsNoteCount(n.length)).catch(() => setWsNoteCount(0));
-  }, [activeWs, refresh]);
-
-  // scan form — the brain MISSION is the user-facing choice now; the
+  // scan form - the brain MISSION is the user-facing choice now; the
   // aggression ladder is internal (resolved server-side from the mission)
   const [target, setTarget] = useState("");
   const [mission, setMission] = useState("analyst");
@@ -599,7 +589,9 @@ export default function App() {
   // ---- UX pass: palette, shortcuts, hash routing, onboarding flags ----
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [replayFinding, setReplayFinding] = useState<Finding | null>(null);
+  // repeater seed: a request sent from Findings / the scraper probe plan,
+  // consumed by the Repeater screen as a new prefilled tab
+  const [repSeed, setRepSeed] = useState<{ method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string } | null>(null);
   const flag = (k: string): boolean => {
     try { return Boolean(JSON.parse(localStorage.getItem("rmw.flags") || "{}")[k]); } catch { return false; }
   };
@@ -622,7 +614,7 @@ export default function App() {
       const h = window.location.hash.replace(/^#\/?/, "");
       if (!h) return;
       const [scr, id] = h.split("/");
-      const keys = ["dashboard", "scan", "workspaces", "findings", "target", "brain", "extracted", "scraper", "compare", "notebook", "export", "reasoning", "history", "modules", "templates", "settings"];
+      const keys = ["dashboard", "scan", "workspaces", "findings", "target", "brain", "extracted", "scraper", "repeater", "compare", "export", "reasoning", "history", "modules", "templates", "settings"];
       if (keys.includes(scr)) setScreen(scr as typeof screen);
       if (scr === "findings" && id) void openScanById(id);
     };
@@ -659,7 +651,7 @@ export default function App() {
         window.clearTimeout(gTimer);
         const map: Record<string, typeof screen> = {
           d: "dashboard", s: "scan", w: "workspaces", f: "findings", t: "target",
-          b: "brain", e: "extracted", n: "notebook", x: "export",
+          b: "brain", e: "extracted", n: "repeater", x: "export",
           r: "reasoning", h: "history", m: "modules", g: "settings",
         };
         const dest = map[e.key.toLowerCase()];
@@ -889,7 +881,6 @@ export default function App() {
         activeWorkspace={activeWs}
         onWorkspace={pickWorkspace}
         queueDepth={queueDepth}
-        noteCount={wsNoteCount}
       />
       <Palette
         open={paletteOpen}
@@ -903,13 +894,6 @@ export default function App() {
       />
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
       <Toasts />
-      {replayFinding && (
-        <Repeater
-          scanId={replayFinding.scan_id || openScan?.id || ""}
-          init={requestFromFinding(replayFinding)}
-          onClose={() => setReplayFinding(null)}
-        />
-      )}
       {guard && (
         <div className="modal-back" onClick={() => setGuard(false)}>
           <div className="modal panel guard" onClick={(e) => e.stopPropagation()}>
@@ -964,8 +948,12 @@ export default function App() {
 
         {screen === "extracted" && <ExtractedScreen workspaceId={activeWs} scanId={openScan?.id ?? null} />}
 
-        {screen === "notebook" && (
-          <NotebookScreen workspaceId={activeWs} workspaceName={workspaces.find((w) => w.id === activeWs)?.name} />
+        {screen === "repeater" && (
+          <RepeaterScreen
+            activeWs={activeWs}
+            seed={repSeed}
+            onSeedConsumed={() => setRepSeed(null)}
+          />
         )}
 
         {screen === "export" && (
@@ -1159,6 +1147,7 @@ export default function App() {
             activeWs={activeWs}
             lastTarget={scans[0]?.target ?? ""}
             authCookie={opts.auth_cookie}
+            onSendToRepeater={(seed) => { setRepSeed(seed); setScreen("repeater"); }}
           />
         )}
 
@@ -1324,7 +1313,17 @@ export default function App() {
                 finding={selected}
                 onTriage={markTriage}
                 onClose={() => setSelected(null)}
-                onReplay={(f) => setReplayFinding(f)}
+                onSendToRepeater={(f) => {
+                  const seed = requestFromFinding(f);
+                  let url = seed.url;
+                  if (url && !/^https?:\/\//i.test(url)) {
+                    // relative asset (path-only finding): resolve against the scan target
+                    const base = openScan?.target || liveTarget || "";
+                    url = base.replace(/\/+$/, "") + (url.startsWith("/") ? url : "/" + url);
+                  }
+                  setRepSeed({ method: seed.method, url, headers: seed.headers, body: seed.body, name: f.title });
+                  setScreen("repeater");
+                }}
                 notes={scanNotes.filter((n) => n.fingerprint === selected.fingerprint)}
                 onAddNote={(body) => void addNote(body, selected.fingerprint)}
               />

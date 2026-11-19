@@ -200,6 +200,36 @@ CREATE TABLE IF NOT EXISTS scrape_items (
 	UNIQUE(scrape_id, type, url)
 );
 CREATE INDEX IF NOT EXISTS idx_scrape_items ON scrape_items(scrape_id);
+
+-- repeater workbench (Burp-style manual replay): tabs persist per
+-- workspace; history is capped per tab at insert time.
+CREATE TABLE IF NOT EXISTS repeater_tabs (
+	id           TEXT PRIMARY KEY,
+	workspace_id TEXT REFERENCES workspaces(id),
+	name         TEXT NOT NULL DEFAULT '',
+	method       TEXT NOT NULL DEFAULT 'GET',
+	url          TEXT NOT NULL DEFAULT '',
+	headers      TEXT NOT NULL DEFAULT '{}',
+	body         TEXT NOT NULL DEFAULT '',
+	created_at   DATETIME,
+	updated_at   DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_repeater_tabs ON repeater_tabs(workspace_id, created_at);
+
+CREATE TABLE IF NOT EXISTS repeater_history (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	tab_id      TEXT NOT NULL REFERENCES repeater_tabs(id) ON DELETE CASCADE,
+	method      TEXT NOT NULL,
+	url         TEXT NOT NULL,
+	req_headers TEXT,
+	req_body    TEXT,
+	status      INTEGER,
+	duration_ms INTEGER,
+	resp_headers TEXT,
+	resp_body   TEXT,
+	created_at  DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_repeater_history ON repeater_history(tab_id, id);
 `
 	_, err := s.db.Exec(schema)
 	if err != nil {

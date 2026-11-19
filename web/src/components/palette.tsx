@@ -33,8 +33,8 @@ export function Palette(props: {
         ["dashboard", "Go to Dashboard"], ["scan", "Go to Scan"], ["workspaces", "Go to Workspaces"],
         ["findings", "Go to Findings"],
         ["target", "Go to Target"], ["brain", "Go to Brain"], ["extracted", "Go to Extracted"],
-        ["scraper", "Go to Scraper"],
-        ["notebook", "Go to Notebook"], ["export", "Go to Export"],
+        ["scraper", "Go to Scraper"], ["repeater", "Go to Repeater"],
+        ["export", "Go to Export"],
         ["reasoning", "Go to Reasoning"], ["history", "Go to History"],
         ["modules", "Go to Modules"], ["templates", "Go to Templates"], ["settings", "Go to Settings"],
       ] as Array<[ScreenKey, string]>

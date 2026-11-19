@@ -41,7 +41,12 @@ function shortWhy(s: string) {
   return s.length > 90 ? s.slice(0, 90) + "…" : s;
 }
 
-export function ScraperScreen(props: { activeWs: string; lastTarget: string; authCookie: string }) {
+export function ScraperScreen(props: {
+  activeWs: string;
+  lastTarget: string;
+  authCookie: string;
+  onSendToRepeater?: (seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string }) => void;
+}) {
   const [target, setTarget] = useState(props.lastTarget);
   const [maxPages, setMaxPages] = useState(50);
   const [rawHTML, setRawHTML] = useState(true);
@@ -265,6 +270,7 @@ export function ScraperScreen(props: { activeWs: string; lastTarget: string; aut
           openID={openID}
           onClose={() => { setOpenID(""); setDetail(null); }}
           onOpenPage={(m) => void openDrawer(m)}
+          onSendToRepeater={props.onSendToRepeater}
         />
       )}
 
@@ -286,6 +292,7 @@ function ScrapeDetail(props: {
   openID: string;
   onClose: () => void;
   onOpenPage: (m: ScrapePageMeta) => void;
+  onSendToRepeater?: (seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string }) => void;
 }) {
   const { scrape, pages, bundles, apis } = props.detail;
   const [fKind, setFKind] = useState("");
@@ -446,8 +453,18 @@ function ScrapeDetail(props: {
                 <button className="btn-curl small" style={{ marginLeft: 10, padding: "1px 8px", fontSize: 11 }}
                   onClick={() => {
                     void navigator.clipboard.writeText(`${ap!.write_probe!.method} ${ap!.path}\n\n${ap!.write_probe!.body}`);
-                    showToast("probe copied — paste into the Repeater");
+                    showToast("probe copied");
                   }}>Copy</button>
+                {props.onSendToRepeater && (
+                  <button className="btn-curl small" style={{ marginLeft: 6, padding: "1px 8px", fontSize: 11 }}
+                    onClick={() => props.onSendToRepeater!({
+                      method: ap!.write_probe!.method,
+                      url: (props.detail.scrape.target || "").replace(/\/+$/, "") + ap!.path,
+                      headers: [["Content-Type", "application/json"]],
+                      body: ap!.write_probe!.body,
+                      name: `write probe ${ap!.path}`,
+                    })}>Send to Repeater</button>
+                )}
               </p>
               <p className="muted small" style={{ margin: "0 0 2px" }}>expect: {ap!.write_probe!.expect}</p>
               <p className="muted small" style={{ margin: 0, color: "var(--med)" }}>risk: {ap!.write_probe!.risk}</p>

@@ -33,7 +33,7 @@ var screens = []struct {
 	{"brain", "#/brain"},
 	{"extracted", "#/extracted"},
 	{"compare", "#/compare"},
-	{"notebook", "#/notebook"},
+	{"repeater", "#/repeater"},
 	{"export", "#/export"},
 	{"findings", "#/findings"},
 }

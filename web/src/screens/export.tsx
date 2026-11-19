@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { authedURL, reqText, type Scan } from "../api";
+import { api, authedURL, reqText, type Note, type Scan } from "../api";
 import { Skeleton } from "../components/skeleton";
 
 // Export screen (Session 6): every deliverable in one place.
@@ -99,6 +99,7 @@ export function ExportScreen(props: {
 
       {tab === "bounty" && (
         <>
+          <WorkspaceNotes workspaceId={props.workspaceId} />
           {props.assetContext ? (
             <p className="muted small" style={{ marginBottom: 10 }}>
               asset context used for impact phrasing: <span className="chip info mono">{props.assetContext}</span>
@@ -187,5 +188,66 @@ export function ExportScreen(props: {
         </>
       )}
     </>
+  );
+}
+
+/* ---------- workspace assessment notes (feed the bounty export) ---------- */
+
+function WorkspaceNotes(props: { workspaceId: string | null }) {
+  const [notes, setNotes] = useState<Note[] | null>(null);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!props.workspaceId) { setNotes([]); return; }
+    api.workspaceNotes(props.workspaceId).then(setNotes).catch(() => setNotes([]));
+  }, [props.workspaceId]);
+
+  const add = async () => {
+    if (!draft.trim() || !props.workspaceId) return;
+    setSaving(true);
+    try {
+      await api.addWorkspaceNote(props.workspaceId, draft.trim());
+      setNotes(await api.workspaceNotes(props.workspaceId));
+      setDraft("");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (id: string) => {
+    if (!props.workspaceId) return;
+    await api.deleteNote(id);
+    setNotes((n) => (n ?? []).filter((x) => x.id !== id));
+  };
+
+  return (
+    <div className="panel panel-pad" style={{ marginBottom: 14 }}>
+      <p className="muted small" style={{ margin: "0 0 8px" }}>
+        <b>Assessment notes</b> — these ride the bounty export as "Notes from the assessment"
+        and survive scan deletion.
+      </p>
+      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+        <input type="text" placeholder="note for the report (e.g. rate limit confirmed at /api/login)"
+          value={draft} style={{ flex: 1, minWidth: 0 }}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") void add(); }} />
+        <button className="btn-primary" style={{ padding: "6px 16px", fontSize: 12 }} disabled={saving || !draft.trim()}
+          onClick={() => void add()}>{saving ? "…" : "Add note"}</button>
+      </div>
+      {(notes ?? []).length === 0 ? (
+        <p className="muted small" style={{ margin: 0 }}>No workspace notes yet.</p>
+      ) : (
+        (notes ?? []).map((n) => (
+          <div key={n.id} className="panel" style={{ padding: "8px 12px", marginBottom: 6, background: "var(--glass-soft)" }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <span className="muted small" style={{ flex: 1, overflowWrap: "anywhere" }}>{n.body}</span>
+              <button className="btn-curl" style={{ padding: "1px 8px", fontSize: 11, flex: "none" }}
+                onClick={() => void remove(n.id)}>delete</button>
+            </div>
+          </div>
+        ))
+      )}
+    </div>
   );
 }

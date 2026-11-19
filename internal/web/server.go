@@ -123,6 +123,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/scrapes/{id}/stop", s.stopScrape)
 	mux.HandleFunc("DELETE /api/scrapes/{id}", s.deleteScrape)
 	mux.HandleFunc("GET /api/scrapes/{id}/export", s.exportScrape)
+
+	// repeater workbench: free-form manual replay (operator-authorized),
+	// persistent tabs + per-send history
+	mux.HandleFunc("POST /api/repeater/send", s.sendRepeater)
+	mux.HandleFunc("GET /api/repeater/tabs", s.listRepeaterTabs)
+	mux.HandleFunc("POST /api/repeater/tabs", s.createRepeaterTab)
+	mux.HandleFunc("PUT /api/repeater/tabs/{id}", s.updateRepeaterTab)
+	mux.HandleFunc("DELETE /api/repeater/tabs/{id}", s.deleteRepeaterTab)
 	mux.HandleFunc("/", s.serveStatic)
 	return logRequests(s.harden(mux))
 }

@@ -7,7 +7,7 @@ import { type Workspace } from "../api";
 
 export type ScreenKey =
   | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "brain" | "extracted" | "scraper" | "compare"
-  | "notebook" | "export" | "reasoning" | "history" | "modules" | "templates" | "settings" | "landing";
+  | "repeater" | "export" | "reasoning" | "history" | "modules" | "templates" | "settings" | "landing";
 
 type NavItem = { key: ScreenKey; label: string; icon: string };
 
@@ -34,7 +34,7 @@ const GROUPS: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { key: "findings", label: "Findings", icon: "⚑" },
       { key: "compare", label: "Compare", icon: "⇄" },
-      { key: "notebook", label: "Notebook", icon: "✎" },
+      { key: "repeater", label: "Repeater", icon: "⇥" },
       { key: "export", label: "Export", icon: "⬒" },
       { key: "history", label: "History", icon: "≡" },
     ],
@@ -61,7 +61,6 @@ export function Sidebar(props: {
   activeWorkspace?: string;
   onWorkspace?: (id: string) => void;
   queueDepth?: number;  // Session 4 queue: badge on Scan
-  noteCount?: number;   // workspace notebook: badge on Notebook (Session 6)
 }) {
   // the Engine group collapses to keep the rail calm (Session 6);
   // remembered across restarts like the active workspace.
@@ -135,9 +134,6 @@ export function Sidebar(props: {
                   )}
                   {n.key === "scan" && (props.queueDepth ?? 0) > 0 && (
                     <span className="count" title="scans waiting in the queue">{props.queueDepth}</span>
-                  )}
-                  {n.key === "notebook" && (props.noteCount ?? 0) > 0 && (
-                    <span className="count" title="notes in this workspace's notebook">{props.noteCount}</span>
                   )}
                 </div>
               ))}

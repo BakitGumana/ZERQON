@@ -452,6 +452,41 @@ export type ScrapeDigest = {
   fetched_at: string;
 };
 
+// ---- repeater workbench (Burp-style manual replay) ----
+
+export type RepeaterHistoryEntry = {
+  id: number;
+  method: string;
+  url: string;
+  req_headers: string;
+  req_body: string;
+  status: number;
+  duration_ms: number;
+  resp_headers: string;
+  resp_body: string;
+  created_at: string | null;
+};
+
+export type RepeaterTab = {
+  id: string;
+  workspace_id?: string;
+  name: string;
+  method: string;
+  url: string;
+  headers: string; // JSON object as string
+  body: string;
+  created_at: string | null;
+  updated_at: string | null;
+  history?: RepeaterHistoryEntry[];
+};
+
+export type RepeaterSendResponse = {
+  status: number;
+  duration_ms: number;
+  headers: Record<string, string>;
+  body: string;
+};
+
 export const api = {
   listScans: () => req<Scan[]>("/api/scans"),
   getScan: (id: string) => req<{ scan: Scan; counts: Record<string, number> }>(`/api/scans/${id}`),
@@ -644,6 +679,30 @@ export const api = {
       body: JSON.stringify({}),
     }),
   deleteScrape: (id: string) => req<{ deleted: string }>(`/api/scrapes/${id}`, { method: "DELETE" }),
+
+  // repeater workbench: free-form manual replay (operator-authorized)
+  repeaterSend: (body: { tab_id?: string; method: string; url: string; headers: Record<string, string>; body?: string }) =>
+    req<RepeaterSendResponse>("/api/repeater/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  listRepeaterTabs: (workspaceID?: string) =>
+    req<RepeaterTab[]>(`/api/repeater/tabs${workspaceID ? `?workspace_id=${encodeURIComponent(workspaceID)}` : ""}`),
+  createRepeaterTab: (body: { workspace_id?: string; name?: string; method?: string; url?: string; headers?: string; body?: string }) =>
+    req<RepeaterTab>("/api/repeater/tabs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  updateRepeaterTab: (id: string, body: { name?: string; method?: string; url?: string; headers?: string; body?: string }) =>
+    req<RepeaterTab>(`/api/repeater/tabs/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteRepeaterTab: (id: string) =>
+    req<{ deleted: string }>(`/api/repeater/tabs/${id}`, { method: "DELETE" }),
 
   // analyst→pentester handoff (Session 7): launch a pentester child run
   // for selected findings of a completed scan — it inherits the parent's
