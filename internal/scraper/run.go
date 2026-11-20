@@ -291,13 +291,16 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 			seenManifest[page.Manifest] = true
 			manifests = append(manifests, page.Manifest)
 		}
-		// follow only same-host page links; assets/external recorded not fetched
+		// follow only same-host page links; assets/external recorded not
+		// fetched. Enqueue through the same scope policy as the seeds:
+		// same host, target's scheme, fragment stripped — a "#!" anchor
+		// (bootstrap pattern) is the page itself, not a second fetch.
 		if page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin {
 			for _, l := range page.Links {
 				if l.Kind != "page" || !l.Internal {
 					continue
 				}
-				if lu, lerr := url.Parse(l.Href); lerr == nil {
+				if lu := sameHostURL(u, l.Href); lu != nil {
 					enqueue(lu)
 				}
 			}

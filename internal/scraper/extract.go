@@ -131,6 +131,13 @@ func extractPage(body []byte, base *url.URL) *Page {
 			case "input", "select", "textarea":
 				if form != nil {
 					name := attr(n, "name")
+					if name == "" {
+						// JS-driven logins key off element ids, not names
+						// (index.php reads getElementById("password")) — a
+						// control with only an id is still a form field,
+						// and a password one is still a credential gate
+						name = attr(n, "id")
+					}
 					if name != "" {
 						typ := strings.ToLower(attr(n, "type"))
 						if typ == "" {

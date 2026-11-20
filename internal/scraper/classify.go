@@ -98,6 +98,13 @@ func sameHostURL(base *url.URL, ref string) *url.URL {
 	if u.Host != base.Host {
 		return nil
 	}
+	// the SCHEME follows the operator's target. Stale sitemaps and
+	// hand-written links advertise http:// on an https:// target (and the
+	// reverse): same host with the other default port is a DIFFERENT
+	// origin (80 vs 443), and fetching it against a 443-only server burns
+	// a full request timeout per URL — the run looks hung for nothing.
+	// Rewrite to the origin that demonstrably works.
+	u.Scheme = base.Scheme
 	u.Fragment = ""
 	return u
 }

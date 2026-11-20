@@ -51,6 +51,30 @@ func TestClassifyLoginByForm(t *testing.T) {
 	}
 }
 
+func TestClassifyLoginByIDOnlyFields(t *testing.T) {
+	// JS-driven logins key off element ids, not names — a password input
+	// with only an id is still a credential gate and must classify login
+	// (real case: databank.uphsl.edu.ph reads getElementById("password")).
+	body := []byte(`<html><head><title>Test Databank Entry</title>
+		<script>function checklogin(){window.location="index.php?checklogin=1&username="+document.getElementById("username").value;}</script>
+		</head><body><form>
+		<input type="text" id="username" class="form-control">
+		<input type="password" id="password" class="form-control">
+		<button type="button" onclick="checklogin();">Login</button>
+		</form></body></html>`)
+	p := extractPage(body, mustURL("https://x.test/"))
+	if len(p.Forms) != 1 || len(p.Forms[0].Fields) != 2 {
+		t.Fatalf("form fields not captured from id-only controls: %+v", p.Forms)
+	}
+	if p.Forms[0].Fields[1].Name != "password" || p.Forms[0].Fields[1].Type != "password" {
+		t.Fatalf("password field: %+v", p.Forms[0].Fields[1])
+	}
+	kind := classifyPage(200, "text/html", body, p)
+	if kind != kindLogin {
+		t.Fatalf("kind %q, want login", kind)
+	}
+}
+
 func TestClassifyWAFEmpty200(t *testing.T) {
 	// a 200 with a tiny body, no links, no images: a WAF page, not an
 	// "empty site" (methodology Step 2: label honestly)
@@ -163,6 +187,23 @@ func TestSameHostScope(t *testing.T) {
 	}
 	if u := sameHostURL(base, "mailto:a@b.test"); u != nil {
 		t.Errorf("mailto must be refused: %v", u)
+	}
+}
+
+func TestSameHostSchemeFollowsTarget(t *testing.T) {
+	// a stale/spammy sitemap advertising http:// on an https:// target
+	// must not send the crawl to the dead origin (port 80 vs 443): same
+	// host, scheme rewritten to the operator's working origin
+	https := mustURL("https://databank.test/")
+	if u := sameHostURL(https, "http://databank.test/?pg=spam"); u == nil || u.Scheme != "https" {
+		t.Errorf("http seed on https target should normalize to https: %v", u)
+	}
+	if u := sameHostURL(https, "http://databank.test/"); u == nil || u.String() != "https://databank.test/" {
+		t.Errorf("http twin of the target should dedupe to the target URL: %v", u)
+	}
+	httpBase := mustURL("http://old.test/")
+	if u := sameHostURL(httpBase, "https://old.test/a"); u == nil || u.Scheme != "http" {
+		t.Errorf("https seed on http target should normalize to http: %v", u)
 	}
 }
 
