@@ -155,6 +155,11 @@ func extractPage(body []byte, base *url.URL) *Page {
 					if tag == "th" && table != nil && len(table.Rows) == 1 {
 						table.thFirst = true
 					}
+					// cell boundary in the page text stream: without a
+					// separator, the last word of one cell fuses with the
+					// first of the next and the email regex harvests
+					// "Title registrar@x.test" as one address
+					text.WriteByte(' ')
 				}
 			case "input", "select", "textarea":
 				if form != nil {
