@@ -80,6 +80,10 @@ const (
 	maxAPIPaths     = 25 // one GET per candidate path
 	maxParamsPerPth = 4  // param variants per responding path
 	maxParamProbes  = 40 // total param GETs
+	// Stage A dictionary: one GET per common path — hidden-but-public
+	// pages (an admin panel, a backup dir, a debug script) are linked
+	// from nowhere, so no crawl or sitemap can find them
+	maxDictProbes = 50
 	// seeds always fetched: target, robots.txt, sitemap.xml, manifest.json
 )
 

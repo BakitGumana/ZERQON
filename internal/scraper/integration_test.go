@@ -136,6 +136,19 @@ func newCountedSite(t *testing.T) *countedSite {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"name":"Acme","display":"standalone"}`)
 	})
+	// hidden-but-public surfaces: an open directory listing at a
+	// dictionary path, and a real page behind a robots.txt Disallow.
+	// Nothing links to either — only the dictionary pass can find them.
+	mux.HandleFunc("/uploads/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><head><title>Index of /uploads</title></head><body>
+			<h1>Index of /uploads</h1><a href="backup-2024.zip">backup-2024.zip</a></body></html>`)
+	})
+	mux.HandleFunc("/private", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><head><title>Private</title></head><body><h1>Private</h1>
+			<p>`+strings.Repeat("private area text ", 60)+`</p></body></html>`)
+	})
 
 	cs.ext = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cs.mu.Lock()
@@ -239,7 +252,8 @@ func TestFullScrapeRun(t *testing.T) {
 		}
 		kinds[strings.TrimPrefix(pm.URL, cs.srv.URL)] = pm.Kind
 	}
-	for path, want := range map[string]string{"/": "content", "/products": "content", "/about": "content", "/login": "login", "/app": "spa-shell", "/admin": "login"} {
+	for path, want := range map[string]string{"/": "content", "/products": "content", "/about": "content", "/login": "login", "/app": "spa-shell", "/admin": "login",
+		"/uploads/": "content", "/private": "content"} {
 		if kinds[path] != want {
 			t.Errorf("page %s kind %q, want %q (have %v)", path, kinds[path], want, kinds)
 		}

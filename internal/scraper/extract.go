@@ -251,7 +251,7 @@ func classifyLink(base *url.URL, href, text string) Link {
 	}
 	// same-host: pages vs static assets by extension
 	path := strings.ToLower(u.Path)
-	for _, ext := range []string{".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".pdf", ".zip", ".mp4", ".webm", ".json"} {
+	for _, ext := range []string{".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".pdf", ".zip", ".mp4", ".webm", ".json", ".psd", ".sql", ".bak"} {
 		if strings.HasSuffix(path, ext) {
 			l.Kind = "asset"
 			return l

@@ -194,9 +194,35 @@ var (
 	sitemapLocRe  = regexp.MustCompile(`(?is)<loc>\s*([^<\s]+)\s*</loc>`)
 )
 
+// pathDict is the compact common-path dictionary Stage A probes once the
+// link graph dries up. Hidden-but-public surfaces — an admin panel, a
+// backup directory, a debug script, an open file dump — are exactly what
+// a target "exposes", yet nothing links to them and no sitemap lists
+// them. Directories carry trailing slashes (an Apache /images 404s where
+// /images/ lists).
+var pathDict = []string{
+	// directories
+	"admin/", "administrator/", "api/", "app/", "assets/", "backup/", "beta/",
+	"data/", "db/", "dev/", "docs/", "downloads/", "files/", "images/",
+	"img/", "internal/", "media/", "old/", "private/", "static/", "staging/",
+	"test/", "uploads/",
+	// common scripts (PHP hosts are the recurring case)
+	"admin.php", "config.php", "dashboard.php", "db.php", "home.php",
+	"info.php", "install.php", "list.php", "login.php", "main.php",
+	"phpinfo.php", "register.php", "search.php", "status.php", "test.php",
+	"upload.php", "user.php", "view.php",
+	// high-value recon paths
+	".env", ".git/HEAD", "server-status",
+}
+
 // stageCrawl BFS-crawls same-host pages, persisting digests + HTML as it
 // goes. It returns the collected same-host script URLs (Stage B input) and
 // manifest URLs (fetched at the end, off the critical path).
+//
+// Two rounds: round one exhausts the link graph (target + robots/sitemap
+// seeds), then a bounded dictionary pass probes common paths nothing
+// links to, and round two crawls whatever it uncovered — the discovered
+// pages go through the exact same classify/digest/link-follow flow.
 func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 	r.setStage("crawl")
 	base, err := url.Parse(r.target)
@@ -222,105 +248,165 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 	// starts EMPTY: pre-marking the target here is how it silently never
 	// got crawled.)
 	enqueue(base)
-	// seed URLs from robots.txt Sitemap lines + /sitemap.xml <loc> entries
-	// (advisory sources: an authorized engagement may crawl anywhere on
-	// the host; robots just hands us URLs we might have missed). Sitemaps
-	// are parsed inline and never enter the page queue themselves.
-	r.seedFromRobots(base, enqueue)
+	// seed URLs from robots.txt (Sitemap lines harvested; Disallow paths
+	// probed as advisory hidden-path candidates) + /sitemap.xml <loc>
+	// entries (advisory sources: an authorized engagement may crawl
+	// anywhere on the host; robots just hands us URLs we might have
+	// missed). Sitemaps are parsed inline and never enter the queue
+	// themselves.
+	disallows := r.seedFromRobots(base, enqueue)
 	r.seedFromSitemap(base, enqueue)
 
 	seenScript := map[string]bool{}
 	seenManifest := map[string]bool{}
 	first := true
 
-	for len(queue) > 0 {
-		if r.ctx.Err() != nil {
-			return scripts, manifests
-		}
-		r.mu.Lock()
-		if r.stat.PagesDone >= r.opts.MaxPages {
+	bfs := func() {
+		for len(queue) > 0 {
+			if r.ctx.Err() != nil {
+				return
+			}
+			r.mu.Lock()
+			if r.stat.PagesDone >= r.opts.MaxPages {
+				r.mu.Unlock()
+				break
+			}
 			r.mu.Unlock()
-			break
-		}
-		r.mu.Unlock()
 
-		u := queue[0]
-		queue = queue[1:]
-		if prefixCount[prefixKey(u)] >= pagesPerPrefix {
-			continue
-		}
-		r.setCurrent(u.String())
-		probe, err := r.client.Get(r.ctx, u.String(), r.baseHeaders())
-		if err != nil {
-			if first {
-				// the target itself unreachable: nothing to dump
-				r.fail(fmt.Errorf("target fetch failed: %v", err))
-				return scripts, manifests
+			u := queue[0]
+			queue = queue[1:]
+			if prefixCount[prefixKey(u)] >= pagesPerPrefix {
+				continue
 			}
-			r.savePage(&Page{URL: u.String(), Kind: kindError, Code: 0, FetchedAt: time.Now()}, nil)
-			first = false
-			continue
-		}
-		first = false
-		prefixCount[prefixKey(u)]++
-
-		body := []byte(probe.Body)
-		page := extractPage(body, u)
-		page.Code = probe.Status
-		page.Kind = classifyPage(probe.Status, probe.Headers.Get("Content-Type"), body, page)
-		r.addBytes(int64(len(body)))
-
-		htmlGz := []byte(nil)
-		if r.opts.RawHTML && page.Kind != kindAsset {
-			htmlGz = gzBytes(body)
-		}
-		r.savePage(page, htmlGz)
-
-		r.mu.Lock()
-		r.stat.PagesDone++
-		r.stat.PagesFound = r.stat.PagesDone
-		r.mu.Unlock()
-
-		for _, s := range page.Scripts {
-			if !seenScript[s] {
-				seenScript[s] = true
-				scripts = append(scripts, s)
-			}
-		}
-		if page.Manifest != "" && !seenManifest[page.Manifest] {
-			seenManifest[page.Manifest] = true
-			manifests = append(manifests, page.Manifest)
-		}
-		// follow only same-host page links; assets/external recorded not
-		// fetched. Enqueue through the same scope policy as the seeds:
-		// same host, target's scheme, fragment stripped — a "#!" anchor
-		// (bootstrap pattern) is the page itself, not a second fetch.
-		if page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin {
-			for _, l := range page.Links {
-				if l.Kind != "page" || !l.Internal {
-					continue
+			r.setCurrent(u.String())
+			probe, err := r.client.Get(r.ctx, u.String(), r.baseHeaders())
+			if err != nil {
+				if first {
+					// the target itself unreachable: nothing to dump
+					r.fail(fmt.Errorf("target fetch failed: %v", err))
+					return
 				}
-				if lu := sameHostURL(u, l.Href); lu != nil {
-					enqueue(lu)
+				r.savePage(&Page{URL: u.String(), Kind: kindError, Code: 0, FetchedAt: time.Now()}, nil)
+				first = false
+				continue
+			}
+			first = false
+			prefixCount[prefixKey(u)]++
+
+			body := []byte(probe.Body)
+			page := extractPage(body, u)
+			page.Code = probe.Status
+			page.Kind = classifyPage(probe.Status, probe.Headers.Get("Content-Type"), body, page)
+			r.addBytes(int64(len(body)))
+
+			htmlGz := []byte(nil)
+			if r.opts.RawHTML && page.Kind != kindAsset {
+				htmlGz = gzBytes(body)
+			}
+			r.savePage(page, htmlGz)
+
+			r.mu.Lock()
+			r.stat.PagesDone++
+			r.stat.PagesFound = r.stat.PagesDone
+			r.mu.Unlock()
+
+			for _, s := range page.Scripts {
+				if !seenScript[s] {
+					seenScript[s] = true
+					scripts = append(scripts, s)
+				}
+			}
+			if page.Manifest != "" && !seenManifest[page.Manifest] {
+				seenManifest[page.Manifest] = true
+				manifests = append(manifests, page.Manifest)
+			}
+			// follow only same-host page links; assets/external recorded not
+			// fetched. Enqueue through the same scope policy as the seeds:
+			// same host, target's scheme, fragment stripped — a "#!" anchor
+			// (bootstrap pattern) is the page itself, not a second fetch.
+			if page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin {
+				for _, l := range page.Links {
+					if l.Kind != "page" || !l.Internal {
+						continue
+					}
+					if lu := sameHostURL(u, l.Href); lu != nil {
+						enqueue(lu)
+					}
 				}
 			}
 		}
 	}
+
+	bfs()
+	// the dictionary pass runs once the link graph is exhausted: it is
+	// how hidden-but-public pages surface at all
+	if r.ctx.Err() == nil {
+		r.probeDictionary(base, disallows, seen, enqueue)
+	}
+	bfs()
 	return scripts, manifests
+}
+
+// disallowRe matches one robots.txt Disallow path (no wildcards).
+var disallowRe = regexp.MustCompile(`(?im)^\s*Disallow:\s*(\S+)`)
+
+// probeDictionary GETs the common-path dictionary plus robots.txt Disallow
+// paths — the discovery pass for surfaces that are public but linked from
+// nowhere. Probes are plain GETs under the same rate/timeout/scope as the
+// crawl; ONLY live responses are enqueued for the normal crawl (classify,
+// digest, link-follow). Misses (404s, transport errors) leave no trace in
+// the dump — the probe itself was the request.
+func (r *Run) probeDictionary(base *url.URL, extras []string, seen map[string]bool, enqueue func(*url.URL)) {
+	r.setStage("dictionary")
+	probed := 0
+	probe := func(path string) {
+		if probed >= maxDictProbes || r.ctx.Err() != nil {
+			return
+		}
+		u, err := url.Parse(base.String())
+		if err != nil {
+			return
+		}
+		u.Path = path
+		u.RawQuery = ""
+		if u.String() == base.String() || seen[u.String()] {
+			return // already crawled (or the target itself)
+		}
+		probed++
+		// NOTE: seen is only read here — enqueue owns the marking, and it
+		// dedupes against the same map
+		r.setCurrent(u.String())
+		resp, err := r.client.Get(r.ctx, u.String(), r.baseHeaders())
+		if err != nil || resp.Status >= 400 {
+			return // miss: the dump stays clean
+		}
+		enqueue(u)
+	}
+	for _, p := range pathDict {
+		probe("/" + p)
+	}
+	for _, p := range extras {
+		probe(p)
+	}
+	if r.ctx.Err() == nil {
+		r.setStage("crawl") // round two consumes the discoveries
+	}
 }
 
 // seedFromRobots harvests Sitemap: lines from robots.txt and pulls their
 // <loc> entries directly (sitemaps are URL sources, not crawl targets —
-// letting them into the queue stored them as waf-empty pages).
-func (r *Run) seedFromRobots(base *url.URL, enqueue func(*url.URL)) {
+// letting them into the queue stored them as waf-empty pages). Disallow
+// paths come back as advisory candidates for the dictionary pass: the
+// operator's own blocklist is the oldest hidden-path map there is.
+func (r *Run) seedFromRobots(base *url.URL, enqueue func(*url.URL)) []string {
 	robots, err := url.Parse(base.String())
 	if err != nil {
-		return
+		return nil
 	}
 	robots.Path = "/robots.txt"
 	probe, err := r.client.Get(r.ctx, robots.String(), r.baseHeaders())
 	if err != nil || probe.Status >= 400 {
-		return
+		return nil
 	}
 	for _, m := range sitemapLineRe.FindAllStringSubmatch(probe.Body, 4) {
 		sm := sameHostURL(base, m[1])
@@ -329,6 +415,15 @@ func (r *Run) seedFromRobots(base *url.URL, enqueue func(*url.URL)) {
 		}
 		r.harvestSitemap(sm, enqueue)
 	}
+	var out []string
+	for _, m := range disallowRe.FindAllStringSubmatch(probe.Body, 20) {
+		p := m[1]
+		if p == "" || strings.ContainsAny(p, "*$") || !strings.HasPrefix(p, "/") {
+			continue // wildcards and non-paths are not GETable candidates
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // seedFromSitemap pulls <loc> URLs from /sitemap.xml (cap 200 entries).
