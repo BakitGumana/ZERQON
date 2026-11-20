@@ -20,6 +20,7 @@ type Page struct {
 	Links     []Link            `json:"links,omitempty"`
 	Images    []string          `json:"images,omitempty"`
 	Forms     []Form            `json:"forms,omitempty"`
+	Selects   []Field           `json:"selects,omitempty"` // page-level selects: JS-driven pages have no <form>
 	Tables    []Table           `json:"tables,omitempty"`
 	Comments  []string          `json:"comments,omitempty"`
 	Emails    []PII             `json:"emails,omitempty"`
@@ -64,11 +65,21 @@ type Form struct {
 	Fields []Field `json:"fields,omitempty"`
 }
 
-// Field is one form control (input/select/textarea).
+// Field is one form control (input/select/textarea). A select also
+// carries its options — on databanks and old PHP apps a dropdown IS the
+// item list, and the collection stage enumerates it.
 type Field struct {
-	Name     string `json:"name"`
-	Type     string `json:"type,omitempty"`
-	Required bool   `json:"required,omitempty"`
+	Name     string         `json:"name"`
+	Type     string         `json:"type,omitempty"`
+	Required bool           `json:"required,omitempty"`
+	Options  []SelectOption `json:"options,omitempty"`
+}
+
+// SelectOption is one <option>: the value templates substitute and the
+// label the operator reads.
+type SelectOption struct {
+	Value string `json:"value"`
+	Label string `json:"label,omitempty"`
 }
 
 // PII is a personally-identifying literal with its context. Full values

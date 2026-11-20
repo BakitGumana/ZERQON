@@ -118,6 +118,52 @@ func TestScrapeDeleteWhileRunningRefused(t *testing.T) {
 	waitScraperDone(t, api)
 }
 
+func TestScrapeCollectionsOption(t *testing.T) {
+	api, _ := wsTestServer(t)
+	// a list page + per-item views: the collections option must round-trip
+	// through the API and capture the views
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<html><head><title>List</title></head><body><p>%s</p>
+			<form><select name="item"><option value="1">One</option><option value="2">Two</option></select></form>
+			</body></html>`, strings.Repeat("list ", 100))
+	})
+	mux.HandleFunc("/view.php", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<html><head><title>View %s</title></head><body><h1>View %s</h1><p>%s</p></body></html>`,
+			r.URL.Query().Get("id"), r.URL.Query().Get("id"), strings.Repeat("view ", 100))
+	})
+	site := httptest.NewServer(mux)
+	t.Cleanup(site.Close)
+
+	resp, body := doJSON(t, "POST", api.URL+"/api/scrape", map[string]any{
+		"target": site.URL + "/", "max_pages": 5,
+		"collections": []map[string]any{{
+			"select": "item",
+			"views":  map[string]string{"view": "view.php?id={id}"},
+		}},
+	})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("start: %d %v", resp.StatusCode, body)
+	}
+	id, _ := body["scrape_id"].(string)
+	waitScraperDone(t, api)
+
+	_, rep := doJSON(t, "GET", api.URL+"/api/scrapes/"+id+"/harvest", nil)
+	counts, _ := rep["counts"].(map[string]any)
+	if n, _ := counts["list-item"].(float64); n != 2 {
+		t.Errorf("list-item count: %v", counts)
+	}
+	if n, _ := counts["item-view"].(float64); n != 2 {
+		t.Errorf("item-view count: %v", counts)
+	}
+}
+
 func TestScrapeExportUnknownID(t *testing.T) {
 	api, _ := wsTestServer(t)
 	resp, _ := doJSON(t, "GET", api.URL+"/api/scrapes/nope/export?format=json", nil)

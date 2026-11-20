@@ -526,6 +526,57 @@ func TestMineDocument(t *testing.T) {
 	}
 }
 
+func TestExtractPageSelectOptions(t *testing.T) {
+	// a BARE select (no <form>) — the printexam.php pattern: options are
+	// text-as-value and must land in page.Selects for the collection stage
+	body := []byte(`<html><body>
+		<select name="examid" id="examid">
+			<option value="">Choose…</option>
+			<option>AMT 2121 — Aviation Math</option>
+			<option value="77">CS 101 — Intro</option>
+		</select></body></html>`)
+	p := extractPage(body, mustURL("http://x.test/printexam.php"))
+	var sel *Field
+	for i := range p.Selects {
+		if p.Selects[i].Name == "examid" {
+			sel = &p.Selects[i]
+		}
+	}
+	if sel == nil {
+		t.Fatalf("bare select not captured at page level: %+v", p.Selects)
+	}
+	if len(sel.Options) != 3 {
+		t.Fatalf("options %d, want 3", len(sel.Options))
+	}
+	if sel.Options[0].Value != "" {
+		t.Errorf("explicit empty value (placeholder) must stay empty: %+v", sel.Options[0])
+	}
+	// text-as-value: no value attribute means the label IS the value —
+	// the site's own JS navigates with option.text when value is absent
+	if sel.Options[1].Value != "AMT 2121 — Aviation Math" {
+		t.Errorf("text-as-value: %+v", sel.Options[1])
+	}
+	if sel.Options[2].Value != "77" || sel.Options[2].Label != "CS 101 — Intro" {
+		t.Errorf("value+label pair: %+v", sel.Options[2])
+	}
+}
+
+func TestResolveCollectionURL(t *testing.T) {
+	base := mustURL("https://databank.test/printexam.php")
+	u := resolveCollectionURL(base, "testview.php?examid={id}&fontsize=12", "42", "AMT 2121")
+	if u == nil || u.String() != "https://databank.test/testview.php?examid=42&fontsize=12" {
+		t.Fatalf("resolved: %v", u)
+	}
+	// {id} is URL-escaped; same-host enforcement still applies
+	u = resolveCollectionURL(base, "view.php?label={label}", "7", "a&b")
+	if u == nil || !strings.Contains(u.RawQuery, "label=a%26b") {
+		t.Fatalf("label escaping: %v", u)
+	}
+	if u = resolveCollectionURL(base, "https://other.test/x?id={id}", "1", ""); u != nil {
+		t.Errorf("foreign host must be refused: %v", u)
+	}
+}
+
 func TestWriteProbePlanIsAPlan(t *testing.T) {
 	// the Step-10 resolution: the plan exists, but the struct carries only
 	// instructions — there is no execution path in the scraper package.

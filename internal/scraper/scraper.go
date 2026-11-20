@@ -36,15 +36,25 @@ import (
 // Options are the operator-tunable limits for one scrape. Zero values
 // normalize to the plan's defaults. Harvest is a pointer so the API can
 // distinguish "unset" (default ON) from an explicit opt-out.
+// CollectionSpec enumerates one item list and captures per-item views —
+// the pattern behind list pages like an exam databank: a <select> holds
+// the items, and each view template (with {id}/{label} substituted)
+// becomes one fetched, classified, harvested page.
+type CollectionSpec struct {
+	Select string            `json:"select"` // name/id of the list <select>
+	Views  map[string]string `json:"views"`  // kind -> URL template
+}
+
 type Options struct {
-	MaxPages      int   `json:"max_pages"`         // 1..500, default 50
-	MaxTotalMB    int   `json:"max_total_mb"`      // hard byte ceiling, default 200
-	RawHTML       bool  `json:"raw_html"`          // store gzip'd HTML per page (default on)
-	ProbeAPIs     bool  `json:"probe_apis"`        // Stage C: same-host API walk (default on)
-	ProbeParams   bool  `json:"probe_params"`      // limit/skip/fields variants on 200 paths
-	ProbeOpts     bool  `json:"probe_options"`     // opt-in OPTIONS Allow probe (default off)
-	Harvest       *bool `json:"harvest,omitempty"` // harvest pass (default on)
-	DownloadFiles bool  `json:"download_files"`    // opt-in document downloads (default off)
+	MaxPages      int              `json:"max_pages"`         // 1..500, default 50
+	MaxTotalMB    int              `json:"max_total_mb"`      // hard byte ceiling, default 200
+	RawHTML       bool             `json:"raw_html"`          // store gzip'd HTML per page (default on)
+	ProbeAPIs     bool             `json:"probe_apis"`        // Stage C: same-host API walk (default on)
+	ProbeParams   bool             `json:"probe_params"`      // limit/skip/fields variants on 200 paths
+	ProbeOpts     bool             `json:"probe_options"`     // opt-in OPTIONS Allow probe (default off)
+	Harvest       *bool            `json:"harvest,omitempty"` // harvest pass (default on)
+	DownloadFiles bool             `json:"download_files"`    // opt-in document downloads (default off)
+	Collections   []CollectionSpec `json:"collections,omitempty"`
 }
 
 // normalize fills defaults and clamps extremes so a bad request cannot
@@ -102,6 +112,9 @@ const (
 	maxDocDownloads   = 20   // opt-in document downloads per run
 	maxDocDownloadMB  = 20   // per-file download cap
 	maxKVPerPage      = 20   // label:value findings per page
+	maxSelectOptions  = 2000 // options captured per <select> (real lists run 1900+)
+	maxListItems      = 5000 // list-item harvest records per run
+	maxCollectionHits = 500  // per-item view fetches per run (items × views)
 	// seeds always fetched: target, robots.txt, sitemap.xml, manifest.json
 )
 

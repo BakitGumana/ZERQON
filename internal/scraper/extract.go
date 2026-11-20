@@ -55,12 +55,12 @@ func extractPage(body []byte, base *url.URL) *Page {
 	seenSocial := map[string]bool{}
 
 	// walk processes one node; formCtx is non-nil while inside a <form>,
-	// tableCtx/rowCtx while inside a <table>/<tr>. Passing context as
-	// parameters (not closure state) makes nesting scope correctly: a
-	// table inside a cell pauses the outer row until the recursion
-	// returns.
-	var walk func(n *html.Node, form *Form, table *Table, row *[]string)
-	walk = func(n *html.Node, form *Form, table *Table, row *[]string) {
+	// tableCtx/rowCtx while inside a <table>/<tr>, selCtx inside a
+	// <select>. Passing context as parameters (not closure state) makes
+	// nesting scope correctly: a table inside a cell pauses the outer row
+	// until the recursion returns.
+	var walk func(n *html.Node, form *Form, table *Table, row *[]string, sel *Field)
+	walk = func(n *html.Node, form *Form, table *Table, row *[]string, sel *Field) {
 		switch n.Type {
 		case html.CommentNode:
 			c := strings.TrimSpace(n.Data)
@@ -161,7 +161,38 @@ func extractPage(body []byte, base *url.URL) *Page {
 					// "Title registrar@x.test" as one address
 					text.WriteByte(' ')
 				}
-			case "input", "select", "textarea":
+			case "select":
+				// a select is a form field AND an item list: capture the
+				// options so the collection stage can enumerate them.
+				// Recorded at PAGE level — JS-driven pages (printexam.php)
+				// carry bare selects with no <form> around them.
+				name := attr(n, "name")
+				if name == "" {
+					name = attr(n, "id")
+				}
+				if name != "" {
+					p.Selects = append(p.Selects, Field{Name: name, Type: "select"})
+					sel = &p.Selects[len(p.Selects)-1]
+					if form != nil {
+						form.Fields = append(form.Fields, Field{Name: name, Type: "select"})
+					}
+				}
+			case "option":
+				if sel != nil && len(sel.Options) < maxSelectOptions {
+					label := strings.TrimSpace(nodeText(n))
+					v := strings.TrimSpace(attr(n, "value"))
+					if v == "" && !hasAttr(n, "value") {
+						// text-as-value selects: the label IS the value.
+						// An explicit empty value is a placeholder and
+						// stays empty.
+						v = label
+					}
+					sel.Options = append(sel.Options, SelectOption{
+						Value: truncate(v, 100),
+						Label: truncate(label, 100),
+					})
+				}
+			case "input", "textarea":
 				if form != nil {
 					name := attr(n, "name")
 					if name == "" {
@@ -204,10 +235,10 @@ func extractPage(body []byte, base *url.URL) *Page {
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c, form, table, row)
+			walk(c, form, table, row, sel)
 		}
 	}
-	walk(root, nil, nil, nil)
+	walk(root, nil, nil, nil, nil)
 
 	// header promotion: a first row of <th> cells names the columns
 	for i := range p.Tables {

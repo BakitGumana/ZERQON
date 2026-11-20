@@ -114,6 +114,9 @@ func newRun(st *storage.Store, target, workspaceID string, opts Options, ss *Scr
 // helpers are sequential — the scrape is deliberately serialized.
 func (r *Run) run() {
 	scripts, manifests := r.stageCrawl()
+	if r.ctx.Err() == nil && len(r.opts.Collections) > 0 && r.opts.harvestOn() {
+		r.stageCollections() // per-item views from select lists
+	}
 	if r.ctx.Err() == nil && r.opts.DownloadFiles && r.opts.harvestOn() {
 		r.stageHarvestDownloads() // opt-in: fetch cataloged docs, mine metadata
 	}
@@ -317,8 +320,9 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 
 			// the harvest pass rides the crawl: records persist as
 			// captured, so a stop keeps partial harvests like everything
-			// else
-			if r.opts.harvestOn() && (page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin) {
+			// else. waf-empty pages join the gate: a minimal page with a
+			// real <select> is a list, not a challenge screen.
+			if r.opts.harvestOn() && (page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin || page.Kind == kindWAFEmpty) {
 				r.harvestPage(u.String(), page, body, hc)
 			}
 

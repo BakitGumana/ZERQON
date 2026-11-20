@@ -427,21 +427,26 @@ export type ScrapeStartBody = {
   probe_options?: boolean;
   harvest?: boolean;
   download_files?: boolean;
+  collections?: Array<{ select: string; views: Record<string, string> }>;
   cookie?: string;
   bearer?: string;
 };
 
 // HarvestRecord mirrors the Go scraper.HarvestRecord — one harvested
-// datum (table row, contact, exposed document, or label:value finding).
+// datum (table row, contact, exposed document, label:value finding,
+// select option, or captured per-item view).
 export type HarvestRecord = {
-  kind: string; // table-row | contact | file | kv
+  kind: string; // table-row | contact | file | kv | list-item | item-view
   type?: string; // contact: email | phone | social
   source: string;
   label?: string;
   value?: string;
+  id?: string; // list-item / item-view: the item id
+  list?: string; // list-item: the select name
   context?: string;
   fields?: Array<{ name: string; value: string }>;
   url?: string;
+  code?: number; // item-view: response status
   ext?: string;
   size_bytes?: number;
   last_modified?: string;
@@ -455,6 +460,8 @@ export type HarvestReport = {
   files?: HarvestRecord[];
   rows?: HarvestRecord[];
   kv?: HarvestRecord[];
+  lists?: HarvestRecord[];
+  views?: HarvestRecord[];
   counts: Record<string, number>;
 };
 

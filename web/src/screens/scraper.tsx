@@ -54,6 +54,8 @@ export function ScraperScreen(props: {
   const [probeParams, setProbeParams] = useState(true);
   const [harvest, setHarvest] = useState(true);
   const [downloadFiles, setDownloadFiles] = useState(false);
+  const [collSelect, setCollSelect] = useState("");
+  const [collViews, setCollViews] = useState("");
   const [bearer, setBearer] = useState(""); // memory-only: never persisted
   const [live, setLive] = useState<ScrapeStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -95,6 +97,22 @@ export function ScraperScreen(props: {
     setBusy(true);
     setErr("");
     try {
+      // collections: one per non-empty spec — select name + view
+      // templates, one per line as `kind=template` with {id}/{label}
+      const collections = collSelect.trim() && collViews.trim()
+        ? [{
+            select: collSelect.trim(),
+            views: Object.fromEntries(
+              collViews.split("\n")
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((l) => {
+                  const eq = l.indexOf("=");
+                  return eq > 0 ? [l.slice(0, eq).trim(), l.slice(eq + 1).trim()] : ["view", l];
+                })
+            ),
+          }]
+        : undefined;
       const st = await api.scrapeStart({
         target: target.trim(),
         workspace_id: props.activeWs,
@@ -104,6 +122,7 @@ export function ScraperScreen(props: {
         probe_params: probeParams,
         harvest,
         download_files: downloadFiles,
+        collections,
         cookie: props.authCookie || "",
         bearer: bearer || "",
       });
@@ -212,6 +231,17 @@ export function ScraperScreen(props: {
           <label className="set-toggle">
             <input type="checkbox" checked={downloadFiles} disabled={running} onChange={(e) => setDownloadFiles(e.target.checked)} />
             Download found documents (≤20 MB each, for metadata mining)
+          </label>
+          <label className="set-card-label">
+            Collection: list select name (optional)
+            <input type="text" placeholder='examid' value={collSelect} disabled={running}
+              onChange={(e) => setCollSelect(e.target.value)} />
+          </label>
+          <label className="set-card-label">
+            View templates (one per line, kind=URL with {"{id}"})
+            <textarea rows={2} placeholder={"exam=testview.php?examid={id}&fontsize=12"} value={collViews} disabled={running}
+              className="mono" style={{ fontSize: 12, resize: "vertical" }}
+              onChange={(e) => setCollViews(e.target.value)} />
           </label>
           <label className="set-card-label">
             Bearer token (optional, memory-only)
@@ -462,6 +492,8 @@ function ScrapeDetail(props: {
           <p className="muted small" style={{ margin: "-6px 0 10px" }}>
             {harvest.contacts?.length ?? 0} contacts · {harvest.files?.length ?? 0} documents ·{" "}
             {harvest.rows?.length ?? 0} table records · {harvest.kv?.length ?? 0} findings
+            {(harvest.lists?.length ?? 0) > 0 && <> · {harvest.lists!.length} list items</>}
+            {(harvest.views?.length ?? 0) > 0 && <> · {harvest.views!.length} captured views</>}
           </p>
           {(harvest.contacts?.length ?? 0) > 0 && (
             <div className="panel" style={{ marginBottom: 10 }}>
@@ -511,6 +543,49 @@ function ScrapeDetail(props: {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+          {(harvest.lists?.length ?? 0) > 0 && (
+            <div className="panel" style={{ marginBottom: 10 }}>
+              <table>
+                <thead><tr><th>List</th><th>Item id</th><th>Label</th></tr></thead>
+                <tbody>
+                  {(harvest.lists ?? []).slice(0, 300).map((l, i) => (
+                    <tr key={`l${i}`}>
+                      <td><span className="chip info">{l.list}</span></td>
+                      <td className="mono">{l.id}</td>
+                      <td className="muted small wrap-anywhere" style={{ maxWidth: 420 }}>{l.label || "-"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {(harvest.lists?.length ?? 0) > 300 && (
+                <p className="muted small" style={{ margin: "6px 14px 8px" }}>
+                  showing 300 of {harvest.lists!.length} items
+                </p>
+              )}
+            </div>
+          )}
+          {(harvest.views?.length ?? 0) > 0 && (
+            <div className="panel" style={{ marginBottom: 10 }}>
+              <table>
+                <thead><tr><th>Item</th><th>Label</th><th>View URL</th><th>Code</th></tr></thead>
+                <tbody>
+                  {(harvest.views ?? []).slice(0, 300).map((v, i) => (
+                    <tr key={`v${i}`}>
+                      <td className="mono">{v.list}:{v.id}</td>
+                      <td className="muted small wrap-anywhere" style={{ maxWidth: 260 }}>{v.label || "-"}</td>
+                      <td className="mono" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.url}</td>
+                      <td className="mono">{v.code || "err"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {(harvest.views?.length ?? 0) > 300 && (
+                <p className="muted small" style={{ margin: "6px 14px 8px" }}>
+                  showing 300 of {harvest.views!.length} views
+                </p>
+              )}
             </div>
           )}
           {(harvest.rows?.length ?? 0) > 0 && (

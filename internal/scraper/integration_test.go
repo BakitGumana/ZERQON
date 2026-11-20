@@ -147,6 +147,30 @@ func newCountedSite(t *testing.T) *countedSite {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `[{"id":"s1","value":"s3cret","is_sample":false}]`)
 	})
+	// the collection fixture: a public list page whose select holds the
+	// items, and per-item views that each carry a table + a contact —
+	// exactly the exam-databank pattern (printexam.php → testview.php)
+	mux.HandleFunc("/printexam.php", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<html><head><title>Exam list</title></head><body>
+			<h1>Examination databank</h1><p>%s</p>
+			<form><select name="examid">
+			<option value="">Choose…</option>
+			<option value="11">Exam Alpha</option>
+			<option value="22">Exam Beta</option>
+			<option value="33">Exam Gamma</option>
+			</select></form></body></html>`, strings.Repeat("list page ", 80))
+	})
+	mux.HandleFunc("/testview.php", func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("examid")
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<html><head><title>Exam %s</title></head><body>
+			<h1>Exam %s</h1><p>Proctor proctor%s@corp.test</p>
+			<p>%s</p>
+			<table><tr><th>Item</th><th>Answer</th></tr><tr><td>Q1</td><td>%s-x</td></tr></table>
+			</body></html>`, id, id, id, strings.Repeat("view text ", 40), id)
+	})
+
 	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "User-agent: *\nDisallow: /private\nSitemap: %s/sitemap.xml\n", cs.srv.URL)
 	})
@@ -512,6 +536,71 @@ func TestScrapeDownloadsOptIn(t *testing.T) {
 	}
 	if pic != 0 {
 		t.Errorf("the image was downloaded %d time(s) — unmineable files must be skipped", pic)
+	}
+}
+
+func TestCollectionHarvest(t *testing.T) {
+	cs := newCountedSite(t)
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "scrape-col.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	m := NewManager(st)
+	if _, err := m.Start(cs.srv.URL+"/printexam.php", "default", Options{
+		MaxPages: 20, RawHTML: true,
+		Collections: []CollectionSpec{{
+			Select: "examid",
+			Views: map[string]string{
+				"exam": "testview.php?examid={id}&fontsize=12",
+			},
+		}},
+	}, &ScrapeSettings{Rate: 200}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	final := waitScrape(t, m, 60*time.Second)
+	if final.Status != "finished" {
+		t.Fatalf("final %q (%s)", final.Status, final.StopWhy)
+	}
+	cs.assertGETOnly(t)
+
+	rep, err := BuildHarvestReport(st, final.ScrapeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Lists) != 3 { // the three options with values
+		t.Fatalf("list items %d, want 3: %+v", len(rep.Lists), rep.Lists)
+	}
+	if len(rep.Views) != 3 || rep.Views[0].Code != 200 {
+		t.Fatalf("captured views: %+v", rep.Views)
+	}
+	if rep.Views[0].ID != "11" || rep.Views[0].List != "examid" {
+		t.Errorf("view provenance: %+v", rep.Views[0])
+	}
+	// each view page ran the harvester: its table rows + contact landed
+	if len(rep.Rows) < 3 {
+		t.Errorf("rows harvested from views: %d", len(rep.Rows))
+	}
+	found := false
+	for _, c := range rep.Contacts {
+		if strings.Contains(c.Value, "proctor11@corp.test") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("contact from view 11 not harvested: %+v", rep.Contacts)
+	}
+	// the view pages exist as real pages (drawer/export/ZIP carry them)
+	pages, _ := st.ListScrapePages(final.ScrapeID)
+	viewPages := 0
+	for _, pm := range pages {
+		if strings.Contains(pm.URL, "testview.php?examid=") {
+			viewPages++
+		}
+	}
+	if viewPages != 3 {
+		t.Errorf("view pages stored: %d, want 3", viewPages)
 	}
 }
 

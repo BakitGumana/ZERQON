@@ -36,19 +36,24 @@ const (
 	hContact = "contact"
 	hFile    = "file"
 	hKV      = "kv"
+	hList    = "list-item" // one <option> of a named select
+	hItem    = "item-view" // one captured per-item view page
 )
 
 // HarvestRecord is one harvested datum. Kind discriminates; the zero
 // fields of the other shapes stay empty.
 type HarvestRecord struct {
-	Kind        string   `json:"kind"`                 // table-row | contact | file | kv
+	Kind        string   `json:"kind"`                 // table-row | contact | file | kv | list-item | item-view
 	Type        string   `json:"type,omitempty"`       // contact: email | phone | social
 	Source      string   `json:"source"`               // the page it came from
-	Label       string   `json:"label,omitempty"`      // kv: the label
+	Label       string   `json:"label,omitempty"`      // kv: the label; list-item: option text
 	Value       string   `json:"value,omitempty"`      // contact / kv value
+	ID          string   `json:"id,omitempty"`         // list-item / item-view: the item id
+	List        string   `json:"list,omitempty"`       // list-item: the select name
 	Context     string   `json:"context,omitempty"`    // provenance window
 	Fields      []HField `json:"fields,omitempty"`     // table-row: column -> value
-	URL         string   `json:"url,omitempty"`        // file: the document URL
+	URL         string   `json:"url,omitempty"`        // file / item-view: the document URL
+	Code        int      `json:"code,omitempty"`       // item-view: response status
 	Ext         string   `json:"ext,omitempty"`        // file: extension
 	Size        int64    `json:"size_bytes,omitempty"` // file: from the listing
 	Modified    string   `json:"last_modified,omitempty"`
@@ -90,6 +95,8 @@ type harvestCounters struct {
 	rows    int
 	records int
 	files   int
+	lists   int // list-item records (maxListItems)
+	views   int // captured per-item views (maxCollectionHits)
 }
 
 // saveHarvest upserts one record under its synthetic key, enforcing the
@@ -111,6 +118,16 @@ func (r *Run) saveHarvest(key string, rec HarvestRecord, hc *harvestCounters) bo
 			return false
 		}
 		hc.files++
+	case hItem:
+		if hc.views >= maxCollectionHits {
+			return false
+		}
+		hc.views++
+	case hList:
+		if hc.lists >= maxListItems {
+			return false
+		}
+		hc.lists++
 	default:
 		if hc.records >= maxHarvestRecords {
 			return false
@@ -181,7 +198,26 @@ func (r *Run) harvestPage(u string, page *Page, body []byte, hc *harvestCounters
 		}
 	}
 
-	// 4. kv leakage from text + comments
+	// 4. select options as list items — on databanks and old PHP apps a
+	// dropdown IS the item list (printexam.php's examid holds ~1900 exams)
+	for _, s := range page.Selects {
+		if len(s.Options) == 0 {
+			continue
+		}
+		for _, o := range s.Options {
+			if o.Value == "" {
+				continue
+			}
+			rec := HarvestRecord{Kind: hList, Source: u, List: s.Name, ID: o.Value, Label: o.Label}
+			key := fmt.Sprintf("list|%s|%s|%s", s.Name, o.Value, u)
+			if r.saveHarvest(key, rec, hc) {
+				b, _ := json.Marshal(rec)
+				_ = r.store.SaveScrapeItem(r.id, "harvest", key, b)
+			}
+		}
+	}
+
+	// 5. kv leakage from text + comments
 	sweep := func(s string) {
 		for _, m := range kvRe.FindAllStringSubmatch(s, maxKVPerPage) {
 			label, val := strings.ToLower(strings.TrimSpace(m[1])), strings.TrimSpace(m[2])
@@ -383,6 +419,8 @@ type HarvestReport struct {
 	Files    []HarvestRecord `json:"files,omitempty"`
 	Rows     []HarvestRecord `json:"rows,omitempty"`
 	KV       []HarvestRecord `json:"kv,omitempty"`
+	Lists    []HarvestRecord `json:"lists,omitempty"` // select options seen
+	Views    []HarvestRecord `json:"views,omitempty"` // captured per-item views
 	Counts   map[string]int  `json:"counts"`
 }
 
@@ -428,12 +466,18 @@ func BuildHarvestReport(st *storage.Store, scrapeID string) (*HarvestReport, err
 				kvIdx[k] = len(rep.KV)
 				rep.KV = append(rep.KV, rec)
 			}
+		case hList:
+			rep.Lists = append(rep.Lists, rec)
+		case hItem:
+			rep.Views = append(rep.Views, rec)
 		}
 	}
 	rep.Counts[hContact] = len(rep.Contacts)
 	rep.Counts[hFile] = len(rep.Files)
 	rep.Counts[hTable] = len(rep.Rows)
 	rep.Counts[hKV] = len(rep.KV)
+	rep.Counts[hList] = len(rep.Lists)
+	rep.Counts[hItem] = len(rep.Views)
 	sortHarvest(rep)
 	return rep, nil
 }
@@ -452,6 +496,18 @@ func sortHarvest(rep *HarvestReport) {
 			return rep.Contacts[i].Type < rep.Contacts[j].Type
 		}
 		return rep.Contacts[i].Value < rep.Contacts[j].Value
+	})
+	sort.Slice(rep.Lists, func(i, j int) bool {
+		if rep.Lists[i].List != rep.Lists[j].List {
+			return rep.Lists[i].List < rep.Lists[j].List
+		}
+		return rep.Lists[i].ID < rep.Lists[j].ID
+	})
+	sort.Slice(rep.Views, func(i, j int) bool {
+		if rep.Views[i].ID != rep.Views[j].ID {
+			return rep.Views[i].ID < rep.Views[j].ID
+		}
+		return rep.Views[i].URL < rep.Views[j].URL
 	})
 }
 
