@@ -21,30 +21,34 @@ import (
 // startScrape handles POST /api/scrape.
 func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Target      string  `json:"target"`
-		WorkspaceID string  `json:"workspace_id"`
-		MaxPages    int     `json:"max_pages"`
-		MaxTotalMB  int     `json:"max_total_mb"`
-		RawHTML     bool    `json:"raw_html"`
-		ProbeAPIs   bool    `json:"probe_apis"`
-		ProbeParams bool    `json:"probe_params"`
-		ProbeOpts   bool    `json:"probe_options"`
-		Rate        float64 `json:"rate"`
-		Timeout     float64 `json:"timeout"`
-		Cookie      string  `json:"cookie"`
-		Bearer      string  `json:"bearer"`
+		Target        string  `json:"target"`
+		WorkspaceID   string  `json:"workspace_id"`
+		MaxPages      int     `json:"max_pages"`
+		MaxTotalMB    int     `json:"max_total_mb"`
+		RawHTML       bool    `json:"raw_html"`
+		ProbeAPIs     bool    `json:"probe_apis"`
+		ProbeParams   bool    `json:"probe_params"`
+		ProbeOpts     bool    `json:"probe_options"`
+		Harvest       *bool   `json:"harvest"`
+		DownloadFiles bool    `json:"download_files"`
+		Rate          float64 `json:"rate"`
+		Timeout       float64 `json:"timeout"`
+		Cookie        string  `json:"cookie"`
+		Bearer        string  `json:"bearer"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Target) == "" {
 		writeErr(w, http.StatusBadRequest, "need target")
 		return
 	}
 	st, err := s.Scrapes.Start(body.Target, body.WorkspaceID, scraper.Options{
-		MaxPages:    body.MaxPages,
-		MaxTotalMB:  body.MaxTotalMB,
-		RawHTML:     body.RawHTML,
-		ProbeAPIs:   body.ProbeAPIs,
-		ProbeParams: body.ProbeParams,
-		ProbeOpts:   body.ProbeOpts,
+		MaxPages:      body.MaxPages,
+		MaxTotalMB:    body.MaxTotalMB,
+		RawHTML:       body.RawHTML,
+		ProbeAPIs:     body.ProbeAPIs,
+		ProbeParams:   body.ProbeParams,
+		ProbeOpts:     body.ProbeOpts,
+		Harvest:       body.Harvest,
+		DownloadFiles: body.DownloadFiles,
 	}, &scraper.ScrapeSettings{
 		Rate:    body.Rate,
 		Timeout: body.Timeout,
@@ -113,6 +117,35 @@ func (s *Server) getScrape(w http.ResponseWriter, r *http.Request) {
 		"apis":      apis,
 		"manifests": manifests,
 	})
+}
+
+// getScrapeHarvest handles GET /api/scrapes/{id}/harvest — the grouped
+// harvest report. Full values: the console is the only place PII is
+// visible; exports redact.
+func (s *Server) getScrapeHarvest(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.Store.GetScrape(id); err != nil {
+		writeScrapeErr(w, err)
+		return
+	}
+	rep, err := scraper.BuildHarvestReport(s.Store, id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rep.Contacts == nil {
+		rep.Contacts = []scraper.HarvestRecord{}
+	}
+	if rep.Files == nil {
+		rep.Files = []scraper.HarvestRecord{}
+	}
+	if rep.Rows == nil {
+		rep.Rows = []scraper.HarvestRecord{}
+	}
+	if rep.KV == nil {
+		rep.KV = []scraper.HarvestRecord{}
+	}
+	writeJSON(w, http.StatusOK, rep)
 }
 
 // getScrapePage handles GET /api/scrapes/{id}/pages/{pid} — one page's

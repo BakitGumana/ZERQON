@@ -54,9 +54,13 @@ func extractPage(body []byte, base *url.URL) *Page {
 	seenScript := map[string]bool{}
 	seenSocial := map[string]bool{}
 
-	// walk processes one node; formCtx is non-nil while inside a <form>.
-	var walk func(n *html.Node, form *Form)
-	walk = func(n *html.Node, form *Form) {
+	// walk processes one node; formCtx is non-nil while inside a <form>,
+	// tableCtx/rowCtx while inside a <table>/<tr>. Passing context as
+	// parameters (not closure state) makes nesting scope correctly: a
+	// table inside a cell pauses the outer row until the recursion
+	// returns.
+	var walk func(n *html.Node, form *Form, table *Table, row *[]string)
+	walk = func(n *html.Node, form *Form, table *Table, row *[]string) {
 		switch n.Type {
 		case html.CommentNode:
 			c := strings.TrimSpace(n.Data)
@@ -128,6 +132,30 @@ func extractPage(body []byte, base *url.URL) *Page {
 				}
 				p.Forms = append(p.Forms, f)
 				form = &p.Forms[len(p.Forms)-1]
+			case "table":
+				if len(p.Tables) < maxTablesPerPage {
+					p.Tables = append(p.Tables, Table{})
+					table = &p.Tables[len(p.Tables)-1]
+					row = nil
+				} else {
+					table, row = nil, nil // over cap: keep walking, stop recording
+				}
+			case "tr":
+				if table != nil && len(table.Rows) < maxRowsPerTable {
+					table.Rows = append(table.Rows, nil)
+					row = &table.Rows[len(table.Rows)-1]
+				} else if table != nil {
+					table.Trunc = true
+					row = nil
+				}
+			case "td", "th":
+				if row != nil && len(*row) < maxColsPerRow {
+					cell := truncate(strings.Join(strings.Fields(nodeText(n)), " "), maxCellLen)
+					*row = append(*row, cell)
+					if tag == "th" && table != nil && len(table.Rows) == 1 {
+						table.thFirst = true
+					}
+				}
 			case "input", "select", "textarea":
 				if form != nil {
 					name := attr(n, "name")
@@ -171,10 +199,19 @@ func extractPage(body []byte, base *url.URL) *Page {
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c, form)
+			walk(c, form, table, row)
 		}
 	}
-	walk(root, nil)
+	walk(root, nil, nil, nil)
+
+	// header promotion: a first row of <th> cells names the columns
+	for i := range p.Tables {
+		t := &p.Tables[i]
+		if t.thFirst && len(t.Rows) > 1 {
+			t.Headers = t.Rows[0]
+			t.Rows = t.Rows[1:]
+		}
+	}
 
 	// text stats + contact harvesting
 	raw := strings.Join(strings.Fields(text.String()), " ")

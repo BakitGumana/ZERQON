@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, authedURL, type ScrapeDigest, type ScrapeItem, type ScrapePageMeta, type ScrapeRow, type ScrapeStatus } from "../api";
+import { api, authedURL, type HarvestReport, type ScrapeDigest, type ScrapeItem, type ScrapePageMeta, type ScrapeRow, type ScrapeStatus } from "../api";
 import { showToast } from "../components/toast";
 
 // Scraper screen (docs/scraper-plan.md): standalone read-only website dump.
@@ -52,6 +52,8 @@ export function ScraperScreen(props: {
   const [rawHTML, setRawHTML] = useState(true);
   const [probeAPIs, setProbeAPIs] = useState(true);
   const [probeParams, setProbeParams] = useState(true);
+  const [harvest, setHarvest] = useState(true);
+  const [downloadFiles, setDownloadFiles] = useState(false);
   const [bearer, setBearer] = useState(""); // memory-only: never persisted
   const [live, setLive] = useState<ScrapeStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,6 +62,7 @@ export function ScraperScreen(props: {
   const [rows, setRows] = useState<ScrapeRow[]>([]);
   const [openID, setOpenID] = useState<string>("");
   const [detail, setDetail] = useState<{ scrape: ScrapeRow; pages: ScrapePageMeta[]; bundles: ScrapeItem[]; apis: ScrapeItem[] } | null>(null);
+  const [harvestRep, setHarvestRep] = useState<HarvestReport | null>(null);
   const [drawer, setDrawer] = useState<{ meta: ScrapePageMeta; page: ScrapeDigest; html: string } | null>(null);
   const pollRef = useRef<number | null>(null);
 
@@ -99,6 +102,8 @@ export function ScraperScreen(props: {
         raw_html: rawHTML,
         probe_apis: probeAPIs,
         probe_params: probeParams,
+        harvest,
+        download_files: downloadFiles,
         cookie: props.authCookie || "",
         bearer: bearer || "",
       });
@@ -123,9 +128,11 @@ export function ScraperScreen(props: {
   const openDetail = async (id: string) => {
     setOpenID(id);
     setDrawer(null);
+    setHarvestRep(null);
     try {
       const d = await api.getScrape(id);
       setDetail({ scrape: d.scrape, pages: d.pages, bundles: d.bundles, apis: d.apis });
+      api.scrapeHarvest(id).then(setHarvestRep).catch(() => setHarvestRep(null));
     } catch (e) {
       showToast(String((e as Error).message || e));
     }
@@ -198,6 +205,14 @@ export function ScraperScreen(props: {
             <input type="checkbox" checked={probeParams} disabled={running} onChange={(e) => setProbeParams(e.target.checked)} />
             Parameter probes on readable paths
           </label>
+          <label className="set-toggle">
+            <input type="checkbox" checked={harvest} disabled={running} onChange={(e) => setHarvest(e.target.checked)} />
+            Harvest data (tables, contacts, files, findings)
+          </label>
+          <label className="set-toggle">
+            <input type="checkbox" checked={downloadFiles} disabled={running} onChange={(e) => setDownloadFiles(e.target.checked)} />
+            Download found documents (≤20 MB each, for metadata mining)
+          </label>
           <label className="set-card-label">
             Bearer token (optional, memory-only)
             <input type="password" placeholder="eyJ… for token APIs" value={bearer} disabled={running}
@@ -268,6 +283,7 @@ export function ScraperScreen(props: {
         <ScrapeDetail
           detail={detail}
           openID={openID}
+          harvest={harvestRep}
           onClose={() => { setOpenID(""); setDetail(null); }}
           onOpenPage={(m) => void openDrawer(m)}
           onSendToRepeater={props.onSendToRepeater}
@@ -290,11 +306,13 @@ export function ScraperScreen(props: {
 function ScrapeDetail(props: {
   detail: { scrape: ScrapeRow; pages: ScrapePageMeta[]; bundles: ScrapeItem[]; apis: ScrapeItem[] };
   openID: string;
+  harvest: HarvestReport | null;
   onClose: () => void;
   onOpenPage: (m: ScrapePageMeta) => void;
   onSendToRepeater?: (seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string }) => void;
 }) {
   const { scrape, pages, bundles, apis } = props.detail;
+  const { harvest } = props;
   const [fKind, setFKind] = useState("");
   const [fText, setFText] = useState("");
 
@@ -434,6 +452,91 @@ function ScrapeDetail(props: {
             your session is the permission map.
           </p>
           </div>
+        </>
+      )}
+
+      {/* harvest: the data this site gave up */}
+      {harvest && ((harvest.contacts?.length ?? 0) + (harvest.files?.length ?? 0) + (harvest.rows?.length ?? 0) + (harvest.kv?.length ?? 0) > 0) && (
+        <>
+          <h3 className="sect">Harvest</h3>
+          <p className="muted small" style={{ margin: "-6px 0 10px" }}>
+            {harvest.contacts?.length ?? 0} contacts · {harvest.files?.length ?? 0} documents ·{" "}
+            {harvest.rows?.length ?? 0} table records · {harvest.kv?.length ?? 0} findings
+          </p>
+          {(harvest.contacts?.length ?? 0) > 0 && (
+            <div className="panel" style={{ marginBottom: 10 }}>
+              <table>
+                <thead><tr><th>Type</th><th>Value</th><th>Context</th><th>Seen on</th></tr></thead>
+                <tbody>
+                  {(harvest.contacts ?? []).map((c, i) => (
+                    <tr key={`c${i}`}>
+                      <td><span className="chip info">{c.type}</span></td>
+                      <td className="mono" style={{ maxWidth: 280, overflowWrap: "anywhere" }}>{c.value}</td>
+                      <td className="muted small wrap-anywhere">{c.context || "-"}</td>
+                      <td className="mono">{c.sources?.length ?? 0}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {(harvest.files?.length ?? 0) > 0 && (
+            <div className="panel" style={{ marginBottom: 10 }}>
+              <table>
+                <thead><tr><th>Document</th><th>Size</th><th>Last modified</th><th>Metadata</th></tr></thead>
+                <tbody>
+                  {(harvest.files ?? []).map((f, i) => (
+                    <tr key={`f${i}`}>
+                      <td className="mono" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.url}</td>
+                      <td className="mono">{f.size_bytes ? fmtBytes(f.size_bytes) : "-"}</td>
+                      <td className="mono muted small">{f.last_modified || "-"}</td>
+                      <td className="muted small wrap-anywhere">{f.mined || "-"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {(harvest.kv?.length ?? 0) > 0 && (
+            <div className="panel" style={{ marginBottom: 10 }}>
+              <table>
+                <thead><tr><th>Label</th><th>Value</th><th>Source</th></tr></thead>
+                <tbody>
+                  {(harvest.kv ?? []).map((k, i) => (
+                    <tr key={`k${i}`}>
+                      <td><span className="chip warn">{k.label}</span></td>
+                      <td className="mono wrap-anywhere" style={{ maxWidth: 300 }}>{k.value}</td>
+                      <td className="mono muted small" style={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{k.source}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {(harvest.rows?.length ?? 0) > 0 && (
+            <div className="panel">
+              <div style={{ maxHeight: 320, overflowY: "auto" }}>
+                <table>
+                  <thead><tr><th>Record</th><th>Source</th></tr></thead>
+                  <tbody>
+                    {(harvest.rows ?? []).slice(0, 200).map((r, i) => (
+                      <tr key={`r${i}`}>
+                        <td className="mono small wrap-anywhere" style={{ maxWidth: 520 }}>
+                          {(r.fields ?? []).map((f) => `${f.name}: ${f.value}`).join(" · ")}
+                        </td>
+                        <td className="mono muted small" style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.source}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {(harvest.rows?.length ?? 0) > 200 && (
+                <p className="muted small" style={{ margin: "6px 14px 8px" }}>
+                  showing 200 of {harvest.rows!.length} records — the JSON export carries them all
+                </p>
+              )}
+            </div>
+          )}
         </>
       )}
 

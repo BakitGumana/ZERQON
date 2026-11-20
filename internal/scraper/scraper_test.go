@@ -7,9 +7,13 @@ package scraper
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
 )
 
 func TestClassifyContent(t *testing.T) {
@@ -385,6 +389,140 @@ func TestOptionsNormalize(t *testing.T) {
 	o = Options{MaxPages: 10000, MaxTotalMB: 9999}.normalize()
 	if o.MaxPages != 500 || o.MaxTotalMB != 1024 {
 		t.Errorf("clamps not applied: %+v", o)
+	}
+	// harvest defaults ON when unset, and an explicit false stays false
+	if !(Options{}).harvestOn() {
+		t.Error("unset Harvest must default on")
+	}
+	f := false
+	if (Options{Harvest: &f}).harvestOn() {
+		t.Error("explicit Harvest=false must stay off")
+	}
+}
+
+func TestExtractPageTables(t *testing.T) {
+	body := []byte(`<html><body><table>
+		<tr><th>Title</th><th>Author</th><th>Year</th></tr>
+		<tr><td>Thesis One</td><td>Anna Cruz</td><td>2023</td></tr>
+		<tr><td>Thesis Two</td><td>Ben Reyes</td><td>2024</td></tr>
+		</table>
+		<table><tr><td>no headers here</td></tr></table></body></html>`)
+	p := extractPage(body, mustURL("http://x.test/list"))
+	if len(p.Tables) != 2 {
+		t.Fatalf("tables %d, want 2", len(p.Tables))
+	}
+	t1 := p.Tables[0]
+	if len(t1.Headers) != 3 || t1.Headers[0] != "Title" {
+		t.Fatalf("th headers not promoted: %v", t1.Headers)
+	}
+	if len(t1.Rows) != 2 || t1.Rows[0][1] != "Anna Cruz" {
+		t.Fatalf("rows: %v", t1.Rows)
+	}
+	if len(p.Tables[1].Headers) != 0 || len(p.Tables[1].Rows) != 1 {
+		t.Fatalf("th-less table: %+v", p.Tables[1])
+	}
+}
+
+func TestHarvestPageKinds(t *testing.T) {
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	r, err := newRun(st, "http://x.test/", "default", Options{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.cancel()
+
+	body := []byte(`<html><head><title>Index of /uploads</title></head><body>
+		<table><tr><th>Name</th><th>Date</th><th>Size</th></tr>
+		<tr><td><a href="thesis2024.pdf">thesis2024.pdf</a></td><td>2024-03-01 09:00</td><td> 2.5M</td></tr></table>
+		<p>Contact registrar@uphsl.test at +1 (555) 222-3333.</p>
+		<!-- server version: Apache 2.4.65 -->
+		<p>database: databank_prod</p>
+		<a href="/docs/backup.zip">backup</a></body></html>`)
+	base := mustURL("http://x.test/uploads/")
+	page := extractPage(body, base)
+	page.Kind = kindContent
+	hc := &harvestCounters{}
+	r.harvestPage(base.String(), page, body, hc)
+
+	items, err := st.ListScrapeItems(r.id, "harvest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	var file, contact, kv, row *HarvestRecord
+	for _, it := range items {
+		var rec HarvestRecord
+		if json.Unmarshal([]byte(it.Data), &rec) != nil {
+			continue
+		}
+		kinds[rec.Kind]++
+		switch {
+		case rec.Kind == hFile && strings.HasSuffix(rec.URL, "thesis2024.pdf"):
+			file = &rec
+		case rec.Kind == hContact && rec.Type == "email":
+			contact = &rec
+		case rec.Kind == hKV && rec.Label == "database":
+			kv = &rec
+		case rec.Kind == hTable && len(rec.Fields) == 3:
+			row = &rec
+		}
+	}
+	if kinds[hFile] < 2 || kinds[hContact] < 2 || kinds[hKV] < 1 || kinds[hTable] < 1 {
+		t.Fatalf("harvest kinds: %v", kinds)
+	}
+	if file == nil || file.Size != 2621440 || file.Modified != "2024-03-01 09:00" {
+		t.Errorf("file record from the listing row: %+v", file)
+	}
+	if contact == nil || contact.Value != "registrar@uphsl.test" {
+		t.Errorf("contact record: %+v", contact)
+	}
+	if kv == nil || kv.Value != "databank_prod" {
+		t.Errorf("kv record: %+v", kv)
+	}
+	if row == nil || len(row.Fields) != 3 || row.Fields[1].Name != "Date" || row.Fields[1].Value != "2024-03-01 09:00" {
+		t.Errorf("table row binding: %+v", row)
+	}
+
+	// read-time grouping merges contacts across pages and reports counts
+	rep, err := BuildHarvestReport(st, r.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Contacts) != 2 || rep.Counts[hContact] != 2 {
+		t.Fatalf("report contacts: %d (%v)", len(rep.Contacts), rep.Counts)
+	}
+	if len(rep.Files) != 2 || rep.Counts[hFile] != 2 {
+		t.Fatalf("report files: %d", len(rep.Files))
+	}
+}
+
+func TestListingMetaParsesApacheRow(t *testing.T) {
+	body := `<tr><td valign="top"><a href="big.psd">big.psd</a>         </td>` +
+		`<td align="right">2022-09-19 10:16  </td><td align="right"> 13M</td></tr>`
+	size, mod := listingMeta(body, "http://x.test/images/big.psd")
+	if size != 13*1024*1024 {
+		t.Errorf("size %d, want 13M", size)
+	}
+	if mod != "2022-09-19 10:16" {
+		t.Errorf("modified %q", mod)
+	}
+	if s, m := listingMeta("no match here", "http://x.test/x.pdf"); s != 0 || m != "" {
+		t.Errorf("missing rows must be honest zeros: %d %q", s, m)
+	}
+}
+
+func TestMineDocument(t *testing.T) {
+	pdf := []byte(`%PDF-1.4 ... /Author (Anna Cruz) /Title (Thesis 2024) ...`)
+	got := mineDocument(pdf)
+	if !strings.Contains(got, "author: Anna Cruz") || !strings.Contains(got, "title: Thesis 2024") {
+		t.Errorf("pdf mining: %q", got)
+	}
+	if got := mineDocument([]byte("not a doc")); got != "" {
+		t.Errorf("plain body should mine nothing: %q", got)
 	}
 }
 

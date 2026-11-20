@@ -921,7 +921,7 @@ func smokeAPI(base, token string) {
 		"/api/workspaces", "/api/queue", "/api/scrapes", "/api/repeater/tabs",
 		"/api/scans/{id}", "/api/scans/{id}/findings", "/api/scans/{id}/assets",
 		"/api/scans/{id}/profile", "/api/scans/{id}/reasoning", "/api/scans/{id}/notes",
-		"/api/scans/{id}/report?format=md",
+		"/api/scans/{id}/report?format=md", "/api/scrapes/{sid}/harvest",
 	}
 	_, raw := apiCall(base, token, "GET", "/api/scans", nil)
 	var scans []map[string]any
@@ -929,12 +929,24 @@ func smokeAPI(base, token string) {
 	if json.Unmarshal(raw, &scans) == nil && len(scans) > 0 {
 		scanID, _ = scans[0]["id"].(string)
 	}
+	_, raw = apiCall(base, token, "GET", "/api/scrapes", nil)
+	var scrapes []map[string]any
+	scrapeID := ""
+	if json.Unmarshal(raw, &scrapes) == nil && len(scrapes) > 0 {
+		scrapeID, _ = scrapes[0]["id"].(string)
+	}
 	for _, ep := range endpoints {
 		if strings.Contains(ep, "{id}") {
 			if scanID == "" {
 				continue
 			}
 			ep = strings.ReplaceAll(ep, "{id}", scanID)
+		}
+		if strings.Contains(ep, "{sid}") {
+			if scrapeID == "" {
+				continue
+			}
+			ep = strings.ReplaceAll(ep, "{sid}", scrapeID)
 		}
 		code, body := apiCall(base, token, "GET", ep, nil)
 		if code != 200 {

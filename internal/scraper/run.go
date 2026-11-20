@@ -110,10 +110,13 @@ func newRun(st *storage.Store, target, workspaceID string, opts Options, ss *Scr
 	return r, nil
 }
 
-// run executes the three stages and finalizes the record. All stage
+// run executes the stages and finalizes the record. All stage
 // helpers are sequential — the scrape is deliberately serialized.
 func (r *Run) run() {
 	scripts, manifests := r.stageCrawl()
+	if r.ctx.Err() == nil && r.opts.DownloadFiles && r.opts.harvestOn() {
+		r.stageHarvestDownloads() // opt-in: fetch cataloged docs, mine metadata
+	}
 	if r.ctx.Err() == nil {
 		apiCandidates, fingerprint := r.stageBundles(scripts)
 		if r.ctx.Err() == nil && r.opts.ProbeAPIs {
@@ -260,6 +263,7 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 
 	seenScript := map[string]bool{}
 	seenManifest := map[string]bool{}
+	hc := &harvestCounters{}
 	first := true
 
 	bfs := func() {
@@ -310,6 +314,13 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 			r.stat.PagesDone++
 			r.stat.PagesFound = r.stat.PagesDone
 			r.mu.Unlock()
+
+			// the harvest pass rides the crawl: records persist as
+			// captured, so a stop keeps partial harvests like everything
+			// else
+			if r.opts.harvestOn() && (page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin) {
+				r.harvestPage(u.String(), page, body, hc)
+			}
 
 			for _, s := range page.Scripts {
 				if !seenScript[s] {

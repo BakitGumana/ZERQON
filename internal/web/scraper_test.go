@@ -130,6 +130,64 @@ func TestScrapeExportUnknownID(t *testing.T) {
 	}
 }
 
+func TestScrapeHarvestEndpoint(t *testing.T) {
+	api, _ := wsTestServer(t)
+	// a site with an email, a table and a kv leak: the harvest endpoint
+	// returns them grouped, with honest zero counts when nothing matched
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<html><head><title>Harvest me</title></head><body>
+			<p>Mail hr@corp.test about version: 3.2.1</p>
+			<p>%s</p><a href="/about">about</a>
+			<table><tr><th>ID</th></tr><tr><td>77</td></tr></table></body></html>`,
+			strings.Repeat("filler ", 120))
+	})
+	mux.HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<html><body><h1>About</h1><p>%s</p></body></html>`, strings.Repeat("about ", 120))
+	})
+	site := httptest.NewServer(mux)
+	t.Cleanup(site.Close)
+
+	resp, body := doJSON(t, "POST", api.URL+"/api/scrape", map[string]any{
+		"target": site.URL, "max_pages": 2,
+	})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("start: %d %v", resp.StatusCode, body)
+	}
+	id, _ := body["scrape_id"].(string)
+	waitScraperDone(t, api)
+
+	_, rep := doJSON(t, "GET", api.URL+"/api/scrapes/"+id+"/harvest", nil)
+	counts, _ := rep["counts"].(map[string]any)
+	if counts == nil {
+		t.Fatalf("no counts: %v", rep)
+	}
+	if n, _ := counts["contact"].(float64); n < 1 {
+		t.Errorf("contact count: %v", counts)
+	}
+	if n, _ := counts["table-row"].(float64); n < 1 {
+		t.Errorf("table-row count: %v", counts)
+	}
+	if n, _ := counts["kv"].(float64); n < 1 {
+		t.Errorf("kv count: %v", counts)
+	}
+	contacts, _ := rep["contacts"].([]any)
+	if len(contacts) > 0 {
+		c, _ := contacts[0].(map[string]any)
+		if c["value"] != "hr@corp.test" {
+			t.Errorf("contact value: %v", c["value"])
+		}
+	}
+
+	// unknown id -> 404
+	resp404, _ := doJSON(t, "GET", api.URL+"/api/scrapes/nope/harvest", nil)
+	if resp404.StatusCode != http.StatusNotFound {
+		t.Errorf("harvest unknown: %d, want 404", resp404.StatusCode)
+	}
+}
+
 func TestScrapeExportHeadersAndRedaction(t *testing.T) {
 	api, _ := wsTestServer(t)
 	site := slowSite(t)

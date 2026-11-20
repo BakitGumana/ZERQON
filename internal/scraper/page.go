@@ -20,6 +20,7 @@ type Page struct {
 	Links     []Link            `json:"links,omitempty"`
 	Images    []string          `json:"images,omitempty"`
 	Forms     []Form            `json:"forms,omitempty"`
+	Tables    []Table           `json:"tables,omitempty"`
 	Comments  []string          `json:"comments,omitempty"`
 	Emails    []PII             `json:"emails,omitempty"`
 	Phones    []PII             `json:"phones,omitempty"`
@@ -28,6 +29,17 @@ type Page struct {
 	Manifest  string            `json:"manifest,omitempty"` // rel=manifest URL if present
 	HTMLLen   int               `json:"html_length"`
 	FetchedAt time.Time         `json:"fetched_at"`
+}
+
+// Table is one HTML table's shape: the first row's cells become the
+// headers when they are <th>, otherwise data rows carry positional
+// column names. The harvester turns rows into records; a databank is
+// mostly tables, and the digest used to skip them entirely.
+type Table struct {
+	Headers []string   `json:"headers,omitempty"`
+	Rows    [][]string `json:"rows,omitempty"`
+	Trunc   bool       `json:"truncated,omitempty"` // row cap hit
+	thFirst bool       `json:"-"`                   // first row was <th> cells
 }
 
 // Heading is one h1-h6 with its level.

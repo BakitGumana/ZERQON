@@ -106,3 +106,49 @@ func scrubSecrets(s string, raws []string) string {
 	}
 	return s
 }
+
+// RedactHarvest masks a harvest report in place for exports: contact
+// values by type, PII shapes inside table cells / kv values / contexts /
+// document metadata. URLs keep their shape (they are addresses, not
+// identities) but get scrubbed for embedded PII.
+func RedactHarvest(rep *HarvestReport) {
+	maskVal := func(typ, v string) string {
+		switch typ {
+		case "email":
+			return MaskEmail(v)
+		case "phone":
+			return MaskPhone(v)
+		default:
+			return v // social URLs are public addresses
+		}
+	}
+	for i := range rep.Contacts {
+		c := &rep.Contacts[i]
+		c.Value = maskVal(c.Type, c.Value)
+		c.Context = scrubPII(c.Context)
+		for j := range c.Sources {
+			c.Sources[j] = scrubPII(c.Sources[j])
+		}
+	}
+	for i := range rep.Files {
+		f := &rep.Files[i]
+		f.URL = scrubPII(f.URL)
+		f.Source = scrubPII(f.Source)
+		f.Mined = scrubPII(f.Mined)
+	}
+	for i := range rep.Rows {
+		row := &rep.Rows[i]
+		row.Source = scrubPII(row.Source)
+		for j := range row.Fields {
+			row.Fields[j].Value = scrubPII(row.Fields[j].Value)
+		}
+	}
+	for i := range rep.KV {
+		k := &rep.KV[i]
+		k.Value = scrubPII(k.Value)
+		k.Context = scrubPII(k.Context)
+		for j := range k.Sources {
+			k.Sources[j] = scrubPII(k.Sources[j])
+		}
+	}
+}

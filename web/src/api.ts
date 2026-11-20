@@ -425,8 +425,37 @@ export type ScrapeStartBody = {
   probe_apis?: boolean;
   probe_params?: boolean;
   probe_options?: boolean;
+  harvest?: boolean;
+  download_files?: boolean;
   cookie?: string;
   bearer?: string;
+};
+
+// HarvestRecord mirrors the Go scraper.HarvestRecord — one harvested
+// datum (table row, contact, exposed document, or label:value finding).
+export type HarvestRecord = {
+  kind: string; // table-row | contact | file | kv
+  type?: string; // contact: email | phone | social
+  source: string;
+  label?: string;
+  value?: string;
+  context?: string;
+  fields?: Array<{ name: string; value: string }>;
+  url?: string;
+  ext?: string;
+  size_bytes?: number;
+  last_modified?: string;
+  content_type?: string;
+  mined?: string;
+  sources?: string[];
+};
+
+export type HarvestReport = {
+  contacts?: HarvestRecord[];
+  files?: HarvestRecord[];
+  rows?: HarvestRecord[];
+  kv?: HarvestRecord[];
+  counts: Record<string, number>;
 };
 
 // ScrapeDigest mirrors the Go scraper.Page digest (JSON per page).
@@ -442,6 +471,7 @@ export type ScrapeDigest = {
   links?: Array<{ href: string; text?: string; kind: string; internal: boolean }>;
   images?: string[];
   forms?: Array<{ action?: string; method?: string; fields?: Array<{ name: string; type?: string; required?: boolean }> }>;
+  tables?: Array<{ headers?: string[]; rows?: string[][]; truncated?: boolean }>;
   comments?: string[];
   emails?: Array<{ value: string; context?: string }>;
   phones?: Array<{ value: string; context?: string }>;
@@ -672,6 +702,7 @@ export const api = {
     req<{ scrape: ScrapeRow; pages: ScrapePageMeta[]; bundles: ScrapeItem[]; apis: ScrapeItem[]; manifests: ScrapeItem[] }>(`/api/scrapes/${id}`),
   getScrapePage: (id: string, pageID: number) =>
     req<{ page: ScrapeDigest; html: string }>(`/api/scrapes/${id}/pages/${pageID}`),
+  scrapeHarvest: (id: string) => req<HarvestReport>(`/api/scrapes/${id}/harvest`),
   scrapeStop: (id: string) =>
     req<ScrapeStatus>(`/api/scrapes/${id}/stop`, {
       method: "POST",

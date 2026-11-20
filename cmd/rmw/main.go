@@ -1,9 +1,10 @@
 // Command rmw is the v2 Go implementation of Roast My Website.
 //
 // Build: go build -o dist/rmw ./cmd/rmw        (Linux)
-//        go build -o dist/rmw.exe ./cmd/rmw    (Windows — -o uses the
-//        path verbatim: without .exe you get an extensionless file and
-//        the real exe keeps running stale code)
+//
+//	go build -o dist/rmw.exe ./cmd/rmw    (Windows — -o uses the
+//	path verbatim: without .exe you get an extensionless file and
+//	the real exe keeps running stale code)
 //
 // On Windows, double-clicking the exe (no arguments, launched from
 // Explorer) starts the web console interactively instead of showing the

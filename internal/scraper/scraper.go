@@ -34,14 +34,17 @@ import (
 )
 
 // Options are the operator-tunable limits for one scrape. Zero values
-// normalize to the plan's defaults.
+// normalize to the plan's defaults. Harvest is a pointer so the API can
+// distinguish "unset" (default ON) from an explicit opt-out.
 type Options struct {
-	MaxPages    int  `json:"max_pages"`     // 1..500, default 50
-	MaxTotalMB  int  `json:"max_total_mb"`  // hard byte ceiling, default 200
-	RawHTML     bool `json:"raw_html"`      // store gzip'd HTML per page (default on)
-	ProbeAPIs   bool `json:"probe_apis"`    // Stage C: same-host API walk (default on)
-	ProbeParams bool `json:"probe_params"`  // limit/skip/fields variants on 200 paths
-	ProbeOpts   bool `json:"probe_options"` // opt-in OPTIONS Allow probe (default off)
+	MaxPages      int   `json:"max_pages"`         // 1..500, default 50
+	MaxTotalMB    int   `json:"max_total_mb"`      // hard byte ceiling, default 200
+	RawHTML       bool  `json:"raw_html"`          // store gzip'd HTML per page (default on)
+	ProbeAPIs     bool  `json:"probe_apis"`        // Stage C: same-host API walk (default on)
+	ProbeParams   bool  `json:"probe_params"`      // limit/skip/fields variants on 200 paths
+	ProbeOpts     bool  `json:"probe_options"`     // opt-in OPTIONS Allow probe (default off)
+	Harvest       *bool `json:"harvest,omitempty"` // harvest pass (default on)
+	DownloadFiles bool  `json:"download_files"`    // opt-in document downloads (default off)
 }
 
 // normalize fills defaults and clamps extremes so a bad request cannot
@@ -61,6 +64,9 @@ func (o Options) normalize() Options {
 	}
 	return o
 }
+
+// harvestOn reports whether the harvest pass should run (default on).
+func (o Options) harvestOn() bool { return o.Harvest == nil || *o.Harvest }
 
 // Stage caps from the locked plan. They are constants, not options: the
 // caps are the safety story, and the tests assert them.
@@ -84,6 +90,18 @@ const (
 	// pages (an admin panel, a backup dir, a debug script) are linked
 	// from nowhere, so no crawl or sitemap can find them
 	maxDictProbes = 50
+	// Stage A harvest: what one run may record. Caps are the safety
+	// story; the tests assert them.
+	maxTablesPerPage  = 20
+	maxRowsPerTable   = 50
+	maxColsPerRow     = 12
+	maxCellLen        = 200
+	maxHarvestRows    = 500  // table rows across the run
+	maxHarvestRecords = 1000 // harvest items across the run (all kinds)
+	maxFileCatalog    = 200  // cataloged documents
+	maxDocDownloads   = 20   // opt-in document downloads per run
+	maxDocDownloadMB  = 20   // per-file download cap
+	maxKVPerPage      = 20   // label:value findings per page
 	// seeds always fetched: target, robots.txt, sitemap.xml, manifest.json
 )
 

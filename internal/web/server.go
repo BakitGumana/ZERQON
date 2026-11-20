@@ -119,6 +119,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scrape", s.scrapeStatus)
 	mux.HandleFunc("GET /api/scrapes", s.listScrapes)
 	mux.HandleFunc("GET /api/scrapes/{id}", s.getScrape)
+	mux.HandleFunc("GET /api/scrapes/{id}/harvest", s.getScrapeHarvest)
 	mux.HandleFunc("GET /api/scrapes/{id}/pages/{pid}", s.getScrapePage)
 	mux.HandleFunc("POST /api/scrapes/{id}/stop", s.stopScrape)
 	mux.HandleFunc("DELETE /api/scrapes/{id}", s.deleteScrape)

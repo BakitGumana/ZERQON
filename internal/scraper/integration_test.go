@@ -26,6 +26,7 @@ type countedSite struct {
 	ext     *httptest.Server // the foreign host a page links to
 	mu      sync.Mutex
 	methods map[string]int
+	docHits int // /docs/manual.pdf fetches: must stay 0 with downloads off
 }
 
 func newCountedSite(t *testing.T) *countedSite {
@@ -54,8 +55,19 @@ func newCountedSite(t *testing.T) *countedSite {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprintf(w, `<html><head><title>Products</title></head><body><h1>Products</h1>
 			<p>%s</p><a href="/">Home</a><img src="/img/logo.png">
+			<a href="/docs/manual.pdf">manual</a>
+			<table><tr><th>SKU</th><th>Name</th></tr><tr><td>A-1</td><td>Widget</td></tr></table>
 			<form action="/search" method="get"><input name="q" type="text"><input name="cat" type="text"></form>
 			</body></html>`, strings.Repeat("product text ", 60))
+	})
+	// the harvested document: cataloged, and downloaded ONLY when the
+	// operator opted in — the default run must never fetch it
+	mux.HandleFunc("/docs/manual.pdf", func(w http.ResponseWriter, r *http.Request) {
+		cs.mu.Lock()
+		cs.docHits++
+		cs.mu.Unlock()
+		w.Header().Set("Content-Type", "application/pdf")
+		_, _ = w.Write([]byte("%PDF-1.4 /Author (Doc Author) /Title (Manual)"))
 	})
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -271,6 +283,51 @@ func TestFullScrapeRun(t *testing.T) {
 		if len(htmlGz) == 0 || !strings.Contains(string(Gunzip(htmlGz)), "<html") {
 			t.Errorf("raw HTML missing for %s", pm.URL)
 		}
+	}
+
+	// harvest: contacts from the index, a table row + a cataloged
+	// document from /products — and downloads OFF means the document
+	// was never fetched (catalog-only by contract)
+	harvest, err := st.ListScrapeItems(final.ScrapeID, "harvest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hkinds := map[string]int{}
+	var doc *HarvestRecord
+	for _, it := range harvest {
+		var rec HarvestRecord
+		if json.Unmarshal([]byte(it.Data), &rec) == nil {
+			hkinds[rec.Kind]++
+			if rec.Kind == hFile && strings.HasSuffix(rec.URL, "/docs/manual.pdf") {
+				doc = &rec
+			}
+		}
+	}
+	if hkinds[hContact] < 1 { // sales@acme.test from the index page
+		t.Errorf("harvest contacts: %v", hkinds)
+	}
+	if hkinds[hTable] < 1 { // the /products table row
+		t.Errorf("harvest table rows: %v", hkinds)
+	}
+	if doc == nil {
+		t.Errorf("document not cataloged: %v", hkinds)
+	} else if doc.Mined != "" || doc.ContentType != "" {
+		t.Errorf("downloads are opt-in — the doc must not be fetched/mined: %+v", doc)
+	}
+	cs.mu.Lock()
+	hits := cs.docHits
+	cs.mu.Unlock()
+	if hits != 0 {
+		t.Errorf("the document was fetched %d time(s) with downloads off", hits)
+	}
+
+	// the grouped report agrees with the raw items
+	rep, err := BuildHarvestReport(st, final.ScrapeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Counts[hContact] != hkinds[hContact] || rep.Counts[hFile] != hkinds[hFile] {
+		t.Errorf("report counts disagree with items: %v vs %v", rep.Counts, hkinds)
 	}
 
 	// Stage B: the bundle was mined with full fidelity in the STORE

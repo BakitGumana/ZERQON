@@ -46,6 +46,11 @@ func BuildExport(st *storage.Store, scrapeID, format string) (*Export, error) {
 	if err != nil {
 		return nil, err
 	}
+	harvest, err := BuildHarvestReport(st, scrapeID)
+	if err != nil {
+		return nil, err
+	}
+	RedactHarvest(harvest)
 
 	// decode + redact once, reuse across formats
 	var redactedPages []Page
@@ -75,24 +80,25 @@ func BuildExport(st *storage.Store, scrapeID, format string) (*Export, error) {
 	base := fmt.Sprintf("scrape-%s", scrapeID[:8])
 	switch strings.ToLower(format) {
 	case "json":
-		return exportJSON(row, redactedPages, redactedBundles, redactedAPIs, base)
+		return exportJSON(row, redactedPages, redactedBundles, redactedAPIs, harvest, base)
 	case "md", "markdown":
-		return exportMarkdown(row, redactedPages, redactedBundles, redactedAPIs, base)
+		return exportMarkdown(row, redactedPages, redactedBundles, redactedAPIs, harvest, base)
 	case "csv":
 		return exportCSV(row, redactedPages, base)
 	case "zip":
-		return exportZip(st, scrapeID, row, redactedPages, redactedBundles, redactedAPIs, base)
+		return exportZip(st, scrapeID, row, redactedPages, redactedBundles, redactedAPIs, harvest, base)
 	default:
 		return nil, fmt.Errorf("unknown format %q (json|md|csv|zip)", format)
 	}
 }
 
-func exportJSON(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, base string) (*Export, error) {
+func exportJSON(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, base string) (*Export, error) {
 	doc := map[string]any{
 		"scrape":  row,
 		"pages":   pages,
 		"bundles": bundles,
 		"apis":    apis,
+		"harvest": harvest,
 		"notice":  "PII and secrets are redacted in this export (full values are console-only)",
 	}
 	b, err := json.MarshalIndent(doc, "", "  ")
@@ -102,7 +108,7 @@ func exportJSON(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []
 	return &Export{Filename: base + ".json", ContentType: "application/json", Body: b}, nil
 }
 
-func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, base string) (*Export, error) {
+func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, base string) (*Export, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Scrape — %s\n\n", row.Target)
 	fmt.Fprintf(&b, "- status: %s (%s)\n", row.Status, row.StopWhy)
@@ -169,7 +175,54 @@ func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, api
 		}
 	}
 
+	if harvest != nil && (len(harvest.Contacts) > 0 || len(harvest.Files) > 0 || len(harvest.Rows) > 0 || len(harvest.KV) > 0) {
+		b.WriteString("\n## Harvest\n\n")
+		fmt.Fprintf(&b, "- contacts: %d · documents: %d · table records: %d · findings: %d\n\n",
+			len(harvest.Contacts), len(harvest.Files), len(harvest.Rows), len(harvest.KV))
+		if len(harvest.Contacts) > 0 {
+			b.WriteString("### Contacts\n\n| Type | Value | Seen on |\n|---|---|---|\n")
+			for _, c := range harvest.Contacts {
+				fmt.Fprintf(&b, "| %s | `%s` | %d page(s) |\n", c.Type, mdCell(c.Value), len(c.Sources))
+			}
+			b.WriteString("\n")
+		}
+		if len(harvest.Files) > 0 {
+			b.WriteString("### Documents exposed\n\n| URL | Size | Last modified | Metadata |\n|---|---|---|---|\n")
+			for _, f := range harvest.Files {
+				fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", mdCell(f.URL), humanBytes(f.Size), mdCell(f.Modified), mdCell(f.Mined))
+			}
+			b.WriteString("\n")
+		}
+		if len(harvest.KV) > 0 {
+			b.WriteString("### Findings (label: value)\n\n| Label | Value | Source |\n|---|---|---|\n")
+			for _, k := range harvest.KV {
+				fmt.Fprintf(&b, "| %s | `%s` | `%s` |\n", mdCell(k.Label), mdCell(k.Value), mdCell(k.Source))
+			}
+			b.WriteString("\n")
+		}
+		if len(harvest.Rows) > 0 {
+			fmt.Fprintf(&b, "### Table records: %d\n\nFull rows live in the JSON export and the console.\n\n", len(harvest.Rows))
+		}
+	}
+
 	return &Export{Filename: base + ".md", ContentType: "text/markdown; charset=utf-8", Body: []byte(b.String())}, nil
+}
+
+// humanBytes renders a byte count for exports (0 renders empty).
+func humanBytes(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1fG", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1fM", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1fK", float64(n)/(1<<10))
+	default:
+		return fmt.Sprintf("%dB", n)
+	}
 }
 
 func exportCSV(row *storage.ScrapeRow, pages []Page, base string) (*Export, error) {
@@ -183,10 +236,10 @@ func exportCSV(row *storage.ScrapeRow, pages []Page, base string) (*Export, erro
 	return &Export{Filename: base + "-pages.csv", ContentType: "text/csv; charset=utf-8", Body: []byte(b.String())}, nil
 }
 
-// exportZip bundles the redacted JSON dump + every stored raw HTML page
-// for offline replay.
-func exportZip(st *storage.Store, scrapeID string, row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, base string) (*Export, error) {
-	jsonPart, err := exportJSON(row, pages, bundles, apis, base)
+// exportZip bundles the redacted JSON dump, a flat harvest.csv, and every
+// stored raw HTML page for offline replay.
+func exportZip(st *storage.Store, scrapeID string, row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, base string) (*Export, error) {
+	jsonPart, err := exportJSON(row, pages, bundles, apis, harvest, base)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +252,11 @@ func exportZip(st *storage.Store, scrapeID string, row *storage.ScrapeRow, pages
 
 	if f, err := w.Create(jsonPart.Filename); err == nil {
 		_, _ = f.Write(jsonPart.Body)
+	}
+	if csv := harvestCSV(harvest); len(csv) > 0 {
+		if f, err := w.Create("harvest.csv"); err == nil {
+			_, _ = f.Write(csv)
+		}
 	}
 	for i, pm := range meta {
 		digest, htmlGz, err := st.GetScrapePage(scrapeID, pm.ID)
@@ -216,6 +274,36 @@ func exportZip(st *storage.Store, scrapeID string, row *storage.ScrapeRow, pages
 		return nil, err
 	}
 	return &Export{Filename: base + ".zip", ContentType: "application/zip", Body: buf.Bytes()}, nil
+}
+
+// harvestCSV renders the grouped harvest as one flat CSV (empty when
+// nothing was harvested). Values are already redacted by the caller.
+func harvestCSV(harvest *HarvestReport) []byte {
+	if harvest == nil {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("kind,type_or_label,value_or_url,source,size,last_modified,mined\n")
+	for _, c := range harvest.Contacts {
+		fmt.Fprintf(&b, "contact,%q,%q,%d,,,\n", c.Type, c.Value, len(c.Sources))
+	}
+	for _, f := range harvest.Files {
+		fmt.Fprintf(&b, "file,,%q,,%s,%q,%q\n", f.URL, humanBytes(f.Size), f.Modified, f.Mined)
+	}
+	for _, k := range harvest.KV {
+		fmt.Fprintf(&b, "kv,%q,%q,%s,,,\n", k.Label, k.Value, k.Source)
+	}
+	for _, r := range harvest.Rows {
+		var cells []string
+		for _, f := range r.Fields {
+			cells = append(cells, f.Name+"="+f.Value)
+		}
+		fmt.Fprintf(&b, "table-row,,%q,%s,,,\n", strings.Join(cells, " | "), r.Source)
+	}
+	if b.Len() == len("kind,type_or_label,value_or_url,source,size,last_modified,mined\n") {
+		return nil
+	}
+	return []byte(b.String())
 }
 
 // slug turns a URL into a safe filename component.
