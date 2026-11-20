@@ -279,6 +279,14 @@ func stripTags(s string) string {
 
 // ---- opt-in document downloads -------------------------------------------
 
+// mineableExts are the document types the metadata miners understand.
+// Downloads exist FOR the mining — a PNG or a 19MB PSD yields nothing,
+// so the download stage skips everything else (they stay cataloged).
+var mineableExts = map[string]bool{
+	".pdf": true, ".doc": true, ".docx": true, ".xls": true,
+	".xlsx": true, ".ppt": true, ".pptx": true,
+}
+
 // stageHarvestDownloads fetches cataloged documents (opt-in), mines their
 // metadata, and updates the file records. GETs only, per-file cap, the
 // run's byte ceiling still applies through addBytes.
@@ -295,6 +303,9 @@ func (r *Run) stageHarvestDownloads() {
 		var rec HarvestRecord
 		if json.Unmarshal([]byte(it.Data), &rec) != nil || rec.Kind != hFile || rec.Mined != "" {
 			continue
+		}
+		if !mineableExts[strings.ToLower(rec.Ext)] {
+			continue // nothing to mine in an image/archive/db dump
 		}
 		if rec.Size > maxDocDownloadMB*1024*1024 {
 			continue // known-oversize: never fetched

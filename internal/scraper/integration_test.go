@@ -26,7 +26,8 @@ type countedSite struct {
 	ext     *httptest.Server // the foreign host a page links to
 	mu      sync.Mutex
 	methods map[string]int
-	docHits int // /docs/manual.pdf fetches: must stay 0 with downloads off
+	docHits int // /docs/manual.pdf fetches
+	pngHits int // /downloads/pic.png fetches: never mineable, never downloaded
 }
 
 func newCountedSite(t *testing.T) *countedSite {
@@ -68,6 +69,20 @@ func newCountedSite(t *testing.T) *countedSite {
 		cs.mu.Unlock()
 		w.Header().Set("Content-Type", "application/pdf")
 		_, _ = w.Write([]byte("%PDF-1.4 /Author (Doc Author) /Title (Manual)"))
+	})
+	// a directory listing with an image: cataloged, but downloads must
+	// skip it (nothing to mine in a PNG)
+	mux.HandleFunc("/downloads/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><head><title>Index of /downloads</title></head><body>
+			<h1>Index of /downloads</h1><a href="pic.png">pic.png</a></body></html>`)
+	})
+	mux.HandleFunc("/downloads/pic.png", func(w http.ResponseWriter, r *http.Request) {
+		cs.mu.Lock()
+		cs.pngHits++
+		cs.mu.Unlock()
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte{0x89, 'P', 'N', 'G'})
 	})
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -447,6 +462,56 @@ func TestFullScrapeRun(t *testing.T) {
 	}
 	if pg, _ := st.ListScrapePages(final.ScrapeID); len(pg) != 0 {
 		t.Errorf("cascade left %d pages", len(pg))
+	}
+}
+
+func TestScrapeDownloadsOptIn(t *testing.T) {
+	cs := newCountedSite(t)
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "scrape-dl.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	m := NewManager(st)
+	if _, err := m.Start(cs.srv.URL, "default", Options{
+		MaxPages: 20, RawHTML: true, ProbeAPIs: true, DownloadFiles: true,
+	}, &ScrapeSettings{Rate: 200}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	final := waitScrape(t, m, 60*time.Second)
+	if final.Status != "finished" {
+		t.Fatalf("final %q (%s)", final.Status, final.StopWhy)
+	}
+	cs.assertGETOnly(t)
+
+	harvest, _ := st.ListScrapeItems(final.ScrapeID, "harvest")
+	var pdf, png *HarvestRecord
+	for _, it := range harvest {
+		var rec HarvestRecord
+		if json.Unmarshal([]byte(it.Data), &rec) == nil && rec.Kind == hFile {
+			if strings.HasSuffix(rec.URL, "/docs/manual.pdf") {
+				pdf = &rec
+			}
+			if strings.HasSuffix(rec.URL, "/downloads/pic.png") {
+				png = &rec
+			}
+		}
+	}
+	if pdf == nil || !strings.Contains(pdf.Mined, "author: Doc Author") {
+		t.Errorf("opt-in download should mine the PDF: %+v", pdf)
+	}
+	if png == nil {
+		t.Error("the image should stay cataloged even though downloads skip it")
+	}
+	cs.mu.Lock()
+	doc, pic := cs.docHits, cs.pngHits
+	cs.mu.Unlock()
+	if doc != 1 {
+		t.Errorf("pdf fetched %d times, want exactly 1", doc)
+	}
+	if pic != 0 {
+		t.Errorf("the image was downloaded %d time(s) — unmineable files must be skipped", pic)
 	}
 }
 
