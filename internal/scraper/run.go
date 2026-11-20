@@ -209,8 +209,9 @@ var pathDict = []string{
 	// common scripts (PHP hosts are the recurring case)
 	"admin.php", "config.php", "dashboard.php", "db.php", "home.php",
 	"info.php", "install.php", "list.php", "login.php", "main.php",
-	"phpinfo.php", "register.php", "search.php", "status.php", "test.php",
-	"upload.php", "user.php", "view.php",
+	"phpinfo.php", "register.php", "registration.php", "search.php",
+	"sign-up.php", "signup.php", "status.php", "test.php", "upload.php",
+	"user.php", "view.php",
 	// high-value recon paths
 	".env", ".git/HEAD", "server-status",
 }
