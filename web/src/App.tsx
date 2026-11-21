@@ -460,7 +460,7 @@ export default function App() {
   // workspace; the active one is remembered across restarts ----
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWs, setActiveWs] = useState<string>(() => {
-    try { return localStorage.getItem("rmw.workspace") || ""; } catch { return ""; }
+    try { return localStorage.getItem("zerqon.workspace") || ""; } catch { return ""; }
   });
   useEffect(() => {
     api.listWorkspaces().then((ws) => {
@@ -470,7 +470,7 @@ export default function App() {
   }, [refresh]);
   const pickWorkspace = (id: string) => {
     setActiveWs(id);
-    try { localStorage.setItem("rmw.workspace", id); } catch { /* ignore */ }
+    try { localStorage.setItem("zerqon.workspace", id); } catch { /* ignore */ }
     setRefresh((n) => n + 1);
   };
 
@@ -499,7 +499,7 @@ export default function App() {
   // were readable by any local process or browser extension).
   const [opts, setOpts] = useState<ScanOptions>(() => {
     try {
-      const raw = localStorage.getItem("rmw.scanopts");
+      const raw = localStorage.getItem("zerqon.scanopts");
       if (raw) {
         const parsed = JSON.parse(raw);
         return { ...defaultScanOptions, ...parsed, auth_cookie: "", auth_password: "" };
@@ -512,7 +512,7 @@ export default function App() {
       const next = { ...prev, [k]: v };
       // strip credentials before persisting: memory-only per audit H-5
       const safe = { ...next, auth_cookie: "", auth_password: "" };
-      try { localStorage.setItem("rmw.scanopts", JSON.stringify(safe)); } catch { /* ignore */ }
+      try { localStorage.setItem("zerqon.scanopts", JSON.stringify(safe)); } catch { /* ignore */ }
       return next;
     });
   };
@@ -593,16 +593,16 @@ export default function App() {
   // consumed by the Repeater screen as a new prefilled tab
   const [repSeed, setRepSeed] = useState<{ method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string } | null>(null);
   const flag = (k: string): boolean => {
-    try { return Boolean(JSON.parse(localStorage.getItem("rmw.flags") || "{}")[k]); } catch { return false; }
+    try { return Boolean(JSON.parse(localStorage.getItem("zerqon.flags") || "{}")[k]); } catch { return false; }
   };
   const setFlag = (k: string) => {
     try {
-      const f = JSON.parse(localStorage.getItem("rmw.flags") || "{}");
-      if (!f[k]) { f[k] = true; localStorage.setItem("rmw.flags", JSON.stringify(f)); }
+      const f = JSON.parse(localStorage.getItem("zerqon.flags") || "{}");
+      if (!f[k]) { f[k] = true; localStorage.setItem("zerqon.flags", JSON.stringify(f)); }
     } catch { /* ignore */ }
   };
   const [onboarded, setOnboarded] = useState(() => {
-    try { return Boolean(localStorage.getItem("rmw.onboarded")); } catch { return false; }
+    try { return Boolean(localStorage.getItem("zerqon.onboarded")); } catch { return false; }
   });
 
   // close the mobile rail whenever the destination changes
@@ -926,7 +926,7 @@ export default function App() {
                   exported: flag("exported"),
                 }}
                 onDismiss={() => {
-                  try { localStorage.setItem("rmw.onboarded", "1"); } catch { /* ignore */ }
+                  try { localStorage.setItem("zerqon.onboarded", "1"); } catch { /* ignore */ }
                   setOnboarded(true);
                 }}
               />

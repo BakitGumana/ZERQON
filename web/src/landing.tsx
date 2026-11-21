@@ -7,7 +7,7 @@ import { authedURL } from "./api";
 // stay under ~52 chars so the window never wraps mid-story. Written
 // mission-agnostic; Phase 6 re-words the log lines to mission language.
 const termScript = (modules: number): Array<[string, string]> => [
-  ["in", "$ rmw roast https://target.example --i-have-permission"],
+  ["in", "$ zerqon roast https://target.example --i-have-permission"],
   ["start", `mission · analyst · ${modules} modules queued`],
   ["info", "brain · 14 params classified · 2 object-ids"],
   ["info", "brain · noise p50 42ms · variance 3%"],
@@ -75,7 +75,7 @@ function Terminal(props: { modules: number }) {
 
   return (
     <div className="term">
-      <div className="term-head"><i /><i /><i /><span className="tname">rmw — the scanner thinking out loud</span></div>
+      <div className="term-head"><i /><i /><i /><span className="tname">zerqon — the scanner thinking out loud</span></div>
       <div className="term-body mono" ref={bodyRef}>
         {lines.map((l, i) => (
           <div key={i} className={`tline ${l.cls}`}>
@@ -133,8 +133,7 @@ export default function Landing({
 
       <nav className="land-nav">
         <div className="land-brand">
-          <span className="dot" />
-          <b>ZERQON</b>
+          <img src="/zerqon-logo.svg" alt="ZERQON" className="logo-img land-logo-img" draggable={false} />
           <span className="land-ver mono">v2.1.0</span>
         </div>
         <div className="land-nav-actions">

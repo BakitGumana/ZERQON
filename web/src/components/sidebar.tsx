@@ -65,11 +65,11 @@ export function Sidebar(props: {
   // the Engine group collapses to keep the rail calm (Session 6);
   // remembered across restarts like the active workspace.
   const [engineOpen, setEngineOpen] = useState<boolean>(() => {
-    try { return localStorage.getItem("rmw.engineOpen") !== "0"; } catch { return true; }
+    try { return localStorage.getItem("zerqon.engineOpen") !== "0"; } catch { return true; }
   });
   const toggleEngine = () => {
     setEngineOpen((v) => {
-      try { localStorage.setItem("rmw.engineOpen", v ? "0" : "1"); } catch { /* ignore */ }
+      try { localStorage.setItem("zerqon.engineOpen", v ? "0" : "1"); } catch { /* ignore */ }
       return !v;
     });
   };
@@ -77,9 +77,8 @@ export function Sidebar(props: {
   return (
     <aside className="sidebar">
       <div className="logo" onClick={() => props.onGo("landing")}>
-        <span className="dot" />
+        <img src="/zerqon-logo.svg" alt="ZERQON" className="logo-img" draggable={false} />
         <div>
-          <b>ZERQON</b>
           <small>local console · v2.1.0</small>
         </div>
       </div>

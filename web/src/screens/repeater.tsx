@@ -13,7 +13,7 @@ import { showToast } from "../components/toast";
 // hand it straight to the backend; a relative path resolves against the
 // tab's stored URL.
 
-const ACK_KEY = "rmw.repeaterAck";
+const ACK_KEY = "zerqon.repeaterAck";
 const HISTORY_CAP = 20;
 
 function hostOf(u: string) {
