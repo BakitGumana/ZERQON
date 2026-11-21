@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +35,40 @@ type Injection struct {
 
 func (Injection) Name() string       { return "injection" }
 func (Injection) MinMode() core.Mode { return core.ModeActive }
+
+// staticTargetRe matches static-asset URLs: they are served verbatim by
+// the server/CDN, so parameters on them can never reach application code,
+// let alone a database (seen live: parameters mined from a minified chunk
+// were fuzzed against the chunk itself and CDN jitter was read as a
+// time-based SQL oracle).
+var staticTargetRe = regexp.MustCompile(`(?i)\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot|mp4|webm|map)(?:\?|#|$)`)
+
+// doseRe parses (and rewrites) the sleep constant inside a time-based
+// payload across all four SQL dialects the module speaks.
+var doseRe = regexp.MustCompile(`(?i)(sleep\(|waitfor delay '0:0:)(\d+)`)
+
+// sleepConstant extracts the requested sleep seconds from a payload
+// (0 when the dialect carries no parseable constant).
+func sleepConstant(payload string) int {
+	p := doseRe.FindStringSubmatch(payload)
+	if p == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(p[2])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// dosePayload rewrites a time-based payload's sleep constant to n — the
+// dose-response probe: a real oracle scales with the dose, noise does not.
+func dosePayload(payload string, n int) string {
+	return doseRe.ReplaceAllStringFunc(payload, func(m string) string {
+		p := doseRe.FindStringSubmatch(m)
+		return p[1] + strconv.Itoa(n)
+	})
+}
 
 type param struct {
 	u      string
@@ -90,7 +126,14 @@ func (in Injection) targets(mc *core.ModuleContext) []param {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	skippedStatic := 0
 	for _, u := range keys {
+		if staticTargetRe.MatchString(u) {
+			// static assets are served verbatim: parameters on them can
+			// never reach application code, let alone a database
+			skippedStatic++
+			continue
+		}
 		for _, name := range all[u] {
 			key := u + "|" + name
 			if !seen[key] {
@@ -101,6 +144,9 @@ func (in Injection) targets(mc *core.ModuleContext) []param {
 		if len(out) >= max {
 			break
 		}
+	}
+	if skippedStatic > 0 {
+		brain.Reason(mc, "hypothesis", fmt.Sprintf("injection: skipped %d static-asset URL(s) — parameters on .js/.css/image files are served verbatim and cannot reach a database", skippedStatic))
 	}
 	if len(out) == 0 {
 		base, err := core.BaseURL(mc.Settings.Target)
@@ -445,7 +491,28 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 		if second < threshold {
 			continue // not reproducible: skip
 		}
-		brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q — time-based delay %.2fs then %.2fs vs baseline %.2fs, reproduced", p.u, p.name, first.Seconds(), second.Seconds(), median.Seconds()))
+		// dose-response gate: a REAL sleep oracle scales with the requested
+		// dose — double the sleep constant and the delay must (roughly)
+		// double. Network noise delays a request the same amount regardless
+		// of the payload (seen live against a static chunk: "delays" of
+		// 14.5s, 7.5s, then 47.5s on the same payload — CDN jitter under the
+		// scan's own load, read as a time oracle).
+		if n := sleepConstant(tp); n > 0 {
+			start = time.Now()
+			if _, derr := get(dosePayload(tp, 2*n)); derr != nil {
+				return nil
+			}
+			dose := time.Since(start)
+			base := (first.Seconds()+second.Seconds())/2 - median.Seconds()
+			doseDelay := dose.Seconds() - median.Seconds()
+			if base <= 0 || doseDelay < 1.5*base || doseDelay < 0.8*2*float64(n) {
+				brain.Reason(mc, "suppressed", fmt.Sprintf(
+					"injection: %s %q — delay %.2fs/%.2fs vs baseline %.2fs did NOT scale when the sleep dose doubled to %ds (%.2fs): network noise, not a time oracle",
+					p.u, p.name, first.Seconds(), second.Seconds(), median.Seconds(), 2*n, dose.Seconds()))
+				continue
+			}
+		}
+		brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q — time-based delay %.2fs then %.2fs vs baseline %.2fs, dose-response confirmed on a doubled sleep", p.u, p.name, first.Seconds(), second.Seconds(), median.Seconds()))
 		if err := mc.AddFinding(ctx, &core.Candidate{
 			Title:    fmt.Sprintf("SQL injection (time-based) — %s", p.name),
 			Severity: core.SevCritical,

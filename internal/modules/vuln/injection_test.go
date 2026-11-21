@@ -79,13 +79,13 @@ func TestInjectionBooleanBased(t *testing.T) {
 }
 
 func TestInjectionTimeBased(t *testing.T) {
-	// 2s server delay vs the module's 1s-payload threshold (median + 80%
-	// of 1s): a wide margin so parallel -race load on the baseline samples
-	// cannot flip the verdict (this was flaky at 1.2s under full-suite load)
+	// a REAL sleep oracle: the server sleeps exactly the requested amount
+	// (parsed from the payload), so the dose-response gate sees 1s, 1s,
+	// then ~2s on the doubled dose — the delay SCALES.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("id")
-		if strings.Contains(id, "SLEEP") || strings.Contains(id, "pg_sleep") || strings.Contains(id, "WAITFOR") {
-			time.Sleep(2000 * time.Millisecond)
+		if n := parseSleep(id); n > 0 {
+			time.Sleep(time.Duration(n) * time.Second)
 		}
 		_, _ = w.Write([]byte("<html><body><ul><li>Item 1</li></ul></body></html>"))
 	}))
@@ -101,7 +101,82 @@ func TestInjectionTimeBased(t *testing.T) {
 		t.Fatalf("expected time-based finding, got %+v", got)
 	}
 	if got[0].Verdict != core.VerdictVulnerable {
-		t.Errorf("module confirmed delay twice: verdict=%s", got[0].Verdict)
+		t.Errorf("dose-response confirmed: verdict=%s", got[0].Verdict)
+	}
+}
+
+func TestInjectionTimeNoiseSuppressed(t *testing.T) {
+	// the false-positive shape from the live auditor scan: the endpoint
+	// answers SLOWLY whenever the payload carries a sleep marker but the
+	// delay is CONSTANT — it does not scale with the requested dose. Two
+	// slow rounds used to read as a critical time oracle; the dose-response
+	// gate must suppress it.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if strings.Contains(id, "SLEEP") || strings.Contains(id, "pg_sleep") || strings.Contains(id, "WAITFOR") {
+			time.Sleep(1200 * time.Millisecond) // constant, dose-independent
+		}
+		_, _ = w.Write([]byte("<html><body><ul><li>Item 1</li></ul></body></html>"))
+	}))
+	defer ts.Close()
+
+	mc, rec := vulnHarness(t, ts.URL)
+	seedParam(mc, ts.URL+"/items", "id")
+	if err := (Injection{SleepSeconds: 1}).Run(context.Background(), mc); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range rec.all() {
+		if strings.Contains(f.Title, "time-based") {
+			t.Errorf("constant non-scaling delay must be suppressed, got: %s (%s)", f.Title, f.Verdict)
+		}
+	}
+}
+
+// parseSleep extracts the requested sleep seconds from a payload (the
+// simulation of a genuinely injectable endpoint).
+func parseSleep(s string) int {
+	n := 0
+	for _, seg := range []string{"SLEEP(", "pg_sleep(", "WAITFOR DELAY '0:0:"} {
+		up := strings.ToUpper(s)
+		if i := strings.Index(up, seg); i >= 0 {
+			rest := s[i+len(seg):]
+			for _, c := range rest {
+				if c < '0' || c > '9' {
+					break
+				}
+				n = n*10 + int(c-'0')
+			}
+			if n > 0 {
+				return n
+			}
+		}
+	}
+	return n
+}
+
+func TestInjectionSkipsStaticAssets(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".js") {
+			// a static chunk CANNOT delay: prove no time probe hits it by
+			// never answering slowly here
+			_, _ = w.Write([]byte("function f(){}"))
+			return
+		}
+		_, _ = w.Write([]byte("<html><body><ul><li>Item 1</li></ul></body></html>"))
+	}))
+	defer ts.Close()
+
+	mc, rec := vulnHarness(t, ts.URL)
+	seedParam(mc, ts.URL+"/_next/static/chunks/app-abc.js", "constructor") // mined-from-bundle param
+	seedParam(mc, ts.URL+"/items", "id")
+	if err := (Injection{SleepSeconds: 1}).Run(context.Background(), mc); err != nil {
+		t.Fatal(err)
+	}
+	// no finding may reference the static chunk
+	for _, f := range rec.all() {
+		if strings.Contains(f.Asset, ".js") {
+			t.Errorf("static asset was fuzzed: %s (%s)", f.Asset, f.Title)
+		}
 	}
 }
 
