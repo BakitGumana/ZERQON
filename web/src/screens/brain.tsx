@@ -59,7 +59,7 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
       </p>
 
       {props.mission && (
-        <div className="panel" style={{ padding: "12px 16px", marginBottom: 16, borderColor: "rgba(59, 130, 246, 0.4)" }}>
+        <div className="panel" style={{ padding: "12px 16px", marginBottom: 16, borderColor: "rgba(123, 123, 123, 0.4)" }}>
           <div className="row1">
             <span className="chip info mono">mission · {props.mission}</span>
             <span className="muted small">this run's orders — the ladder, budget and module emphasis derive from it</span>

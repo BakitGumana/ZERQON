@@ -66,7 +66,7 @@ function Slider(props: {
       </div>
       <input
         type="range" min={props.min} max={props.max} step={props.step} value={props.value}
-        style={{ background: `linear-gradient(to right, var(--primary) ${pct}%, rgba(255,255,255,0.1) ${pct}%)` }}
+        style={{ background: `linear-gradient(to right, var(--primary) ${pct}%, rgba(255, 255, 255, 0.1) ${pct}%)` }}
         onChange={(e) => props.onChange(Number(e.target.value))}
       />
       <div className="sld-hint muted small">{props.hint(props.value)}</div>
