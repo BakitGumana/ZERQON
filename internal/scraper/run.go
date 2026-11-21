@@ -15,9 +15,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // ScrapeSettings carries transport + auth configuration for the scrape's

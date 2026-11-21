@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // Wayback pulls historical URLs from the Wayback Machine CDX API.

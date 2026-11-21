@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // The Target Profile and Reasoning log back the console's Target and

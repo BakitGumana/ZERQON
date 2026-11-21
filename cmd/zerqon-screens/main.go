@@ -1,9 +1,9 @@
-// rmw-screens: dev utility — captures screenshots of every console
+// zerqon-screens: dev utility — captures screenshots of every console
 // screen for visual audits. Usage:
 //
-//	go run ./cmd/rmw-screens <baseURL-with-token> <outDir>
+//	go run ./cmd/zerqon-screens <baseURL-with-token> <outDir>
 //
-// Example: go run ./cmd/rmw-screens "http://127.0.0.1:39451/?rmw_token=abc" shots
+// Example: go run ./cmd/zerqon-screens "http://127.0.0.1:39451/?zerqon_token=abc" shots
 package main
 
 import (
@@ -40,7 +40,7 @@ var screens = []struct {
 
 func main() {
 	if len(os.Args) < 3 {
-		fmt.Println("usage: rmw-screens <baseURL-with-token> <outDir>")
+		fmt.Println("usage: zerqon-screens <baseURL-with-token> <outDir>")
 		os.Exit(1)
 	}
 	base, outDir := os.Args[1], os.Args[2]

@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // Tech fingerprints technologies from the homepage headers and body.

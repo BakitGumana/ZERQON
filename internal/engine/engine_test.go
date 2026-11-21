@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // countingModule is a test double that records it ran.

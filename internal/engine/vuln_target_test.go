@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
-	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
-	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/templates"
 )
 
 // vulnTarget: one deliberately vulnerable app with a planted finding for

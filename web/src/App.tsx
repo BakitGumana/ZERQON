@@ -163,8 +163,8 @@ function TemplatesScreen() {
       <h2 className="sect">User templates ({data.templates.length})</h2>
       <p className="muted small" style={{ marginBottom: 14 }}>
         Drop <span className="mono">*.yaml</span> files into{" "}
-        <span className="mono">templates/</span> next to rmw.exe (or{" "}
-        <span className="mono">%APPDATA%\roastmywebsite\templates</span>) — they run
+        <span className="mono">templates/</span> next to zerqon.exe (or{" "}
+        <span className="mono">%APPDATA%\zerqon\templates</span>) — they run
         as regular scan modules. See the example in the repo.
       </p>
       {data.templates.length === 0 && errors.length === 0 && (

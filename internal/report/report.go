@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // Data is everything a renderer needs.
@@ -455,8 +455,8 @@ func renderSARIF(d *Data) ([]byte, error) {
 		"runs": []any{map[string]any{
 			"tool": map[string]any{
 				"driver": map[string]any{
-					"name":           "Roast My Website",
-					"informationUri": "https://github.com/IloveSinigang666/roastmywebsite",
+					"name":           "ZERQON",
+					"informationUri": "https://github.com/IloveSinigang666/zerqon",
 					"rules":          rules,
 				},
 			},

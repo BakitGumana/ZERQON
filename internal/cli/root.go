@@ -14,12 +14,12 @@ var Version = "2.0.0-dev"
 
 // Source is the canonical project home, shown in --version and the console:
 // copies that strip this line are license violations.
-const Source = "github.com/IloveSinigang666/roastmywebsite"
+const Source = "github.com/IloveSinigang666/zerqon"
 
 var rootCmd = &cobra.Command{
-	Use:   "rmw",
-	Short: "Roast My Website — authorised website vulnerability assessment",
-	Long: `Roast My Website v2 (Go) — ` + Source + `
+	Use:   "zerqon",
+	Short: "ZERQON — authorised website vulnerability assessment",
+	Long: `ZERQON v2 (Go) — ` + Source + `
 
 Reconnaissance and vulnerability checks for targets you own or have
 explicit written permission to test. Run with no arguments for the
@@ -31,7 +31,7 @@ Licensed under AGPL-3.0. Copyright 2026 IloveSinigang666.`,
 
 func init() {
 	rootCmd.Version = Version
-	rootCmd.SetVersionTemplate("rmw {{.Version}} · " + Source + " · AGPL-3.0 © 2026 IloveSinigang666\n")
+	rootCmd.SetVersionTemplate("zerqon {{.Version}} · " + Source + " · AGPL-3.0 © 2026 IloveSinigang666\n")
 	rootCmd.CompletionOptions.DisableDefaultCmd = true
 }
 

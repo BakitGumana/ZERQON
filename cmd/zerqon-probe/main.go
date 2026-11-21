@@ -1,5 +1,5 @@
-// rmw-probe: dev utility — evaluates layout geometry in the live console
-// for layout audits. Usage: go run ./cmd/rmw-probe <baseURL-with-token> [exprJS|@file] [viewportWidth]
+// zerqon-probe: dev utility — evaluates layout geometry in the live console
+// for layout audits. Usage: go run ./cmd/zerqon-probe <baseURL-with-token> [exprJS|@file] [viewportWidth]
 package main
 
 import (
@@ -14,7 +14,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: rmw-probe <baseURL-with-token> [jsExpr]")
+		fmt.Println("usage: zerqon-probe <baseURL-with-token> [jsExpr]")
 		os.Exit(1)
 	}
 	base := os.Args[1]

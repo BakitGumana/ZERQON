@@ -11,7 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // Template is one user check loaded from a YAML file.
@@ -45,7 +45,8 @@ func (e TemplateError) Error() string { return fmt.Sprintf("%s: %v", e.File, e.E
 
 // DefaultDirs lists the directories user templates are loaded from, in
 // order: ./templates, <exe dir>/templates, <exe dir>/../templates and the
-// per-user app-data dir.
+// per-user app-data dir. On first run after the rename it migrates any
+// templates from the pre-zerqon app-data folder.
 func DefaultDirs() []string {
 	dirs := []string{"templates"}
 	if exe, err := os.Executable(); err == nil {
@@ -53,9 +54,35 @@ func DefaultDirs() []string {
 		dirs = append(dirs, filepath.Join(exeDir, "templates"), filepath.Join(filepath.Dir(exeDir), "templates"))
 	}
 	if appdata := os.Getenv("APPDATA"); appdata != "" {
-		dirs = append(dirs, filepath.Join(appdata, "roastmywebsite", "templates"))
+		dir := filepath.Join(appdata, "zerqon", "templates")
+		migrateLegacyTemplates(filepath.Join(appdata, "roastmywebsite", "templates"), dir)
+		dirs = append(dirs, dir)
 	}
 	return dirs
+}
+
+// migrateLegacyTemplates copies template files from the pre-rename
+// app-data folder into the zerqon one (only when the destination has no
+// templates of its own). Best-effort.
+func migrateLegacyTemplates(oldDir, newDir string) {
+	entries, err := os.ReadDir(oldDir)
+	if err != nil || len(entries) == 0 {
+		return
+	}
+	if err := os.MkdirAll(newDir, 0o755); err != nil {
+		return
+	}
+	if existing, err := os.ReadDir(newDir); err == nil && len(existing) > 0 {
+		return // destination already has templates: never overwrite
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if data, err := os.ReadFile(filepath.Join(oldDir, e.Name())); err == nil {
+			_ = os.WriteFile(filepath.Join(newDir, e.Name()), data, 0o644)
+		}
+	}
 }
 
 // Load parses every *.yaml/*.yml in the given dirs (first hit per id wins;

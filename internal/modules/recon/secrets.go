@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // Secrets scans fetched pages for leaked credentials using regex

@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // LaunchInteractive is the double-click experience on Windows: ask to open
@@ -47,10 +47,10 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	}
 	defer st.Close()
 
-	fmt.Fprintln(stdout, "Roast My Website — v2 console")
+	fmt.Fprintln(stdout, "ZERQON — v2 console")
 	fmt.Fprintln(stdout)
 
-	consoleURL := "http://" + addr + "/?rmw_token=" + token
+	consoleURL := "http://" + addr + "/?zerqon_token=" + token
 	if askYesNo(stdin, stdout, "Open the web console now? [Y/n]") {
 		openBrowser(consoleURL)
 	}

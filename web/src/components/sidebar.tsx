@@ -79,7 +79,7 @@ export function Sidebar(props: {
       <div className="logo" onClick={() => props.onGo("landing")}>
         <span className="dot" />
         <div>
-          <b>Roast My Website</b>
+          <b>ZERQON</b>
           <small>local console · v2.1.0</small>
         </div>
       </div>
@@ -153,7 +153,7 @@ export function Sidebar(props: {
           </div>
         )}
         <div className="side-foot">
-          <a href="https://github.com/IloveSinigang666/roastmywebsite" target="_blank" rel="noreferrer">github.com/IloveSinigang666/roastmywebsite</a>
+          <a href="https://github.com/IloveSinigang666/zerqon" target="_blank" rel="noreferrer">github.com/IloveSinigang666/zerqon</a>
           <span>© 2026 · AGPL-3.0 · 127.0.0.1 only</span>
         </div>
       </div>

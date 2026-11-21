@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // Bundle is one mined JavaScript file: identity (URL + sha256 for

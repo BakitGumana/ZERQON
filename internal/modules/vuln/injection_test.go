@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 func seedParam(mc *core.ModuleContext, u, name string) {

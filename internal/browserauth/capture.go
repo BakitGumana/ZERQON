@@ -20,7 +20,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/modules/vuln"
+	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
 )
 
 // pollEvery is how often the open browser's cookies are sampled while

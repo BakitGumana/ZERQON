@@ -7,9 +7,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/brain"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
 )
 
 // Playbook probes the product-specific checks the brain derived from the
@@ -34,7 +34,7 @@ func (Playbook) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 
 	// one soft-404 baseline for the whole run
-	baseline, err := mc.FetchScoped(ctx, base+"/rmw-probe-"+randToken()+".sql")
+	baseline, err := mc.FetchScoped(ctx, base+"/zerqon-probe-"+randToken()+".sql")
 	if err != nil {
 		return nil
 	}

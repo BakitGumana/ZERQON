@@ -10,9 +10,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/brain"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
 )
 
 // XSS probes discovered parameters for reflected cross-site scripting,

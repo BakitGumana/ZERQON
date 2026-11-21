@@ -11,14 +11,14 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // Bounty renders the impact-first submission template for one scan.
 func Bounty(d *Data) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Vulnerability submission — %s\n\n", d.Scan.Target)
-	fmt.Fprintf(&b, "*Generated from an authorized Roast My Website assessment (%s mode, %d requests). All testing was performed against a target I am authorized to test.*\n",
+	fmt.Fprintf(&b, "*Generated from an authorized ZERQON assessment (%s mode, %d requests). All testing was performed against a target I am authorized to test.*\n",
 		d.Scan.Mode, d.Scan.Requests)
 
 	// ---- impact first ----
@@ -156,7 +156,7 @@ func chainItems(fs []storage.Finding) []item {
 func WorkspaceBounty(ws *storage.Workspace, datas []*Data, notes []storage.Note) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Vulnerability submission — %s (%d target%s)\n\n", ws.Name, len(datas), plural(len(datas)))
-	fmt.Fprintf(&b, "*Generated from authorized Roast My Website assessments. All testing was performed against targets I am authorized to test.*\n\n")
+	fmt.Fprintf(&b, "*Generated from authorized ZERQON assessments. All testing was performed against targets I am authorized to test.*\n\n")
 
 	// ---- impact first ----
 	b.WriteString("## Impact\n\n")

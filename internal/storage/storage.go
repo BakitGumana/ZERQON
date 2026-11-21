@@ -23,17 +23,47 @@ type Store struct {
 }
 
 // Open creates (or opens) the scan database inside
-// os.UserConfigDir()/roastmywebsite/rmw.db and applies the schema.
+// os.UserConfigDir()/zerqon/zerqon.db and applies the schema. On first
+// run after the rename it migrates the pre-zerqon database
+// (roastmywebsite/rmw.db) so every scan, finding and workspace survives.
 func Open() (*Store, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		dir = "."
 	}
-	dir = filepath.Join(dir, "roastmywebsite")
+	dir = filepath.Join(dir, "zerqon")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("storage: mkdir: %w", err)
 	}
-	return OpenFile(filepath.Join(dir, "rmw.db"))
+	migrateLegacyDB(dir, "zerqon.db")
+	return OpenFile(filepath.Join(dir, "zerqon.db"))
+}
+
+// migrateLegacyDB copies the pre-rename database (and its WAL sidecars)
+// to the zerqon data directory when the new database does not exist yet.
+// Best-effort: a failed migration never blocks a fresh install.
+func migrateLegacyDB(newDir, newName string) {
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		return
+	}
+	old := filepath.Join(cfg, "roastmywebsite", "rmw.db")
+	dst := filepath.Join(newDir, newName)
+	if _, err := os.Stat(dst); err == nil {
+		return // already migrated (or a fresh install)
+	}
+	data, err := os.ReadFile(old)
+	if err != nil {
+		return // nothing to migrate
+	}
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		return
+	}
+	for _, ext := range []string{"-wal", "-shm"} {
+		if side, err := os.ReadFile(old + ext); err == nil {
+			_ = os.WriteFile(dst+ext, side, 0o644)
+		}
+	}
 }
 
 // OpenFile opens a specific database file (used by tests). Foreign keys

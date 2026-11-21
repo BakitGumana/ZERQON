@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // ClassifyParam infers what a parameter DOES from its name, where it

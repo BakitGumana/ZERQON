@@ -10,18 +10,18 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
+	"github.com/IloveSinigang666/zerqon/internal/brain"
 
 	"github.com/spf13/cobra"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
-	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
-	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
-	"github.com/IloveSinigang666/roastmywebsite/internal/notify"
-	"github.com/IloveSinigang666/roastmywebsite/internal/oob"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
-	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/engine"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/notify"
+	"github.com/IloveSinigang666/zerqon/internal/oob"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/templates"
 )
 
 type scanOptions struct {

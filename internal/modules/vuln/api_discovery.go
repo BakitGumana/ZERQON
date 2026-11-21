@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // APIDiscovery probes common API documentation and versioned paths and

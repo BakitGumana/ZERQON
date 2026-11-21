@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // GraphQL checks common GraphQL endpoints for misconfiguration:

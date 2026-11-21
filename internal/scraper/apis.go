@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // SchemaField is one key of the first record a readable API path returned.

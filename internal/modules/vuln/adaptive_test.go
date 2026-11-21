@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
 )
 
 // TestCharSurvival unit-checks the noticing layer: only content the

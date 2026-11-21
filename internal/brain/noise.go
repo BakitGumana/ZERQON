@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
 )
 
 // profileNoise measures how noisy the target is with a handful of requests
@@ -63,7 +63,7 @@ func profileNoise(ctx context.Context, mc *core.ModuleContext, t *core.TargetMod
 	// soft-404: what does a nonexistent path return? Under a path prefix
 	// (e.g. https://host/app/) probe inside it - root-relative soft-404s
 	// are the common case.
-	softURL := strings.TrimRight(t.Target, "/") + "/rmw-probe-nonexistent-" + fmt.Sprint(time.Now().UnixNano()%100000)
+	softURL := strings.TrimRight(t.Target, "/") + "/zerqon-probe-nonexistent-" + fmt.Sprint(time.Now().UnixNano()%100000)
 	if mc.CanRequest(ctx) {
 		if resp, err := mc.Client.Get(ctx, softURL, nil); err == nil {
 			t.Noise.Soft404Status = resp.Status

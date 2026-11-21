@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 )
 
 // The Repeater: interactive request replay from the console. Safety rails:

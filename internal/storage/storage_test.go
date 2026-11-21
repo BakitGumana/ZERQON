@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 func openTest(t *testing.T) *Store {

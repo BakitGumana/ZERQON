@@ -9,7 +9,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/modules/vuln"
+	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
 )
 
 // RenderPDF renders an HTML report to PDF using a headless Chrome/Edge

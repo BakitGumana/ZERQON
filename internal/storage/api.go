@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // ErrScanNotFound is returned when a scan id does not exist.

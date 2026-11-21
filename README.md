@@ -1,4 +1,4 @@
-# Roast My Website
+# ZERQON
 
 Authorised website vulnerability assessment — with a **verification engine** that re-sends probes, diffs responses against baselines, and suppresses false positives before anything reaches your report.
 
@@ -26,20 +26,20 @@ Authorised website vulnerability assessment — with a **verification engine** t
 Requires [Go 1.22+](https://go.dev/dl/), plus Node.js/npm **once** to build the web console UI (the repo ships without it). The `browser` and `dom_xss` modules need Chrome or Edge installed (auto-detected, skipped honestly otherwise).
 
 ```bash
-git clone https://github.com/IloveSinigang666/roastmywebsite.git
-cd roastmywebsite
+git clone https://github.com/IloveSinigang666/zerqon.git
+cd zerqon
 cd web && npm install && npm run build && cd ..
-go build -o dist/rmw.exe ./cmd/rmw
+go build -o dist/zerqon.exe ./cmd/zerqon
 ```
 
 Or from the command line:
 
 ```bash
-dist/rmw.exe scan https://target.example --mode safe   # CLI scan
-dist/rmw.exe web                                       # web console (http://127.0.0.1:8080)
-dist/rmw.exe console                                   # terminal UI
-dist/rmw.exe roast https://target.example --i-have-permission   # full pipeline
-dist/rmw.exe report --scan-id <id> --format html       # report from a stored scan
+dist/zerqon.exe scan https://target.example --mode safe   # CLI scan
+dist/zerqon.exe web                                       # web console (http://127.0.0.1:8080)
+dist/zerqon.exe console                                   # terminal UI
+dist/zerqon.exe roast https://target.example --i-have-permission   # full pipeline
+dist/zerqon.exe report --scan-id <id> --format html       # report from a stored scan
 ```
 
 ## Installing on Windows (with the web console)
@@ -60,39 +60,39 @@ Close and reopen PowerShell afterwards so the updated `PATH` is picked up. Chrom
 
 ```powershell
 cd $env:USERPROFILE\Desktop        # or wherever you keep projects
-git clone https://github.com/IloveSinigang666/roastmywebsite.git
-cd roastmywebsite
+git clone https://github.com/IloveSinigang666/zerqon.git
+cd zerqon
 
 # build the web console UI (skip only if you want CLI-only use)
 cd web
 npm install
-npm run build                       # outputs to web\dist, which rmw serves automatically
+npm run build                       # outputs to web\dist, which zerqon serves automatically
 cd ..
 
 # build the executable
-go build -o dist\rmw.exe .\cmd\rmw
+go build -o dist\zerqon.exe .\cmd\zerqon
 ```
 
 ### 3. Start the web console
 
-**Easiest:** double-click `dist\rmw.exe` in File Explorer. It asks for confirmation, starts the console, and offers to open your browser.
+**Easiest:** double-click `dist\zerqon.exe` in File Explorer. It asks for confirmation, starts the console, and offers to open your browser.
 
 Or from PowerShell:
 
 ```powershell
-.\dist\rmw.exe web
+.\dist\zerqon.exe web
 ```
 
 Then open **http://127.0.0.1:8080** in your browser. The console is bound to `127.0.0.1` only — nothing is reachable from the network. Enter a target on the **Scan** screen, pick a mode, tick the permission checkbox, and GO; findings appear live and are stored for the Findings/History screens.
 
-> If port 8080 is taken, use another: `.\dist\rmw.exe web --addr 127.0.0.1:9000`
+> If port 8080 is taken, use another: `.\dist\zerqon.exe web --addr 127.0.0.1:9000`
 
 ### Troubleshooting
 
 - **`go` / `npm` / `git` is not recognized** — restart PowerShell after installing; Windows only refreshes `PATH` on new sessions.
 - **Console shows "console UI not built"** — you skipped the `npm install && npm run build` step in `web\`.
 - **Windows SmartScreen blocked the exe** — it's unsigned; click *More info* → *Run anyway*, or build it yourself as above.
-- **Chrome/Edge not found** — the browser modules skip themselves honestly; install Chrome or point `rmw` at your browser if prompted.
+- **Chrome/Edge not found** — the browser modules skip themselves honestly; install Chrome or point `zerqon` at your browser if prompted.
 
 ## Brain missions (web console)
 
@@ -145,7 +145,7 @@ The built UI is not committed to the repo, so you must build it once before usin
 ```bash
 cd web
 npm install
-npm run build    # outputs to web/dist, which rmw serves automatically
+npm run build    # outputs to web/dist, which zerqon serves automatically
 ```
 
 ## CI pipelines
@@ -165,10 +165,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: "1.22" }
-      - run: go build -o rmw ./cmd/rmw
-      - run: ./rmw scan https://your-staging-target.example --mode safe --fail-on high --format sarif --output sarif.json
+      - run: go build -o zerqon ./cmd/zerqon
+      - run: ./zerqon scan https://your-staging-target.example --mode safe --fail-on high --format sarif --output sarif.json
         env:
-          RMW_PERMISSION: "true"   # only scan targets you are authorised to test
+          ZERQON_PERMISSION: "true"   # only scan targets you are authorised to test
       - uses: github/codeql-action/upload-sarif@v3
         if: always()
         with: { sarif_file: sarif.json }
@@ -180,12 +180,12 @@ jobs:
 
 - Findings are *potential* issues — always verify before acting. The engine already suppresses the common soft-404 false positives, but manual verification still matters.
 - The Python v1 implementation is archived under `legacy/` for reference.
-- Scan results live in `%APPDATA%\roastmywebsite\rmw.db` (SQLite).
+- Scan results live in `%APPDATA%\zerqon\zerqon.db` (SQLite).
 
 ## License
 
 Licensed under the **GNU Affero General Public License v3.0** — see [LICENSE](LICENSE).
 
-Copyright © 2026 **IloveSinigang666** — original author and project home: <https://github.com/IloveSinigang666/roastmywebsite>
+Copyright © 2026 **IloveSinigang666** — original author and project home: <https://github.com/IloveSinigang666/zerqon>
 
 If you copy or modify this project, the AGPL-3.0 requires you to keep this copyright notice and license intact, state your changes, and share your modified source (including when you run it as a network service). Copies that strip this attribution and claim original authorship are license violations and are subject to takedown.

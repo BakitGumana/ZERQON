@@ -6,9 +6,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/brain"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
 )
 
 // Pollution probes for prototype pollution: parameters that get merged

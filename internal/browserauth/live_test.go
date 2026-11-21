@@ -1,7 +1,7 @@
 package browserauth
 
 // Live browser tests: these open a REAL headed browser window and are
-// therefore opt-in. Run with RMW_LIVE_BROWSER=1 go test ./internal/browserauth -run Live -v
+// therefore opt-in. Run with ZERQON_LIVE_BROWSER=1 go test ./internal/browserauth -run Live -v
 //
 // They cover the path the unit tests cannot: Chrome launch, navigation,
 // cookie sampling while the page runs, harvest on Finish, and the
@@ -19,13 +19,13 @@ import (
 
 	"github.com/chromedp/chromedp"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/modules/vuln"
+	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
 )
 
 func liveOnly(t *testing.T) {
 	t.Helper()
-	if os.Getenv("RMW_LIVE_BROWSER") == "" {
-		t.Skip("set RMW_LIVE_BROWSER=1 to run the headed-browser capture tests")
+	if os.Getenv("ZERQON_LIVE_BROWSER") == "" {
+		t.Skip("set ZERQON_LIVE_BROWSER=1 to run the headed-browser capture tests")
 	}
 }
 
@@ -187,11 +187,11 @@ func TestLiveCaptureBrowserIsNotFlaggedAsAutomated(t *testing.T) {
 // the marker test: it opens the ACTUAL accounts.google.com sign-in page in
 // the capture-style browser and checks Google serves the normal identifier
 // form instead of "This browser or app may not be secure". Network-bound,
-// so it is double-gated: RMW_LIVE_BROWSER and RMW_LIVE_GOOGLE.
+// so it is double-gated: ZERQON_LIVE_BROWSER and ZERQON_LIVE_GOOGLE.
 func TestLiveGoogleSignInPageAcceptsTheBrowser(t *testing.T) {
 	liveOnly(t)
-	if os.Getenv("RMW_LIVE_GOOGLE") == "" {
-		t.Skip("set RMW_LIVE_GOOGLE=1 to load the real accounts.google.com sign-in page")
+	if os.Getenv("ZERQON_LIVE_GOOGLE") == "" {
+		t.Skip("set ZERQON_LIVE_GOOGLE=1 to load the real accounts.google.com sign-in page")
 	}
 	execPath, ok := vuln.BrowserPath()
 	if !ok {

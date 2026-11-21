@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/report"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/report"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // ---- workspaces (3a) ----

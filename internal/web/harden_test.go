@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // hardenedServer builds a token-protected server over an empty store.
@@ -73,7 +73,7 @@ func TestTokenRequiredOnAPI(t *testing.T) {
 
 	// with the token (header): allowed
 	req2 := httptest.NewRequest("GET", "/api/scans", nil)
-	req2.Header.Set("X-RMW-Token", tok)
+	req2.Header.Set("X-Zerqon-Token", tok)
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, req2)
 	if rec2.Code != 200 {
@@ -81,7 +81,7 @@ func TestTokenRequiredOnAPI(t *testing.T) {
 	}
 
 	// with the token (query param): allowed
-	req3 := httptest.NewRequest("GET", "/api/scans?rmw_token="+tok, nil)
+	req3 := httptest.NewRequest("GET", "/api/scans?zerqon_token="+tok, nil)
 	rec3 := httptest.NewRecorder()
 	h.ServeHTTP(rec3, req3)
 	if rec3.Code != 200 {
@@ -89,8 +89,8 @@ func TestTokenRequiredOnAPI(t *testing.T) {
 	}
 
 	// wrong token: rejected
-	req4 := httptest.NewRequest("GET", "/api/scans?rmw_token=wrong", nil)
-	req4.Header.Set("X-RMW-Token", "wrong")
+	req4 := httptest.NewRequest("GET", "/api/scans?zerqon_token=wrong", nil)
+	req4.Header.Set("X-Zerqon-Token", "wrong")
 	rec4 := httptest.NewRecorder()
 	h.ServeHTTP(rec4, req4)
 	if rec4.Code != http.StatusForbidden {
@@ -113,7 +113,7 @@ func TestWSTokenCheck(t *testing.T) {
 		req.Header.Set("Sec-WebSocket-Version", "13")
 		req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
 		if withToken {
-			req.Header.Set("X-RMW-Token", tok)
+			req.Header.Set("X-Zerqon-Token", tok)
 		}
 		return req
 	}

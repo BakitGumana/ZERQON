@@ -1,8 +1,8 @@
-// Command rmw is the v2 Go implementation of Roast My Website.
+// Command rmw is the v2 Go implementation of ZERQON.
 //
 // Build: go build -o dist/rmw ./cmd/rmw        (Linux)
 //
-//	go build -o dist/rmw.exe ./cmd/rmw    (Windows — -o uses the
+//	go build -o dist/zerqon.exe ./cmd/rmw    (Windows — -o uses the
 //	path verbatim: without .exe you get an extensionless file and
 //	the real exe keeps running stale code)
 //
@@ -16,9 +16,9 @@ import (
 
 	"github.com/inconshreveable/mousetrap"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/cli"
-	"github.com/IloveSinigang666/roastmywebsite/internal/logx"
-	"github.com/IloveSinigang666/roastmywebsite/internal/web"
+	"github.com/IloveSinigang666/zerqon/internal/cli"
+	"github.com/IloveSinigang666/zerqon/internal/logx"
+	"github.com/IloveSinigang666/zerqon/internal/web"
 )
 
 func main() {

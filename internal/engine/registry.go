@@ -2,9 +2,9 @@
 package engine
 
 import (
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/modules/recon"
-	"github.com/IloveSinigang666/roastmywebsite/internal/modules/vuln"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/modules/recon"
+	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
 )
 
 // DefaultRegistry returns every available module.

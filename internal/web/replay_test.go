@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // newScanForReplay persists one completed scan row so replay scope checks

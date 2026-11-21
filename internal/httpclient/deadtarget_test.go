@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // TestOnUnreachableFiresOnDeadTarget verifies the callback fires once after

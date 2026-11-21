@@ -21,18 +21,18 @@ import (
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
-	"github.com/IloveSinigang666/roastmywebsite/internal/browserauth"
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
-	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
-	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
-	"github.com/IloveSinigang666/roastmywebsite/internal/notify"
-	"github.com/IloveSinigang666/roastmywebsite/internal/oob"
-	"github.com/IloveSinigang666/roastmywebsite/internal/report"
-	"github.com/IloveSinigang666/roastmywebsite/internal/scraper"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
-	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
+	"github.com/IloveSinigang666/zerqon/internal/brain"
+	"github.com/IloveSinigang666/zerqon/internal/browserauth"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/engine"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/notify"
+	"github.com/IloveSinigang666/zerqon/internal/oob"
+	"github.com/IloveSinigang666/zerqon/internal/report"
+	"github.com/IloveSinigang666/zerqon/internal/scraper"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/templates"
 )
 
 // Server is the console API server.
@@ -183,10 +183,10 @@ func (s *Server) checkOrigin(r *http.Request) error {
 
 // tokenOK validates the per-launch token from the header or query param.
 func (s *Server) tokenOK(r *http.Request) bool {
-	if r.Header.Get("X-RMW-Token") == s.Token {
+	if r.Header.Get("X-Zerqon-Token") == s.Token {
 		return true
 	}
-	return r.URL.Query().Get("rmw_token") == s.Token
+	return r.URL.Query().Get("zerqon_token") == s.Token
 }
 
 // shortID keeps the first 8 chars of a scan/workspace id for download
@@ -233,7 +233,7 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	injected := strings.Replace(string(html), "<head>",
-		"<head><script>window.RMW_TOKEN="+strconv.Quote(s.Token)+";</script>", 1)
+		"<head><script>window.ZERQON_TOKEN="+strconv.Quote(s.Token)+";</script>", 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(injected))
@@ -381,7 +381,7 @@ func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
 	if ext == "" {
 		ext = "txt"
 	}
-	name := fmt.Sprintf("rmw-report-%s.%s", shortID(data.Scan.ID), ext)
+	name := fmt.Sprintf("zerqon-report-%s.%s", shortID(data.Scan.ID), ext)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.WriteHeader(http.StatusOK)

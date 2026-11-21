@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 func probe(status int, headers map[string]string, body string) *core.Probe {

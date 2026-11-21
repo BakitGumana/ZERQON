@@ -14,12 +14,12 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/google/uuid"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
-	"github.com/IloveSinigang666/roastmywebsite/internal/engine"
-	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
-	"github.com/IloveSinigang666/roastmywebsite/internal/templates"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/engine"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/templates"
 )
 
 var (
@@ -154,7 +154,7 @@ func (m *model) run(target, mode string, stop <-chan os.Signal) {
 	// permission gate (audit H-6): active/aggressive modes in the TUI
 	// previously required nothing — now they need explicit confirmation
 	if mode != "passive" && mode != "safe" && !m.confirmed {
-		m.msgs <- doneMsg{err: fmt.Sprintf("mode %q performs active testing — set RMW_PERMISSION=1 or use the CLI/web with permission confirmation", mode)}
+		m.msgs <- doneMsg{err: fmt.Sprintf("mode %q performs active testing — set ZERQON_PERMISSION=1 or use the CLI/web with permission confirmation", mode)}
 		return
 	}
 	client, err := httpclient.New(&settings)
@@ -227,7 +227,7 @@ func (a *tuiAssetSink) AddAsset(ctx context.Context, mc *core.ModuleContext, ass
 
 func (m model) View() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("Roast My Website — v2 console") + "\n")
+	b.WriteString(titleStyle.Render("ZERQON — v2 console") + "\n")
 	b.WriteString(mutedStyle.Render("enter to scan · tab to change mode · q to quit") + "\n\n")
 	b.WriteString(m.input.View())
 	b.WriteString("  " + goodStyle.Render("["+modes[m.mode]+"]"))

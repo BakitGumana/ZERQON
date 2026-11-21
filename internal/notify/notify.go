@@ -24,10 +24,10 @@ type Summary struct {
 // Message renders the human one-liner for chat payloads.
 func (s Summary) Message() string {
 	if s.Counts["critical"] > 0 {
-		return fmt.Sprintf("Roast My Website: scan of %s finished (%s) — %d CRITICAL finding(s), risk %d/100",
+		return fmt.Sprintf("ZERQON: scan of %s finished (%s) — %d CRITICAL finding(s), risk %d/100",
 			s.Target, s.Status, s.Counts["critical"], s.Risk)
 	}
-	return fmt.Sprintf("Roast My Website: scan of %s finished (%s) — %d findings, risk %d/100",
+	return fmt.Sprintf("ZERQON: scan of %s finished (%s) — %d findings, risk %d/100",
 		s.Target, s.Status, len(s.Counts), s.Risk)
 }
 

@@ -327,14 +327,14 @@ export type ReasonRow = {
 
 // per-launch console token, injected into index.html by the server
 declare global {
-  interface Window { RMW_TOKEN?: string }
+  interface Window { ZERQON_TOKEN?: string }
 }
 function tokenQS(): string {
-  return window.RMW_TOKEN ? `rmw_token=${encodeURIComponent(window.RMW_TOKEN)}` : "";
+  return window.ZERQON_TOKEN ? `zerqon_token=${encodeURIComponent(window.ZERQON_TOKEN)}` : "";
 }
 function authInit(init?: RequestInit): RequestInit {
   const merged: RequestInit = { ...init };
-  merged.headers = { ...(init?.headers ?? {}), ...(window.RMW_TOKEN ? { "X-RMW-Token": window.RMW_TOKEN } : {}) };
+  merged.headers = { ...(init?.headers ?? {}), ...(window.ZERQON_TOKEN ? { "X-Zerqon-Token": window.ZERQON_TOKEN } : {}) };
   return merged;
 }
 
@@ -373,7 +373,7 @@ export async function reqText(url: string): Promise<string> {
 }
 
 // authedURL is for plain <a href> links (report/bounty downloads, exports):
-// anchor clicks can't carry the X-RMW-Token header, so the per-launch token
+// anchor clicks can't carry the X-Zerqon-Token header, so the per-launch token
 // rides in the query string, which the server's tokenOK() also accepts.
 // Without it every download button 403s ("file wasn't available on site").
 export function authedURL(path: string): string {

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/modules/vuln"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // targetApp is a deliberately weak app the API-driven scan can find issues in.

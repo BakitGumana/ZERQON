@@ -1,6 +1,6 @@
-// rmw-audit: dev utility — a REAL end-to-end console audit, not a visual
+// zerqon-audit: dev utility — a REAL end-to-end console audit, not a visual
 // skim. It boots the console over a THROWAWAY database (never the user's
-// rmw.db), seeds it through the live API with authentic data (two real
+// zerqon.db), seeds it through the live API with authentic data (two real
 // scans against a local fixture site, a scraper run, repeater tabs,
 // notes, triage), then drives every screen in a headless Chrome and
 // reports:
@@ -14,7 +14,7 @@
 //     side-effectful controls out), recording errors afterwards
 //  7. an API smoke pass over the GET endpoints the console reads
 //
-// Usage: go run ./cmd/rmw-audit <outDir> [staticDir]
+// Usage: go run ./cmd/zerqon-audit <outDir> [staticDir]
 // Screenshots land in <outDir>, the machine-readable summary in
 // <outDir>/audit-report.json, and a human summary on stdout.
 package main
@@ -38,8 +38,8 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
-	"github.com/IloveSinigang666/roastmywebsite/internal/web"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/web"
 )
 
 // ---- fixture site: a small local "target" with just enough surface for
@@ -117,7 +117,7 @@ var auditClient = &http.Client{Timeout: 30 * time.Second}
 
 func apiCall(base, token, method, path string, body io.Reader) (int, []byte) {
 	req, _ := http.NewRequest(method, base+path, body)
-	req.URL.RawQuery = "rmw_token=" + url.QueryEscape(token)
+	req.URL.RawQuery = "zerqon_token=" + url.QueryEscape(token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := auditClient.Do(req)
 	if err != nil {
@@ -408,8 +408,8 @@ func main() {
 	}
 	_ = os.MkdirAll(outDir, 0o755)
 
-	// 1. throwaway database — the user's real rmw.db is never touched
-	tmp, err := os.MkdirTemp("", "rmw-audit-*")
+	// 1. throwaway database — the user's real zerqon.db is never touched
+	tmp, err := os.MkdirTemp("", "zerqon-audit-*")
 	if err != nil {
 		fmt.Println("temp:", err)
 		os.Exit(1)

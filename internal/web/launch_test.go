@@ -51,14 +51,14 @@ func TestRunLauncherServeAndStop(t *testing.T) {
 		if i := strings.Index(s, "Console ready:  http://"); i >= 0 {
 			rest := s[i+len("Console ready:  http://"):]
 			if j := strings.IndexAny(rest, " \r\n"); j >= 0 {
-				full := rest[:j] // e.g. 127.0.0.1:PORT/?rmw_token=TOKEN
+				full := rest[:j] // e.g. 127.0.0.1:PORT/?zerqon_token=TOKEN
 				if k := strings.Index(full, "/?"); k >= 0 {
 					addr = full[:k]
 				} else {
 					addr = full
 				}
-				if k := strings.Index(full, "rmw_token="); k >= 0 {
-					token = full[k+len("rmw_token="):]
+				if k := strings.Index(full, "zerqon_token="); k >= 0 {
+					token = full[k+len("zerqon_token="):]
 				}
 				break
 			}
@@ -73,7 +73,7 @@ func TestRunLauncherServeAndStop(t *testing.T) {
 	}
 
 	// the API must answer on the dynamic port (with the per-launch token)
-	resp, err := http.Get("http://" + addr + "/api/scans?rmw_token=" + token)
+	resp, err := http.Get("http://" + addr + "/api/scans?zerqon_token=" + token)
 	if err != nil {
 		t.Fatalf("API not reachable on %s: %v", addr, err)
 	}
@@ -85,7 +85,7 @@ func TestRunLauncherServeAndStop(t *testing.T) {
 
 	// UI must be served when web/dist exists
 	if resolveStaticDir() != "" {
-		r, err := http.Get("http://" + addr + "/?rmw_token=" + token)
+		r, err := http.Get("http://" + addr + "/?zerqon_token=" + token)
 		if err != nil {
 			t.Fatalf("UI not served: %v", err)
 		}

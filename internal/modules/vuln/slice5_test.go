@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/brain"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // TestEvidenceChainsInFindings pins the Slice-5 contract: findings carry

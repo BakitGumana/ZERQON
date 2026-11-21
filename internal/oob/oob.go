@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // Hit is one recorded callback.
@@ -99,7 +99,7 @@ func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.hits[hit.ID] = append(l.hits[hit.ID], hit)
 	l.mu.Unlock()
 	w.Header().Set("Content-Type", "text/plain")
-	_, _ = w.Write([]byte("rmw oob\n"))
+	_, _ = w.Write([]byte("zerqon oob\n"))
 }
 
 // Poll returns recorded hits for a canary ID.

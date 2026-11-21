@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // ExposedFiles probes common sensitive paths. Every candidate carries a
@@ -74,7 +74,7 @@ func (ExposedFiles) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 
 	// Soft-404 baseline: a path that should never exist.
-	baseline, err := mc.FetchScoped(ctx, base+"/rmw-probe-"+randToken()+".sql")
+	baseline, err := mc.FetchScoped(ctx, base+"/zerqon-probe-"+randToken()+".sql")
 	if err != nil {
 		return nil // target unreachable or out of scope: skip quietly
 	}
@@ -153,7 +153,7 @@ func normalizeTarget(target string) (string, error) {
 	return core.BaseURL(target)
 }
 
-// loadUserWordlist reads wordlists/<name>.txt from the roastmywebsite
+// loadUserWordlist reads wordlists/<name>.txt from the zerqon
 // config directory (one path per line, '#' comments allowed). Missing
 // file = empty list, never an error: packs are optional.
 func loadUserWordlist(name string) []string {
@@ -161,7 +161,7 @@ func loadUserWordlist(name string) []string {
 	if err != nil {
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "roastmywebsite", "wordlists", name+".txt"))
+	data, err := os.ReadFile(filepath.Join(dir, "zerqon", "wordlists", name+".txt"))
 	if err != nil {
 		return nil
 	}

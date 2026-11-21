@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // Cloud probes public object-storage buckets whose names are derived from

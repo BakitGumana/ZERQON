@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/oob"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/oob"
 )
 
 // DNSOOB injects canary hostnames (Host header + Link-style values) and

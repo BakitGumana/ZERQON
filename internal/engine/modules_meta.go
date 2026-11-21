@@ -3,7 +3,7 @@
 // this; the coverage test keeps it in sync with the registry.
 package engine
 
-import "github.com/IloveSinigang666/roastmywebsite/internal/core"
+import "github.com/IloveSinigang666/zerqon/internal/core"
 
 // ModuleInfo describes one module for the console.
 type ModuleInfo struct {

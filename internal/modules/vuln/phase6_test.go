@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // TestCVEKnownExploited: PHP 5.x must surface CVE-2019-11043 (CISA KEV)
@@ -129,7 +129,7 @@ func TestUserWordlistPack(t *testing.T) {
 	if err != nil {
 		t.Skipf("no config dir: %v", err)
 	}
-	packDir := filepath.Join(dir, "roastmywebsite", "wordlists")
+	packDir := filepath.Join(dir, "zerqon", "wordlists")
 	if err := os.MkdirAll(packDir, 0o755); err != nil {
 		t.Skipf("cannot create wordlist dir: %v", err)
 	}

@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 )
 
 // assetCollector records assets added during a test (mutex-guarded:

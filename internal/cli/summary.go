@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // openStore opens the default database location.
@@ -37,7 +37,7 @@ func printSummary(result *core.ScanResult, st *storage.Store) {
 			fmt.Printf("  %-8s %d\n", sev, n)
 		}
 	}
-	fmt.Printf("\nUse `rmw report --scan-id %s --format html` to generate a report.\n", shortID(result.ID))
+	fmt.Printf("\nUse `zerqon report --scan-id %s --format html` to generate a report.\n", shortID(result.ID))
 }
 
 func shortID(id string) string {

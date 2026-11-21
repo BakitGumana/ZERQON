@@ -134,7 +134,7 @@ export default function Landing({
       <nav className="land-nav">
         <div className="land-brand">
           <span className="dot" />
-          <b>Roast My Website</b>
+          <b>ZERQON</b>
           <span className="land-ver mono">v2.1.0</span>
         </div>
         <div className="land-nav-actions">
@@ -221,7 +221,7 @@ export default function Landing({
       </div>
 
       <div className="landing-foot">
-        v2.1.0 · <a href="https://github.com/IloveSinigang666/roastmywebsite" target="_blank" rel="noreferrer">github.com/IloveSinigang666/roastmywebsite</a> · AGPL-3.0 © 2026 · no telemetry
+        v2.1.0 · <a href="https://github.com/IloveSinigang666/zerqon" target="_blank" rel="noreferrer">github.com/IloveSinigang666/zerqon</a> · AGPL-3.0 © 2026 · no telemetry
       </div>
     </div>
   );

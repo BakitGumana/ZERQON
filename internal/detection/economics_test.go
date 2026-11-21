@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // TestClassifyTiers pins the deterministic asset-value classification.

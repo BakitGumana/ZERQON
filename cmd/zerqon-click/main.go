@@ -1,5 +1,5 @@
-// rmw-click: dev utility — navigate, optionally click an element by text,
-// then screenshot. Usage: go run ./cmd/rmw-click <url> <outFile> [clickText] [w] [h]
+// zerqon-click: dev utility — navigate, optionally click an element by text,
+// then screenshot. Usage: go run ./cmd/zerqon-click <url> <outFile> [clickText] [w] [h]
 package main
 
 import (
@@ -14,7 +14,7 @@ import (
 
 func main() {
 	if len(os.Args) < 3 {
-		fmt.Println("usage: rmw-click <url> <out.png> [clickText] [width] [height]")
+		fmt.Println("usage: zerqon-click <url> <out.png> [clickText] [width] [height]")
 		os.Exit(1)
 	}
 	url, out := os.Args[1], os.Args[2]

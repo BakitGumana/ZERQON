@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
 )
 
 // findingsRecorder captures verified findings from the sink.

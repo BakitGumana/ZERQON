@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/scraper"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/scraper"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // startScrape handles POST /api/scrape.

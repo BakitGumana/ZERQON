@@ -29,8 +29,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // Options are the operator-tunable limits for one scrape. Zero values

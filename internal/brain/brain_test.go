@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 )
 
 func TestClassifyParamRoles(t *testing.T) {
@@ -82,7 +82,7 @@ func TestDynamicTokensFindsNonces(t *testing.T) {
 func TestProfileEndToEnd(t *testing.T) {
 	var nonce int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "rmw-probe-nonexistent") {
+		if strings.Contains(r.URL.Path, "zerqon-probe-nonexistent") {
 			http.NotFound(w, r)
 			return
 		}

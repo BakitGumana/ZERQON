@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/brain"
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/brain"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // Headers checks required security headers and cookie flags — with page

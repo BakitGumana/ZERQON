@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 func TestClassifyContent(t *testing.T) {

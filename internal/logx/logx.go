@@ -13,16 +13,16 @@ import (
 // an append-forever log grows without bound on long-lived installs.
 const maxLogSize = 5 * 1024 * 1024
 
-// DefaultLogPath returns <user config dir>/roastmywebsite/rmw.log.
+// DefaultLogPath returns <user config dir>/zerqon/zerqon.log.
 func DefaultLogPath() string {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		dir = "."
 	}
-	return filepath.Join(dir, "roastmywebsite", "rmw.log")
+	return filepath.Join(dir, "zerqon", "zerqon.log")
 }
 
-// rotate keeps one generation (rmw.log.1): when the log exceeds
+// rotate keeps one generation (zerqon.log.1): when the log exceeds
 // maxLogSize it is shifted aside and the previous generation is dropped.
 func rotate(path string) {
 	if st, err := os.Stat(path); err == nil && st.Size() > maxLogSize {

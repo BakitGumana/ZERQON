@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"strings"
 
-	_ "github.com/IloveSinigang666/roastmywebsite/internal/browserauth"
+	_ "github.com/IloveSinigang666/zerqon/internal/browserauth"
 )
 
 // startCapture opens a headed browser window at the login page.

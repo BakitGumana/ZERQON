@@ -2,8 +2,8 @@ package web
 
 // Download regression (Session 6): the report/bounty exports are plain
 // <a href download> links in the console, and anchor clicks cannot carry
-// the X-RMW-Token header — the server therefore also accepts the token
-// via the rmw_token query param. Without it every download button 403s
+// the X-Zerqon-Token header — the server therefore also accepts the token
+// via the zerqon_token query param. Without it every download button 403s
 // and the browser reports "file wasn't available on site".
 
 import (
@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 func tokenTestServer(t *testing.T, token string) (*httptest.Server, *storage.Store) {
@@ -57,7 +57,7 @@ func TestDownloadsWorkWithTokenInQuery(t *testing.T) {
 
 	// header token (what every fetch() call does): 200
 	req, _ := http.NewRequest("GET", api.URL+"/api/scans/dl-scan/report?format=json", nil)
-	req.Header.Set("X-RMW-Token", "per-launch-secret")
+	req.Header.Set("X-Zerqon-Token", "per-launch-secret")
 	withHdr, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func TestDownloadsWorkWithTokenInQuery(t *testing.T) {
 
 	// query token (what an <a href download> click sends): 200 — the fix
 	for _, format := range []string{"md", "html", "json"} {
-		req, _ := http.NewRequest("GET", api.URL+"/api/scans/dl-scan/report?format="+format+"&rmw_token=per-launch-secret", nil)
+		req, _ := http.NewRequest("GET", api.URL+"/api/scans/dl-scan/report?format="+format+"&zerqon_token=per-launch-secret", nil)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -85,7 +85,7 @@ func TestDownloadsWorkWithTokenInQuery(t *testing.T) {
 	}
 
 	// the same for the bounty export
-	req2, _ := http.NewRequest("GET", api.URL+"/api/scans/dl-scan/bounty?rmw_token=per-launch-secret", nil)
+	req2, _ := http.NewRequest("GET", api.URL+"/api/scans/dl-scan/bounty?zerqon_token=per-launch-secret", nil)
 	resp2, err := http.DefaultClient.Do(req2)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestDownloadsWorkWithTokenInQuery(t *testing.T) {
 	resp2.Body.Close()
 
 	// a WRONG query token still 403s
-	req3, _ := http.NewRequest("GET", api.URL+"/api/scans/dl-scan/report?format=md&rmw_token=wrong", nil)
+	req3, _ := http.NewRequest("GET", api.URL+"/api/scans/dl-scan/report?format=md&zerqon_token=wrong", nil)
 	resp3, err := http.DefaultClient.Do(req3)
 	if err != nil {
 		t.Fatal(err)

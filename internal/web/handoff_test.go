@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 func seedAnalystRun(t *testing.T, apiURL string, st interface {

@@ -1,4 +1,4 @@
-module github.com/IloveSinigang666/roastmywebsite
+module github.com/IloveSinigang666/zerqon
 
 go 1.27.3
 
