@@ -176,10 +176,13 @@ body::after {
 .sect:first-child { margin-top: 0; }
 
 .btn-go {
-  background: var(--primary); color: var(--on-primary); border: none; border-radius: var(--radius-sm);
+  background: linear-gradient(180deg, #eaeaee, #d4d4d8); color: var(--on-primary); border: none; border-radius: var(--radius-sm);
   padding: 12px 34px; font-weight: 700; font-size: 14px; cursor: pointer; letter-spacing: .02em;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
-.btn-go:hover { background: var(--primary-hover); }
+.btn-go:hover { background: linear-gradient(180deg, #f4f4f5, #e2e2e6); transform: translateY(-1px); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+.btn-go:active { transform: translateY(0); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+.btn-go:disabled { opacity: .55; cursor: default; transform: none; box-shadow: none; }
 .btn-back, .btn-secondary {
   background: var(--glass-soft); color: var(--text); border: 1px solid var(--glass-border); border-radius: var(--radius-sm);
   padding: 8px 14px; cursor: pointer; font-size: 12px;
@@ -343,12 +346,12 @@ td .asset { color: var(--muted); margin-top: 3px; word-break: break-all; }
 .set-toggle { flex-direction: row !important; align-items: center; gap: 9px !important; cursor: pointer; }
 .set-toggle input { accent-color: var(--primary); width: 15px; height: 15px; }
 .set-card-label { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
-.set-card-label input, .set-card-label select {
+.set-card-label input, .set-card-label select, .set-card-label textarea {
   background: rgba(23, 23, 23, 0.5); border: 1px solid var(--glass-border); color: var(--text); border-radius: var(--radius-sm);
   padding: 8px 11px; font-family: var(--mono); font-size: 12px; outline: none;
 }
-.set-card-label input:focus { border-color: var(--primary); }
-.set-card-label input:disabled, .set-card-label select:disabled { opacity: .45; }
+.set-card-label input:focus, .set-card-label textarea:focus { border-color: var(--primary); }
+.set-card-label input:disabled, .set-card-label select:disabled, .set-card-label textarea:disabled { opacity: .45; }
 
 /* ---- settings v2: sliders, switches, presets, posture ---- */
 .sld-row { margin-bottom: 16px; }
@@ -748,11 +751,13 @@ td .asset { color: var(--muted); margin-top: 3px; word-break: break-all; }
 .tagline { color: var(--muted); font-size: 12px; margin-top: 22px; line-height: 1.7; }
 .landing-actions { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
 .btn-primary {
-  background: var(--primary); color: var(--on-primary); border: none; border-radius: var(--radius-sm);
+  background: linear-gradient(180deg, #eaeaee, #d4d4d8); color: var(--on-primary); border: none; border-radius: var(--radius-sm);
   padding: 13px 30px; font-weight: 700; font-size: 14px; cursor: pointer;
-  box-shadow: 0 8px 28px rgba(123, 123, 123, 0.35);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
-.btn-primary:hover { background: var(--primary-hover); }
+.btn-primary:hover { background: linear-gradient(180deg, #f4f4f5, #e2e2e6); transform: translateY(-1px); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+.btn-primary:active { transform: translateY(0); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+.btn-primary:disabled { opacity: .55; cursor: default; transform: none; box-shadow: none; }
 .hero-right { flex: 1; min-width: 0; }
 .term {
   background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
@@ -1085,3 +1090,54 @@ th.sortable:hover { color: var(--accent); }
   padding: 7px 9px;
   font-size: 12px;
 }
+
+/* ---- interactive affordances (greyscale): nothing is a dead box ----
+   transitions + hover + focus rings + placeholders on every control the
+   console renders; the greyscale theme lives or dies on these. ---- */
+.btn-go, .btn-primary, .btn-secondary, .btn-back, .btn-curl, .btn-stop, .pchip,
+.nav-item, .tab, .mission-card {
+  transition: transform .12s ease, box-shadow .12s ease, background .12s ease,
+              border-color .12s ease, color .12s ease;
+}
+.btn-secondary:active, .btn-back:active, .btn-curl:active { transform: translateY(1px); }
+.btn-secondary:hover, .btn-back:hover { background: rgba(64, 64, 68, 0.55); }
+.btn-curl:hover { background: rgba(64, 64, 68, 0.5); }
+.pchip:hover { border-color: rgba(161, 161, 161, 0.55); color: var(--text); }
+
+.scanbar input[type=text], .scanbar select,
+.set-card label input[type=text], .set-card label input[type=number],
+.set-card label input[type=password], .set-card label select,
+.set-card-label input, .set-card-label select, .set-card-label textarea,
+.fbar select, .fbar input[type=text],
+.ws-edit input, .ws-edit textarea {
+  transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+  caret-color: var(--text);
+}
+.scanbar input[type=text]:hover, .scanbar select:hover,
+.set-card label input[type=text]:hover, .set-card label input[type=number]:hover,
+.set-card label input[type=password]:hover, .set-card label select:hover,
+.set-card-label input:hover, .set-card-label select:hover, .set-card-label textarea:hover,
+.fbar select:hover, .fbar input[type=text]:hover,
+.ws-edit input:hover, .ws-edit textarea:hover {
+  border-color: rgba(161, 161, 161, 0.55);
+  background: rgba(23, 23, 23, 0.72);
+}
+.scanbar input[type=text]:focus, .scanbar select:focus,
+.set-card label input[type=text]:focus, .set-card label input[type=number]:focus,
+.set-card label input[type=password]:focus, .set-card label select:focus,
+.set-card-label input:focus, .set-card-label select:focus, .set-card-label textarea:focus,
+.fbar select:focus, .fbar input[type=text]:focus,
+.ws-edit input:focus, .ws-edit textarea:focus {
+  border-color: #d4d4d8;
+  background: rgba(12, 14, 18, 0.72);
+  box-shadow: 0 0 0 3px rgba(212, 212, 216, 0.12), 0 0 18px rgba(212, 212, 216, 0.05);
+}
+.scanbar input[type=text]::placeholder, .set-card label input::placeholder,
+.set-card-label input::placeholder, .set-card-label textarea::placeholder,
+.fbar input[type=text]::placeholder, .ws-edit input::placeholder, .ws-edit textarea::placeholder {
+  color: rgba(161, 161, 161, 0.5);
+}
+.scanbar select:hover, .scanbar select:focus,
+.set-card label select:hover, .set-card label select:focus,
+.set-card-label select:hover, .set-card-label select:focus,
+.fbar select:hover, .fbar select:focus { cursor: pointer; }
