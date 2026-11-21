@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/IloveSinigang666/roastmywebsite/internal/core"
 )
 
 // Bundle is one mined JavaScript file: identity (URL + sha256 for
@@ -88,7 +90,10 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 	}
 
 	seen := map[string]bool{}
-	queue := append([]string{}, scriptURLs...)
+	// deterministic, app-code-first order: the script list arrives in
+	// crawl-discovery order and the cap would otherwise mine a random
+	// sample of the site's bundles per run
+	queue := core.PrioritizeJS(scriptURLs)
 	var origins []string
 	var entityNames []string
 	var allPaths []string

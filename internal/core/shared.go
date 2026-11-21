@@ -1,6 +1,7 @@
 package core
 
 import (
+	"regexp"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -104,6 +105,36 @@ func (s *ScanShared) JSList() []string {
 	for u := range s.js {
 		out = append(out, u)
 	}
+	return out
+}
+
+// vendorChunkRe matches build-plumbing bundles: framework, polyfills,
+// webpack glue, vendored node modules. They almost never carry app
+// secrets — route/page chunks do.
+var vendorChunkRe = regexp.MustCompile(`(?i)(webpack|polyfills?|framework|vendors?|node_modules|runtime~)`)
+
+// PrioritizeJS dedupes the discovered bundles and orders them
+// deterministically: app code first (alphabetical), vendor plumbing last.
+// The discovery list lives in a Go map — its iteration order is RANDOMIZED
+// per call, and a truncation over a random order made every run analyze a
+// different random sample of the site's bundles: the same scan found an
+// exposed API key once and then "lost" it on the re-run.
+func PrioritizeJS(files []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(files))
+	for _, f := range files {
+		if f != "" && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		vi, vj := vendorChunkRe.MatchString(out[i]), vendorChunkRe.MatchString(out[j])
+		if vi != vj {
+			return !vi // app code first
+		}
+		return out[i] < out[j]
+	})
 	return out
 }
 

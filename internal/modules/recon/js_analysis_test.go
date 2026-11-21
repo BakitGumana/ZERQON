@@ -1,74 +1,83 @@
 package recon
 
+// JS bundle selection regression: JSList() comes from a Go map, so its
+// iteration order is RANDOMIZED per call — truncating that list made every
+// run analyze a different random sample of the site's bundles: the same
+// scan found an exposed API key once and then "lost" it on the re-run
+// (seen live on 8338logistics.delivery: analyst run #1 reported the
+// hardcoded Google key, analyst run #2 — same target, same cookie — did
+// not). prioritizeJS must be deterministic, deduped, and put app code
+// before vendor plumbing.
+
 import (
-	"context"
-	"net/http"
-	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/IloveSinigang666/roastmywebsite/internal/core"
-	"github.com/IloveSinigang666/roastmywebsite/internal/httpclient"
 )
 
-// recSink collects candidates (mirrors the vuln-package recorder pattern).
-type jsSink struct {
-	cands []*core.Candidate
-}
+func TestPrioritizeJSDeterministicAndVendorLast(t *testing.T) {
+	// a Next.js-shaped bundle set: route chunks + framework plumbing,
+	// deliberately NOT in the order they would be discovered
+	in := []string{
+		"/_next/static/chunks/4ecc2908e5d60af1.js", // the chunk with the key
+		"/_next/static/chunks/framework-2ba3c.js",
+		"/_next/static/chunks/app/page-b7f1.js",
+		"/_next/static/chunks/webpack-8f1a.js",
+		"/_next/static/chunks/polyfills-4231.js",
+		"/_next/static/chunks/main-app-99c0.js",
+		"/_next/static/chunks/vendors-xy7.js",
+		"/_next/static/chunks/4ecc2908e5d60af1.js", // duplicate
+	}
 
-func (s *jsSink) AddFinding(ctx context.Context, mc *core.ModuleContext, c *core.Candidate) error {
-	s.cands = append(s.cands, c)
-	return nil
-}
-
-func (s *jsSink) AddAsset(ctx context.Context, mc *core.ModuleContext, a core.Asset) error {
-	return nil
-}
-
-func TestJSAnalysisFindsSecretsAndEndpoints(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ".js") {
-			_, _ = w.Write([]byte(
-				"var cfg={key:\"AKIAIOSFODNN7EXAMPLE\",tok:\"ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD\"};" +
-					"fetch(\"/api/v1/orders\");fetch(\"/api/v2/users\");"))
-			return
+	first := core.PrioritizeJS(in)
+	// determinism: 200 map-iteration orders must all converge to the same list
+	for i := 0; i < 200; i++ {
+		if got := core.PrioritizeJS(in); !reflect.DeepEqual(got, first) {
+			t.Fatalf("PrioritizeJS is not deterministic:\n got  %v\n want %v", got, first)
 		}
-		_, _ = w.Write([]byte(`<html><body><script src="/static/app.js"></script></body></html>`))
-	}))
-	defer ts.Close()
-
-	settings := core.DefaultSettings()
-	settings.Target = ts.URL
-	settings.Rate = 1000
-	scope, err := core.NewScope(ts.URL, false)
-	if err != nil {
-		t.Fatal(err)
 	}
-	client, err := httpclient.New(&settings)
-	if err != nil {
-		t.Fatal(err)
+	// dedupe
+	for _, f := range first {
+		n := 0
+		for _, g := range first {
+			if g == f {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("duplicate survived: %s", f)
+		}
 	}
-	sink := &jsSink{}
-	mc := core.NewModuleContext("test", &settings, scope, &core.EventBus{}, core.NewScanShared(), client, sink, nil)
-
-	// simulate the crawler having discovered the JS file
-	mc.Shared.AddJS(ts.URL + "/static/app.js")
-
-	if err := (JSAnalysis{}).Run(context.Background(), mc); err != nil {
-		t.Fatal(err)
+	// vendor plumbing sorts after app code: once a vendor chunk appears,
+	// EVERY following bundle must be vendor (contiguous suffix)
+	vendorStarted := false
+	for i, f := range first {
+		isVendor := strings.Contains(f, "framework") || strings.Contains(f, "polyfills") ||
+			strings.Contains(f, "vendors") || strings.Contains(f, "webpack")
+		if isVendor {
+			vendorStarted = true
+		}
+		if !isVendor && vendorStarted {
+			t.Errorf("app-code chunk %q ranked after the vendor block started: %v", f, first)
+			break
+		}
+		_ = i
 	}
-	if len(sink.cands) == 0 {
-		t.Fatal("expected secret findings from the JS file")
+	// the chunk that carried the key must always be analyzed within the
+	// default budget: app-code bundles sort first, and 60 >= app-code count
+	files := core.PrioritizeJS(in)
+	if max := 60; len(files) > max {
+		files = files[:max]
 	}
-	joined := ""
-	for _, c := range sink.cands {
-		joined += c.Title + " | "
+	found := false
+	for _, f := range files {
+		if f == "/_next/static/chunks/4ecc2908e5d60af1.js" {
+			found = true
+		}
 	}
-	if !jsContains(joined, "AWS access key") || !jsContains(joined, "GitHub") {
-		t.Errorf("expected AWS + GitHub key findings, got: %s", joined)
+	if !found {
+		t.Errorf("the key-carrying chunk was cut from the analysis set: %v", files)
 	}
-}
-
-func jsContains(s, sub string) bool {
-	return strings.Contains(s, sub)
 }

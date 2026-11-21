@@ -36,16 +36,16 @@ var secretSigs = []struct {
 }
 
 func (Secrets) Run(ctx context.Context, mc *core.ModuleContext) error {
-	pages := mc.Shared.Pages()
-	if len(pages) == 0 {
+	pages := core.PrioritizeJS(mc.Shared.JSList()) // bundles first: prime leak spots
+	if cached := mc.Shared.Pages(); len(cached) > 0 {
+		pages = append(pages, core.PrioritizeJS(cached)...)
+	} else {
 		base, err := core.BaseURL(mc.Settings.Target)
 		if err != nil {
 			return err
 		}
-		pages = []string{base}
+		pages = append(pages, base)
 	}
-	// JavaScript bundles are prime leak spots — scan them alongside pages.
-	pages = append(append([]string{}, pages...), mc.Shared.JSList()...)
 	scanned := map[string]bool{}
 	for _, u := range pages {
 		if scanned[u] {

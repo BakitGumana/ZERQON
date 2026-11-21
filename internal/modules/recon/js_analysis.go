@@ -69,10 +69,10 @@ var sinkRes = []*regexp.Regexp{
 var sourceMapRe = regexp.MustCompile("[#@]\\s*sourceMappingURL=([\\w.\\-/%]+\\.map)")
 
 func (m JSAnalysis) Run(ctx context.Context, mc *core.ModuleContext) error {
-	files := mc.Shared.JSList()
+	files := core.PrioritizeJS(mc.Shared.JSList())
 	max := m.MaxFiles
 	if max <= 0 {
-		max = 25
+		max = 60
 	}
 	if len(files) > max {
 		files = files[:max]
