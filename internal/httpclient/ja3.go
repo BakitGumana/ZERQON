@@ -227,7 +227,36 @@ func dialTLSViaProxy(rng *rand.Rand, proxyURL string, insecure bool) func(ctx co
 }
 
 func utlsDialOn(ctx context.Context, raw net.Conn, cfg *utls.Config, rng *rand.Rand) (net.Conn, error) {
-	u := utls.UClient(raw, cfg, pickFingerprint(rng))
+	id := pickFingerprint(rng)
+	// Browser hello presets carry the browser's own ALPN — h2 included —
+	// which overrides cfg.NextProtos. A front that picks h2 then answers
+	// binary HTTP/2 frames to the HTTP/1.1-only rotated transports
+	// ("malformed HTTP response \x00\x00\x12\x04...", seen live against
+	// base44.app: the auth test used defaults and passed while the scan —
+	// running with tls-rotate — failed). The rotated stack is HTTP/1.1
+	// by design: build the preset SPEC, pin its ALPN to http/1.1, and
+	// apply it as a custom hello — mutating the state after
+	// BuildHandshakeState never reaches the wire.
+	spec, err := utls.UTLSIdToSpec(id)
+	if err != nil {
+		raw.Close()
+		return nil, fmt.Errorf("httpclient: tls hello spec: %w", err)
+	}
+	alpnPinned := false
+	for _, ext := range spec.Extensions {
+		if alpn, ok := ext.(*utls.ALPNExtension); ok {
+			alpn.AlpnProtocols = []string{"http/1.1"}
+			alpnPinned = true
+		}
+	}
+	if !alpnPinned {
+		spec.Extensions = append(spec.Extensions, &utls.ALPNExtension{AlpnProtocols: []string{"http/1.1"}})
+	}
+	u := utls.UClient(raw, cfg, utls.HelloCustom)
+	if err := u.ApplyPreset(&spec); err != nil {
+		raw.Close()
+		return nil, fmt.Errorf("httpclient: tls preset: %w", err)
+	}
 	if err := u.HandshakeContext(ctx); err != nil {
 		raw.Close()
 		return nil, fmt.Errorf("httpclient: tls handshake: %w", err)

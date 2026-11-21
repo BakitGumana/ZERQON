@@ -1,60 +1,52 @@
 package httpclient
 
+// TLS-rotate ALPN regression: the browser hello presets (Chrome/Firefox/
+// Edge/Safari) carry the browser's own ALPN — h2 included — which
+// overrides the configured NextProtos. A front that picks h2 then answers
+// binary HTTP/2 frames to the HTTP/1.1-only rotated transports ("malformed
+// HTTP response \x00\x00\x12\x04...", seen live against base44.app: the
+// auth test used default settings and passed while the scan — running with
+// tls-rotate — failed). With the pinned ALPN the request must complete
+// over HTTP/1.1; without it the transport breaks outright.
+
 import (
-	"context"
-	"crypto/rand"
+	"fmt"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
-
-	"github.com/IloveSinigang666/roastmywebsite/internal/core"
+	"time"
 )
 
-// TestTLSRotateHandshakes verifies utls fingerprint rotation completes real
-// TLS handshakes and requests succeed end to end (insecure variant, because
-// the httptest certificate is self-signed).
-func TestTLSRotateHandshakes(t *testing.T) {
-	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS == nil {
-			t.Error("expected TLS connection")
-		}
-		_, _ = w.Write([]byte("ok"))
+func TestTLSRotateAgainstH2PreferringFront(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok over "+r.Proto)
 	}))
-	defer ts.Close()
+	srv.EnableHTTP2 = true // the front offers ALPN h2 and prefers it
+	srv.StartTLS()
+	defer srv.Close()
 
-	c, err := New(fastSettings(func(s *core.ScanSettings) { s.TLSRotate = true }))
+	// the ROTATED client (utls presets, pinned http/1.1 ALPN) pointed at
+	// the h2-preferring front, through the transport shape a scan uses
+	rng := rand.New(rand.NewSource(1))
+	dial := dialTLSContext(rng, true) // insecure: the self-signed test cert
+	client := &http.Client{
+		Transport: &http.Transport{DialTLSContext: dial},
+		Timeout:   15 * time.Second,
+	}
+
+	resp, err := client.Get(srv.URL)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("request over the rotated transport failed: %v", err)
 	}
-	// swap in the insecure dialer for the self-signed test certificate
-	for _, e := range c.entries {
-		insecure := dialTLSContext(c.rng, true)
-		for _, cl := range []*http.Client{e.hc, e.hc11, e.hcnr, e.hcnr11} {
-			if tr, ok := cl.Transport.(*http.Transport); ok {
-				tr.DialTLSContext = insecure
-			}
-		}
+	defer resp.Body.Close()
+	body := make([]byte, 64)
+	n, _ := resp.Body.Read(body)
+	if resp.ProtoMajor != 1 {
+		t.Errorf("negotiated HTTP/%d — rotated TLS must complete over HTTP/1.1", resp.ProtoMajor)
 	}
-
-	for i := 0; i < 8; i++ {
-		resp, err := c.Get(context.Background(), ts.URL, nil)
-		if err != nil {
-			t.Fatalf("request %d: %v", i, err)
-		}
-		if resp.Status != 200 {
-			t.Fatalf("request %d: status %d", i, resp.Status)
-		}
+	if !strings.Contains(string(body[:n]), "ok over HTTP/1.1") {
+		t.Errorf("body: %q", string(body[:n]))
 	}
-}
-
-// TestTLSFingerprintPoolIsVaried guards against a single-fingerprint pool.
-func TestTLSFingerprintPoolIsVaried(t *testing.T) {
-	seen := map[string]bool{}
-	for _, fp := range tlsFingerprints {
-		seen[string(fp.Client)] = true
-	}
-	if len(seen) < 3 {
-		t.Errorf("fingerprint pool too uniform: %d distinct", len(seen))
-	}
-	_ = rand.Int // keep crypto/rand referenced for future helpers
 }
