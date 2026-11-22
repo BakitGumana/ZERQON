@@ -706,6 +706,7 @@ export type LLMFeatures = {
   plan: boolean;
   embeddings: boolean;
   payloads: boolean;
+  agent: boolean;
 };
 
 export type LLMConfig = {
