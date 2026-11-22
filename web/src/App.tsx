@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, authedURL, defaultScanOptions, MISSIONS, type Finding, type ModuleInfo, type Note, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
+import { api, authedURL, defaultScanOptions, MISSIONS, type AnalysisJob, type Finding, type ModuleInfo, type NextStepPlan, type Note, type PayloadDraft, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
 import { Sidebar, type ScreenKey } from "./components/sidebar";
@@ -278,6 +278,7 @@ function EvidenceDrawer({
   onTriage,
   onClose,
   onSendToRepeater,
+  onSuggestPayload,
   notes,
   onAddNote,
 }: {
@@ -285,10 +286,11 @@ function EvidenceDrawer({
   onTriage: (fingerprint: string, status: string) => void;
   onClose: () => void;
   onSendToRepeater: (f: Finding) => void;
+  onSuggestPayload: (f: Finding) => void;
   notes?: Note[];
   onAddNote?: (body: string) => void;
 }) {
-  const [tab, setTab] = useState<(typeof TAB_ORDER)[number]>("story");
+  const [tab, setTab] = useState<string>("story");
   const [copied, setCopied] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
 
@@ -313,7 +315,9 @@ function EvidenceDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [finding, onTriage, onClose]);
 
-  const tabs = TAB_ORDER.filter(has);
+  const evTabs = TAB_ORDER.filter(has);
+  // the AI analyst tab appears only when an advisory annotation exists
+  const tabs: string[] = finding.analysis ? [...evTabs, "analyst"] : [...evTabs];
   // a finding with reasoning evidence opens on Story by default
   const effectiveTab = tabs.includes(tab) ? tab : tabs[0] ?? "request";
 
@@ -377,7 +381,7 @@ function EvidenceDrawer({
         <div className="tabs">
           {tabs.map((t) => (
             <div key={t} className={`tab ${effectiveTab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-              {t === "note" ? "Notes" : t === "story" ? "Story" : t === "attack" ? "Attack path" : t === "confidence" ? "Confidence" : t[0].toUpperCase() + t.slice(1)}
+              {t === "note" ? "Notes" : t === "story" ? "Story" : t === "attack" ? "Attack path" : t === "confidence" ? "Confidence" : t === "analyst" ? "AI analyst" : t[0].toUpperCase() + t.slice(1)}
             </div>
           ))}
         </div>
@@ -404,7 +408,28 @@ function EvidenceDrawer({
               {t === "confidence" && (
                 <pre className="evpre">{evFor("confidence").map((e) => e.content).join("\n\n")}</pre>
               )}
-              {t !== "story" && t !== "confidence" && evFor(t).map((e, i) => (
+              {t === "analyst" && finding.analysis && (
+                <div className="analyst-pane">
+                  <div className="ribbon">✦ Advisory output from a local model ({finding.analysis.model}, prompt v{finding.analysis.prompt_version}{finding.analysis.pass === "deep" ? ", deep review" : ""}). The engine's verdict above is unchanged.</div>
+                  <p style={{ margin: "10px 0 6px" }}>
+                    <b>{finding.analysis.assessment.replace("_", " ")}</b>
+                    <span className="muted small"> · priority {finding.analysis.priority}/5 · model confidence {Math.round(finding.analysis.confidence * 100)}%</span>
+                  </p>
+                  <p className="desc">{finding.analysis.why}</p>
+                  {(finding.analysis.next_checks ?? []).length > 0 && (
+                    <>
+                      <div className="muted small" style={{ marginTop: 10 }}><b>Suggested manual checks</b></div>
+                      <ul className="echain">
+                        {(finding.analysis.next_checks ?? []).map((c, i) => <li key={i}>{c}</li>)}
+                      </ul>
+                    </>
+                  )}
+                  {finding.analysis.report_note && (
+                    <p className="muted small" style={{ marginTop: 10 }}>Report note: {finding.analysis.report_note}</p>
+                  )}
+                </div>
+              )}
+              {t !== "story" && t !== "confidence" && t !== "analyst" && evFor(t).map((e, i) => (
                 <pre key={i} className={`evpre ${t === "diff" ? "diffpre" : ""}`}>
                   {t === "diff"
                     ? e.content.split("\n").map((line, j) => (
@@ -434,6 +459,7 @@ function EvidenceDrawer({
       </div>
       <div className="drawer-foot">
         <button className="btn-tri" title="open this request in the Repeater workbench" onClick={() => onSendToRepeater(finding)}>⇥ Repeater</button>
+        <button className="btn-tri" title="ask the local model to draft one test request (draft only — nothing is sent)" onClick={() => onSuggestPayload(finding)}>✦ Payload</button>
         <button className={`btn-tri confirm ${finding.triage_status === "confirmed" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "confirmed")}>Confirm</button>
         <button className={`btn-tri fp ${finding.triage_status === "false_positive" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "false_positive")}>FP</button>
         <button className={`btn-tri ignore ${finding.triage_status === "ignored" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "ignored")}>Ignore</button>
@@ -522,11 +548,19 @@ export default function App() {
   const [findings, setFindings] = useState<Finding[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<Finding | null>(null);
+  // advisory local-AI analysis (phase 1): one job per scan, polled while live
+  const [aiJob, setAiJob] = useState<AnalysisJob | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  // next-step planner (phase 4): one model call, stored in scan metadata
+  const [plan, setPlan] = useState<NextStepPlan | null>(null);
+  const [planBusy, setPlanBusy] = useState(false);
+  // payload drafts (phase 5): review modal holds the draft; nothing is sent
+  const [payloadDraft, setPayloadDraft] = useState<PayloadDraft | null>(null);
   // findings table filters, sorting, bulk triage
   const [fSev, setFSev] = useState("");
   const [fMod, setFMod] = useState("");
   const [fText, setFText] = useState("");
-  const [sortKey, setSortKey] = useState<"severity" | "confidence" | "title" | "module">("severity");
+  const [sortKey, setSortKey] = useState<"severity" | "confidence" | "title" | "module" | "ai">("severity");
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
   const [bulkSel, setBulkSel] = useState<Record<string, boolean>>({});
   const bulkFingerprints = () => {
@@ -684,6 +718,7 @@ export default function App() {
       setScreen("findings");
       setFlag("openedFindings");
       void loadNotes(id); // notebook (Session 3c)
+      api.scanPlan(id).then((r) => setPlan(r.plan)).catch(() => setPlan(null)); // advisory plan (phase 4)
     } catch (e) {
       setError(String(e));
     }
@@ -699,6 +734,123 @@ export default function App() {
       setError(String(e));
     }
   };
+
+  // ---- advisory local-AI analysis (phase 1) ----
+  // Starts a background pass over stored evidence. The engine verdict,
+  // severity and confidence are never touched — the AI column is a second
+  // opinion with provenance, clearly labelled.
+
+  const refreshFindings = async () => {
+    if (!openScan) return;
+    const fs = await api.listFindings(openScan.id);
+    setFindings(fs);
+    setSelected((prev) => (prev ? fs.find((f) => f.id === prev.id) ?? prev : prev));
+  };
+
+  const startAI = async (deep = false) => {
+    if (!openScan) return;
+    setAiBusy(true);
+    try {
+      const job = await api.analyzeScan(openScan.id, { deep });
+      setAiJob(job);
+    } catch (e) {
+      setAiBusy(false);
+      showToast(String(e), "err");
+    }
+  };
+
+  const clearAI = async () => {
+    if (!openScan) return;
+    try {
+      const { deleted } = await api.clearAnalysis(openScan.id);
+      setAiJob(null);
+      setAiBusy(false);
+      await refreshFindings();
+      showToast(`cleared ${deleted} AI annotation${deleted === 1 ? "" : "s"} — findings untouched`, "ok");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  // ---- next-step planner (phase 4) ----
+
+  const makePlan = async () => {
+    if (!openScan) return;
+    setPlanBusy(true);
+    try {
+      const p = await api.generatePlan(openScan.id);
+      setPlan(p);
+      showToast("next-step plan generated — advisory only, nothing runs automatically", "ok");
+    } catch (e) {
+      showToast(String(e), "err");
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const removePlan = async () => {
+    if (!openScan) return;
+    try {
+      await api.clearPlan(openScan.id);
+      setPlan(null);
+      showToast("plan cleared — findings untouched", "ok");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  // ---- payload drafts (phase 5) ----
+
+  const suggestPayload = async (f: Finding) => {
+    try {
+      const d = await api.suggestPayload(f.id);
+      setPayloadDraft(d);
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  const openDraftInRepeater = () => {
+    if (!payloadDraft) return;
+    const seed = {
+      method: payloadDraft.method,
+      url: payloadDraft.url,
+      headers: (payloadDraft.headers ?? []).map((h) => [h[0], h[1]] as [string, string]),
+      body: payloadDraft.body ?? "",
+      name: `✦ draft: ${selected?.title ?? "finding"}`,
+    };
+    setRepSeed(seed);
+    setPayloadDraft(null);
+    setScreen("repeater");
+    showToast("draft loaded into the Repeater — nothing is sent until you press Send", "ok");
+  };
+
+  // poll while an analysis job is queued/running, then hydrate the results
+  useEffect(() => {
+    const active = aiJob && (aiJob.state === "queued" || aiJob.state === "running");
+    if (!active || !openScan) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const r = await api.scanAnalysis(openScan.id);
+        setAiJob(r.job);
+        if (r.job && r.job.state !== "queued" && r.job.state !== "running") {
+          setAiBusy(false);
+          await refreshFindings();
+          const res = r.job.result;
+          if (r.job.state === "error") {
+            showToast(`local AI: ${r.job.error ?? "analysis failed"}`, "err");
+          } else if (res) {
+            showToast(
+              `local AI: ${res.analyzed} analyzed, ${res.skipped} skipped, ${res.failed} failed${res.stopped ? ` (stopped: ${res.stopped})` : ""}`,
+              res.failed > 0 ? "info" : "ok",
+            );
+          }
+        }
+      } catch { /* transient: keep polling */ }
+    }, 1500);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiJob, openScan]);
 
   const runScan = async (force = false) => {
     setError("");
@@ -1040,6 +1192,17 @@ export default function App() {
               ))}
             </div>
 
+            <div className="panel" style={{ marginTop: 14 }}>
+              <label className="perm mono" style={{ padding: 0 }}>
+                <input type="checkbox" checked={opts.llm_analysis} onChange={(e) => setOpt("llm_analysis", e.target.checked)} />
+                ✦ Analyze findings with local AI after the scan
+              </label>
+              <p className="muted small" style={{ margin: "6px 0 0" }}>
+                Advisory only: a local model reviews the stored evidence and suggests priority and manual
+                checks. It never sends a request and never changes a verdict. Configure the model in Settings → Local AI.
+              </p>
+            </div>
+
             {mission === "pentester" && (
               <div className="panel pentest-gate">
                 <label className="perm mono" style={{ padding: 0 }}>
@@ -1198,6 +1361,14 @@ export default function App() {
                     onClick={() => { setFlag("exported"); showToast("PDF export started (uses headless Chrome)", "ok"); }}>↓ PDF</a>
                   <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/report?format=json`)} download
                     onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ JSON</a>
+                  <button className="btn-curl" disabled={aiBusy} title="advisory local-AI review of suspected + inconclusive findings (enable local AI in Settings) — never changes a verdict" onClick={() => void startAI(false)}>
+                    {aiBusy ? "AI analyzing…" : "✦ Analyze with AI"}
+                  </button>
+                  <button className="btn-curl" disabled={aiBusy} title="advisory deep review with the 9B model — slower, deliberate batch job" onClick={() => void startAI(true)}>✦✦ Deep review</button>
+                  <button className="btn-curl" disabled={aiBusy} title="delete every AI annotation for this scan — findings are untouched" onClick={() => void clearAI()}>Clear AI</button>
+                  <button className="btn-curl" disabled={planBusy} title="advisory next-step plan from the scan's findings + target model (nothing runs automatically)" onClick={() => void makePlan()}>
+                    {planBusy ? "planning…" : "✦ Plan next steps"}
+                  </button>
                   <button className="btn-curl" title="select every vulnerable + suspected finding for the pentester handoff" onClick={() => {
                     const next: Record<string, boolean> = {};
                     findings.forEach((f) => { if (f.verdict === "vulnerable" || f.verdict === "suspected") next[f.id] = true; });
@@ -1213,6 +1384,36 @@ export default function App() {
                   </div>
                 ))}
               </div>
+              {(plan || planBusy) && (
+                <div className="panel" style={{ marginBottom: 12, borderColor: "rgba(91,155,213,0.4)" }}>
+                  <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <b>✦ Next-step plan</b>
+                    <span style={{ display: "flex", gap: 8 }}>
+                      {plan && <button className="btn-back small" style={{ padding: "2px 8px" }} onClick={() => void removePlan()}>Clear plan</button>}
+                    </span>
+                  </div>
+                  <p className="muted small" style={{ margin: "4px 0 8px" }}>
+                    Advisory suggestions from a local model ({plan?.model}, prompt v{plan?.prompt_version}) — the planner
+                    cannot run anything; every step is a manual check you choose to do.
+                  </p>
+                  {planBusy && <p className="muted small">planning…</p>}
+                  {plan && (
+                    <>
+                      {plan.summary && <p style={{ marginTop: 0 }}>{plan.summary}</p>}
+                      <ol style={{ margin: "6px 0 0", paddingLeft: 20 }}>
+                        {[...plan.steps].sort((a, b) => b.priority - a.priority).map((s, i) => (
+                          <li key={i} style={{ marginBottom: 8 }}>
+                            <b>{s.title}</b> <span className={`chip ${s.priority >= 4 ? "high" : s.priority >= 3 ? "med" : "low"}`}>p{s.priority}</span>
+                            {s.focus && <span className="mono muted small" style={{ marginLeft: 6 }}>{s.focus}</span>}
+                            {s.why && <div className="muted small">why: {s.why}</div>}
+                            {s.how && <div className="muted small">how: {s.how}</div>}
+                          </li>
+                        ))}
+                      </ol>
+                    </>
+                  )}
+                </div>
+              )}
               <h2 className="sect">Findings ({(() => {
                 const n = findings.filter((f) =>
                   (!fSev || f.severity === fSev) &&
@@ -1244,6 +1445,7 @@ export default function App() {
                   if (sortKey === "severity") d = (sevRank[a.severity] ?? 9) - (sevRank[b.severity] ?? 9);
                   else if (sortKey === "confidence") d = a.confidence - b.confidence;
                   else if (sortKey === "title") d = a.title.localeCompare(b.title);
+                  else if (sortKey === "ai") d = (a.analysis?.priority ?? 9) - (b.analysis?.priority ?? 9);
                   else d = a.module.localeCompare(b.module);
                   return d * sortDir;
                 });
@@ -1275,6 +1477,7 @@ export default function App() {
                             <th className="sortable" onClick={() => { setSortKey("severity"); setSortDir(sortKey === "severity" && sortDir === 1 ? -1 : 1); }}>Severity{arrow("severity")}</th>
                             <th>Verdict</th>
                             <th className="sortable" onClick={() => { setSortKey("confidence"); setSortDir(sortKey === "confidence" && sortDir === 1 ? -1 : 1); }}>Confidence{arrow("confidence")}</th>
+                            <th className="sortable" title="advisory local-AI priority (1–5) — a second opinion, never the verdict" onClick={() => { setSortKey("ai"); setSortDir(sortKey === "ai" && sortDir === 1 ? -1 : 1); }}>AI{arrow("ai")}</th>
                             <th className="sortable" onClick={() => { setSortKey("title"); setSortDir(sortKey === "title" && sortDir === 1 ? -1 : 1); }}>Title{arrow("title")}</th>
                             <th className="sortable" onClick={() => { setSortKey("module"); setSortDir(sortKey === "module" && sortDir === 1 ? -1 : 1); }}>Module{arrow("module")}</th>
                           </tr>
@@ -1293,6 +1496,18 @@ export default function App() {
                               <td><VerdictBadge v={f.verdict} /></td>
                               <td className="mono" title="calibrated 0–1: body difference + reproducibility + status delta blended with the module's prior — full breakdown in the Confidence tab">
                                 {Math.round(f.confidence * 100)}%
+                              </td>
+                              <td title={f.analysis ? `advisory only: ${f.analysis.assessment.replace("_", " ")} · ${f.analysis.model}${f.analysis.pass === "deep" ? " (deep)" : ""}` : "no AI annotation"}>
+                                {f.analysis ? (
+                                  <span
+                                    className={`chip ${f.analysis.assessment === "likely_real" ? "high" : f.analysis.assessment === "needs_manual" ? "med" : "low"}`}
+                                    style={{ cursor: "help" }}
+                                  >
+                                    ✦ {f.analysis.priority}
+                                  </span>
+                                ) : (
+                                  <span className="muted small">—</span>
+                                )}
                               </td>
                               <td>
                                 <div>{f.title}</div>
@@ -1326,11 +1541,63 @@ export default function App() {
                 }}
                 notes={scanNotes.filter((n) => n.fingerprint === selected.fingerprint)}
                 onAddNote={(body) => void addNote(body, selected.fingerprint)}
+                onSuggestPayload={(f) => void suggestPayload(f)}
               />
             )}
           </div>
         )}
-      </main>
-    </div>
+        {payloadDraft && (
+          <div className="panel soon" style={{ position: "fixed", inset: 0, zIndex: 100, margin: 0, borderRadius: 0, overflowY: "auto" }}>
+            <div style={{ maxWidth: 820, margin: "40px auto", background: "var(--glass-soft)", border: "1px solid var(--glass-border)", borderRadius: 12, padding: 20 }}>
+              <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <b>✦ Payload draft — advisory only, nothing is sent</b>
+                <button className="btn-back" onClick={() => setPayloadDraft(null)}>close</button>
+              </div>
+              <p className="muted small" style={{ marginTop: 6 }}>
+                Local model {payloadDraft.model}, prompt v{payloadDraft.prompt_version}. This is a suggestion — the
+                scanner never auto-fires it. Review it, edit it, and press Send in the Repeater yourself.
+              </p>
+              <div className="set-card-label">
+                Request line
+                <pre className="evpre" style={{ margin: "4px 0 10px" }}>{payloadDraft.method} {payloadDraft.url}</pre>
+              </div>
+              {(payloadDraft.headers ?? []).length > 0 && (
+                <div className="set-card-label">
+                  Headers
+                  <pre className="evpre" style={{ margin: "4px 0 10px" }}>
+                    {(payloadDraft.headers ?? []).map(([k, v]) => `${k}: ${v}`).join("\n")}
+                  </pre>
+                </div>
+              )}
+              {payloadDraft.body && (
+                <div className="set-card-label">
+                  Body
+                  <pre className="evpre" style={{ margin: "4px 0 10px" }}>{payloadDraft.body}</pre>
+                </div>
+              )}
+              {payloadDraft.explanation && (
+                <div className="set-card-label">
+                  Why this request
+                  <p className="desc" style={{ marginTop: 4 }}>{payloadDraft.explanation}</p>
+                </div>
+              )}
+              {payloadDraft.expect_true && (
+                <div className="muted small" style={{ marginTop: 8 }}><b>True positive looks like:</b> {payloadDraft.expect_true}</div>
+              )}
+              {payloadDraft.expect_false && (
+                <div className="muted small" style={{ marginTop: 4 }}><b>False positive looks like:</b> {payloadDraft.expect_false}</div>
+              )}
+              {payloadDraft.safety_note && (
+                <div className="muted small" style={{ marginTop: 4 }}><b>Safety note:</b> {payloadDraft.safety_note}</div>
+              )}
+              <div className="pill-row" style={{ marginTop: 14 }}>
+                <button className="btn-primary" onClick={() => openDraftInRepeater()}>Open in Repeater (nothing is sent yet)</button>
+                <button className="btn-back" onClick={() => { navigator.clipboard?.writeText(`${payloadDraft.method} ${payloadDraft.url}`); showToast("copied request line", "ok"); }}>Copy request line</button>
+                <button className="btn-back" onClick={() => setPayloadDraft(null)}>Discard</button>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>    </div>
   );
 }

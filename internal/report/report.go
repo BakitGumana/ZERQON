@@ -26,6 +26,19 @@ type Data struct {
 	ParentScanID string                `json:"parent_scan_id,omitempty"` // set when this run is a pentester verification of an analyst scan (Session 7)
 	Mission      string                `json:"mission,omitempty"`        // brain mission (Session 7)
 	Coverage     []core.ModuleCoverage `json:"coverage,omitempty"`       // per-module outcome map (Session 8)
+
+	// Analyses (phase 3) are the advisory local-model annotations, keyed by
+	// finding ID. Renderers must always label them as a second opinion;
+	// SARIF carries only a small property bag, never AI prose.
+	Analyses map[string]core.FindingAnalysis `json:"analyses,omitempty"`
+}
+
+// AnalysisFor returns the advisory annotation for one finding, or nil.
+func (d *Data) AnalysisFor(f storage.Finding) *core.FindingAnalysis {
+	if a, ok := d.Analyses[f.ID]; ok {
+		return &a
+	}
+	return nil
 }
 
 // AssetContext returns the effective asset-value context: the workspace's,
@@ -63,6 +76,7 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 		ws, _ = st.GetWorkspace(scan.WorkspaceID)
 	}
 	notes, _ := st.ListNotes(scanID)
+	analyses, _ := st.ListFindingAnalysis(scanID) // advisory annotations; absence is normal
 	data := &Data{
 		Scan:         scan,
 		Findings:     findings,
@@ -70,6 +84,7 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 		Profile:      profile,
 		Workspace:    ws,
 		Notes:        notes,
+		Analyses:     analyses,
 		Now:          time.Now().Format("2006-01-02 15:04"),
 		Risk:         storage.RiskScore(counts),
 		ParentScanID: scan.ParentScanID,
@@ -157,6 +172,11 @@ func renderMarkdown(d *Data) string {
 	}
 	b.WriteString(postureSentence(d))
 	b.WriteString("\n")
+	// advisory AI annotations (phase 3): say plainly what the ✦ marks are
+	if len(d.Analyses) > 0 {
+		models := aiModelsSentence(d)
+		fmt.Fprintf(&b, "\n> ✦ Findings marked **AI-assisted analysis** carry an advisory annotation from a local model (%s). It is a second opinion with provenance — it never changed a verdict, severity or confidence in this report.\n", models)
+	}
 
 	// ---- kill chain (Session 3f): breach paths toward monetizable ends ----
 	// Chain findings carry their stage in the persisted reasoning evidence
@@ -273,6 +293,11 @@ func renderMarkdown(d *Data) string {
 			}
 			b.WriteString("\n")
 		}
+		// advisory AI annotation (phase 3): always labelled, never merged
+		// with the engine's verdict above
+		if a := d.AnalysisFor(f); a != nil {
+			b.WriteString(aiBlockMarkdown(a))
+		}
 	}
 
 	// ---- hunter's notebook: scan/workspace-level notes (Session 3c) ----
@@ -343,6 +368,56 @@ func renderMarkdown(d *Data) string {
 }
 
 // postureSentence renders the human one-liner the executive summary ends on.
+// aiModelsSentence lists the distinct model tags that produced annotations.
+func aiModelsSentence(d *Data) string {
+	seen := map[string]bool{}
+	var models []string
+	for _, a := range d.Analyses {
+		m := a.Model
+		if m == "" {
+			m = "unknown model"
+		}
+		if a.Pass == core.PassDeep {
+			m += " (deep review)"
+		}
+		if !seen[m] {
+			seen[m] = true
+			models = append(models, m)
+		}
+	}
+	return strings.Join(models, ", ")
+}
+
+// aiBlockMarkdown renders one advisory annotation as a labelled blockquote.
+func aiBlockMarkdown(a *core.FindingAnalysis) string {
+	var b strings.Builder
+	pass := ""
+	if a.Pass == core.PassDeep {
+		pass = ", deep review"
+	}
+	fmt.Fprintf(&b, "\n> ✦ **AI-assisted analysis** *(local model %s%s, prompt v%d)* — advisory only, not a verdict\n>\n", a.Model, pass, a.PromptVer)
+	assessment := strings.ReplaceAll(string(a.Assessment), "_", " ")
+	fmt.Fprintf(&b, "> **Assessment:** %s · **Priority:** %d/5 · **Model confidence:** %.0f%%\n>\n", assessment, a.Priority, a.Confidence*100)
+	if a.Why != "" {
+		fmt.Fprintf(&b, "> %s\n>\n", a.Why)
+	}
+	if len(a.NextChecks) > 0 {
+		b.WriteString("> **Suggested manual checks:** ")
+		for i, c := range a.NextChecks {
+			if i > 0 {
+				b.WriteString(" · ")
+			}
+			b.WriteString(mdEscape(c))
+		}
+		b.WriteString("\n>\n")
+	}
+	if a.ReportNote != "" {
+		fmt.Fprintf(&b, "> *Report note:* %s\n", mdEscape(a.ReportNote))
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
 func postureSentence(d *Data) string {
 	switch {
 	case d.Counts["critical"] > 0:
@@ -420,6 +495,9 @@ func renderSARIF(d *Data) ([]byte, error) {
 				} `json:"artifactLocation"`
 			} `json:"physicalLocation"`
 		} `json:"locations,omitempty"`
+		// phase 3: AI annotations ride in a property bag only — SARIF stays
+		// deterministic and machine-readable, with no model prose
+		Properties map[string]any `json:"properties,omitempty"`
 	}
 	type sarifRule struct {
 		ID string `json:"id"`
@@ -446,6 +524,14 @@ func renderSARIF(d *Data) ([]byte, error) {
 			}
 			loc.PhysicalLocation.ArtifactLocation.URI = f.Asset
 			r.Locations = append(r.Locations, loc)
+		}
+		if a := d.AnalysisFor(f); a != nil {
+			r.Properties = map[string]any{
+				"zerqon/aiAssessment":    string(a.Assessment),
+				"zerqon/aiPriority":      a.Priority,
+				"zerqon/aiModel":         a.Model,
+				"zerqon/aiPromptVersion": a.PromptVer,
+			}
 		}
 		results = append(results, r)
 	}
@@ -484,6 +570,8 @@ const htmlTmpl = `<!DOCTYPE html>
  .card { background:#172033; border:1px solid #273449; border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
  ol li { margin-bottom: 6px; font-size: 13px; }
  .ribbon { font-size: 11px; color:#E58A45; border:1px solid rgba(229,138,69,.35); border-radius:6px; padding:6px 10px; margin: 8px 0; }
+ .ai-box { border:1px dashed rgba(91,155,213,.5); border-radius:8px; padding:10px 14px; margin:10px 0; font-size:12.5px; background:rgba(91,155,213,.06); }
+ .ai-box b.tag { color:#5B9BD5; }
 </style></head><body>
 <h1>Scan report - {{.Scan.Target}}</h1>
 <p class="meta">ID {{.Scan.ID}} · mode {{.Scan.Mode}}{{if .Mission}} · mission {{.Mission}}{{end}} · status {{.Scan.Status}} · {{len .Findings}} findings · generated {{.Now}}</p>
@@ -493,6 +581,7 @@ const htmlTmpl = `<!DOCTYPE html>
   <span class="risk">{{.Risk}}/100</span>
   <p class="meta">critical {{index .Counts "critical"}} · high {{index .Counts "high"}} · medium {{index .Counts "medium"}} · low {{index .Counts "low"}} · vulnerable {{index .Counts "verdict:vulnerable"}} · suspected {{index .Counts "verdict:suspected"}} · filtered {{index .Counts "verdict:filtered"}} · inconclusive {{index .Counts "verdict:inconclusive"}}</p>
   {{with .AssetContext}}<p class="ribbon">What this target holds: {{.}} — findings are ranked by what an attacker would actually monetize here.</p>{{end}}
+  {{if .Analyses}}<p class="ribbon">✦ Findings marked <b class="tag">AI-assisted analysis</b> carry an advisory annotation from a local model ({{aiModels .}}). It is a second opinion with provenance — it never changed a verdict, severity or confidence in this report.</p>{{end}}
 </div>
 
 {{if .Profile}}
@@ -555,6 +644,15 @@ const htmlTmpl = `<!DOCTYPE html>
 {{if $reasoning}}<p class="meta">Reasoning: {{$reasoning}}</p>{{end}}
 {{if $conf}}<p class="meta">{{$conf}}</p>{{end}}
 <p class="rem">Fix: {{.Remediation}}</p>
+{{with (aiFor .)}}
+<div class="ai-box">
+  <b class="tag">✦ AI-assisted analysis</b> <span class="meta">(local model {{.Model}}{{if eq .Pass "deep"}}, deep review{{end}}, prompt v{{.PromptVer}}) — advisory only, not a verdict</span><br>
+  <b>{{assessment .Assessment}}</b> · priority {{.Priority}}/5 · model confidence {{printf "%.0f%%" (mul .Confidence 100)}}<br>
+  {{.Why}}
+  {{if .NextChecks}}<ul>{{range .NextChecks}}<li>{{.}}</li>{{end}}</ul>{{end}}
+  {{if .ReportNote}}<p class="meta">Report note: {{.ReportNote}}</p>{{end}}
+</div>
+{{end}}
 {{range noteList .Fingerprint}}<div class="card"><span class="meta">Hunter's note</span><br>{{.}}</div>{{end}}
 {{end}}
 
@@ -571,11 +669,14 @@ const htmlTmpl = `<!DOCTYPE html>
 
 func renderHTML(d *Data) ([]byte, error) {
 	funcs := template.FuncMap{
-		"mul":       func(a, b float64) float64 { return a * b },
-		"add":       func(a, b int) int { return a + b },
-		"splitList": func(s, sep string) []string { return strings.Split(s, sep) },
-		"stageOf":   func(f storage.Finding) string { return stageOf(f) },
-		"noteList":  func(fp string) []storage.Note { return notesFor(d, fp) },
+		"mul":        func(a, b float64) float64 { return a * b },
+		"add":        func(a, b int) int { return a + b },
+		"splitList":  func(s, sep string) []string { return strings.Split(s, sep) },
+		"stageOf":    func(f storage.Finding) string { return stageOf(f) },
+		"noteList":   func(fp string) []storage.Note { return notesFor(d, fp) },
+		"aiFor":      func(f storage.Finding) *core.FindingAnalysis { return d.AnalysisFor(f) },
+		"aiModels":   func(_ any) string { return aiModelsSentence(d) }, // closure: template root wraps *Data
+		"assessment": func(a core.Assessment) string { return strings.ReplaceAll(string(a), "_", " ") },
 	}
 	t, err := template.New("r").Funcs(funcs).Parse(htmlTmpl)
 	if err != nil {

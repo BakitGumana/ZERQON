@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, authedURL, type HarvestReport, type ScrapeDigest, type ScrapeItem, type ScrapePageMeta, type ScrapeRow, type ScrapeStatus } from "../api";
+import { api, authedURL, type HarvestReport, type ScrapeAnnotateJob, type ScrapeAnnotation, type ScrapeDigest, type ScrapeItem, type ScrapePageMeta, type ScrapeRow, type ScrapeSearchHit, type ScrapeStatus } from "../api";
 import { showToast } from "../components/toast";
 
 // Scraper screen (docs/scraper-plan.md): standalone read-only website dump.
@@ -346,6 +346,113 @@ function ScrapeDetail(props: {
   const [fKind, setFKind] = useState("");
   const [fText, setFText] = useState("");
 
+  // ---- advisory AI annotations (phase 2) ----
+  const [anns, setAnns] = useState<Record<string, ScrapeAnnotation>>({});
+  const [annJob, setAnnJob] = useState<ScrapeAnnotateJob | null>(null);
+  const [annBusy, setAnnBusy] = useState(false);
+  const [indexed, setIndexed] = useState(0);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<ScrapeSearchHit[] | null>(null);
+  const [searching, setSearching] = useState(false);
+
+  const annKey = (kind: string, ref: string) => `${kind}|${ref}`;
+  const annFor = (kind: string, ref: string) => anns[annKey(kind, ref)];
+
+  const loadAnnotations = async () => {
+    try {
+      const r = await api.scrapeAnnotations(props.openID);
+      const map: Record<string, ScrapeAnnotation> = {};
+      (r.annotations ?? []).forEach((a) => { map[annKey(a.kind, a.ref)] = a; });
+      setAnns(map);
+      setAnnJob(r.job);
+      setIndexed(r.indexed ?? 0);
+    } catch { /* annotations are optional */ }
+  };
+
+  useEffect(() => {
+    void loadAnnotations();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.openID]);
+
+  // poll while an annotation job is live
+  useEffect(() => {
+    const active = annJob && (annJob.state === "queued" || annJob.state === "running");
+    if (!active) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const r = await api.scrapeAnnotations(props.openID);
+        const map: Record<string, ScrapeAnnotation> = {};
+        (r.annotations ?? []).forEach((a) => { map[annKey(a.kind, a.ref)] = a; });
+        setAnns(map);
+        setAnnJob(r.job);
+        setIndexed(r.indexed ?? 0);
+        if (r.job && r.job.state !== "queued" && r.job.state !== "running") {
+          setAnnBusy(false);
+          const res = r.job.result;
+          if (r.job.state === "error") {
+            showToast(`local AI: ${r.job.error ?? "annotation failed"}`, "err");
+          } else if (res) {
+            const idx = r.job.index ? `, ${r.job.index.indexed} indexed` : "";
+            showToast(`local AI: ${res.annotated} labeled, ${res.failed} failed${idx}`, res.failed > 0 ? "info" : "ok");
+          }
+        }
+      } catch { /* transient: keep polling */ }
+    }, 1500);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [annJob, props.openID]);
+
+  const annotate = async (force = false) => {
+    setAnnBusy(true);
+    try {
+      const job = await api.annotateScrape(props.openID, force);
+      setAnnJob(job);
+    } catch (e) {
+      setAnnBusy(false);
+      showToast(String(e), "err");
+    }
+  };
+
+  const clearAnnotations = async () => {
+    try {
+      const r = await api.clearScrapeAnnotations(props.openID);
+      setAnns({});
+      setAnnJob(null);
+      setAnnBusy(false);
+      setIndexed(0);
+      setHits(null);
+      showToast(`cleared ${r.deleted} AI label${r.deleted === 1 ? "" : "s"} — the scrape is untouched`, "ok");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  const runSearch = async () => {
+    if (!query.trim()) return;
+    setSearching(true);
+    try {
+      const r = await api.scrapeSearch(props.openID, query.trim(), 12);
+      setHits(r.hits ?? []);
+    } catch (e) {
+      setHits(null);
+      showToast(String(e), "err");
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  // badge for one object; empty when no annotation exists yet
+  const AIBadge = ({ kind, ref }: { kind: string; ref: string }) => {
+    const a = annFor(kind, ref);
+    if (!a) return <span className="muted small">—</span>;
+    const chipCls = a.interest >= 4 ? "chip high" : a.interest >= 3 ? "chip warn" : "chip";
+    return (
+      <span className={chipCls} style={{ cursor: "help" }} title={`advisory (${a.model}): ${a.summary}`}>
+        ✦ {a.label}
+      </span>
+    );
+  };
+
   const filtered = useMemo(() => {
     const out: Array<{ meta: ScrapePageMeta; d: ScrapeDigest }> = [];
     for (const pm of pages) {
@@ -371,6 +478,14 @@ function ScrapeDetail(props: {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, margin: "16px 0 4px", flexWrap: "wrap" }}>
         <h3 style={{ margin: 0 }} className="mono small wrap-anywhere">{scrape.target}</h3>
           <div className="pill-row">
+            <button className="btn-primary" style={{ padding: "4px 12px", fontSize: 12 }} disabled={annBusy}
+              title="advisory local-AI labels for pages, bundles and API paths (enable under Settings → Local AI)"
+              onClick={() => void annotate(false)}>
+              {annBusy ? "annotating…" : "✦ Annotate"}
+            </button>
+            <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }} disabled={annBusy}
+              title="delete every AI label + the semantic index — the scrape itself is untouched"
+              onClick={() => void clearAnnotations()}>Clear AI</button>
             <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
               href={authedURL(`/api/scrapes/${props.openID}/export?format=md`)} download>MD</a>
             <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
@@ -382,6 +497,55 @@ function ScrapeDetail(props: {
             <button className="btn-back" onClick={props.onClose}>Close</button>
           </div>
       </div>
+
+      {/* AI annotation status + semantic search */}
+      {(annJob || indexed > 0) && (
+        <div className="panel panel-pad" style={{ marginBottom: 10, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <span className="muted small">
+            {annJob && (annJob.state === "queued" || annJob.state === "running") ? (
+              <>✦ annotating with <span className="mono">{annJob.model}</span>…</>
+            ) : (
+              <>✦ <b>{Object.keys(anns).length}</b> AI labels · <b>{indexed}</b> vectors indexed{annJob?.state === "error" ? <> · <span style={{ color: "var(--warn, #d29922)" }}>last run had errors</span></> : null}
+            </>
+          )}
+          </span>
+          <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+            <input type="text" placeholder="search by meaning: auth, keys, dashboards…" value={query}
+              className="mono" style={{ maxWidth: 260, padding: "3px 8px", fontSize: 12 }}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void runSearch()} />
+            <button className="btn-curl" style={{ padding: "4px 10px", fontSize: 12 }} disabled={searching || !query.trim()}
+              title="semantic search over the indexed pages/bundles/API paths (needs the semantic index enabled)"
+              onClick={() => void runSearch()}>{searching ? "…" : "Find"}</button>
+          </span>
+        </div>
+      )}
+
+      {hits && (
+        <div className="panel" style={{ marginBottom: 10 }}>
+          <div className="row1" style={{ display: "flex", justifyContent: "space-between", padding: "10px 14px 4px" }}>
+            <b className="small">Semantic hits ({hits.length})</b>
+            <button className="btn-back small" style={{ padding: "2px 8px" }} onClick={() => setHits(null)}>close</button>
+          </div>
+          {hits.length === 0 ? (
+            <p className="muted small" style={{ padding: "0 14px 10px", margin: 0 }}>No matches — index more material or rephrase.</p>
+          ) : (
+            <table>
+              <thead><tr><th>Score</th><th>Kind</th><th>Ref</th><th>AI label</th></tr></thead>
+              <tbody>
+                {hits.map((h) => (
+                  <tr key={`${h.kind}|${h.ref}`}>
+                    <td className="mono">{h.score.toFixed(3)}</td>
+                    <td><span className="chip info">{h.kind}</span></td>
+                    <td className="mono" style={{ maxWidth: 340, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{h.ref}</td>
+                    <td><AIBadge kind={h.kind} ref={h.ref} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
 
       <h3 className="sect">Pages ({filtered.length}/{pages.length})</h3>
       {allShell && (
@@ -407,7 +571,7 @@ function ScrapeDetail(props: {
         <div style={{ maxHeight: 320, overflowY: "auto" }}>
           <table>
             <thead>
-              <tr><th>URL</th><th>Kind</th><th>Code</th><th>Title</th><th>Text</th><th>Emails</th><th>Forms</th></tr>
+              <tr><th>URL</th><th>Kind</th><th>Code</th><th>Title</th><th>Text</th><th>Emails</th><th>Forms</th><th title="advisory local-AI label">AI</th></tr>
             </thead>
             <tbody>
               {filtered.map(({ meta, d }) => (
@@ -419,6 +583,7 @@ function ScrapeDetail(props: {
                   <td className="mono">{fmtBytes(d.text_length)}</td>
                   <td className="mono">{d.emails?.length ?? 0}</td>
                   <td className="mono">{d.forms?.length ?? 0}</td>
+                  <td><AIBadge kind="page" ref={meta.url} /></td>
                 </tr>
               ))}
             </tbody>
@@ -432,7 +597,7 @@ function ScrapeDetail(props: {
           <h3 className="sect">JS bundles ({bundles.length})</h3>
           <div className="panel">
           <table>
-            <thead><tr><th>URL</th><th>SHA-256</th><th>Map</th><th>Literals</th><th>Secrets</th></tr></thead>
+            <thead><tr><th>URL</th><th>SHA-256</th><th>Map</th><th>Literals</th><th>Secrets</th><th title="advisory local-AI label">AI</th></tr></thead>
             <tbody>
               {bundles.map((it) => {
                 const b = safeParse<BundleItem>(it.data);
@@ -444,6 +609,7 @@ function ScrapeDetail(props: {
                     <td>{b.sourcemap_found ? <span className="chip high">shipped</span> : <span className="muted small">-</span>}</td>
                     <td className="mono">{b.literals?.length ?? 0}</td>
                     <td>{(b.secrets?.length ?? 0) > 0 ? <span className="chip err">{b.secrets!.length}</span> : <span className="muted small">0</span>}</td>
+                    <td><AIBadge kind="bundle" ref={b.url} /></td>
                   </tr>
                 );
               })}
@@ -460,7 +626,7 @@ function ScrapeDetail(props: {
           <h3 className="sect">API surface (same-host, GET-only)</h3>
           <div className="panel">
           <table>
-            <thead><tr><th>Path</th><th>Anonymous</th><th>With session</th><th>Params</th><th>Schema</th></tr></thead>
+            <thead><tr><th>Path</th><th>Anonymous</th><th>With session</th><th>Params</th><th>Schema</th><th title="advisory local-AI label">AI</th></tr></thead>
             <tbody>
               {apis.map((it) => {
                 const ap = safeParse<APIPathItem>(it.data);
@@ -472,6 +638,7 @@ function ScrapeDetail(props: {
                     <td>{ap.authed ? <StatusWord word={ap.authed} /> : <span className="muted small">-</span>}</td>
                     <td className="mono small">{(ap.params_confirmed ?? []).join(", ") || "-"}</td>
                     <td className="mono small muted">{ap.schema?.fields?.map((f) => `${f.name}:${f.type}`).slice(0, 6).join(", ") || "-"}</td>
+                    <td><AIBadge kind="apipath" ref={it.url || ap.path} /></td>
                   </tr>
                 );
               })}

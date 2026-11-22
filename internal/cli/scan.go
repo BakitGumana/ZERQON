@@ -14,10 +14,12 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/IloveSinigang666/zerqon/internal/analyst"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/detection"
 	"github.com/IloveSinigang666/zerqon/internal/engine"
 	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/notify"
 	"github.com/IloveSinigang666/zerqon/internal/oob"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
@@ -64,6 +66,16 @@ type scanOptions struct {
 	authPass         string
 	workspace        string // workspace id or name (Session 3a)
 	kevFeed          string // opt-in CISA KEV catalog URL
+
+	// advisory local AI (phase 1): post-scan review of stored evidence
+	llm         bool
+	noLLM       bool
+	llmDeep     bool
+	llmURL      string
+	llmModel    string
+	llmFeatures string
+	llmTimeout  int
+	llmBudget   int
 }
 
 var scanCmd = &cobra.Command{
@@ -308,6 +320,12 @@ func executeScan(target string, opts *scanOptions) error {
 		return err
 	}
 
+	// advisory local-AI triage (phase 1): strictly post-scan, bounded by
+	// the config timeout/budget, and never affects the scan result
+	if cfg := resolvedLLMConfig(opts); cfg.Enabled {
+		runAnalystCLI(ctx, st, pre.ID, cfg, opts.llmDeep)
+	}
+
 	printSummary(result, st)
 
 	// CI gate: non-zero exit when a finding reaches the --fail-on severity
@@ -331,6 +349,71 @@ func executeScan(target string, opts *scanOptions) error {
 		}
 	}
 	return nil
+}
+
+// resolvedLLMConfig builds the effective local-AI config for this scan:
+// defaults < llm.json < ZERQON_LLM_* env < these CLI flags. --no-llm wins
+// over everything, --llm forces it on.
+func resolvedLLMConfig(opts *scanOptions) llm.Config {
+	cfg, err := llm.Resolve()
+	if err != nil {
+		// a broken config file must never break a scan; fall back to off
+		cfg = llm.DefaultConfig()
+	}
+	if opts.llm {
+		cfg.Enabled = true
+	}
+	if opts.noLLM {
+		cfg.Enabled = false
+	}
+	if opts.llmURL != "" {
+		cfg.BaseURL = opts.llmURL
+	}
+	if opts.llmModel != "" {
+		cfg.Model = opts.llmModel
+	}
+	if opts.llmFeatures != "" {
+		setFeatures(&cfg.Features, strings.Split(opts.llmFeatures, ","))
+	}
+	if opts.llmTimeout > 0 {
+		cfg.TimeoutSec = opts.llmTimeout
+	}
+	if opts.llmBudget > 0 {
+		cfg.BudgetTokens = opts.llmBudget
+	}
+	cfg.Normalize()
+	return cfg
+}
+
+// runAnalystCLI runs the post-scan advisory pass and prints one honest
+// summary line. Failures are reported, never fatal.
+func runAnalystCLI(ctx context.Context, st *storage.Store, scanID string, cfg llm.Config, deep bool) {
+	if !cfg.EnabledFor("triage") && !deep {
+		return
+	}
+	a, err := analyst.NewFromConfig(st, cfg)
+	if err != nil {
+		fmt.Printf("local AI: unavailable (%v) — scan result unaffected\n", err)
+		return
+	}
+	verb := "reviewing"
+	if deep {
+		verb = "deep-reviewing"
+	}
+	fmt.Printf("local AI: %s stored findings with %s (advisory only)\n", verb, a.Model())
+	res, err := a.Review(ctx, scanID, analyst.Options{Deep: deep, Force: deep})
+	if err != nil {
+		fmt.Printf("local AI: %v — scan result unaffected\n", err)
+		return
+	}
+	fmt.Printf("local AI: %d analyzed, %d skipped, %d failed, %d tokens", res.Analyzed, res.Skipped, res.Failed, res.Tokens)
+	if res.Stopped != "" {
+		fmt.Printf(" (stopped: %s)", res.Stopped)
+	}
+	fmt.Println()
+	for _, e := range res.Errors {
+		fmt.Printf("  ! %s\n", e)
+	}
 }
 
 // hitsFailOn reports whether any finding reaches the fail-on severity.

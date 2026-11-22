@@ -115,6 +115,113 @@ export type Finding = {
   cve?: string;
   cwe?: string;
   evidence?: Evidence[];
+  analysis?: FindingAnalysis; // advisory local-AI annotation; never changes verdict
+};
+
+// Advisory local-AI annotation (phase 1). Always shown as a second opinion.
+export type FindingAnalysis = {
+  finding_id: string;
+  model: string;
+  prompt_version: number;
+  pass?: "default" | "deep";
+  assessment: "likely_real" | "likely_fp" | "needs_manual";
+  priority: number; // 1..5, model's suggested urgency
+  confidence: number; // model's own confidence 0..1
+  why: string;
+  next_checks?: string[];
+  report_note?: string;
+  evidence_refs?: string[];
+  analyzed_at: string;
+};
+
+// Live status of one analyze run.
+export type AnalysisJob = {
+  scan_id: string;
+  state: "queued" | "running" | "done" | "error" | "cancelled";
+  features?: string[];
+  model?: string;
+  pass?: string;
+  started_at: string;
+  finished_at?: string;
+  result?: {
+    eligible: number;
+    analyzed: number;
+    skipped: number;
+    failed: number;
+    tokens: number;
+    stopped?: string;
+    errors?: string[];
+  };
+  error?: string;
+};
+
+// ---- scraper AI annotations + semantic index (phase 2) ----
+
+// Advisory label for one scraped page / JS bundle / API path.
+export type ScrapeAnnotation = {
+  scrape_id: string;
+  kind: "page" | "bundle" | "apipath";
+  ref: string;
+  label: string;
+  summary: string;
+  interest: number; // 1 boilerplate .. 5 direct security relevance
+  data?: Record<string, string>;
+  model: string;
+  prompt_version: number;
+  created_at: string;
+};
+
+export type ScrapeAnnotateJob = {
+  scrape_id: string;
+  state: "queued" | "running" | "done" | "error" | "cancelled";
+  model?: string;
+  started_at: string;
+  finished_at?: string;
+  result?: { annotated: number; skipped: number; failed: number; tokens: number; stopped?: string };
+  index?: { indexed: number; failed: number };
+  error?: string;
+};
+
+export type ScrapeSearchHit = {
+  kind: string;
+  ref: string;
+  score: number;
+  annotation?: ScrapeAnnotation;
+};
+
+// ---- next-step planner (phase 4): advisory text only ----
+
+export type PlanStep = {
+  title: string;
+  why: string;
+  how?: string;
+  focus?: string;
+  priority: number; // 1 nice-to-know .. 5 do-first
+};
+
+export type NextStepPlan = {
+  scan_id: string;
+  model: string;
+  prompt_version: number;
+  summary: string;
+  steps: PlanStep[];
+  created_at: string;
+};
+
+// ---- payload drafts (phase 5): advisory, draft only, never auto-sent ----
+
+export type PayloadDraft = {
+  finding_id: string;
+  method: string;
+  url: string;
+  headers?: Array<[string, string]>;
+  body?: string;
+  explanation: string;
+  expect_true?: string;
+  expect_false?: string;
+  safety_note?: string;
+  model: string;
+  prompt_version: number;
 };
 
 export type Asset = {
@@ -183,6 +290,7 @@ export type ScanOptions = {
   notify_webhook: string;
   notify_kind: string;
   kev_feed: string; // opt-in CISA KEV catalog URL (empty = disabled)
+  llm_analysis: boolean; // advisory local-AI triage after the scan
 };
 
 // defaultScanOptions mirrors the engine defaults.
@@ -221,6 +329,7 @@ export const defaultScanOptions: ScanOptions = {
   notify_webhook: "",
   notify_kind: "generic",
   kev_feed: "",
+  llm_analysis: false, // advisory local-AI triage after the scan (needs local AI enabled)
 };
 
 export type ScanEvent = {
@@ -524,6 +633,47 @@ export type RepeaterSendResponse = {
   body: string;
 };
 
+// ---- local AI (advisory only; off by default) ----
+
+export type LLMFeatures = {
+  triage: boolean;
+  scraper: boolean;
+  report: boolean;
+  plan: boolean;
+  embeddings: boolean;
+  payloads: boolean;
+};
+
+export type LLMConfig = {
+  enabled: boolean;
+  provider: string; // ollama | openai
+  base_url: string;
+  model: string;
+  deep_review_model?: string;
+  embed_model?: string;
+  timeout_seconds: number;
+  max_tokens: number;
+  budget_tokens_per_scan: number;
+  allow_remote: boolean;
+  redact: boolean;
+  features: LLMFeatures;
+};
+
+export type LLMConfigResponse = {
+  config: LLMConfig;
+  path: string;
+};
+
+export type LLMTestResult = {
+  ok: boolean;
+  endpoint: string;
+  provider: string;
+  model: string;
+  latency_ms: number;
+  models?: string[];
+  error?: string;
+};
+
 export const api = {
   listScans: () => req<Scan[]>("/api/scans"),
   getScan: (id: string) => req<{ scan: Scan; counts: Record<string, number> }>(`/api/scans/${id}`),
@@ -580,6 +730,7 @@ export const api = {
         notify_webhook: o.notify_webhook,
         notify_kind: o.notify_kind,
         kev_feed: o.kev_feed,
+        llm: o.llm_analysis ? { enabled: true } : undefined,
       }),
     });
   },
@@ -752,4 +903,65 @@ export const api = {
       body: JSON.stringify({ parent_scan_id: parentScanId, fingerprints }),
     }),
   removeQueued: (id: string) => req<{ removed: string }>(`/api/queue/${id}`, { method: "DELETE" }),
+
+  // local AI: configuration + endpoint probe only (phase 0)
+  llmConfig: () => req<LLMConfigResponse>("/api/llm"),
+  saveLLM: (config: LLMConfig) =>
+    req<LLMConfigResponse>("/api/llm", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(config),
+    }),
+  llmTest: (override?: { base_url?: string; provider?: string; model?: string; timeout_seconds?: number }) =>
+    req<LLMTestResult>("/api/llm/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(override ?? {}),
+    }),
+  llmModels: () => req<{ models: string[] }>("/api/llm/models"),
+
+  // advisory local-AI analysis (phase 1): post-scan, never changes verdicts
+  analyzeScan: (id: string, body?: { deep?: boolean; force?: boolean; all?: boolean; features?: string[] }) =>
+    req<AnalysisJob>(`/api/scans/${id}/analyze`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+    }),
+  scanAnalysis: (id: string) =>
+    req<{ job: AnalysisJob | null; analyses: Record<string, FindingAnalysis> }>(`/api/scans/${id}/analysis`),
+  clearAnalysis: (id: string) =>
+    req<{ scan_id: string; deleted: number }>(`/api/scans/${id}/analysis`, { method: "DELETE" }),
+
+  // scraper AI annotations + semantic search (phase 2)
+  annotateScrape: (id: string, force?: boolean) =>
+    req<ScrapeAnnotateJob>(`/api/scrapes/${id}/annotate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: Boolean(force) }),
+    }),
+  scrapeAnnotations: (id: string) =>
+    req<{ job: ScrapeAnnotateJob | null; annotations: ScrapeAnnotation[]; indexed: number }>(`/api/scrapes/${id}/annotations`),
+  clearScrapeAnnotations: (id: string) =>
+    req<{ scrape_id: string; deleted: number; embeddings_gone: number }>(`/api/scrapes/${id}/annotations`, { method: "DELETE" }),
+  scrapeSearch: (id: string, q: string, k?: number) =>
+    req<{ query: string; hits: ScrapeSearchHit[] }>(`/api/scrapes/${id}/search?q=${encodeURIComponent(q)}${k ? `&k=${k}` : ""}`),
+
+  // next-step planner (phase 4): one model call, stored in scan metadata
+  scanPlan: (id: string) => req<{ plan: NextStepPlan | null }>(`/api/scans/${id}/plan`),
+  generatePlan: (id: string) =>
+    req<NextStepPlan>(`/api/scans/${id}/plan`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
+  clearPlan: (id: string) =>
+    req<{ scan_id: string; status: string }>(`/api/scans/${id}/plan`, { method: "DELETE" }),
+
+  // payload drafts (phase 5): advisory only, draft only, never auto-sent
+  suggestPayload: (findingId: string) =>
+    req<PayloadDraft>(`/api/findings/${findingId}/suggest-payload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
 };

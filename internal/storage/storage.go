@@ -171,6 +171,25 @@ CREATE TABLE IF NOT EXISTS reasoning (
 );
 CREATE INDEX IF NOT EXISTS idx_reasoning_scan ON reasoning(scan_id, id);
 
+-- advisory local-AI annotations (phase 1): separate table so a "clear AI"
+-- action never touches findings and the engine verdict stays model-free
+CREATE TABLE IF NOT EXISTS finding_analysis (
+  finding_id     TEXT PRIMARY KEY REFERENCES findings(id),
+  scan_id        TEXT NOT NULL,
+  model          TEXT NOT NULL,
+  prompt_version INTEGER NOT NULL,
+  pass           TEXT NOT NULL DEFAULT 'default',
+  assessment     TEXT NOT NULL,  -- likely_real | likely_fp | needs_manual
+  priority       INTEGER NOT NULL,
+  confidence     REAL NOT NULL,
+  why            TEXT NOT NULL,
+  next_checks    TEXT,
+  report_note    TEXT,
+  evidence_refs  TEXT,
+  analyzed_at    DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_analysis_scan ON finding_analysis(scan_id);
+
 CREATE TABLE IF NOT EXISTS workspaces (
 	id            TEXT PRIMARY KEY,
 	name          TEXT NOT NULL,
@@ -230,6 +249,37 @@ CREATE TABLE IF NOT EXISTS scrape_items (
 	UNIQUE(scrape_id, type, url)
 );
 CREATE INDEX IF NOT EXISTS idx_scrape_items ON scrape_items(scrape_id);
+
+-- advisory AI annotations for scraped pages/bundles/API paths (phase 2);
+-- cascade with the scrape so deleting a dump removes its annotations
+CREATE TABLE IF NOT EXISTS scrape_annotations (
+	scrape_id      TEXT NOT NULL REFERENCES scrapes(id) ON DELETE CASCADE,
+	kind           TEXT NOT NULL,  -- page | bundle | apipath
+	ref            TEXT NOT NULL,  -- URL or API path
+	label          TEXT,
+	summary        TEXT,
+	interest       INTEGER NOT NULL DEFAULT 0, -- 1..5
+	data           TEXT,
+	model          TEXT,
+	prompt_version INTEGER,
+	created_at     DATETIME,
+	PRIMARY KEY (scrape_id, kind, ref)
+);
+CREATE INDEX IF NOT EXISTS idx_scrape_annot ON scrape_annotations(scrape_id);
+
+-- semantic index (phase 2): one embedding vector per annotated-ish object,
+-- stored as a JSON float array; similarity search runs in Go
+CREATE TABLE IF NOT EXISTS scrape_embeddings (
+	scrape_id  TEXT NOT NULL REFERENCES scrapes(id) ON DELETE CASCADE,
+	kind       TEXT NOT NULL,
+	ref        TEXT NOT NULL,
+	vec        TEXT NOT NULL,
+	dim        INTEGER NOT NULL,
+	model      TEXT NOT NULL,
+	created_at DATETIME,
+	PRIMARY KEY (scrape_id, kind, ref)
+);
+CREATE INDEX IF NOT EXISTS idx_scrape_emb ON scrape_embeddings(scrape_id);
 
 -- repeater workbench (Burp-style manual replay): tabs persist per
 -- workspace; history is capped per tab at insert time.

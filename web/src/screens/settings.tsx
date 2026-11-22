@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { api, defaultScanOptions, type ScanOptions } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api, defaultScanOptions, type LLMConfig, type LLMTestResult, type ScanOptions } from "../api";
 
 // Settings v2: a control room instead of an input wall. Four sub-tabs
 // (Scan defaults, Stealth & WAF, Authenticated, Network & OOB), sliders
@@ -8,7 +8,7 @@ import { api, defaultScanOptions, type ScanOptions } from "../api";
 // target. Workspaces live on their own screen (Session 6) — they are a
 // first-class concept, not a setting.
 
-type Tab = "defaults" | "stealth" | "auth" | "network";
+type Tab = "defaults" | "stealth" | "auth" | "network" | "ai";
 
 type SetOpt = <K extends keyof ScanOptions>(k: K, v: ScanOptions[K]) => void;
 
@@ -25,9 +25,10 @@ export function SettingsScreen(props: {
       <h2 className="sect">Settings</h2>
       <p className="muted small" style={{ marginBottom: 14 }}>
         Per-scan defaults used by the GO button. Saved automatically in this browser.
+        Local AI settings are stored on the server so the CLI and console share them.
       </p>
       <div className="tabs" style={{ marginBottom: 16 }}>
-        {([["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"]] as Array<[Tab, string]>).map(([k, label]) => (
+        {([["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"], ["ai", "Local AI"]] as Array<[Tab, string]>).map(([k, label]) => (
           <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{label}</div>
         ))}
       </div>
@@ -36,6 +37,7 @@ export function SettingsScreen(props: {
       {tab === "stealth" && <StealthTab opts={opts} setOpt={setOpt} />}
       {tab === "auth" && <AuthTab opts={opts} setOpt={setOpt} lastTarget={props.lastTarget} />}
       {tab === "network" && <NetworkTab opts={opts} setOpt={setOpt} />}
+      {tab === "ai" && <LocalAITab />}
     </>
   );
 }
@@ -440,6 +442,262 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
         <p className="muted small" style={{ marginTop: 10 }}>
           Runs the scanner's own login logic against the target — what the button reports is
           exactly what a scan will experience. Credentials stay local; reports never include them.
+        </p>
+      </Card>
+    </div>
+  );
+}
+
+/* ---------- local AI (advisory only, off by default) ---------- */
+
+const LLM_MODELS = ["qwen3.5:4b", "qwen3.5:9b", "granite4.2:3b", "lfm2.5:8b"];
+
+function LocalAITab() {
+  const [cfg, setCfg] = useState<LLMConfig | null>(null);
+  const [path, setPath] = useState("");
+  const [loadErr, setLoadErr] = useState("");
+  const [saveMsg, setSaveMsg] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState<LLMTestResult | null>(null);
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api.llmConfig()
+      .then((r) => { if (!alive) return; setCfg(r.config); setPath(r.path); })
+      .catch((e) => { if (alive) setLoadErr(String(e)); });
+    return () => { alive = false; };
+  }, []);
+
+  if (loadErr) {
+    return (
+      <div className="panel set-card">
+        <h3>Local AI</h3>
+        <p className="muted small">Could not load the configuration: {loadErr}</p>
+      </div>
+    );
+  }
+  if (!cfg) {
+    return <div className="panel set-card"><h3>Local AI</h3><p className="muted small">Loading…</p></div>;
+  }
+
+  const patch = (p: Partial<LLMConfig>) => {
+    setCfg({ ...cfg, ...p });
+    setDirty(true);
+    setSaveMsg("");
+  };
+  const patchFeature = (k: keyof LLMConfig["features"], v: boolean) => {
+    patch({ features: { ...cfg.features, [k]: v } });
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setSaveMsg("");
+    try {
+      const r = await api.saveLLM(cfg);
+      setCfg(r.config);
+      setPath(r.path);
+      setDirty(false);
+      setSaveMsg("saved");
+    } catch (e) {
+      setSaveMsg(String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runTest = async () => {
+    setTesting(true);
+    setTest(null);
+    try {
+      const r = await api.llmTest({
+        base_url: cfg.base_url,
+        provider: cfg.provider,
+        model: cfg.model,
+        timeout_seconds: cfg.timeout_seconds,
+      });
+      setTest(r);
+    } catch (e) {
+      setTest({
+        ok: false, endpoint: cfg.base_url, provider: cfg.provider, model: cfg.model,
+        latency_ms: 0, error: String(e),
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const dot = !cfg.enabled ? "off" : test?.ok ? "ok" : "idle";
+  const dotLabel = !cfg.enabled ? "off" : test?.ok ? "connected" : "not tested";
+
+  return (
+    <div className="set-grid">
+      <Card title="Local model">
+        <Switch
+          label="Enable local AI"
+          desc="Off by default. Advisory only — the engine still decides every verdict."
+          checked={cfg.enabled}
+          onChange={(v) => patch({ enabled: v })}
+        />
+        <div className="mono small" style={{ margin: "6px 0 14px" }}>
+          <span
+            style={{
+              display: "inline-block", width: 8, height: 8, borderRadius: "50%", marginRight: 7,
+              background: dot === "ok" ? "var(--ok, #3fb950)" : dot === "off" ? "#6b7280" : "var(--warn, #d29922)",
+            }}
+          />
+          {dotLabel}
+        </div>
+
+        <label className="set-card-label">
+          Endpoint (Ollama or OpenAI-compatible)
+          <input type="text" placeholder="http://127.0.0.1:11434" value={cfg.base_url}
+            onChange={(e) => patch({ base_url: e.target.value })} />
+        </label>
+        <label className="set-card-label">
+          Provider
+          <select value={cfg.provider} onChange={(e) => patch({ provider: e.target.value })}>
+            <option value="ollama">Ollama (native API)</option>
+            <option value="openai">OpenAI-compatible (/v1)</option>
+          </select>
+        </label>
+        <label className="set-card-label">
+          Model
+          <input type="text" list="zerqon-llm-models" placeholder="qwen3.5:4b" value={cfg.model}
+            onChange={(e) => patch({ model: e.target.value })} />
+          <datalist id="zerqon-llm-models">
+            {LLM_MODELS.map((m) => <option key={m} value={m} />)}
+          </datalist>
+        </label>
+        <label className="set-card-label">
+          Deep review model (manual, batch only)
+          <input type="text" list="zerqon-llm-models" placeholder="qwen3.5:9b" value={cfg.deep_review_model ?? ""}
+            onChange={(e) => patch({ deep_review_model: e.target.value })} />
+        </label>
+        <label className="set-card-label">
+          Embedding model (semantic page index)
+          <input type="text" placeholder="embeddinggemma" value={cfg.embed_model ?? ""}
+            onChange={(e) => patch({ embed_model: e.target.value })} />
+        </label>
+        <p className="muted small">
+          The 4B model fits fully in 6 GB of VRAM and stays responsive. The 9B is for a
+          deliberate "deep review" pass on suspected findings, when nothing else is using the GPU.
+        </p>
+      </Card>
+
+      <Card title="What it may do">
+        <Switch
+          label="Finding triage"
+          desc="Review stored evidence and suggest likely real / likely false positive. Never changes the verdict."
+          checked={cfg.features.triage}
+          onChange={(v) => patchFeature("triage", v)}
+          dimmed={!cfg.enabled}
+        />
+        <Switch
+          label="Scraper annotations"
+          desc="Label page digests, JS bundles and API paths in a scrape, with an interest score."
+          checked={cfg.features.scraper}
+          onChange={(v) => patchFeature("scraper", v)}
+          dimmed={!cfg.enabled}
+        />
+        <Switch
+          label="Semantic page index"
+          desc="Embed scraped pages so you can search a large dump by meaning (needs the embeddinggemma model)."
+          checked={cfg.features.embeddings}
+          onChange={(v) => patchFeature("embeddings", v)}
+          dimmed={!cfg.enabled}
+        />
+        <Switch
+          label="Report narrative"
+          desc="A labelled summary section for verified evidence. Phase 3."
+          checked={cfg.features.report}
+          onChange={(v) => patchFeature("report", v)}
+          dimmed={!cfg.enabled}
+        />
+        <Switch
+          label="Next-step plan"
+          desc="Post-scan suggestions for what to test next. Phase 4."
+          checked={cfg.features.plan}
+          onChange={(v) => patchFeature("plan", v)}
+          dimmed={!cfg.enabled}
+        />
+        <Switch
+          label="Payload suggestions (drafts only)"
+          desc="Draft one request per finding for review in the Repeater. Drafts are never sent automatically — you press Send."
+          checked={cfg.features.payloads}
+          onChange={(v) => patchFeature("payloads", v)}
+          dimmed={!cfg.enabled}
+        />
+        <p className="muted small">
+          The model has no tools and cannot send requests. Its output is JSON that is validated
+          and stored beside the finding — it never edits the engine's verdict, severity or confidence.
+        </p>
+      </Card>
+
+      <Card title="Limits & privacy">
+        <label className="set-card-label">
+          Timeout per finding (seconds)
+          <input type="number" min={5} max={300} value={cfg.timeout_seconds}
+            onChange={(e) => patch({ timeout_seconds: Number(e.target.value) })} />
+        </label>
+        <label className="set-card-label">
+          Max reply tokens
+          <input type="number" min={128} max={2048} value={cfg.max_tokens}
+            onChange={(e) => patch({ max_tokens: Number(e.target.value) })} />
+        </label>
+        <label className="set-card-label">
+          Token budget per scan
+          <input type="number" min={0} step={1000} value={cfg.budget_tokens_per_scan}
+            onChange={(e) => patch({ budget_tokens_per_scan: Number(e.target.value) })} />
+        </label>
+        <Switch
+          label="Redact secrets and PII"
+          desc="Strip cookies, auth headers, tokens, emails and phone numbers before inference."
+          checked={cfg.redact}
+          onChange={(v) => patch({ redact: v })}
+        />
+        <Switch
+          label="Allow a non-loopback endpoint"
+          desc="Off means only 127.0.0.1 / localhost / ::1 is accepted."
+          checked={cfg.allow_remote}
+          onChange={(v) => patch({ allow_remote: v })}
+        />
+        {cfg.allow_remote && (
+          <p className="muted small" style={{ color: "var(--warn, #d29922)" }}>
+            With this on, evidence can leave this machine. Keep it off unless you control the endpoint.
+          </p>
+        )}
+      </Card>
+
+      <Card title="Connection">
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+          <button className="btn-primary" style={{ padding: "7px 16px", fontSize: 12 }} disabled={testing}
+            onClick={() => void runTest()}>
+            {testing ? "testing…" : "Test connection"}
+          </button>
+          <button className="btn-back" disabled={saving || !dirty} onClick={() => void save()}>
+            {saving ? "saving…" : "Save changes"}
+          </button>
+        </div>
+
+        {test && (
+          <div className={`auth-result ${test.ok ? "ok" : "err"}`}>
+            <b>{test.ok ? "✓ endpoint ready" : "✗ not ready"}</b>
+            <p className="muted small">
+              {test.endpoint} · {test.model} · {test.latency_ms} ms
+              {test.error ? ` · ${test.error}` : ""}
+            </p>
+            {test.models && test.models.length > 0 && (
+              <p className="mono small">installed: {test.models.join(", ")}</p>
+            )}
+          </div>
+        )}
+        {saveMsg && <p className="muted small" style={{ marginTop: 8 }}>{saveMsg}</p>}
+
+        <p className="muted small" style={{ marginTop: 10 }}>
+          Stored server-side at <span className="mono">{path || "%APPDATA%\\zerqon\\llm.json"}</span> so the
+          CLI and console share one setting. Nothing is sent until a scan or a button asks for analysis.
         </p>
       </Card>
     </div>

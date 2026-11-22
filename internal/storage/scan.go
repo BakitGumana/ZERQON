@@ -39,14 +39,18 @@ func (s *Store) FinishScan(id, status string) error {
 }
 
 // UpdateScanMetadata merges key/value pairs into the scan's metadata JSON
-// (Session 8: module coverage from the engine lands here).
+// (Session 8: module coverage from the engine lands here). A metadata value
+// of literal `null` (scans created without settings) unmarshals to a nil
+// map — it is replaced with an empty map instead of panicking.
 func (s *Store) UpdateScanMetadata(id string, kv map[string]string) error {
 	var raw string
 	if err := s.db.QueryRow(`SELECT COALESCE(metadata, '{}') FROM scans WHERE id = ?`, id).Scan(&raw); err != nil {
 		return err
 	}
 	meta := map[string]string{}
-	_ = json.Unmarshal([]byte(raw), &meta)
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil || meta == nil {
+		meta = map[string]string{}
+	}
 	for k, v := range kv {
 		meta[k] = v
 	}
@@ -73,6 +77,7 @@ func (s *Store) DeleteScan(id string) error {
 		return err
 	}
 	for _, q := range []string{
+		`DELETE FROM finding_analysis WHERE scan_id = ?`,
 		`DELETE FROM findings WHERE scan_id = ?`,
 		`DELETE FROM assets WHERE scan_id = ?`,
 		`DELETE FROM reasoning WHERE scan_id = ?`,
@@ -139,6 +144,49 @@ func (s *Store) AddAsset(scanID string, a core.Asset) error {
 	return err
 }
 
+// GetFinding returns one finding with its evidence rows, or nil when it does
+// not exist. Phase 5 uses it to feed the payload-draft context.
+func (s *Store) GetFinding(findingID string) (*Finding, error) {
+	var f Finding
+	var sev, verdict, refs, tags string
+	var rem, asset, module, desc, cve, cwe sql.NullString
+	err := s.db.QueryRow(
+		`SELECT id, scan_id, title, severity, verdict, confidence, asset, module,
+		        description, remediation, references_, cve, cwe, tags, fingerprint, created_at
+		 FROM findings WHERE id = ?`, findingID).Scan(
+		&f.ID, &f.ScanID, &f.Title, &sev, &verdict, &f.Confidence, &asset, &module,
+		&desc, &rem, &refs, &cve, &cwe, &tags, &f.Fingerprint, &f.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	f.Severity, f.Verdict = core.Severity(sev), core.Verdict(verdict)
+	f.Asset, f.Module, f.Description = asset.String, module.String, desc.String
+	f.Remediation, f.CVE, f.CWE = rem.String, cve.String, cwe.String
+	_ = json.Unmarshal([]byte(refs), &f.References)
+	_ = json.Unmarshal([]byte(tags), &f.Tags)
+
+	evRows, err := s.db.Query(
+		`SELECT kind, content, metadata FROM evidence WHERE finding_id = ? ORDER BY id`, f.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer evRows.Close() //nolint:errcheck // read-only
+	for evRows.Next() {
+		var e core.Evidence
+		var meta string
+		if err := evRows.Scan(&e.Kind, &e.Content, &meta); err != nil {
+			evRows.Close()
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(meta), &e.Metadata)
+		f.EvidenceRows = append(f.EvidenceRows, e)
+	}
+	return &f, evRows.Err()
+}
+
 // AddFinding inserts a finding plus its evidence rows.
 func (s *Store) AddFinding(f *core.Finding) error {
 	tx, err := s.db.Begin()
@@ -179,6 +227,10 @@ type Finding struct {
 	core.Finding
 	EvidenceRows []core.Evidence `json:"evidence"`
 	TriageStatus string          `json:"triage_status,omitempty"` // confirmed | false_positive | ignored
+
+	// Analysis is the advisory local-model annotation (phase 1). It never
+	// changes Verdict/Severity/Confidence — it rides beside them.
+	Analysis *core.FindingAnalysis `json:"analysis,omitempty"`
 }
 
 // ScanID is required for the findings query filter.
@@ -202,6 +254,7 @@ func (s *Store) ListFindings(scanID string) ([]Finding, error) {
 	defer rows.Close()
 
 	var out []Finding
+	analyses, _ := s.ListFindingAnalysis(scanID) // advisory annotations; best-effort hydration
 	for rows.Next() {
 		var f Finding
 		var sev, verdict, refs, tags string
@@ -232,6 +285,10 @@ func (s *Store) ListFindings(scanID string) ([]Finding, error) {
 			f.EvidenceRows = append(f.EvidenceRows, e)
 		}
 		evRows.Close()
+		if a, ok := analyses[f.ID]; ok {
+			row := a
+			f.Analysis = &row
+		}
 		out = append(out, f)
 	}
 	return out, rows.Err()
