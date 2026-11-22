@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, authedURL, defaultScanOptions, MISSIONS, type AnalysisJob, type Finding, type ModuleInfo, type NextStepPlan, type Note, type PayloadDraft, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
+import { api, authedURL, defaultScanOptions, MISSIONS, type Finding, type ModuleInfo, type NextStepPlan, type Note, type PayloadDraft, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
 import { Sidebar, type ScreenKey } from "./components/sidebar";
@@ -14,6 +14,7 @@ import { SettingsScreen } from "./screens/settings";
 import { ScraperScreen } from "./screens/scraper";
 import { RepeaterScreen } from "./screens/repeater";
 import { HistoryScreen } from "./screens/history";
+import { AIScreen } from "./screens/ai";
 import { WorkspacesScreen } from "./screens/workspaces";
 import { ExportScreen } from "./screens/export";
 import { Toasts, showToast } from "./components/toast";
@@ -548,12 +549,8 @@ export default function App() {
   const [findings, setFindings] = useState<Finding[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<Finding | null>(null);
-  // advisory local-AI analysis (phase 1): one job per scan, polled while live
-  const [aiJob, setAiJob] = useState<AnalysisJob | null>(null);
-  const [aiBusy, setAiBusy] = useState(false);
-  // next-step planner (phase 4): one model call, stored in scan metadata
+  // next-step planner (phase 4): generated on the AI analyst screen, shown here
   const [plan, setPlan] = useState<NextStepPlan | null>(null);
-  const [planBusy, setPlanBusy] = useState(false);
   // payload drafts (phase 5): review modal holds the draft; nothing is sent
   const [payloadDraft, setPayloadDraft] = useState<PayloadDraft | null>(null);
   // findings table filters, sorting, bulk triage
@@ -686,7 +683,7 @@ export default function App() {
         const map: Record<string, typeof screen> = {
           d: "dashboard", s: "scan", w: "workspaces", f: "findings", t: "target",
           b: "brain", e: "extracted", n: "repeater", x: "export",
-          r: "reasoning", h: "history", m: "modules", g: "settings",
+          r: "reasoning", h: "history", m: "modules", g: "settings", a: "ai",
         };
         const dest = map[e.key.toLowerCase()];
         if (dest) { e.preventDefault(); setScreen(dest); }
@@ -736,57 +733,8 @@ export default function App() {
   };
 
   // ---- advisory local-AI analysis (phase 1) ----
-  // Starts a background pass over stored evidence. The engine verdict,
-  // severity and confidence are never touched — the AI column is a second
-  // opinion with provenance, clearly labelled.
-
-  const refreshFindings = async () => {
-    if (!openScan) return;
-    const fs = await api.listFindings(openScan.id);
-    setFindings(fs);
-    setSelected((prev) => (prev ? fs.find((f) => f.id === prev.id) ?? prev : prev));
-  };
-
-  const startAI = async (deep = false) => {
-    if (!openScan) return;
-    setAiBusy(true);
-    try {
-      const job = await api.analyzeScan(openScan.id, { deep });
-      setAiJob(job);
-    } catch (e) {
-      setAiBusy(false);
-      showToast(String(e), "err");
-    }
-  };
-
-  const clearAI = async () => {
-    if (!openScan) return;
-    try {
-      const { deleted } = await api.clearAnalysis(openScan.id);
-      setAiJob(null);
-      setAiBusy(false);
-      await refreshFindings();
-      showToast(`cleared ${deleted} AI annotation${deleted === 1 ? "" : "s"} — findings untouched`, "ok");
-    } catch (e) {
-      showToast(String(e), "err");
-    }
-  };
-
-  // ---- next-step planner (phase 4) ----
-
-  const makePlan = async () => {
-    if (!openScan) return;
-    setPlanBusy(true);
-    try {
-      const p = await api.generatePlan(openScan.id);
-      setPlan(p);
-      showToast("next-step plan generated — advisory only, nothing runs automatically", "ok");
-    } catch (e) {
-      showToast(String(e), "err");
-    } finally {
-      setPlanBusy(false);
-    }
-  };
+  // AI passes live on the AI analyst screen; the findings screen shows the
+  // stored plan and hydrates analyses on open.
 
   const removePlan = async () => {
     if (!openScan) return;
@@ -824,33 +772,6 @@ export default function App() {
     setScreen("repeater");
     showToast("draft loaded into the Repeater — nothing is sent until you press Send", "ok");
   };
-
-  // poll while an analysis job is queued/running, then hydrate the results
-  useEffect(() => {
-    const active = aiJob && (aiJob.state === "queued" || aiJob.state === "running");
-    if (!active || !openScan) return;
-    const timer = window.setInterval(async () => {
-      try {
-        const r = await api.scanAnalysis(openScan.id);
-        setAiJob(r.job);
-        if (r.job && r.job.state !== "queued" && r.job.state !== "running") {
-          setAiBusy(false);
-          await refreshFindings();
-          const res = r.job.result;
-          if (r.job.state === "error") {
-            showToast(`local AI: ${r.job.error ?? "analysis failed"}`, "err");
-          } else if (res) {
-            showToast(
-              `local AI: ${res.analyzed} analyzed, ${res.skipped} skipped, ${res.failed} failed${res.stopped ? ` (stopped: ${res.stopped})` : ""}`,
-              res.failed > 0 ? "info" : "ok",
-            );
-          }
-        }
-      } catch { /* transient: keep polling */ }
-    }, 1500);
-    return () => window.clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aiJob, openScan]);
 
   const runScan = async (force = false) => {
     setError("");
@@ -1314,6 +1235,14 @@ export default function App() {
           />
         )}
 
+        {screen === "ai" && (
+          <AIScreen
+            scans={scans}
+            activeScanId={openScan?.id ?? null}
+            onOpenFindings={(id) => void openScanById(id)}
+          />
+        )}
+
         {screen === "settings" && (
           <SettingsScreen
             opts={opts}
@@ -1352,23 +1281,10 @@ export default function App() {
                     {openScan.mode} · {openScan.requests.toLocaleString()} req · {fmtDuration(openScan.duration_seconds)}
                   </span>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center" }}>
-                    {/* AI actions */}
-                    <button className="btn-primary" style={{ padding: "5px 12px", fontSize: 12 }} disabled={aiBusy}
-                      title="advisory local-AI review of suspected + inconclusive findings (enable local AI in Settings) — never changes a verdict"
-                      onClick={() => void startAI(false)}>
-                      {aiBusy ? "analyzing…" : "✦ Analyze"}
-                    </button>
-                    <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} disabled={aiBusy}
-                      title="advisory deep review with the 9B model — slower, deliberate batch job"
-                      onClick={() => void startAI(true)}>✦✦ Deep</button>
-                    <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} disabled={planBusy}
-                      title="advisory next-step plan from the scan's findings + target model (nothing runs automatically)"
-                      onClick={() => void makePlan()}>
-                      {planBusy ? "planning…" : "✦ Plan"}
-                    </button>
-                    <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} disabled={aiBusy}
-                      title="delete every AI annotation for this scan — findings are untouched"
-                      onClick={() => void clearAI()}>Clear AI</button>
+                    {/* AI actions live on their own screen now */}
+                    <button className="btn-primary" style={{ padding: "5px 12px", fontSize: 12 }}
+                      title="triage, deep review, planner and clear — on the AI analyst screen"
+                      onClick={() => setScreen("ai")}>✦ AI analyst</button>
                     <span style={{ width: 1, height: 18, background: "var(--glass-border, #273449)", margin: "0 4px" }} />
                     {/* exports */}
                     <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/bounty`)} download
@@ -1404,7 +1320,7 @@ export default function App() {
                   </div>
                 ))}
               </div>
-              {(plan || planBusy) && (
+              {plan && (
                 <div className="panel" style={{ marginBottom: 12, borderColor: "rgba(91,155,213,0.4)" }}>
                   <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <b>✦ Next-step plan</b>
@@ -1416,7 +1332,6 @@ export default function App() {
                     Advisory suggestions from a local model ({plan?.model}, prompt v{plan?.prompt_version}) — the planner
                     cannot run anything; every step is a manual check you choose to do.
                   </p>
-                  {planBusy && <p className="muted small">planning…</p>}
                   {plan && (
                     <>
                       {plan.summary && <p style={{ marginTop: 0 }}>{plan.summary}</p>}
