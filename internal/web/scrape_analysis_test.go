@@ -169,6 +169,8 @@ func putLLMConfigForTest(apiURL, modelURL string, features map[string]bool) erro
 }
 
 func TestScrapeSearchRequiresEmbeddings(t *testing.T) {
+	// isolate from the machine's real llm.json, then enable AI without embeddings
+	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
 	t.Setenv("ZERQON_LLM_ENABLED", "1")
 
 	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "scrape-ai.db"))

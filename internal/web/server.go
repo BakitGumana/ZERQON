@@ -92,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/scans/{id}/stop", s.stopScan)
 	mux.HandleFunc("POST /api/scans/{id}/analyze", s.postScanAnalyze)
 	mux.HandleFunc("GET /api/scans/{id}/analysis", s.getScanAnalysis)
+	mux.HandleFunc("POST /api/scans/{id}/analysis/stop", s.postScanAnalysisStop)
 	mux.HandleFunc("DELETE /api/scans/{id}/analysis", s.deleteScanAnalysis)
 	mux.HandleFunc("POST /api/scans/{id}/plan", s.postScanPlan)
 	mux.HandleFunc("GET /api/scans/{id}/plan", s.getScanPlan)
@@ -149,6 +150,7 @@ func (s *Server) Handler() http.Handler {
 	// scraper AI annotations + semantic search (phase 2), advisory only
 	mux.HandleFunc("POST /api/scrapes/{id}/annotate", s.postScrapeAnnotate)
 	mux.HandleFunc("GET /api/scrapes/{id}/annotations", s.getScrapeAnnotations)
+	mux.HandleFunc("POST /api/scrapes/{id}/annotations/stop", s.postScrapeAnnotateStop)
 	mux.HandleFunc("DELETE /api/scrapes/{id}/annotations", s.deleteScrapeAnnotations)
 	mux.HandleFunc("GET /api/scrapes/{id}/search", s.getScrapeSearch)
 

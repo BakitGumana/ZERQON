@@ -59,6 +59,10 @@ func seedAnalysisScan(t *testing.T, st *storage.Store) string {
 }
 
 func TestAnalyzeRejectedWhenDisabled(t *testing.T) {
+	// a real llm.json may exist on this machine (the console writes it);
+	// tests must see a clean, disabled config, never the user's live one
+	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
+
 	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "ai.db"))
 	if err != nil {
 		t.Fatal(err)

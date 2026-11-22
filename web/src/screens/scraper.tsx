@@ -389,7 +389,9 @@ function ScrapeDetail(props: {
         if (r.job && r.job.state !== "queued" && r.job.state !== "running") {
           setAnnBusy(false);
           const res = r.job.result;
-          if (r.job.state === "error") {
+          if (r.job.state === "cancelled") {
+            showToast(`annotation stopped — ${res?.annotated ?? 0} label${(res?.annotated ?? 0) === 1 ? "" : "s"} kept`, "info");
+          } else if (r.job.state === "error") {
             showToast(`local AI: ${r.job.error ?? "annotation failed"}`, "err");
           } else if (res) {
             const idx = r.job.index ? `, ${r.job.index.indexed} indexed` : "";
@@ -409,6 +411,15 @@ function ScrapeDetail(props: {
       setAnnJob(job);
     } catch (e) {
       setAnnBusy(false);
+      showToast(String(e), "err");
+    }
+  };
+
+  const stopAnnotate = async () => {
+    try {
+      await api.stopScrapeAnnotate(props.openID);
+      showToast("stopping — labels made so far are kept", "info");
+    } catch (e) {
       showToast(String(e), "err");
     }
   };
@@ -504,12 +515,19 @@ function ScrapeDetail(props: {
           <span className="muted small">
             {annJob && (annJob.state === "queued" || annJob.state === "running") ? (
               <>✦ annotating with <span className="mono">{annJob.model}</span>…</>
+            ) : annJob?.state === "cancelled" ? (
+              <>✦ annotation stopped — <b>{Object.keys(anns).length}</b> labels kept · <b>{indexed}</b> vectors indexed</>
             ) : (
               <>✦ <b>{Object.keys(anns).length}</b> AI labels · <b>{indexed}</b> vectors indexed{annJob?.state === "error" ? <> · <span style={{ color: "var(--warn, #d29922)" }}>last run had errors</span></> : null}
             </>
           )}
           </span>
-          <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+          <span style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
+            {annJob && (annJob.state === "queued" || annJob.state === "running") && (
+              <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }}
+                title="cancel the annotation pass — labels made so far are kept"
+                onClick={() => void stopAnnotate()}>■ Stop</button>
+            )}
             <input type="text" placeholder="search by meaning: auth, keys, dashboards…" value={query}
               className="mono" style={{ maxWidth: 260, padding: "3px 8px", fontSize: 12 }}
               onChange={(e) => setQuery(e.target.value)}

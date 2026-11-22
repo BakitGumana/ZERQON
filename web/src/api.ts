@@ -929,6 +929,12 @@ export const api = {
     }),
   scanAnalysis: (id: string) =>
     req<{ job: AnalysisJob | null; analyses: Record<string, FindingAnalysis> }>(`/api/scans/${id}/analysis`),
+  stopAnalysis: (id: string) =>
+    req<{ scan_id: string; status: string }>(`/api/scans/${id}/analysis/stop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
   clearAnalysis: (id: string) =>
     req<{ scan_id: string; deleted: number }>(`/api/scans/${id}/analysis`, { method: "DELETE" }),
 
@@ -941,6 +947,12 @@ export const api = {
     }),
   scrapeAnnotations: (id: string) =>
     req<{ job: ScrapeAnnotateJob | null; annotations: ScrapeAnnotation[]; indexed: number }>(`/api/scrapes/${id}/annotations`),
+  stopScrapeAnnotate: (id: string) =>
+    req<{ scrape_id: string; status: string }>(`/api/scrapes/${id}/annotations/stop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
   clearScrapeAnnotations: (id: string) =>
     req<{ scrape_id: string; deleted: number; embeddings_gone: number }>(`/api/scrapes/${id}/annotations`, { method: "DELETE" }),
   scrapeSearch: (id: string, q: string, k?: number) =>

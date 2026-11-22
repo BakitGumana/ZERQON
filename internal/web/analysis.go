@@ -134,7 +134,11 @@ func (s *Server) launchAnalysis(scanID string, body analyzeBody) (*analysisJob, 
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			s.finishJob(job, nil, "cancelled")
+			// stopped before the run even started: keep rows, mark cancelled
+			s.analysisMu.Lock()
+			job.State = "cancelled"
+			job.FinishedAt = time.Now()
+			s.analysisMu.Unlock()
 			return
 		}
 		defer func() { <-sem }()
@@ -178,6 +182,25 @@ func (s *Server) getScanAnalysis(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{"analyses": rows, "job": job}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// postScanAnalysisStop handles POST /api/scans/{id}/analysis/stop: cancels a
+// queued/running pass WITHOUT deleting anything — rows already stored stay.
+func (s *Server) postScanAnalysisStop(w http.ResponseWriter, r *http.Request) {
+	scanID := r.PathValue("id")
+	jobs, _ := s.analysisState()
+	s.analysisMu.Lock()
+	job := jobs[scanID]
+	busy := job != nil && (job.State == "queued" || job.State == "running")
+	if busy && job.cancel != nil {
+		job.cancel()
+	}
+	s.analysisMu.Unlock()
+	if !busy {
+		writeErr(w, http.StatusConflict, "no analysis is running for this scan")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"scan_id": scanID, "status": "stopping"})
 }
 
 // deleteScanAnalysis handles DELETE /api/scans/{id}/analysis: cancels a

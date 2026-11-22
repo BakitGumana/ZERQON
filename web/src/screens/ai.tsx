@@ -51,6 +51,7 @@ export function AIScreen(props: {
   const [job, setJob] = useState<AnalysisJob | null>(null);
   const [all, setAll] = useState(false);
   const [force, setForce] = useState(false);
+
   const [plan, setPlan] = useState<NextStepPlan | null>(null);
   const [planBusy, setPlanBusy] = useState(false);
 
@@ -86,7 +87,9 @@ export function AIScreen(props: {
         setJob(ann.job);
         if (ann.job && ann.job.state !== "queued" && ann.job.state !== "running") {
           const res = ann.job.result;
-          if (ann.job.state === "error") {
+          if (ann.job.state === "cancelled") {
+            showToast(`analysis stopped — ${res?.analyzed ?? 0} annotation${(res?.analyzed ?? 0) === 1 ? "" : "s"} kept`, "info");
+          } else if (ann.job.state === "error") {
             showToast(`local AI: ${ann.job.error ?? "analysis failed"}`, "err");
           } else if (res) {
             showToast(
@@ -105,6 +108,16 @@ export function AIScreen(props: {
     try {
       const j = await api.analyzeScan(scanId, { deep: isDeep, force: isDeep || force, all });
       setJob(j);
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  const stopAnalysis = async () => {
+    if (!scanId) return;
+    try {
+      await api.stopAnalysis(scanId);
+      showToast("stopping — annotations made so far are kept", "info");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -234,9 +247,14 @@ export function AIScreen(props: {
                     <button className="btn-back" onClick={() => props.onOpenFindings(scanId)}>Open findings</button>
                   </div>
                   {jobActive && (
-                    <p className="muted small" style={{ marginTop: 8 }}>
-                      ✦ {job?.state} — one worker at a time (the GPU is shared). You can keep using the console.
-                    </p>
+                    <div className="pill-row" style={{ marginTop: 8 }}>
+                      <span className="muted small" style={{ alignSelf: "center" }}>
+                        ✦ {job?.state} — one worker at a time (the GPU is shared). You can keep using the console.
+                      </span>
+                      <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }}
+                        title="cancel the running pass — annotations already made are kept"
+                        onClick={() => void stopAnalysis()}>■ Stop</button>
+                    </div>
                   )}
                   {job && !jobActive && job.result && (
                     <p className="muted small" style={{ marginTop: 8 }}>

@@ -97,7 +97,11 @@ func (s *Server) launchScrapeAnnotation(scrapeID string, force bool) (*annotateJ
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			s.finishAnnotateJob(job, nil, nil, "cancelled")
+			// stopped before the run started: mark cancelled, keep rows
+			s.analysisMu.Lock()
+			job.State = "cancelled"
+			job.FinishedAt = time.Now()
+			s.analysisMu.Unlock()
 			return
 		}
 		defer func() { <-sem }()
@@ -149,6 +153,25 @@ func (s *Server) getScrapeAnnotations(w http.ResponseWriter, r *http.Request) {
 		"annotations": anns,
 		"indexed":     len(embeds),
 	})
+}
+
+// postScrapeAnnotateStop handles POST /api/scrapes/{id}/annotations/stop:
+// cancels a queued/running annotation pass WITHOUT deleting labels or vectors.
+func (s *Server) postScrapeAnnotateStop(w http.ResponseWriter, r *http.Request) {
+	scrapeID := r.PathValue("id")
+	jobs, _ := s.scrapeState()
+	s.analysisMu.Lock()
+	job := jobs[scrapeID]
+	busy := job != nil && (job.State == "queued" || job.State == "running")
+	if busy && job.cancel != nil {
+		job.cancel()
+	}
+	s.analysisMu.Unlock()
+	if !busy {
+		writeErr(w, http.StatusConflict, "no annotation pass is running for this scrape")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"scrape_id": scrapeID, "status": "stopping"})
 }
 
 // deleteScrapeAnnotations handles DELETE /api/scrapes/{id}/annotations.
