@@ -4,6 +4,7 @@
 // attribution footer sit at the bottom.
 import { useState } from "react";
 import { type Workspace } from "../api";
+import { Select } from "./select";
 
 export type ScreenKey =
   | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "brain" | "extracted" | "scraper" | "compare"
@@ -88,16 +89,13 @@ export function Sidebar(props: {
           per workspace; the manager is the Workspaces screen */}
       {props.workspaces && props.workspaces.length > 0 && props.onWorkspace && (
         <div className="ws-switch" title="workspace — its asset-value context drives impact phrasing in chains and reports">
-          <select aria-label="active workspace"
+          <Select
+            aria-label="active workspace"
             value={props.activeWorkspace ?? props.workspaces[0]?.id ?? ""}
-            onChange={(e) => props.onWorkspace!(e.target.value)}
-          >
-            {props.workspaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => props.onWorkspace!(v)}
+            style={{ width: "100%", minWidth: 0 }}
+            options={props.workspaces.map((w) => ({ value: w.id, label: w.name }))}
+          />
         </div>
       )}
 

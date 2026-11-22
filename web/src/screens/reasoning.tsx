@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type ReasonRow } from "../api";
+import { Select } from "../components/select";
 import { Skeleton } from "../components/skeleton";
 
 // Reasoning screen: the scanner's case files. Every hypothesis, probe
@@ -59,16 +60,10 @@ export function ReasoningScreen(props: { scanId: string | null }) {
         {filtered.length} of {rows.length} reasoning steps · what the scanner hypothesized, probed, and concluded.
       </p>
       <div className="panel rfilter">
-        <select value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
-          <option value="">All modules</option>
-          {modules.map((m) => <option key={m} value={m}>{m}</option>)}
-        </select>
-        <select value={stepFilter} onChange={(e) => setStepFilter(e.target.value)}>
-          <option value="">All steps</option>
-          {["summary", "params", "noise", "auth", "hypothesis", "probe", "belief", "conclusion", "suppressed"].map((s) => (
-            <option key={s} value={s}>{s}</option>
-          ))}
-        </select>
+        <Select value={moduleFilter} onChange={setModuleFilter}
+          options={[{ value: "", label: "All modules" }, ...modules.map((m) => ({ value: m, label: m }))]} />
+        <Select value={stepFilter} onChange={setStepFilter}
+          options={[{ value: "", label: "All steps" }, ...["summary", "params", "noise", "auth", "hypothesis", "probe", "belief", "conclusion", "suppressed"].map((s) => ({ value: s, label: s }))]} />
         <input type="text" placeholder="search reasoning…" value={text} onChange={(e) => setText(e.target.value)} />
       </div>
 

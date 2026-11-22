@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, defaultScanOptions, type LLMConfig, type LLMTestResult, type ScanOptions } from "../api";
+import { Select } from "../components/select";
 
 // Settings v2: a control room instead of an input wall. Four sub-tabs
 // (Scan defaults, Stealth & WAF, Authenticated, Network & OOB), sliders
@@ -223,16 +224,17 @@ function StealthTab({ opts, setOpt }: { opts: ScanOptions; setOpt: SetOpt }) {
       <Card title="Payloads">
         <label className="set-card-label">
           Payload encoding
-          <select value={opts.payload_encoding} onChange={(e) => setOpt("payload_encoding", e.target.value)}>
-            <option value="">none</option>
-            <option value="url">url</option>
-            <option value="double_url">double url</option>
-            <option value="case">case</option>
-            <option value="comments">comments</option>
-            <option value="unicode">unicode</option>
-            <option value="hex">hex</option>
-            <option value="all">all (cycle)</option>
-          </select>
+          <Select value={opts.payload_encoding} onChange={(v) => setOpt("payload_encoding", v)}
+            options={[
+              { value: "", label: "none" },
+              { value: "url", label: "url" },
+              { value: "double_url", label: "double url" },
+              { value: "case", label: "case" },
+              { value: "comments", label: "comments" },
+              { value: "unicode", label: "unicode" },
+              { value: "hex", label: "hex" },
+              { value: "all", label: "all (cycle)" },
+            ]} />
         </label>
         <p className="muted small">
           With <b>WAF-adapt</b> on, an escalated encoding level overrides this when probes get
@@ -557,10 +559,11 @@ function LocalAITab() {
         </label>
         <label className="set-card-label">
           Provider
-          <select value={cfg.provider} onChange={(e) => patch({ provider: e.target.value })}>
-            <option value="ollama">Ollama (native API)</option>
-            <option value="openai">OpenAI-compatible (/v1)</option>
-          </select>
+          <Select value={cfg.provider} onChange={(v) => patch({ provider: v })}
+            options={[
+              { value: "ollama", label: "Ollama (native API)" },
+              { value: "openai", label: "OpenAI-compatible (/v1)" },
+            ]} />
         </label>
         <label className="set-card-label">
           Model
@@ -749,11 +752,12 @@ function NetworkTab({ opts, setOpt }: { opts: ScanOptions; setOpt: SetOpt }) {
       <Card title="CAPTCHA handling">
         <label className="set-card-label">
           When a CAPTCHA appears
-          <select value={opts.captcha_action} onChange={(e) => setOpt("captcha_action", e.target.value)}>
-            <option value="skip">skip (flag & continue)</option>
-            <option value="pause">pause & retry</option>
-            <option value="abort">abort scan</option>
-          </select>
+          <Select value={opts.captcha_action} onChange={(v) => setOpt("captcha_action", v)}
+            options={[
+              { value: "skip", label: "skip (flag & continue)" },
+              { value: "pause", label: "pause & retry" },
+              { value: "abort", label: "abort scan" },
+            ]} />
         </label>
         <p className="muted small">The scanner never solves CAPTCHAs — it reacts to them honestly.</p>
       </Card>
@@ -764,11 +768,12 @@ function NetworkTab({ opts, setOpt }: { opts: ScanOptions; setOpt: SetOpt }) {
         </label>
         <label className="set-card-label">
           Payload style
-          <select value={opts.notify_kind} onChange={(e) => setOpt("notify_kind", e.target.value)}>
-            <option value="generic">generic JSON</option>
-            <option value="discord">Discord</option>
-            <option value="slack">Slack</option>
-          </select>
+          <Select value={opts.notify_kind} onChange={(v) => setOpt("notify_kind", v)}
+            options={[
+              { value: "generic", label: "generic JSON" },
+              { value: "discord", label: "Discord" },
+              { value: "slack", label: "Slack" },
+            ]} />
         </label>
         <p className="muted small">
           Posts target, status, finding counts and the risk score. Best-effort - a webhook

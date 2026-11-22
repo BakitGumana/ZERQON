@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, authedURL, reqText, type Note, type Scan } from "../api";
+import { Select } from "../components/select";
 import { Skeleton } from "../components/skeleton";
 
 // Export screen (Session 6): every deliverable in one place.
@@ -140,11 +141,8 @@ export function ExportScreen(props: {
         <>
           <div className="set-card-label" style={{ maxWidth: 420, marginBottom: 14 }}>
             Scan
-            <select className="ws-switch" value={scanId} onChange={(e) => setScanId(e.target.value)} style={{ width: "100%" }}>
-              {scans.map((s) => (
-                <option key={s.id} value={s.id}>{s.target} — {s.mode} — {s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}</option>
-              ))}
-            </select>
+            <Select value={scanId} onChange={setScanId} style={{ width: "100%" }}
+              options={scans.map((s) => ({ value: s.id, label: `${s.target} — ${s.mode} — ${s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}` }))} />
           </div>
           {scans.length === 0 ? (
             <div className="panel soon"><p><b>No completed scans in this workspace.</b></p></div>
@@ -165,15 +163,13 @@ export function ExportScreen(props: {
           <div style={{ display: "flex", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
             <div className="set-card-label" style={{ minWidth: 260 }}>
               Base scan
-              <select className="ws-switch" value={baseId} onChange={(e) => setBaseId(e.target.value)} style={{ width: "100%" }}>
-                {scans.map((s) => <option key={s.id} value={s.id}>{s.target} — {s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}</option>)}
-              </select>
+              <Select value={baseId} onChange={setBaseId} style={{ width: "100%" }}
+                options={scans.map((s) => ({ value: s.id, label: `${s.target} — ${s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}` }))} />
             </div>
             <div className="set-card-label" style={{ minWidth: 260 }}>
               Compared against
-              <select className="ws-switch" value={againstId} onChange={(e) => setAgainstId(e.target.value)} style={{ width: "100%" }}>
-                {scans.map((s) => <option key={s.id} value={s.id}>{s.target} — {s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}</option>)}
-              </select>
+              <Select value={againstId} onChange={setAgainstId} style={{ width: "100%" }}
+                options={scans.map((s) => ({ value: s.id, label: `${s.target} — ${s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}` }))} />
             </div>
           </div>
           {baseId === againstId ? (

@@ -244,10 +244,24 @@ func (s *Server) postScanAgentApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case job.decisions <- body.Approve:
-		writeJSON(w, http.StatusAccepted, map[string]string{"scan_id": scanID, "status": "decision recorded"})
 	default:
 		writeErr(w, http.StatusConflict, "a decision was already recorded for this probe")
+		return
 	}
+	// wait for the loop to actually consume the decision and clear the
+	// pending snapshot, so the next poll shows the cleared state instead
+	// of a stale card that invites duplicate clicks
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		s.analysisMu.Lock()
+		pending := job.pending
+		s.analysisMu.Unlock()
+		if pending == nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"scan_id": scanID, "status": "decision recorded"})
 }
 
 // postScanAgentStop handles POST /api/scans/{id}/agent/stop.

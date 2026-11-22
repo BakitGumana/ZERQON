@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { authedURL, type Scan } from "../api";
+import { Select } from "../components/select";
 import { Skeleton } from "../components/skeleton";
 
 type Delta = { title: string; severity: string; verdict: string; confidence: number; asset?: string; module?: string };
@@ -72,16 +73,11 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
         empty to use the scan's recorded monitoring baseline automatically.
       </p>
       <div className="panel rfilter">
-        <select value={baseId} onChange={(e) => setBaseId(e.target.value)}>
-          {props.scans.map((s) => <option key={s.id} value={s.id}>{s.target} · {new Date(s.started_at || "").toLocaleDateString()} ({s.status})</option>)}
-        </select>
+        <Select value={baseId} onChange={setBaseId}
+          options={props.scans.map((s) => ({ value: s.id, label: `${s.target} · ${new Date(s.started_at || "").toLocaleDateString()} (${s.status})` }))} />
         <span className="muted">vs</span>
-        <select value={againstId} onChange={(e) => setAgainstId(e.target.value)}>
-          <option value="">auto (recorded monitoring baseline)</option>
-          {props.scans.filter((s) => s.id !== baseId).map((s) => (
-            <option key={s.id} value={s.id}>{s.target} · {new Date(s.started_at || "").toLocaleDateString()} ({s.status})</option>
-          ))}
-        </select>
+        <Select value={againstId} onChange={setAgainstId}
+          options={[{ value: "", label: "auto (recorded monitoring baseline)" }, ...props.scans.filter((s) => s.id !== baseId).map((s) => ({ value: s.id, label: `${s.target} · ${new Date(s.started_at || "").toLocaleDateString()} (${s.status})` }))]} />
         {data && baseId && (
           <a className="btn-curl" href={authedURL(`/api/scans/${baseId}/compare?${againstId ? `against=${encodeURIComponent(againstId)}&` : ""}format=md`)} download
             title="export the delta as a markdown changelog">↓ Delta MD</a>

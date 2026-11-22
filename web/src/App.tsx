@@ -20,6 +20,7 @@ import { ExportScreen } from "./screens/export";
 import { Toasts, showToast } from "./components/toast";
 import { Palette } from "./components/palette";
 import { Redacted } from "./components/redacted";
+import { Select } from "./components/select";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -1357,14 +1358,10 @@ export default function App() {
                 return fSev || fMod || fText ? `${n.length} of ${findings.length}` : `${findings.length}`;
               })()})</h2>
               <div className="panel fbar">
-                <select value={fSev} onChange={(e) => setFSev(e.target.value)}>
-                  <option value="">All severities</option>
-                  {["critical", "high", "medium", "low", "info"].map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
-                <select value={fMod} onChange={(e) => setFMod(e.target.value)}>
-                  <option value="">All modules</option>
-                  {[...new Set(findings.map((f) => f.module))].sort().map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
+                <Select value={fSev} onChange={setFSev}
+                  options={[{ value: "", label: "All severities" }, ...["critical", "high", "medium", "low", "info"].map((s) => ({ value: s, label: s }))]} />
+                <Select value={fMod} onChange={setFMod}
+                  options={[{ value: "", label: "All modules" }, ...[...new Set(findings.map((f) => f.module))].sort().map((m) => ({ value: m, label: m }))]} />
                 <input type="text" placeholder="filter by title, asset, description..." value={fText}
                   onChange={(e) => setFText(e.target.value)} />
               </div>

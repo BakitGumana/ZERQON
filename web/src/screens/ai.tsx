@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type AgentLogRow, type AgentPendingProbe, type AgentRunJob, type AnalysisJob, type Finding, type NextStepPlan, type Scan } from "../api";
+import { Select } from "../components/select";
 import { showToast } from "../components/toast";
 
 // AI analyst screen (phases 1-6a passes in one place). Each pass is a
@@ -186,6 +187,8 @@ export function AIScreen(props: {
     if (!scanId) return;
     try {
       await api.approveAgent(scanId, approve);
+      // optimistically clear the card; the poll will confirm the final state
+      setAgentPending(null);
       if (!approve) showToast("probe declined — logged in the transcript", "info");
     } catch (e) {
       showToast(String(e), "err");
@@ -276,14 +279,14 @@ export function AIScreen(props: {
       {/* scan picker */}
       <div className="panel" style={{ padding: "10px 14px", marginBottom: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
         <label className="muted small" htmlFor="ai-scan-pick">Scan:</label>
-        <select id="ai-scan-pick" value={scanId} onChange={(e) => setScanId(e.target.value)} style={{ maxWidth: 420 }}>
-          <option value="">— pick a scan —</option>
-          {props.scans.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.target} · {s.status} · {s.started_at ? new Date(s.started_at).toLocaleString() : ""}
-            </option>
-          ))}
-        </select>
+        <Select id="ai-scan-pick" value={scanId} onChange={setScanId} style={{ maxWidth: 420 }}
+          options={[
+            { value: "", label: "— pick a scan —" },
+            ...props.scans.map((s) => ({
+              value: s.id,
+              label: `${s.target} · ${s.status} · ${s.started_at ? new Date(s.started_at).toLocaleString() : ""}`,
+            })),
+          ]} />
         {activeScan && (
           <span className={`badge status-${activeScan.status}`}>{activeScan.status}</span>
         )}
