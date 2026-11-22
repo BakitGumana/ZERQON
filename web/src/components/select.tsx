@@ -1,6 +1,7 @@
 // AnimatedSelect — a drop-in replacement for native <select> with an
 // animated open/close panel, keyboard navigation and click-outside close.
-// Native <select> popups can't be animated; this one can.
+// Rendered through a portal so no ancestor overflow ever clips it.
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 
 export type SelectOption = { value: string; label: string };
@@ -18,17 +19,29 @@ export function Select(props: {
   const { value, onChange, options, placeholder = "— select —", style, className, disabled, id } = props;
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   const selected = options.find((o) => o.value === value);
   const label = selected ? selected.label : placeholder;
 
-  // close on outside click
+  // measure trigger position for the portal panel
+  const measure = () => {
+    if (rootRef.current) {
+      const r = rootRef.current.getBoundingClientRect();
+      setPos({ top: r.bottom + 6, left: r.left, width: r.width });
+    }
+  };
+
+  // close on outside click / Escape
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      if (rootRef.current && !rootRef.current.contains(e.target as Node) &&
+          panelRef.current && !panelRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -46,8 +59,21 @@ export function Select(props: {
     if (open) {
       const i = Math.max(0, options.findIndex((o) => o.value === value));
       setHighlight(i);
+      measure();
     }
   }, [open, value, options]);
+
+  // re-measure on scroll/resize while open
+  useEffect(() => {
+    if (!open) return;
+    const onScroll = () => measure();
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [open]);
 
   const onTriggerKey = (e: React.KeyboardEvent) => {
     if (disabled) return;
@@ -76,6 +102,8 @@ export function Select(props: {
     }
   };
 
+  const panelMaxH = Math.min(280, options.length * 36 + 8);
+
   return (
     <div ref={rootRef} className={`select ${className ?? ""} ${open ? "open" : ""} ${disabled ? "disabled" : ""}`} style={style} id={id}>
       <button
@@ -90,35 +118,40 @@ export function Select(props: {
         <span className="select-label">{label}</span>
         <span className="select-caret" aria-hidden>▾</span>
       </button>
-      <div
-        ref={panelRef}
-        className="select-panel"
-        role="listbox"
-        tabIndex={-1}
-        onKeyDown={onPanelKey}
-        style={{
-          maxHeight: open ? Math.min(280, options.length * 36 + 8) : 0,
-          opacity: open ? 1 : 0,
-          transform: open ? "translateY(0)" : "translateY(-4px)",
-          pointerEvents: open ? "auto" : "none",
-        }}
-      >
-        <div className="select-panel-inner">
-          {options.map((o, i) => (
-            <div
-              key={o.value}
-              role="option"
-              aria-selected={o.value === value}
-              className={`select-option ${o.value === value ? "selected" : ""} ${i === highlight ? "highlight" : ""}`}
-              onClick={() => { onChange(o.value); setOpen(false); }}
-              onMouseEnter={() => setHighlight(i)}
-            >
-              {o.value === value && <span className="select-check">✓</span>}
-              {o.label}
-            </div>
-          ))}
-        </div>
-      </div>
+      {open && pos && createPortal(
+        <div
+          ref={panelRef}
+          className="select-panel"
+          role="listbox"
+          tabIndex={-1}
+          onKeyDown={onPanelKey}
+          style={{
+            top: pos.top,
+            left: pos.left,
+            minWidth: pos.width,
+            maxHeight: panelMaxH,
+            opacity: 1,
+            transform: "translateY(0)",
+          }}
+        >
+          <div className="select-panel-inner">
+            {options.map((o, i) => (
+              <div
+                key={o.value}
+                role="option"
+                aria-selected={o.value === value}
+                className={`select-option ${o.value === value ? "selected" : ""} ${i === highlight ? "highlight" : ""}`}
+                onClick={() => { onChange(o.value); setOpen(false); }}
+                onMouseEnter={() => setHighlight(i)}
+              >
+                {o.value === value && <span className="select-check">✓</span>}
+                {o.label}
+              </div>
+            ))}
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }
