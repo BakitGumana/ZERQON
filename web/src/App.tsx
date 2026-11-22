@@ -640,14 +640,13 @@ export default function App() {
   // close the mobile rail whenever the destination changes
   useEffect(() => { setNavOpen(false); }, [screen]);
 
-  // hash routing: #/screen or #/findings/<scanId> survives refresh
+  // hash routing: only deep links (#/findings/<scanId>) survive refresh
+  // main screens (dashboard, scan, etc.) are NOT persisted - landing is the entry point
   useEffect(() => {
     const apply = () => {
       const h = window.location.hash.replace(/^#\/?/, "");
       if (!h) return;
       const [scr, id] = h.split("/");
-      const keys = ["dashboard", "scan", "workspaces", "findings", "target", "brain", "extracted", "scraper", "repeater", "compare", "export", "reasoning", "history", "modules", "templates", "settings"];
-      if (keys.includes(scr)) setScreen(scr as typeof screen);
       if (scr === "findings" && id) void openScanById(id);
     };
     apply();
@@ -657,7 +656,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const want = screen === "landing" ? "" : `#/${screen}${screen === "findings" && openScan ? "/" + openScan.id : ""}`;
+    // only write hash for deep links (findings with scan ID)
+    // main screens don't persist in URL - landing is the entry point
+    const want = screen === "findings" && openScan ? `#/findings/${openScan.id}` : "";
     if (want && window.location.hash !== want) {
       window.history.replaceState(null, "", want);
     }
