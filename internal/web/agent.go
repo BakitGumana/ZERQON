@@ -15,36 +15,41 @@ import (
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/agent"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 )
 
 // agentRunJob is the live status of one agent run.
 type agentRunJob struct {
-	ScanID     string        `json:"scan_id"`
-	State      string        `json:"state"` // queued | running | done | error | cancelled
-	Model      string        `json:"model,omitempty"`
-	MaxSteps   int           `json:"max_steps"`
-	StartedAt  time.Time     `json:"started_at"`
-	FinishedAt time.Time     `json:"finished_at,omitempty"`
-	Result     *agent.Result `json:"result,omitempty"`
-	Error      string        `json:"error,omitempty"`
+	ScanID      string        `json:"scan_id"`
+	State       string        `json:"state"` // queued | running | done | error | cancelled
+	Model       string        `json:"model,omitempty"`
+	MaxSteps    int           `json:"max_steps"`
+	AllowWrites bool          `json:"allow_writes,omitempty"`
+	ApproveEach bool          `json:"approve_each,omitempty"`
+	StartedAt   time.Time     `json:"started_at"`
+	FinishedAt  time.Time     `json:"finished_at,omitempty"`
+	Result      *agent.Result `json:"result,omitempty"`
+	Error       string        `json:"error,omitempty"`
 
-	cancel context.CancelFunc
+	cancel    context.CancelFunc                      `json:"-"`
+	pendingCh chan *agent.PendingProbe                `json:"-"` // loop → operator (approve-each mode)
+	decisions chan bool                               `json:"-"` // operator → loop (buffered)
+	PendingFn func(*agent.PendingProbe) (bool, error) `json:"-"`
+
+	pending *agent.PendingProbe `json:"-"` // snapshot for GET while awaiting a decision
 }
 
 // postScanAgent handles POST /api/scans/{id}/agent.
 func (s *Server) postScanAgent(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		MaxSteps   int  `json:"max_steps"`
-		Permission bool `json:"permission"`
-	}
+	var body agentStartBody
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 			return
 		}
 	}
-	job, err := s.launchAgent(r.PathValue("id"), body.MaxSteps, body.Permission)
+	job, err := s.launchAgent(r.PathValue("id"), body)
 	if err != nil {
 		var aerr *analysisError
 		if errors.As(err, &aerr) {
@@ -57,8 +62,18 @@ func (s *Server) postScanAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, job)
 }
 
+// agentStartBody is the POST /agent payload.
+type agentStartBody struct {
+	MaxSteps    int    `json:"max_steps"`
+	Permission  bool   `json:"permission"`
+	AllowWrites bool   `json:"allow_writes"`
+	Confirm     string `json:"confirm"` // typed phrase, required for writes
+	ApproveEach bool   `json:"approve_each"`
+}
+
 // launchAgent validates, registers and starts one agent run.
-func (s *Server) launchAgent(scanID string, maxSteps int, permission bool) (*agentRunJob, error) {
+func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, error) {
+	maxSteps, permission, allowWrites := body.MaxSteps, body.Permission, body.AllowWrites
 	scan, err := s.Store.GetScan(scanID)
 	if err != nil {
 		return nil, &analysisError{http.StatusInternalServerError, err.Error()}
@@ -78,6 +93,10 @@ func (s *Server) launchAgent(scanID string, maxSteps int, permission bool) (*age
 	}
 	if !permission {
 		return nil, &analysisError{http.StatusForbidden, "the agent sends real requests — send permission=true to confirm you are authorized to test " + scan.Target}
+	}
+	// tier 2 gate: write methods require the typed confirmation, server-side
+	if allowWrites && strings.TrimSpace(body.Confirm) != core.ConfirmPhrase {
+		return nil, &analysisError{http.StatusForbidden, "write methods require the typed confirmation \"" + core.ConfirmPhrase + "\""}
 	}
 	cfg.Normalize()
 	client, err := llm.New(cfg)
@@ -100,7 +119,37 @@ func (s *Server) launchAgent(scanID string, maxSteps int, permission bool) (*age
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &agentRunJob{
 		ScanID: scanID, State: "queued", Model: client.Model(),
-		MaxSteps: maxSteps, StartedAt: time.Now(), cancel: cancel,
+		MaxSteps: maxSteps, AllowWrites: allowWrites, ApproveEach: body.ApproveEach && allowWrites,
+		StartedAt: time.Now(), cancel: cancel,
+		decisions: make(chan bool, 1),
+	}
+	// per-step approval (tier 2): the loop blocks on decisions; the pending
+	// probe is snapshotted so GET /agent can show what awaits the operator
+	if job.ApproveEach {
+		job.pendingCh = make(chan *agent.PendingProbe, 1)
+		pendingFn := func(p *agent.PendingProbe) (bool, error) {
+			s.analysisMu.Lock()
+			job.pending = p
+			s.analysisMu.Unlock()
+			select {
+			case job.pendingCh <- p:
+			case <-ctx.Done():
+				return false, ctx.Err()
+			}
+			select {
+			case ok := <-job.decisions:
+				s.analysisMu.Lock()
+				job.pending = nil
+				s.analysisMu.Unlock()
+				return ok, nil
+			case <-ctx.Done():
+				s.analysisMu.Lock()
+				job.pending = nil
+				s.analysisMu.Unlock()
+				return false, ctx.Err()
+			}
+		}
+		job.PendingFn = pendingFn
 	}
 	jobs[scanID] = job
 	s.analysisMu.Unlock()
@@ -122,7 +171,10 @@ func (s *Server) launchAgent(scanID string, maxSteps int, permission bool) (*age
 			s.finishAgentJob(job, nil, err.Error())
 			return
 		}
-		res, rerr := a.Run(ctx, agent.Options{ScanID: scanID, MaxSteps: maxSteps, Permission: true})
+		res, rerr := a.Run(ctx, agent.Options{
+			ScanID: scanID, MaxSteps: maxSteps, Permission: true,
+			AllowWrites: allowWrites, ApproveEach: job.ApproveEach, Pending: job.PendingFn,
+		})
 		s.finishAgentJob(job, res, errString(rerr))
 	}()
 
@@ -151,11 +203,51 @@ func (s *Server) getScanAgent(w http.ResponseWriter, r *http.Request) {
 	if scan != nil {
 		summary = scan.Metadata["ai_agent_summary"]
 	}
+	var pending *agent.PendingProbe
+	if job != nil {
+		s.analysisMu.Lock()
+		if job.pending != nil {
+			p := *job.pending
+			pending = &p
+		}
+		s.analysisMu.Unlock()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"job":     job,
 		"log":     log,
 		"summary": summary,
+		"pending": pending,
 	})
+}
+
+// postScanAgentApprove handles POST /api/scans/{id}/agent/approve: the
+// operator's decision on the pending write probe (approve-each mode).
+func (s *Server) postScanAgentApprove(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Approve bool `json:"approve"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+			return
+		}
+	}
+	scanID := r.PathValue("id")
+	jobs, _ := s.agentState()
+	s.analysisMu.Lock()
+	job := jobs[scanID]
+	hasPending := job != nil && job.pending != nil
+	s.analysisMu.Unlock()
+	if !hasPending {
+		writeErr(w, http.StatusConflict, "no probe is awaiting approval")
+		return
+	}
+	select {
+	case job.decisions <- body.Approve:
+		writeJSON(w, http.StatusAccepted, map[string]string{"scan_id": scanID, "status": "decision recorded"})
+	default:
+		writeErr(w, http.StatusConflict, "a decision was already recorded for this probe")
+	}
 }
 
 // postScanAgentStop handles POST /api/scans/{id}/agent/stop.

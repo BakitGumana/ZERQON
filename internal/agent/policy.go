@@ -12,6 +12,8 @@ import (
 )
 
 // Probe limits. Tier 1 (6a) is GET-only: exploration without side effects.
+// Tier 2 (6b) adds state-changing methods behind typed confirmation and,
+// optionally, per-step approval.
 const (
 	probeMaxHeaders  = 8
 	probeMaxName     = 60
@@ -20,7 +22,14 @@ const (
 	probeMaxWhy      = 300
 	probeMaxSnippet  = 400
 	probeMaxSnippetM = 600 // what the model sees of a response
+	probeMaxBody     = 4096
 )
+
+// writeMethods are the state-changing methods tier 2 may use — never in
+// tier 1, and only after the operator typed the confirmation phrase.
+var writeMethods = map[string]bool{
+	"POST": true, "PUT": true, "PATCH": true, "DELETE": true,
+}
 
 // ErrOutOfScope / ErrInvalidProbe are sentinels so callers can map refusals
 // to a 400 instead of a transport failure.
@@ -29,12 +38,25 @@ var (
 	ErrInvalidProbe = fmt.Errorf("agent: invalid probe")
 )
 
-// probeSpec is one validated probe. 6a: method is always GET.
+// PendingProbe is a write probe awaiting operator approval (tier 2,
+// approve-each mode). It is a snapshot: the dispatcher has NOT sent it.
+type PendingProbe struct {
+	Method string `json:"method"`
+	URL    string `json:"url"`
+	Why    string `json:"why"`
+	Expect string `json:"expect,omitempty"`
+	Body   string `json:"body,omitempty"`
+}
+
+// probeSpec is one validated probe. Tier 1: Method is always GET. Tier 2:
+// the model may propose a write method (validated against AllowWrites).
 type probeSpec struct {
+	Method  string
 	URL     string
 	Why     string
 	Expect  string
 	Headers [][2]string
+	Body    string
 }
 
 // headerMap flattens the headers for httpclient.Do.
@@ -67,6 +89,14 @@ func (a *Agent) dispatchChecks(spec *probeSpec) error {
 	if !a.scope.InScope(spec.URL) {
 		return fmt.Errorf("%w: %s", ErrOutOfScope, spec.URL)
 	}
+	// method rules: tier 1 is GET-only; tier 2 requires the run to have been
+	// started with AllowWrites (which requires the typed confirmation)
+	if writeMethods[spec.Method] && !a.AllowWrites {
+		return fmt.Errorf("%w: method %s requires a write-enabled run (typed confirmation)", ErrInvalidProbe, spec.Method)
+	}
+	if len(spec.Body) > probeMaxBody {
+		return fmt.Errorf("%w: body longer than %d bytes", ErrInvalidProbe, probeMaxBody)
+	}
 	for _, h := range spec.Headers {
 		if strings.ContainsAny(h[0], "\r\n\x00") || strings.ContainsAny(h[1], "\r\n\x00") {
 			return fmt.Errorf("%w: header %q contains a newline or NUL", ErrInvalidProbe, h[0])
@@ -78,13 +108,32 @@ func (a *Agent) dispatchChecks(spec *probeSpec) error {
 	return nil
 }
 
-// validateProbe normalizes a raw model reply into a probeSpec. 6a: the
-// method is forced to GET regardless of what the model asked for.
-func validateProbe(raw *rawProbe, scope *core.Scope) (*probeSpec, error) {
+// validateProbe normalizes a raw model reply into a probeSpec. Tier 1
+// (allowWrites=false): any non-GET method is downgraded to GET. Tier 2:
+// the proposed method is kept when whitelisted.
+func validateProbe(raw *rawProbe, scope *core.Scope, allowWrites bool) (*probeSpec, error) {
+	method := strings.ToUpper(strings.TrimSpace(raw.Method))
+	if method == "" {
+		method = "GET"
+	}
+	if !allowWrites {
+		method = "GET" // tier 1: the dispatcher forces GET, period
+	} else {
+		switch method {
+		case "GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE":
+		default:
+			return nil, fmt.Errorf("%w: method %q not allowed", ErrInvalidProbe, raw.Method)
+		}
+	}
 	spec := &probeSpec{
+		Method: method,
 		URL:    strings.TrimSpace(raw.URL),
 		Why:    truncate(strings.TrimSpace(raw.Why), probeMaxWhy),
 		Expect: truncate(strings.TrimSpace(raw.Expect), probeMaxWhy),
+		Body:   raw.Body,
+	}
+	if len(spec.Body) > probeMaxBody {
+		spec.Body = spec.Body[:probeMaxBody]
 	}
 	if spec.Why == "" {
 		return nil, fmt.Errorf("%w: why is required", ErrInvalidProbe)

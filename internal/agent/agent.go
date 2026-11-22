@@ -40,6 +40,15 @@ type Options struct {
 	ScanID     string
 	MaxSteps   int
 	Permission bool // must be true: the same authorization a scan requires
+
+	// Tier 2 (6b): write methods. Requires the typed confirmation at the
+	// API layer; the dispatcher refuses writes without AllowWrites.
+	AllowWrites bool
+	// ApproveEach: pause for operator approval before every non-GET probe.
+	// Pending is called with the proposed probe; it blocks until the
+	// operator decides or the run is cancelled. nil = no approval gate.
+	ApproveEach bool
+	Pending     func(*PendingProbe) (bool, error)
 }
 
 // Result summarizes one agent run.
@@ -47,6 +56,8 @@ type Result struct {
 	ScanID      string   `json:"scan_id"`
 	Model       string   `json:"model"`
 	Steps       int      `json:"steps"`
+	Writes      int      `json:"writes,omitempty"`
+	Declined    int      `json:"declined,omitempty"`
 	Discoveries int      `json:"discoveries"`
 	Stopped     string   `json:"stopped,omitempty"` // cancelled | refused
 	Errors      []string `json:"errors,omitempty"`
@@ -54,12 +65,13 @@ type Result struct {
 
 // Agent runs the exploration loop for one scan.
 type Agent struct {
-	store  *storage.Store
-	model  llm.Client
-	http   *httpclient.Client
-	cfg    llm.Config
-	scope  *core.Scope
-	target string
+	store       *storage.Store
+	model       llm.Client
+	http        *httpclient.Client
+	cfg         llm.Config
+	scope       *core.Scope
+	target      string
+	AllowWrites bool
 }
 
 // New wires an agent for one scan: the model client, a scoped HTTP client
@@ -113,6 +125,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 	if maxSteps > HardMaxSteps {
 		maxSteps = HardMaxSteps
 	}
+	a.AllowWrites = opts.AllowWrites
 
 	res := &Result{ScanID: opts.ScanID, Model: a.model.Model()}
 	var recent []probeRecord
@@ -144,7 +157,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		// 2. dispatcher validates hard (scope, rules) — refuse, don't fix.
 		//    Refusals are logged with the attempted URL: the transcript must
 		//    show every request the model asked for, including refused ones.
-		spec, verr := validateProbe(raw, a.scope)
+		spec, verr := validateProbe(raw, a.scope, a.AllowWrites)
 		if verr == nil {
 			verr = a.dispatchChecks(spec)
 		}
@@ -160,16 +173,46 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 		failures = 0
 
-		// 3. send through the scoped, rate-limited client
+		// 3. tier 2: writes wait for the operator when per-step approval is on
+		if writeMethods[spec.Method] && opts.ApproveEach && opts.Pending != nil {
+			ok, perr := opts.Pending(&PendingProbe{
+				Method: spec.Method, URL: spec.URL, Why: spec.Why,
+				Expect: spec.Expect, Body: spec.Body,
+			})
+			if perr != nil {
+				if ctx.Err() != nil {
+					res.Stopped = "cancelled"
+					break
+				}
+				res.noteError(fmt.Sprintf("step %d: approval: %v", step, perr))
+				continue
+			}
+			if !ok {
+				// a human said no: log it, don't count it as a failure
+				_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, 0, "", "declined by operator")
+				res.Declined++
+				if res.Declined >= 10 {
+					res.Stopped = "refused"
+					break
+				}
+				continue
+			}
+		}
+
+		// 4. send through the scoped, rate-limited client
+		var body []byte
+		if spec.Body != "" {
+			body = []byte(spec.Body)
+		}
 		callCtx, cancel := context.WithTimeout(ctx, a.cfg.Timeout()+15*time.Second)
-		probe, err := a.http.Do(callCtx, "GET", spec.URL, nil, spec.headerMap())
+		probe, err := a.http.Do(callCtx, spec.Method, spec.URL, body, spec.headerMap())
 		cancel()
 
 		status, snippet, reqErr := 0, "", ""
 		if err != nil {
 			reqErr = err.Error()
 			if ctx.Err() != nil { // operator pressed Stop mid-probe
-				_ = a.store.AddAgentLog(opts.ScanID, step, "GET", spec.URL, spec.Why, 0, "", "cancelled")
+				_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, 0, "", "cancelled")
 				res.Stopped = "cancelled"
 				break
 			}
@@ -178,9 +221,12 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 			snippet = truncate(probe.Body, DefaultSnippetCap)
 		}
 
-		// 4. the transcript is the audit trail
-		_ = a.store.AddAgentLog(opts.ScanID, step, "GET", spec.URL, spec.Why, status, snippet, reqErr)
+		// 5. the transcript is the audit trail
+		_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, status, snippet, reqErr)
 		res.Steps = step
+		if writeMethods[spec.Method] {
+			res.Writes++
+		}
 		recent = appendRecent(recent, probeRecord{
 			URL: spec.URL, Why: spec.Why, Status: status,
 			Snippet: modelSnippet(snippet, reqErr),

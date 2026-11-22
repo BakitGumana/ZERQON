@@ -242,15 +242,28 @@ export type AgentRunJob = {
   state: "queued" | "running" | "done" | "error" | "cancelled";
   model?: string;
   max_steps?: number;
+  allow_writes?: boolean;
+  approve_each?: boolean;
   started_at: string;
   finished_at?: string;
   result?: {
     steps: number;
+    writes?: number;
+    declined?: number;
     discoveries: number;
     stopped?: string;
     errors?: string[];
   };
   error?: string;
+};
+
+// a write probe awaiting the operator's decision (approve-each mode)
+export type AgentPendingProbe = {
+  method: string;
+  url: string;
+  why: string;
+  expect?: string;
+  body?: string;
 };
 
 // crawl agent (phase 6a-2): the AI picks which pages the scraper fetches next
@@ -1028,14 +1041,21 @@ export const api = {
       body: JSON.stringify({}),
     }),
 
-  // AI agent (phase 6a): GET-only exploration, permission-gated, capped
+  // AI agent (phase 6a/6b): GET-only tier 1; tier 2 adds writes behind
+  // typed confirmation + optional per-step approval
   scanAgent: (id: string) =>
-    req<{ job: AgentRunJob | null; log: AgentLogRow[]; summary: string }>(`/api/scans/${id}/agent`),
-  startAgent: (id: string, body: { max_steps?: number; permission: boolean }) =>
+    req<{ job: AgentRunJob | null; log: AgentLogRow[]; summary: string; pending: AgentPendingProbe | null }>(`/api/scans/${id}/agent`),
+  startAgent: (id: string, body: { max_steps?: number; permission: boolean; allow_writes?: boolean; confirm?: string; approve_each?: boolean }) =>
     req<AgentRunJob>(`/api/scans/${id}/agent`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+    }),
+  approveAgent: (id: string, approve: boolean) =>
+    req<{ scan_id: string; status: string }>(`/api/scans/${id}/agent/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approve }),
     }),
   stopAgent: (id: string) =>
     req<{ scan_id: string; status: string }>(`/api/scans/${id}/agent/stop`, {

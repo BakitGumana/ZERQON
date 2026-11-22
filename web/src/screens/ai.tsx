@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type AgentLogRow, type AgentRunJob, type AnalysisJob, type Finding, type NextStepPlan, type Scan } from "../api";
+import { api, type AgentLogRow, type AgentPendingProbe, type AgentRunJob, type AnalysisJob, type Finding, type NextStepPlan, type Scan } from "../api";
 import { showToast } from "../components/toast";
 
 // AI analyst screen (phases 1-6a passes in one place). Each pass is a
@@ -62,12 +62,16 @@ export function AIScreen(props: {
   const [plan, setPlan] = useState<NextStepPlan | null>(null);
   const [planBusy, setPlanBusy] = useState(false);
 
-  // agent (phase 6a): the one pass that sends real requests
+  // agent (phase 6a/6b): the one pass that sends real requests
   const [agentJob, setAgentJob] = useState<AgentRunJob | null>(null);
   const [agentLog, setAgentLog] = useState<AgentLogRow[]>([]);
   const [agentSummary, setAgentSummary] = useState("");
   const [agentSteps, setAgentSteps] = useState(25);
   const [agentPerm, setAgentPerm] = useState(false);
+  const [agentWrites, setAgentWrites] = useState(false);
+  const [agentConfirm, setAgentConfirm] = useState("");
+  const [agentApproveEach, setAgentApproveEach] = useState(true);
+  const [agentPending, setAgentPending] = useState<AgentPendingProbe | null>(null);
 
   const deep = pass === "deep";
   const activeScan = props.scans.find((s) => s.id === scanId);
@@ -86,6 +90,7 @@ export function AIScreen(props: {
       setAgentJob(ag.job);
       setAgentLog(ag.log ?? []);
       setAgentSummary(ag.summary ?? "");
+      setAgentPending(ag.pending ?? null);
     } catch { /* scan may be gone */ }
   };
 
@@ -144,6 +149,7 @@ export function AIScreen(props: {
         setAgentJob(r.job);
         setAgentLog(r.log ?? []);
         setAgentSummary(r.summary ?? "");
+        setAgentPending(r.pending ?? null);
         if (r.job && r.job.state !== "queued" && r.job.state !== "running") {
           const res = r.job.result;
           if (r.job.state === "cancelled") {
@@ -162,9 +168,25 @@ export function AIScreen(props: {
   const startAgent = async () => {
     if (!scanId) return;
     try {
-      const j = await api.startAgent(scanId, { max_steps: agentSteps, permission: agentPerm });
+      const j = await api.startAgent(scanId, {
+        max_steps: agentSteps,
+        permission: agentPerm,
+        allow_writes: agentWrites,
+        confirm: agentConfirm,
+        approve_each: agentApproveEach,
+      });
       setAgentJob(j);
-      showToast("agent started — GET-only, every request is logged and visible below", "ok");
+      showToast(agentWrites ? "agent started — write-enabled: every request is logged, writes await your approval" : "agent started — GET-only, every request is logged and visible below", "ok");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  const decidePending = async (approve: boolean) => {
+    if (!scanId) return;
+    try {
+      await api.approveAgent(scanId, approve);
+      if (!approve) showToast("probe declined — logged in the transcript", "info");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -315,6 +337,27 @@ export function AIScreen(props: {
                     <input type="checkbox" checked={agentPerm} onChange={(e) => setAgentPerm(e.target.checked)} />
                     I have permission to test this target with automated requests
                   </label>
+                  <Switch
+                    label="Write methods (tier 2)"
+                    desc="Let the agent propose POST/PUT/PATCH/DELETE. Requires the typed confirmation; the dispatcher still refuses anything out of scope."
+                    checked={agentWrites}
+                    onChange={setAgentWrites}
+                  />
+                  {agentWrites && (
+                    <>
+                      <label className="set-card-label" style={{ maxWidth: 340 }}>
+                        Type <b>I have permission</b> to unlock write methods
+                        <input type="text" value={agentConfirm} placeholder="I have permission"
+                          onChange={(e) => setAgentConfirm(e.target.value)} />
+                      </label>
+                      <Switch
+                        label="Ask me before each write"
+                        desc="The run pauses before every non-GET probe; you approve or decline it."
+                        checked={agentApproveEach}
+                        onChange={setAgentApproveEach}
+                      />
+                    </>
+                  )}
                   <label className="set-card-label" style={{ marginTop: 8, maxWidth: 260 }}>
                     Max probes (hard cap 60)
                     <input type="number" min={1} max={60} value={agentSteps}
@@ -333,6 +376,19 @@ export function AIScreen(props: {
                   {agentJob?.state === "error" && (
                     <p className="muted small" style={{ marginTop: 8, color: "var(--warn, #d29922)" }}>last run failed: {agentJob.error}</p>
                   )}
+                  {agentPending && (
+                    <div className="panel" style={{ marginTop: 10, padding: "10px 14px", borderColor: "rgba(229,138,69,0.5)" }}>
+                      <b className="small">⏸ Write probe awaiting your decision</b>
+                      <pre className="evpre" style={{ margin: "6px 0" }}>{agentPending.method} {agentPending.url}</pre>
+                      <p className="muted small" style={{ margin: "4px 0" }}>why: {agentPending.why}</p>
+                      {agentPending.expect && <p className="muted small" style={{ margin: "4px 0" }}>expect: {agentPending.expect}</p>}
+                      {agentPending.body && <pre className="evpre" style={{ margin: "6px 0" }}>{agentPending.body}</pre>}
+                      <div className="pill-row" style={{ marginTop: 8 }}>
+                        <button className="btn-primary" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => void decidePending(true)}>Approve &amp; send</button>
+                        <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} onClick={() => void decidePending(false)}>Decline</button>
+                      </div>
+                    </div>
+                  )}
                   {agentSummary && (
                     <div className="panel" style={{ marginTop: 12, padding: "10px 14px", borderColor: "rgba(91,155,213,0.4)" }}>
                       <b className="small">Campaign summary</b>
@@ -349,7 +405,7 @@ export function AIScreen(props: {
                           {agentLog.map((r) => (
                             <tr key={r.step}>
                               <td className="mono muted">{r.step}</td>
-                              <td className="mono" style={{ maxWidth: 340, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.url}</td>
+                              <td className="mono" style={{ maxWidth: 340, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.method} {r.url}</td>
                               <td className="mono">{r.error ? <span className="chip err" title={r.error}>err</span> : <span className={`chip ${r.status >= 200 && r.status < 400 ? "ok" : r.status >= 500 ? "err" : "info"}`}>{r.status || "—"}</span>}</td>
                               <td className="muted small" style={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.snippet}>{r.why}</td>
                             </tr>
@@ -482,4 +538,23 @@ export function AIScreen(props: {
 function SevChip({ sev }: { sev: string }) {
   const map: Record<string, string> = { critical: "crit", high: "high", medium: "med", low: "low", info: "info" };
   return <span className={`chip ${map[sev] ?? "info"}`}>{sev.toUpperCase()}</span>;
+}
+
+// local toggle switch (same markup as the Settings screen)
+function Switch(props: { label: string; desc: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="sw-row">
+      <span
+        className={`sw ${props.checked ? "on" : ""}`}
+        role="switch" aria-checked={props.checked}
+        onClick={(e) => { e.preventDefault(); props.onChange(!props.checked); }}
+      >
+        <i />
+      </span>
+      <span className="sw-txt">
+        <span className="sw-label">{props.label}</span>
+        <span className="sw-desc muted small">{props.desc}</span>
+      </span>
+    </label>
+  );
 }

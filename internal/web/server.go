@@ -105,10 +105,12 @@ func (s *Server) Handler() http.Handler {
 	// payload drafts (phase 5): advisory only, never sent automatically
 	mux.HandleFunc("POST /api/findings/{id}/suggest-payload", s.postSuggestPayload)
 
-	// AI agent (phase 6a): GET-only exploration loop, capped, permission-gated
+	// AI agent (phase 6a/6b): GET-only exploration loop; tier 2 adds write
+	// methods behind typed confirmation + optional per-step approval
 	mux.HandleFunc("POST /api/scans/{id}/agent", s.postScanAgent)
 	mux.HandleFunc("GET /api/scans/{id}/agent", s.getScanAgent)
 	mux.HandleFunc("POST /api/scans/{id}/agent/stop", s.postScanAgentStop)
+	mux.HandleFunc("POST /api/scans/{id}/agent/approve", s.postScanAgentApprove)
 	mux.HandleFunc("DELETE /api/scans/{id}/agent", s.deleteScanAgent)
 	mux.HandleFunc("DELETE /api/scans/{id}", s.deleteScan)
 	mux.HandleFunc("GET /api/stats", s.stats)

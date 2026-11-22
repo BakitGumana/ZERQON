@@ -174,3 +174,128 @@ func TestAgentStopNoRun(t *testing.T) {
 		t.Fatalf("stop with no run should 409, got %d", resp.StatusCode)
 	}
 }
+
+func TestAgentWriteRunApprovalFlow(t *testing.T) {
+	// the scan's target must match the model's proposed URLs — the
+	// dispatcher refuses anything else before the approval gate is reached
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"created":true}`))
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer target.Close()
+
+	model := fakeOllama(t, `{"url":"`+target.URL+`/api/item","method":"POST","body":"value=probe","why":"confirm the write","expect":"201"}`)
+	defer model.Close()
+	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "agent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateScan(&core.ScanResult{ID: "scan-write-test", Target: target.URL, Mode: "safe", Status: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	scanID := "scan-write-test"
+
+	srv := New(st, "")
+	api := httptest.NewServer(srv.Handler())
+	defer api.Close()
+
+	if err := putLLMConfigForTest(api.URL, model.URL, map[string]bool{"triage": true, "scraper": false, "report": false, "plan": false, "embeddings": false, "payloads": false, "agent": true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// wrong typed phrase → 403
+	body, _ := json.Marshal(map[string]any{"permission": true, "max_steps": 1, "allow_writes": true, "confirm": "yes sure"})
+	resp, err := http.Post(api.URL+"/api/scans/"+scanID+"/agent", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("writes with wrong phrase should 403, got %d", resp.StatusCode)
+	}
+
+	// correct phrase + approve-each → the run pauses on the pending POST
+	body, _ = json.Marshal(map[string]any{"permission": true, "max_steps": 1, "allow_writes": true, "confirm": "I have permission", "approve_each": true})
+	resp, err = http.Post(api.URL+"/api/scans/"+scanID+"/agent", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	// wait for the pending probe
+	deadline := time.Now().Add(15 * time.Second)
+	var pending map[string]any
+	for time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		r, _ := http.Get(api.URL + "/api/scans/" + scanID + "/agent")
+		var parsed struct {
+			Pending *map[string]any `json:"pending"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&parsed)
+		r.Body.Close()
+		if parsed.Pending != nil {
+			pending = *parsed.Pending
+			break
+		}
+	}
+	if pending == nil {
+		t.Fatal("write probe never surfaced for approval")
+	}
+	if pending["method"] != "POST" {
+		t.Fatalf("pending should be the POST probe: %v", pending)
+	}
+
+	// approve it
+	dec, _ := json.Marshal(map[string]any{"approve": true})
+	resp, err = http.Post(api.URL+"/api/scans/"+scanID+"/agent/approve", "application/json", bytes.NewReader(dec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	// the run finishes; the transcript records the approved POST with 201
+	deadline = time.Now().Add(15 * time.Second)
+	state := ""
+	for time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		r, _ := http.Get(api.URL + "/api/scans/" + scanID + "/agent")
+		var parsed struct {
+			Job *struct {
+				State string `json:"state"`
+			} `json:"job"`
+			Log []struct {
+				Method string `json:"method"`
+				Status int    `json:"status"`
+			} `json:"log"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&parsed)
+		r.Body.Close()
+		if parsed.Job != nil && parsed.Job.State != "queued" && parsed.Job.State != "running" {
+			state = parsed.Job.State
+			if len(parsed.Log) != 1 || parsed.Log[0].Method != "POST" || parsed.Log[0].Status != 201 {
+				t.Fatalf("approved write must be sent and logged: %+v", parsed.Log)
+			}
+			break
+		}
+	}
+	if state != "done" {
+		t.Fatalf("run should complete as done, got %q", state)
+	}
+
+	// approving again with nothing pending → 409
+	resp, err = http.Post(api.URL+"/api/scans/"+scanID+"/agent/approve", "application/json", bytes.NewReader(dec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("approve with nothing pending should 409, got %d", resp.StatusCode)
+	}
+}

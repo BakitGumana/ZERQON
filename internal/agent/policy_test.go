@@ -60,7 +60,7 @@ func TestValidateProbeForcesGETAndCaps(t *testing.T) {
 			Value string `json:"value"`
 		}{{Name: "X-Test", Value: strings.Repeat("v", 500)}},
 	}
-	spec, err := validateProbe(raw, scope)
+	spec, err := validateProbe(raw, scope, false)
 	if err != nil {
 		t.Fatalf("validate: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestValidateProbeForcesGETAndCaps(t *testing.T) {
 func TestValidateProbeRejectsEmptyWhyAndHeaderInjection(t *testing.T) {
 	scope := testScope(t, "https://lab.local")
 
-	if _, err := validateProbe(&rawProbe{URL: "https://lab.local/a"}, scope); err == nil {
+	if _, err := validateProbe(&rawProbe{URL: "https://lab.local/a"}, scope, false); err == nil {
 		t.Fatal("empty why must be rejected")
 	}
 
@@ -88,8 +88,49 @@ func TestValidateProbeRejectsEmptyWhyAndHeaderInjection(t *testing.T) {
 		Name  string `json:"name"`
 		Value string `json:"value"`
 	}{{Name: "X-Evil", Value: "1\r\nX-Injected: 1"}}}
-	if _, err := validateProbe(inj, scope); err == nil {
+	if _, err := validateProbe(inj, scope, false); err == nil {
 		t.Fatal("CRLF header must be rejected")
+	}
+}
+
+func TestValidateProbeMethodTiers(t *testing.T) {
+	scope := testScope(t, "https://lab.local")
+
+	// tier 1: a proposed POST is downgraded to GET
+	tier1 := &rawProbe{URL: "https://lab.local/a", Method: "POST", Why: "w"}
+	spec, err := validateProbe(tier1, scope, false)
+	if err != nil {
+		t.Fatalf("tier1: %v", err)
+	}
+	if spec.Method != "GET" {
+		t.Fatalf("tier 1 must force GET, got %s", spec.Method)
+	}
+
+	// tier 2: POST is kept
+	spec, err = validateProbe(tier1, scope, true)
+	if err != nil {
+		t.Fatalf("tier2: %v", err)
+	}
+	if spec.Method != "POST" {
+		t.Fatalf("tier 2 must keep POST, got %s", spec.Method)
+	}
+
+	// tier 2: CONNECT is still refused
+	bad := &rawProbe{URL: "https://lab.local/a", Method: "CONNECT", Why: "w"}
+	if _, err := validateProbe(bad, scope, true); err == nil {
+		t.Fatal("CONNECT must be refused even in tier 2")
+	}
+}
+
+func TestDispatchChecksRefusesWritesWithoutAllowWrites(t *testing.T) {
+	a := &Agent{scope: testScope(t, "https://lab.local")}
+	err := a.dispatchChecks(&probeSpec{Method: "POST", URL: "https://lab.local/a", Why: "w"})
+	if err == nil || !strings.Contains(err.Error(), "write-enabled run") {
+		t.Fatalf("write without AllowWrites must be refused: %v", err)
+	}
+	a.AllowWrites = true
+	if err := a.dispatchChecks(&probeSpec{Method: "POST", URL: "https://lab.local/a", Why: "w"}); err != nil {
+		t.Fatalf("write with AllowWrites should pass: %v", err)
 	}
 }
 

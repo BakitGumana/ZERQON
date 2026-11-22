@@ -16,31 +16,51 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
-// AgentPromptVersion pins the loop's prompt contract.
-const AgentPromptVersion = 1
+// AgentPromptVersion pins the loop's prompt contract. v2 adds the tiered
+// method rules (tier 1 GET-only, tier 2 write methods behind confirmation).
+const AgentPromptVersion = 2
 
-// AgentSystemPrompt is pinned.
-const AgentSystemPrompt = `You are the exploration planner of ZERQON, an authorized-scanning tool.
-You direct a SLOW, POLITE, GET-ONLY exploration of ONE target the operator owns.
+// agentSystemPrompt returns the pinned prompt for the run's tier.
+func agentSystemPrompt(allowWrites bool) string {
+	base := `You are the exploration planner of ZERQON, an authorized-scanning tool.
+You direct a SLOW, POLITE exploration of ONE target the operator owns.
 
 You see the scan's findings, recent probes and their responses. Propose exactly ONE
-GET request that would teach the operator the most. Prefer breadth over depth: cover
+request that would teach the operator the most. Prefer breadth over depth: cover
 paths, parameters and behaviors the deterministic modules have not touched. You
 cannot send anything yourself: a dispatcher validates your proposal and refuses
-anything outside the target host. Never suggest attacks that change state; this
-tier is read-only. Never include credentials.
+anything outside the target host. Never include credentials.
+`
+	if allowWrites {
+		return base + `This run is WRITE-ENABLED: the operator typed the permission confirmation, so you
+may propose POST/PUT/PATCH/DELETE — SPARINGLY, and only where the evidence strongly
+suggests a state-changing test is worth its side effect (e.g. confirming a stored-XSS
+write or an access-control gap). Prefer GET whenever it answers the question. Every
+write lands in the transcript with your stated why.
+` + probeFields()
+	}
+	return base + `This run is GET-ONLY: never suggest attacks that change state. Read paths, parameters,
+headers and pagination — nothing else.
+` + probeFields()
+}
 
-Return exactly one JSON object:
+func probeFields() string {
+	return `Return exactly one JSON object:
   url      absolute URL on the target origin (scheme + host + path + query)
+  method   GET (always in read-only runs; write-enabled runs may use POST/PUT/PATCH/DELETE)
+  body     request body string (may be empty)
   why      one sentence: what this probe tests, max 300 chars
   expect   what a "interesting" response would look like, max 300 chars
   headers  array of {"name","value"} (may be empty; no cookies, no auth)
 
 No prose outside the JSON object.`
+}
 
 // rawProbe mirrors the model's reply.
 type rawProbe struct {
 	URL     string `json:"url"`
+	Method  string `json:"method"`
+	Body    string `json:"body"`
 	Why     string `json:"why"`
 	Expect  string `json:"expect"`
 	Headers []struct {
@@ -78,7 +98,7 @@ func (a *Agent) nextProbe(ctx context.Context, scanID string, recent []probeReco
 		return nil, err
 	}
 	var raw rawProbe
-	if _, err := a.model.ChatJSON(ctx, AgentSystemPrompt, user, &raw); err != nil {
+	if _, err := a.model.ChatJSON(ctx, agentSystemPrompt(a.AllowWrites), user, &raw); err != nil {
 		return nil, err
 	}
 	return &raw, nil
@@ -153,7 +173,7 @@ func (a *Agent) summarize(ctx context.Context, scanID string, res *Result) {
 			URL      string `json:"url"`
 		} `json:"discoveries"`
 	}
-	if _, err := a.model.ChatJSON(ctx, AgentSystemPrompt+
+	if _, err := a.model.ChatJSON(ctx, agentSystemPrompt(a.AllowWrites)+
 		"\n\nNOW switch roles: summarize the exploration so far. Return one JSON object:"+
 		"\n  summary      2-3 sentences: what was explored and what was learned, max 300 chars"+
 		"\n  discoveries  up to 5 objects: things worth a human's confirmation"+
