@@ -1343,38 +1343,58 @@ export default function App() {
         {screen === "findings" && openScan && (
           <div className={`ev ${selected ? "" : "no-drawer"}`}>
             <div className="ev-table-wrap">
-              <div className="detail-head">
+              <div className="detail-head" style={{ flexWrap: "wrap", rowGap: 8 }}>
                 <button className="btn-back" onClick={() => setScreen("scan")}>← Back</button>
                 <span className="mono">{openScan.target}</span>
                 <span className={`badge status-${openScan.status}`}>{openScan.status}</span>
-                <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-                  <span className="muted small mono" style={{ alignSelf: "center" }}>
+                <div style={{ marginLeft: "auto", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+                  <span className="muted small mono">
                     {openScan.mode} · {openScan.requests.toLocaleString()} req · {fmtDuration(openScan.duration_seconds)}
                   </span>
-                  <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/bounty`)} download
-                    onClick={() => { setFlag("exported"); showToast("bounty submission export started (impact-first)", "ok"); }}>↓ Bounty</a>
-                  <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/report?format=md`)} download
-                    onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ Markdown</a>
-                  <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/report?format=html`)} download
-                    onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ HTML</a>
-                  <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/report?format=pdf`)} download
-                    onClick={() => { setFlag("exported"); showToast("PDF export started (uses headless Chrome)", "ok"); }}>↓ PDF</a>
-                  <a className="btn-curl" href={authedURL(`/api/scans/${openScan.id}/report?format=json`)} download
-                    onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ JSON</a>
-                  <button className="btn-curl" disabled={aiBusy} title="advisory local-AI review of suspected + inconclusive findings (enable local AI in Settings) — never changes a verdict" onClick={() => void startAI(false)}>
-                    {aiBusy ? "AI analyzing…" : "✦ Analyze with AI"}
-                  </button>
-                  <button className="btn-curl" disabled={aiBusy} title="advisory deep review with the 9B model — slower, deliberate batch job" onClick={() => void startAI(true)}>✦✦ Deep review</button>
-                  <button className="btn-curl" disabled={aiBusy} title="delete every AI annotation for this scan — findings are untouched" onClick={() => void clearAI()}>Clear AI</button>
-                  <button className="btn-curl" disabled={planBusy} title="advisory next-step plan from the scan's findings + target model (nothing runs automatically)" onClick={() => void makePlan()}>
-                    {planBusy ? "planning…" : "✦ Plan next steps"}
-                  </button>
-                  <button className="btn-curl" title="select every vulnerable + suspected finding for the pentester handoff" onClick={() => {
-                    const next: Record<string, boolean> = {};
-                    findings.forEach((f) => { if (f.verdict === "vulnerable" || f.verdict === "suspected") next[f.id] = true; });
-                    setBulkSel(next);
-                  }}>Select vuln+suspected</button>
-                </span>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center" }}>
+                    {/* AI actions */}
+                    <button className="btn-primary" style={{ padding: "5px 12px", fontSize: 12 }} disabled={aiBusy}
+                      title="advisory local-AI review of suspected + inconclusive findings (enable local AI in Settings) — never changes a verdict"
+                      onClick={() => void startAI(false)}>
+                      {aiBusy ? "analyzing…" : "✦ Analyze"}
+                    </button>
+                    <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} disabled={aiBusy}
+                      title="advisory deep review with the 9B model — slower, deliberate batch job"
+                      onClick={() => void startAI(true)}>✦✦ Deep</button>
+                    <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} disabled={planBusy}
+                      title="advisory next-step plan from the scan's findings + target model (nothing runs automatically)"
+                      onClick={() => void makePlan()}>
+                      {planBusy ? "planning…" : "✦ Plan"}
+                    </button>
+                    <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} disabled={aiBusy}
+                      title="delete every AI annotation for this scan — findings are untouched"
+                      onClick={() => void clearAI()}>Clear AI</button>
+                    <span style={{ width: 1, height: 18, background: "var(--glass-border, #273449)", margin: "0 4px" }} />
+                    {/* exports */}
+                    <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/bounty`)} download
+                      title="bounty submission export (impact-first)"
+                      onClick={() => { setFlag("exported"); showToast("bounty submission export started (impact-first)", "ok"); }}>↓ Bounty</a>
+                    <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/report?format=md`)} download
+                      title="export report as Markdown"
+                      onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ MD</a>
+                    <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/report?format=html`)} download
+                      title="export report as HTML"
+                      onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ HTML</a>
+                    <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/report?format=pdf`)} download
+                      title="export report as PDF (uses headless Chrome)"
+                      onClick={() => { setFlag("exported"); showToast("PDF export started (uses headless Chrome)", "ok"); }}>↓ PDF</a>
+                    <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/report?format=json`)} download
+                      title="export report as JSON"
+                      onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ JSON</a>
+                    <span style={{ width: 1, height: 18, background: "var(--glass-border, #273449)", margin: "0 4px" }} />
+                    <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }}
+                      title="select every vulnerable + suspected finding for the pentester handoff" onClick={() => {
+                        const next: Record<string, boolean> = {};
+                        findings.forEach((f) => { if (f.verdict === "vulnerable" || f.verdict === "suspected") next[f.id] = true; });
+                        setBulkSel(next);
+                      }}>Select vuln+susp.</button>
+                  </div>
+                </div>
               </div>
               <div className="stats">
                 {["critical", "high", "medium", "low"].map((sev) => (
