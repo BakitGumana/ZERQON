@@ -224,6 +224,35 @@ export type PayloadDraft = {
   prompt_version: number;
 };
 
+// ---- AI agent (phase 6a): GET-only exploration loop, capped, stoppable ----
+
+export type AgentLogRow = {
+  step: number;
+  method: string;
+  url: string;
+  why?: string;
+  status: number; // 0 = transport error
+  snippet?: string;
+  error?: string;
+  created_at: string;
+};
+
+export type AgentRunJob = {
+  scan_id: string;
+  state: "queued" | "running" | "done" | "error" | "cancelled";
+  model?: string;
+  max_steps?: number;
+  started_at: string;
+  finished_at?: string;
+  result?: {
+    steps: number;
+    discoveries: number;
+    stopped?: string;
+    errors?: string[];
+  };
+  error?: string;
+};
+
 export type Asset = {
   value: string;
   asset_type: string;
@@ -976,4 +1005,22 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     }),
+
+  // AI agent (phase 6a): GET-only exploration, permission-gated, capped
+  scanAgent: (id: string) =>
+    req<{ job: AgentRunJob | null; log: AgentLogRow[]; summary: string }>(`/api/scans/${id}/agent`),
+  startAgent: (id: string, body: { max_steps?: number; permission: boolean }) =>
+    req<AgentRunJob>(`/api/scans/${id}/agent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  stopAgent: (id: string) =>
+    req<{ scan_id: string; status: string }>(`/api/scans/${id}/agent/stop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
+  clearAgent: (id: string) =>
+    req<{ scan_id: string; deleted: number }>(`/api/scans/${id}/agent`, { method: "DELETE" }),
 };

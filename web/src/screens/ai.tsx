@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { api, type AnalysisJob, type Finding, type NextStepPlan, type Scan } from "../api";
+import { api, type AgentLogRow, type AgentRunJob, type AnalysisJob, type Finding, type NextStepPlan, type Scan } from "../api";
 import { showToast } from "../components/toast";
 
-// AI analyst screen (phase 1-4 passes in one place). Each pass is a separate
-// sub-tab with its own run controls, so the findings header stays calm.
-// Everything here is advisory: the engine's verdict/severity/confidence are
-// shown side by side and never modified.
+// AI analyst screen (phases 1-6a passes in one place). Each pass is a
+// separate sub-tab with its own run controls, so the findings header stays
+// calm. Everything here is advisory: the engine's verdict/severity/confidence
+// are shown side by side and never modified. The Agent pass is the one thing
+// that sends requests — GET-only, capped, permission-gated, stoppable.
 
-type Pass = "triage" | "deep" | "plan";
+type Pass = "triage" | "deep" | "plan" | "agent";
 
 const PASSES: Array<{ key: Pass; label: string; icon: string; blurb: string }> = [
   {
@@ -27,6 +28,12 @@ const PASSES: Array<{ key: Pass; label: string; icon: string; blurb: string }> =
     label: "Planner",
     icon: "🗺",
     blurb: "Reads all findings + the target model and suggests up to 6 manual next steps. Nothing runs automatically.",
+  },
+  {
+    key: "agent",
+    label: "Agent",
+    icon: "🤖",
+    blurb: "The model directs a GET-only exploration: it proposes one request at a time, a dispatcher validates it (target host only), and it is sent and logged. Capped, permission-gated, stoppable.",
   },
 ];
 
@@ -55,19 +62,30 @@ export function AIScreen(props: {
   const [plan, setPlan] = useState<NextStepPlan | null>(null);
   const [planBusy, setPlanBusy] = useState(false);
 
+  // agent (phase 6a): the one pass that sends real requests
+  const [agentJob, setAgentJob] = useState<AgentRunJob | null>(null);
+  const [agentLog, setAgentLog] = useState<AgentLogRow[]>([]);
+  const [agentSummary, setAgentSummary] = useState("");
+  const [agentSteps, setAgentSteps] = useState(25);
+  const [agentPerm, setAgentPerm] = useState(false);
+
   const deep = pass === "deep";
   const activeScan = props.scans.find((s) => s.id === scanId);
 
   const load = async (id: string) => {
     try {
-      const [fs, ann, pl] = await Promise.all([
+      const [fs, ann, pl, ag] = await Promise.all([
         api.listFindings(id),
         api.scanAnalysis(id),
         api.scanPlan(id),
+        api.scanAgent(id),
       ]);
       setFindings(fs);
       setJob(ann.job);
       setPlan(pl.plan);
+      setAgentJob(ag.job);
+      setAgentLog(ag.log ?? []);
+      setAgentSummary(ag.summary ?? "");
     } catch { /* scan may be gone */ }
   };
 
@@ -108,6 +126,68 @@ export function AIScreen(props: {
     try {
       const j = await api.analyzeScan(scanId, { deep: isDeep, force: isDeep || force, all });
       setJob(j);
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  // ---- agent (phase 6a) ----
+
+  const agentActive = Boolean(agentJob && (agentJob.state === "queued" || agentJob.state === "running"));
+
+  // poll the agent while it runs: status, transcript, then the summary
+  useEffect(() => {
+    if (!agentActive || !scanId) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const r = await api.scanAgent(scanId);
+        setAgentJob(r.job);
+        setAgentLog(r.log ?? []);
+        setAgentSummary(r.summary ?? "");
+        if (r.job && r.job.state !== "queued" && r.job.state !== "running") {
+          const res = r.job.result;
+          if (r.job.state === "cancelled") {
+            showToast(`agent stopped after ${res?.steps ?? 0} probes — the transcript is kept`, "info");
+          } else if (r.job.state === "error") {
+            showToast(`agent: ${r.job.error ?? "run failed"}`, "err");
+          } else if (res) {
+            showToast(`agent finished: ${res.steps} probes, ${res.discoveries} discovery findings`, res.discoveries > 0 ? "ok" : "info");
+          }
+        }
+      } catch { /* transient: keep polling */ }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [agentJob, scanId]);
+
+  const startAgent = async () => {
+    if (!scanId) return;
+    try {
+      const j = await api.startAgent(scanId, { max_steps: agentSteps, permission: agentPerm });
+      setAgentJob(j);
+      showToast("agent started — GET-only, every request is logged and visible below", "ok");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  const stopAgent = async () => {
+    if (!scanId) return;
+    try {
+      await api.stopAgent(scanId);
+      showToast("stopping the agent — the transcript is kept", "info");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  const clearAgent = async () => {
+    if (!scanId) return;
+    try {
+      await api.clearAgent(scanId);
+      setAgentJob(null);
+      setAgentLog([]);
+      setAgentSummary("");
+      showToast("agent transcript cleared — discovery findings (if any) stay as normal suspected findings", "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -224,7 +304,62 @@ export function AIScreen(props: {
               <b>{PASSES.find((p) => p.key === pass)!.label}</b>
               <p className="muted small" style={{ margin: "4px 0 10px" }}>{PASSES.find((p) => p.key === pass)!.blurb}</p>
 
-              {pass !== "plan" ? (
+              {pass === "agent" ? (
+                <>
+                  <p className="muted small" style={{ margin: "0 0 10px" }}>
+                    Tier 1 is <b>GET-only</b>: no forms, no logins, no state changes. Every probe is
+                    validated against the target host in code and logged below. Discoveries land as
+                    <b> suspected</b> findings for your confirmation — never as verdicts.
+                  </p>
+                  <label className="perm mono" style={{ padding: 0 }}>
+                    <input type="checkbox" checked={agentPerm} onChange={(e) => setAgentPerm(e.target.checked)} />
+                    I have permission to test this target with automated requests
+                  </label>
+                  <label className="set-card-label" style={{ marginTop: 8, maxWidth: 260 }}>
+                    Max probes (hard cap 60)
+                    <input type="number" min={1} max={60} value={agentSteps}
+                      onChange={(e) => setAgentSteps(Number(e.target.value))} />
+                  </label>
+                  <div className="pill-row" style={{ marginTop: 10 }}>
+                    <button className="btn-primary" disabled={agentActive} onClick={() => void startAgent()}>
+                      {agentActive ? "agent running…" : "🤖 Start agent"}
+                    </button>
+                    {agentActive && (
+                      <button className="btn-back" onClick={() => void stopAgent()}>■ Stop</button>
+                    )}
+                    <button className="btn-back" onClick={() => void clearAgent()}>Clear transcript</button>
+                    <button className="btn-back" onClick={() => props.onOpenFindings(scanId)}>Open findings</button>
+                  </div>
+                  {agentJob?.state === "error" && (
+                    <p className="muted small" style={{ marginTop: 8, color: "var(--warn, #d29922)" }}>last run failed: {agentJob.error}</p>
+                  )}
+                  {agentSummary && (
+                    <div className="panel" style={{ marginTop: 12, padding: "10px 14px", borderColor: "rgba(91,155,213,0.4)" }}>
+                      <b className="small">Campaign summary</b>
+                      <p className="muted small" style={{ margin: "4px 0 0" }}>{agentSummary}</p>
+                    </div>
+                  )}
+                  {agentLog.length > 0 && (
+                    <div className="panel" style={{ marginTop: 12, maxHeight: 360, overflowY: "auto" }}>
+                      <table>
+                        <thead>
+                          <tr><th>#</th><th>URL</th><th>Status</th><th>Why</th></tr>
+                        </thead>
+                        <tbody>
+                          {agentLog.map((r) => (
+                            <tr key={r.step}>
+                              <td className="mono muted">{r.step}</td>
+                              <td className="mono" style={{ maxWidth: 340, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.url}</td>
+                              <td className="mono">{r.error ? <span className="chip err" title={r.error}>err</span> : <span className={`chip ${r.status >= 200 && r.status < 400 ? "ok" : r.status >= 500 ? "err" : "info"}`}>{r.status || "—"}</span>}</td>
+                              <td className="muted small" style={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.snippet}>{r.why}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              ) : pass !== "plan" ? (
                 <>
                   <label className="perm mono" style={{ padding: 0 }}>
                     <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />

@@ -49,6 +49,7 @@ type Features struct {
 	Plan       bool `json:"plan"`       // post-scan next-step suggestions (phase 4)
 	Embeddings bool `json:"embeddings"` // semantic index of scraped pages
 	Payloads   bool `json:"payloads"`   // draft one payload per finding (phase 5, off by default, advisory only)
+	Agent      bool `json:"agent"`      // autonomous GET-only exploration loop (phase 6a, off by default, capped)
 }
 
 // EnabledFor reports whether the named pass is on. Unknown names are off.
@@ -66,6 +67,8 @@ func (f Features) EnabledFor(name string) bool {
 		return f.Embeddings
 	case "payloads":
 		return f.Payloads
+	case "agent":
+		return f.Agent
 	default:
 		return false
 	}

@@ -53,6 +53,7 @@ type Server struct {
 	analysisMu  sync.Mutex
 	analyses    map[string]*analysisJob
 	scrapeJobs  map[string]*annotateJob // phase 2: scrape annotation runs
+	agentRuns   map[string]*agentRunJob // phase 6a: AI agent runs (networked, capped)
 	analysisSem chan struct{}
 }
 
@@ -69,7 +70,8 @@ func NewWithToken(st *storage.Store, staticDir, token string) *Server {
 		Store: st, Static: staticDir, Token: token,
 		Captures: browserauth.NewManager(), Scrapes: scraper.NewManager(st),
 		live: map[string]*core.EventBus{}, cancels: map[string]context.CancelFunc{},
-		analyses: map[string]*analysisJob{}, analysisSem: make(chan struct{}, 1),
+		analyses: map[string]*analysisJob{}, scrapeJobs: map[string]*annotateJob{},
+		agentRuns: map[string]*agentRunJob{}, analysisSem: make(chan struct{}, 1),
 	}
 }
 
@@ -100,6 +102,12 @@ func (s *Server) Handler() http.Handler {
 
 	// payload drafts (phase 5): advisory only, never sent automatically
 	mux.HandleFunc("POST /api/findings/{id}/suggest-payload", s.postSuggestPayload)
+
+	// AI agent (phase 6a): GET-only exploration loop, capped, permission-gated
+	mux.HandleFunc("POST /api/scans/{id}/agent", s.postScanAgent)
+	mux.HandleFunc("GET /api/scans/{id}/agent", s.getScanAgent)
+	mux.HandleFunc("POST /api/scans/{id}/agent/stop", s.postScanAgentStop)
+	mux.HandleFunc("DELETE /api/scans/{id}/agent", s.deleteScanAgent)
 	mux.HandleFunc("DELETE /api/scans/{id}", s.deleteScan)
 	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("GET /api/modules", s.listModules)

@@ -164,7 +164,8 @@ func TestOllamaEmbed(t *testing.T) {
 	}
 }
 
-func TestNewRejectsRemoteWithoutOptIn(t *testing.T) {	c := DefaultConfig()
+func TestNewRejectsRemoteWithoutOptIn(t *testing.T) {
+	c := DefaultConfig()
 	c.BaseURL = "http://10.0.0.5:11434"
 	if _, err := New(c); err == nil {
 		t.Fatal("remote endpoint must be rejected")

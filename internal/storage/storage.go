@@ -281,6 +281,23 @@ CREATE TABLE IF NOT EXISTS scrape_embeddings (
 );
 CREATE INDEX IF NOT EXISTS idx_scrape_emb ON scrape_embeddings(scrape_id);
 
+-- AI agent transcript (phase 6a): every probe the agent sent, in order.
+-- The agent's discoveries are separate suspected-grade findings; this table
+-- is the honest, full record of what the model asked the dispatcher to send.
+CREATE TABLE IF NOT EXISTS agent_log (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	scan_id    TEXT NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+	step       INTEGER NOT NULL,
+	method     TEXT NOT NULL,
+	url        TEXT NOT NULL,
+	why        TEXT,
+	status     INTEGER,
+	snippet    TEXT,
+	error      TEXT,
+	created_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_agent_log ON agent_log(scan_id, step);
+
 -- repeater workbench (Burp-style manual replay): tabs persist per
 -- workspace; history is capped per tab at insert time.
 CREATE TABLE IF NOT EXISTS repeater_tabs (
