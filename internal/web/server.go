@@ -54,6 +54,7 @@ type Server struct {
 	analyses    map[string]*analysisJob
 	scrapeJobs  map[string]*annotateJob // phase 2: scrape annotation runs
 	agentRuns   map[string]*agentRunJob // phase 6a: AI agent runs (networked, capped)
+	crawlJobs   map[string]*crawlJob    // phase 6a-2: AI crawl runs (scrape mode)
 	analysisSem chan struct{}
 }
 
@@ -71,7 +72,8 @@ func NewWithToken(st *storage.Store, staticDir, token string) *Server {
 		Captures: browserauth.NewManager(), Scrapes: scraper.NewManager(st),
 		live: map[string]*core.EventBus{}, cancels: map[string]context.CancelFunc{},
 		analyses: map[string]*analysisJob{}, scrapeJobs: map[string]*annotateJob{},
-		agentRuns: map[string]*agentRunJob{}, analysisSem: make(chan struct{}, 1),
+		agentRuns: map[string]*agentRunJob{}, crawlJobs: map[string]*crawlJob{},
+		analysisSem: make(chan struct{}, 1),
 	}
 }
 
@@ -161,6 +163,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/scrapes/{id}/annotations/stop", s.postScrapeAnnotateStop)
 	mux.HandleFunc("DELETE /api/scrapes/{id}/annotations", s.deleteScrapeAnnotations)
 	mux.HandleFunc("GET /api/scrapes/{id}/search", s.getScrapeSearch)
+
+	// AI crawl agent (phase 6a-2): the model picks the next pages to fetch
+	mux.HandleFunc("POST /api/scrapes/{id}/agent", s.postScrapeAgent)
+	mux.HandleFunc("GET /api/scrapes/{id}/agent", s.getScrapeAgent)
+	mux.HandleFunc("POST /api/scrapes/{id}/agent/stop", s.postScrapeAgentStop)
+	mux.HandleFunc("DELETE /api/scrapes/{id}/agent", s.deleteScrapeAgent)
 
 	// local AI (phase 0): config + endpoint probe only — analysis is off
 	// unless explicitly enabled, and never changes an engine verdict

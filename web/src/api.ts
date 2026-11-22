@@ -253,6 +253,28 @@ export type AgentRunJob = {
   error?: string;
 };
 
+// crawl agent (phase 6a-2): the AI picks which pages the scraper fetches next
+export type AgentCrawlRow = {
+  step: number;
+  url: string;
+  why?: string;
+  status: number;
+  snippet?: string;
+  error?: string;
+  created_at: string;
+};
+
+export type AgentCrawlJob = {
+  scrape_id: string;
+  state: "queued" | "running" | "done" | "error" | "cancelled";
+  model?: string;
+  max_steps?: number;
+  started_at: string;
+  finished_at?: string;
+  result?: { steps: number; stopped?: string; errors?: string[] };
+  error?: string;
+};
+
 export type Asset = {
   value: string;
   asset_type: string;
@@ -1023,4 +1045,22 @@ export const api = {
     }),
   clearAgent: (id: string) =>
     req<{ scan_id: string; deleted: number }>(`/api/scans/${id}/agent`, { method: "DELETE" }),
+
+  // crawl agent (phase 6a-2): the AI directs the scraper, GET-only
+  scrapeAgent: (id: string) =>
+    req<{ job: AgentCrawlJob | null; log: AgentCrawlRow[]; summary: string }>(`/api/scrapes/${id}/agent`),
+  startScrapeAgent: (id: string, body: { max_steps?: number; permission: boolean }) =>
+    req<AgentCrawlJob>(`/api/scrapes/${id}/agent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  stopScrapeAgent: (id: string) =>
+    req<{ scrape_id: string; status: string }>(`/api/scrapes/${id}/agent/stop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
+  clearScrapeAgent: (id: string) =>
+    req<{ scrape_id: string; deleted: number }>(`/api/scrapes/${id}/agent`, { method: "DELETE" }),
 };

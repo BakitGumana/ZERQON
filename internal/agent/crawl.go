@@ -1,0 +1,309 @@
+package agent
+
+// Crawl mode (phase 6a-2): the model directs the SCRAPER. Read-only by
+// contract — every fetch is a GET through the same extract/classify pipeline
+// the deterministic crawl uses, so picked pages land as first-class scrape
+// digests. Same invariants as probe mode: target host only, caps, refusal
+// logging, three-strike stop, Stop button.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/scraper"
+)
+
+// CrawlPromptVersion pins the crawl-agent prompt contract.
+const CrawlPromptVersion = 1
+
+// CrawlSystemPrompt is pinned.
+const CrawlSystemPrompt = `You direct a read-only website crawl for ZERQON, an authorized-scanning tool.
+The operator owns the target. You see digests of pages already fetched (title, kind,
+headings, links) and your recent fetches. Pick the ONE same-host page that would make
+the dump most useful: unread sections, admin-looking paths, API hints, pagination.
+
+GET only — you cannot submit forms or change state, and a dispatcher refuses anything
+outside the target host.
+
+Return exactly one JSON object:
+  url   absolute same-host URL to fetch next
+  why   one sentence, max 300 chars
+No prose outside the JSON object.`
+
+// CrawlOptions configures one crawl run.
+type CrawlOptions struct {
+	ScrapeID   string
+	MaxSteps   int
+	Permission bool // must be true
+}
+
+// CrawlResult summarizes one crawl run.
+type CrawlResult struct {
+	ScrapeID string   `json:"scrape_id"`
+	Model    string   `json:"model"`
+	Steps    int      `json:"steps"`
+	Stopped  string   `json:"stopped,omitempty"` // cancelled | refused
+	Errors   []string `json:"errors,omitempty"`
+}
+
+// rawCrawlTarget mirrors the model's reply.
+type rawCrawlTarget struct {
+	URL string `json:"url"`
+	Why string `json:"why"`
+}
+
+// crawlDigestLite mirrors the digest fields the loop reasons about.
+type crawlDigestLite struct {
+	Title    string `json:"title"`
+	Kind     string `json:"kind"`
+	Headings []struct {
+		Level int    `json:"level"`
+		Text  string `json:"text"`
+	} `json:"headings"`
+	Links []struct {
+		Href     string `json:"href"`
+		Text     string `json:"text,omitempty"`
+		Kind     string `json:"kind"`
+		Internal bool   `json:"internal"`
+	} `json:"links"`
+}
+
+func parseCrawlDigest(digest string) *crawlDigestLite {
+	var d crawlDigestLite
+	if err := json.Unmarshal([]byte(digest), &d); err != nil {
+		return nil
+	}
+	return &d
+}
+
+// RunCrawl executes the crawl loop for one scrape.
+func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, error) {
+	row, err := a.store.GetScrape(opts.ScrapeID)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, fmt.Errorf("agent: scrape %s not found", opts.ScrapeID)
+	}
+	if !opts.Permission {
+		return nil, fmt.Errorf("agent: permission confirmation required")
+	}
+	maxSteps := opts.MaxSteps
+	if maxSteps <= 0 {
+		maxSteps = DefaultMaxSteps
+	}
+	if maxSteps > HardMaxSteps {
+		maxSteps = HardMaxSteps
+	}
+
+	// already-fetched set: the crawl agent never refetches
+	fetched := map[string]bool{}
+	if pages, perr := a.store.ListScrapePages(opts.ScrapeID); perr == nil {
+		for _, p := range pages {
+			fetched[strings.TrimRight(p.URL, "/")] = true
+		}
+	}
+
+	res := &CrawlResult{ScrapeID: opts.ScrapeID, Model: a.model.Model()}
+	failures := 0
+	fetchCount := 0
+	var recent []probeRecord
+
+	for step := 1; step <= maxSteps; step++ {
+		if ctx.Err() != nil {
+			res.Stopped = "cancelled"
+			break
+		}
+
+		raw, err := a.nextCrawlTarget(ctx, opts.ScrapeID, recent)
+		if err != nil {
+			if ctx.Err() != nil {
+				res.Stopped = "cancelled"
+				break
+			}
+			failures++
+			res.noteError(fmt.Sprintf("step %d: %v", step, err))
+			if failures >= 3 {
+				res.Stopped = "refused"
+				break
+			}
+			continue
+		}
+		url := strings.TrimSpace(raw.URL)
+		why := truncate(strings.TrimSpace(raw.Why), probeMaxWhy)
+
+		// dispatcher: scope + crawl-specific rules (no refetch)
+		spec := &probeSpec{URL: url, Why: why}
+		if verr := a.dispatchChecks(spec); verr != nil {
+			_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, 0, "", verr.Error())
+			failures++
+			res.noteError(fmt.Sprintf("step %d: %v", step, verr))
+			if failures >= 3 {
+				res.Stopped = "refused"
+				break
+			}
+			continue
+		}
+		if fetched[strings.TrimRight(url, "/")] {
+			_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, 0, "", "agent: already fetched")
+			failures++
+			res.noteError(fmt.Sprintf("step %d: already fetched", step))
+			continue
+		}
+		failures = 0
+
+		// fetch through the scraper's own pipeline: the picked page becomes
+		// a first-class scrape digest
+		callCtx, cancel := context.WithTimeout(ctx, a.cfg.Timeout()+15*time.Second)
+		page, ferr := scraper.FetchDigest(callCtx, a.http, url)
+		cancel()
+
+		status, snippet, reqErr := 0, "", ""
+		if ferr != nil {
+			reqErr = ferr.Error()
+			if ctx.Err() != nil {
+				_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, 0, "", "cancelled")
+				res.Stopped = "cancelled"
+				break
+			}
+		} else {
+			status = page.Code
+			snippet = truncate(page.Title+" | "+page.MetaDesc, DefaultSnippetCap)
+		}
+
+		if page != nil {
+			digestJSON, _ := json.Marshal(page)
+			_ = a.store.SaveScrapePage(opts.ScrapeID, url, page.Kind, page.Code, digestJSON, nil)
+			fetched[strings.TrimRight(url, "/")] = true
+		}
+		_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, status, snippet, reqErr)
+		fetchCount++
+		res.Steps = fetchCount
+		recent = appendRecent(recent, probeRecord{URL: url, Why: why, Status: status, Snippet: modelSnippet(snippet, reqErr)})
+	}
+
+	if ctx.Err() == nil && res.Steps > 0 {
+		a.crawlSummary(ctx, opts.ScrapeID, res)
+	}
+	return res, nil
+}
+
+func (r *CrawlResult) noteError(msg string) {
+	if len(r.Errors) < 5 {
+		r.Errors = append(r.Errors, msg)
+	}
+}
+
+// nextCrawlTarget asks the model for the next page to fetch (raw; the
+// dispatcher validates so refusals are logged with the attempted URL).
+func (a *Agent) nextCrawlTarget(ctx context.Context, scrapeID string, recent []probeRecord) (*rawCrawlTarget, error) {
+	user, err := a.crawlCaseFile(scrapeID, recent)
+	if err != nil {
+		return nil, err
+	}
+	var raw rawCrawlTarget
+	if _, err := a.model.ChatJSON(ctx, CrawlSystemPrompt, user, &raw); err != nil {
+		return nil, err
+	}
+	return &raw, nil
+}
+
+// crawlCaseFile renders fetched digests + recent fetches as the loop context.
+func (a *Agent) crawlCaseFile(scrapeID string, recent []probeRecord) (string, error) {
+	pages, err := a.store.ListScrapePages(scrapeID)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `{"target":%s,"fetched_pages":[`, jstr(truncate(a.target, 200)))
+	n := 0
+	for _, p := range pages {
+		if n >= 12 {
+			break
+		}
+		dg := parseCrawlDigest(p.Digest)
+		if dg == nil {
+			continue
+		}
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"url":%s,"kind":%s,"title":%s`, jstr(truncate(p.URL, 200)), jstr(p.Kind), jstr(truncate(dg.Title, 120)))
+		if len(dg.Headings) > 0 {
+			var hs []string
+			for i, h := range dg.Headings {
+				if i >= 4 {
+					break
+				}
+				hs = append(hs, h.Text)
+			}
+			fmt.Fprintf(&b, `,"headings":%s`, jstr(strings.Join(hs, " | ")))
+		}
+		var internalLinks []string
+		for _, l := range dg.Links {
+			if l.Kind == "page" && l.Internal && strings.TrimSpace(l.Href) != "" {
+				internalLinks = append(internalLinks, l.Href)
+			}
+			if len(internalLinks) >= 6 {
+				break
+			}
+		}
+		if len(internalLinks) > 0 {
+			fmt.Fprintf(&b, `,"unread_links":%s`, jstr(strings.Join(internalLinks, ", ")))
+		}
+		b.WriteByte('}')
+		n++
+	}
+	b.WriteString(`],"recent_fetches":[`)
+	for i, p := range recent {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"url":%s,"status":%d}`, jstr(truncate(p.URL, 200)), p.Status)
+	}
+	b.WriteString(`]}`)
+	return b.String(), nil
+}
+
+// crawlSummary stores the campaign summary in the scrape's options JSON.
+func (a *Agent) crawlSummary(ctx context.Context, scrapeID string, res *CrawlResult) {
+	var recent []probeRecord
+	rows, err := a.store.ListAgentCrawlLog(scrapeID, maxRecentProbes)
+	if err == nil {
+		tail := rows
+		if len(tail) > maxRecentProbes {
+			tail = tail[len(tail)-maxRecentProbes:]
+		}
+		for _, r := range tail {
+			recent = append(recent, probeRecord{URL: r.URL, Why: r.Why, Status: r.Status, Snippet: r.Snippet})
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString(`{"task":"summary"`)
+	fmt.Fprintf(&b, `,"target":%s`, jstr(truncate(a.target, 200)))
+	b.WriteString(`,"fetched":[`)
+	for i, p := range recent {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"url":%s,"status":%d,"excerpt":%s}`, jstr(truncate(p.URL, 200)), p.Status, jstr(truncate(p.Snippet, probeMaxSnippetM)))
+	}
+	b.WriteString(`]}`)
+
+	var raw struct {
+		Summary string `json:"summary"`
+	}
+	if _, err := a.model.ChatJSON(ctx, CrawlSystemPrompt+
+		"\n\nNOW summarize the crawl. Return one JSON object:"+
+		"\n  summary  2-3 sentences: what was crawled and what the dump now covers, max 300 chars", b.String(), &raw); err != nil {
+		res.noteError(fmt.Sprintf("summary: %v", err))
+		return
+	}
+	if s := strings.TrimSpace(raw.Summary); s != "" {
+		_ = a.store.MergeScrapeOptions(scrapeID, map[string]string{"ai_agent_summary": truncate(s, 300)})
+	}
+}

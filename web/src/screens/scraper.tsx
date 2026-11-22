@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, authedURL, type HarvestReport, type ScrapeAnnotateJob, type ScrapeAnnotation, type ScrapeDigest, type ScrapeItem, type ScrapePageMeta, type ScrapeRow, type ScrapeSearchHit, type ScrapeStatus } from "../api";
+import { api, authedURL, type AgentCrawlJob, type AgentCrawlRow, type HarvestReport, type ScrapeAnnotateJob, type ScrapeAnnotation, type ScrapeDigest, type ScrapeItem, type ScrapePageMeta, type ScrapeRow, type ScrapeSearchHit, type ScrapeStatus } from "../api";
 import { showToast } from "../components/toast";
 
 // Scraper screen (docs/scraper-plan.md): standalone read-only website dump.
@@ -355,17 +355,31 @@ function ScrapeDetail(props: {
   const [hits, setHits] = useState<ScrapeSearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
+  // crawl agent (phase 6a-2): the AI picks which pages to fetch next
+  const [crawlJob, setCrawlJob] = useState<AgentCrawlJob | null>(null);
+  const [crawlLog, setCrawlLog] = useState<AgentCrawlRow[]>([]);
+  const [crawlSummary, setCrawlSummary] = useState("");
+  const [crawlSteps, setCrawlSteps] = useState(15);
+  const [crawlPerm, setCrawlPerm] = useState(false);
+  const [crawlOpen, setCrawlOpen] = useState(false);
+
   const annKey = (kind: string, ref: string) => `${kind}|${ref}`;
   const annFor = (kind: string, ref: string) => anns[annKey(kind, ref)];
 
   const loadAnnotations = async () => {
     try {
-      const r = await api.scrapeAnnotations(props.openID);
+      const [r, ag] = await Promise.all([
+        api.scrapeAnnotations(props.openID),
+        api.scrapeAgent(props.openID),
+      ]);
       const map: Record<string, ScrapeAnnotation> = {};
       (r.annotations ?? []).forEach((a) => { map[annKey(a.kind, a.ref)] = a; });
       setAnns(map);
       setAnnJob(r.job);
       setIndexed(r.indexed ?? 0);
+      setCrawlJob(ag.job);
+      setCrawlLog(ag.log ?? []);
+      setCrawlSummary(ag.summary ?? "");
     } catch { /* annotations are optional */ }
   };
 
@@ -411,6 +425,66 @@ function ScrapeDetail(props: {
       setAnnJob(job);
     } catch (e) {
       setAnnBusy(false);
+      showToast(String(e), "err");
+    }
+  };
+
+  // ---- crawl agent (phase 6a-2) ----
+
+  const crawlActive = Boolean(crawlJob && (crawlJob.state === "queued" || crawlJob.state === "running"));
+
+  useEffect(() => {
+    if (!crawlActive) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const r = await api.scrapeAgent(props.openID);
+        setCrawlJob(r.job);
+        setCrawlLog(r.log ?? []);
+        setCrawlSummary(r.summary ?? "");
+        if (r.job && r.job.state !== "queued" && r.job.state !== "running") {
+          const res = r.job.result;
+          if (r.job.state === "cancelled") {
+            showToast(`crawl stopped after ${res?.steps ?? 0} pages — the transcript is kept`, "info");
+          } else if (r.job.state === "error") {
+            showToast(`crawl agent: ${r.job.error ?? "run failed"}`, "err");
+          } else if (res) {
+            showToast(`crawl finished: ${res.steps} pages fetched by the agent — the dump now covers them`, "ok");
+          }
+        }
+      } catch { /* transient: keep polling */ }
+    }, 1500);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [crawlJob, props.openID]);
+
+  const startCrawl = async () => {
+    try {
+      const j = await api.startScrapeAgent(props.openID, { max_steps: crawlSteps, permission: crawlPerm });
+      setCrawlJob(j);
+      setCrawlOpen(false);
+      showToast("crawl agent started — GET-only, every fetch is logged and the pages join the dump", "ok");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  const stopCrawl = async () => {
+    try {
+      await api.stopScrapeAgent(props.openID);
+      showToast("stopping the crawl agent — the transcript and fetched pages are kept", "info");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+  };
+
+  const clearCrawl = async () => {
+    try {
+      await api.clearScrapeAgent(props.openID);
+      setCrawlJob(null);
+      setCrawlLog([]);
+      setCrawlSummary("");
+      showToast("crawl transcript cleared — fetched pages stay in the dump", "ok");
+    } catch (e) {
       showToast(String(e), "err");
     }
   };
@@ -494,6 +568,9 @@ function ScrapeDetail(props: {
               onClick={() => void annotate(false)}>
               {annBusy ? "annotating…" : "✦ Annotate"}
             </button>
+            <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }} disabled={crawlActive}
+              title="the AI picks which same-host pages to fetch next (GET-only, capped, logged)"
+              onClick={() => setCrawlOpen((v) => !v)}>🤖 AI crawl</button>
             <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }} disabled={annBusy}
               title="delete every AI label + the semantic index — the scrape itself is untouched"
               onClick={() => void clearAnnotations()}>Clear AI</button>
@@ -536,6 +613,72 @@ function ScrapeDetail(props: {
               title="semantic search over the indexed pages/bundles/API paths (needs the semantic index enabled)"
               onClick={() => void runSearch()}>{searching ? "…" : "Find"}</button>
           </span>
+        </div>
+      )}
+
+      {/* crawl agent (phase 6a-2) */}
+      {(crawlOpen || crawlJob || crawlLog.length > 0) && (
+        <div className="panel" style={{ marginBottom: 10, padding: "12px 14px", borderColor: "rgba(91,155,213,0.4)" }}>
+          <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <b className="small">🤖 AI crawl agent</b>
+            <span className="muted small">GET-only · same host · every fetch logged · Stop anytime</span>
+          </div>
+
+          {crawlActive ? (
+            <p className="muted small" style={{ margin: "8px 0" }}>
+              ✦ {crawlJob?.state} — the model is picking the next pages…
+              <button className="btn-back small" style={{ padding: "3px 10px", marginLeft: 8 }} onClick={() => void stopCrawl()}>■ Stop</button>
+            </p>
+          ) : crawlOpen ? (
+            <div style={{ marginTop: 8 }}>
+              <label className="perm mono" style={{ padding: 0 }}>
+                <input type="checkbox" checked={crawlPerm} onChange={(e) => setCrawlPerm(e.target.checked)} />
+                I have permission to crawl this target with automated requests
+              </label>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+                <label className="muted small" htmlFor="crawl-steps">Max pages:</label>
+                <input id="crawl-steps" type="number" min={1} max={60} value={crawlSteps}
+                  onChange={(e) => setCrawlSteps(Number(e.target.value))}
+                  style={{ width: 80 }} />
+                <button className="btn-primary" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => void startCrawl()}>
+                  🤖 Start crawl
+                </button>
+                <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} onClick={() => setCrawlOpen(false)}>Cancel</button>
+              </div>
+            </div>
+          ) : (
+            <p className="muted small" style={{ margin: "8px 0 0" }}>
+              last run: {crawlJob?.result ? `${crawlJob.result.steps} pages` : "—"}
+              {crawlJob?.state === "error" ? ` · failed: ${crawlJob.error}` : crawlJob?.state === "cancelled" ? " · stopped" : ""}
+            </p>
+          )}
+
+          {crawlSummary && (
+            <p className="muted small" style={{ margin: "8px 0 0", padding: "8px 10px", background: "var(--glass-soft)", borderRadius: 6 }}>
+              <b>Campaign summary:</b> {crawlSummary}
+            </p>
+          )}
+
+          {crawlLog.length > 0 && (
+            <div style={{ marginTop: 10, maxHeight: 260, overflowY: "auto" }}>
+              <table>
+                <thead><tr><th>#</th><th>URL</th><th>Status</th><th>Why</th></tr></thead>
+                <tbody>
+                  {crawlLog.map((r) => (
+                    <tr key={r.step}>
+                      <td className="mono muted">{r.step}</td>
+                      <td className="mono" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.url}</td>
+                      <td className="mono">{r.error ? <span className="chip err" title={r.error}>refused</span> : <span className={`chip ${r.status >= 200 && r.status < 400 ? "ok" : r.status >= 500 ? "err" : "info"}`}>{r.status || "—"}</span>}</td>
+                      <td className="muted small" style={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.why}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="pill-row" style={{ padding: "8px 14px" }}>
+                <button className="btn-back small" style={{ padding: "3px 10px" }} onClick={() => void clearCrawl()}>Clear transcript</button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

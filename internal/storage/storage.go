@@ -298,6 +298,21 @@ CREATE TABLE IF NOT EXISTS agent_log (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_log ON agent_log(scan_id, step);
 
+-- AI crawl-agent transcript (phase 6a-2): same contract as agent_log, but
+-- keyed to a scrape — the crawl agent picks which pages to fetch next.
+CREATE TABLE IF NOT EXISTS agent_crawl_log (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	scrape_id  TEXT NOT NULL REFERENCES scrapes(id) ON DELETE CASCADE,
+	step       INTEGER NOT NULL,
+	url        TEXT NOT NULL,
+	why        TEXT,
+	status     INTEGER,
+	snippet    TEXT,
+	error      TEXT,
+	created_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_agent_crawl ON agent_crawl_log(scrape_id, step);
+
 -- repeater workbench (Burp-style manual replay): tabs persist per
 -- workspace; history is capped per tab at insert time.
 CREATE TABLE IF NOT EXISTS repeater_tabs (
