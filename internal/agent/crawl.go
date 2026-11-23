@@ -24,12 +24,15 @@ const CrawlSystemPrompt = `You direct a read-only website crawl for ZERQON, an a
 The operator owns the target. You see digests of pages already fetched (title, kind,
 headings, links) and your recent fetches. Pick the ONE same-host page that would make
 the dump most useful: unread sections, admin-looking paths, API hints, pagination.
+Never re-propose a page that is already fetched — those are skipped and counted
+against you.
 
-GET only — you cannot submit forms or change state, and a dispatcher refuses anything
-outside the target host.
+GET only — you cannot submit forms or change state, and a dispatcher skips anything
+it refuses (logged, never repeated).
 
 Return exactly one JSON object:
-  url   absolute same-host URL to fetch next
+  url   absolute same-host URL to fetch next; the EMPTY STRING means "the dump
+        covers the site" and ends the crawl cleanly
   why   one sentence, max 300 chars
 No prose outside the JSON object.`
 
@@ -129,12 +132,16 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 			continue
 		}
 		url := strings.TrimSpace(raw.URL)
+		if url == "" {
+			break // done contract: the model says the dump covers the site
+		}
 		why := truncate(strings.TrimSpace(raw.Why), probeMaxWhy)
 
-		// dispatcher: scope + crawl-specific rules (no refetch)
+		// dispatcher: scope + crawl-specific rules (no refetch). Skips are
+		// logged and fed back — they strike, but never read as refusals.
 		spec := &probeSpec{URL: url, Why: why}
 		if verr := a.dispatchChecks(spec); verr != nil {
-			_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, 0, "", verr.Error())
+			_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, 0, "", "skipped: "+verr.Error())
 			failures++
 			res.noteError(fmt.Sprintf("step %d: %v", step, verr))
 			if failures >= 3 {
@@ -144,7 +151,7 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 			continue
 		}
 		if fetched[strings.TrimRight(url, "/")] {
-			_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, 0, "", "agent: already fetched")
+			_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, 0, "", "skipped: already fetched")
 			failures++
 			res.noteError(fmt.Sprintf("step %d: already fetched", step))
 			continue

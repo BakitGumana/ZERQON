@@ -50,6 +50,7 @@ type PendingProbe struct {
 
 // probeSpec is one validated probe. Tier 1: Method is always GET. Tier 2:
 // the model may propose a write method (validated against AllowWrites).
+// depth is the frontier depth the candidate came from (0 = free proposal).
 type probeSpec struct {
 	Method  string
 	URL     string
@@ -57,6 +58,7 @@ type probeSpec struct {
 	Expect  string
 	Headers [][2]string
 	Body    string
+	depth   int
 }
 
 // headerMap flattens the headers for httpclient.Do.

@@ -16,27 +16,32 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
-// AgentPromptVersion pins the loop's prompt contract. v2 adds the tiered
-// method rules (tier 1 GET-only, tier 2 write methods behind confirmation).
-const AgentPromptVersion = 2
+// AgentPromptVersion pins the loop's prompt contract. v3 (C2) is
+// frontier-driven: the case file carries the operator's objective, the
+// queued frontier, a larger memory (30 findings / 12 recent probes), and
+// the model may propose follow_ups that feed the frontier.
+const AgentPromptVersion = 3
 
 // agentSystemPrompt returns the pinned prompt for the run's tier.
 func agentSystemPrompt(allowWrites bool) string {
 	base := `You are the exploration planner of ZERQON, an authorized-scanning tool.
 You direct a SLOW, POLITE exploration of ONE target the operator owns.
 
-You see the scan's findings, recent probes and their responses. Propose exactly ONE
-request that would teach the operator the most. Prefer breadth over depth: cover
-paths, parameters and behaviors the deterministic modules have not touched. You
-cannot send anything yourself: a dispatcher validates your proposal and refuses
-anything outside the target host. Never include credentials.
+You see the operator's objective (if given), the scan's findings, the queued
+frontier, recent probes and their responses. Propose exactly ONE request that
+would teach the operator the most. Prefer breadth over depth: cover paths,
+parameters and behaviors the deterministic modules have not touched. When a
+response reveals promising new paths, add up to 3 follow_ups — they are queued
+for later, not probed now. You cannot send anything yourself: a dispatcher
+validates your proposal and skips anything it refuses (logged, never repeated).
+Never include credentials.
 `
 	if allowWrites {
-		return base + `This run is WRITE-ENABLED: the operator typed the permission confirmation, so you
-may propose POST/PUT/PATCH/DELETE — SPARINGLY, and only where the evidence strongly
-suggests a state-changing test is worth its side effect (e.g. confirming a stored-XSS
-write or an access-control gap). Prefer GET whenever it answers the question. Every
-write lands in the transcript with your stated why.
+		return base + `This run is WRITE-ENABLED: you may propose POST/PUT/PATCH/DELETE — SPARINGLY,
+and only where the evidence strongly suggests a state-changing test is worth its
+side effect (e.g. confirming a stored-XSS write or an access-control gap). Prefer
+GET whenever it answers the question. Every write lands in the transcript with
+your stated why.
 ` + probeFields()
 	}
 	return base + `This run is GET-ONLY: never suggest attacks that change state. Read paths, parameters,
@@ -46,12 +51,15 @@ headers and pagination — nothing else.
 
 func probeFields() string {
 	return `Return exactly one JSON object:
-  url      absolute URL on the target origin (scheme + host + path + query)
-  method   GET (always in read-only runs; write-enabled runs may use POST/PUT/PATCH/DELETE)
-  body     request body string (may be empty)
-  why      one sentence: what this probe tests, max 300 chars
-  expect   what a "interesting" response would look like, max 300 chars
-  headers  array of {"name","value"} (may be empty; no cookies, no auth)
+  url         absolute URL on the target origin (scheme + host + path + query);
+              the empty string means "exploration is complete" and ends the run
+  method      GET (always in read-only runs; write-enabled runs may use POST/PUT/PATCH/DELETE)
+  body        request body string (may be empty)
+  why         one sentence: what this probe tests, max 300 chars
+  expect      what a "interesting" response would look like, max 300 chars
+  headers     array of {"name","value"} (may be empty; no cookies, no auth)
+  follow_ups  up to 3 objects {"url","why"} discovered from what you have seen
+              (may be empty)
 
 No prose outside the JSON object.`
 }
@@ -67,7 +75,15 @@ type rawProbe struct {
 		Name  string `json:"name"`
 		Value string `json:"value"`
 	} `json:"headers"`
+	FollowUps []struct {
+		URL string `json:"url"`
+		Why string `json:"why"`
+	} `json:"follow_ups"`
 }
+
+// maxFollowUpsPerStep bounds how many model-proposed follow-ups feed the
+// frontier per probe.
+const maxFollowUpsPerStep = 3
 
 // probeRecord is one past probe fed back into the loop.
 type probeRecord struct {
@@ -86,14 +102,15 @@ func appendRecent(recent []probeRecord, r probeRecord) []probeRecord {
 }
 
 const (
-	maxRecentProbes  = 6
-	maxFindingsInCtx = 10
+	maxRecentProbes   = 12
+	maxFindingsInCtx  = 30
+	maxFrontierInCtx  = 12 // queued candidates the model sees per step
 )
 
 // nextProbe asks the model for the next probe (raw reply; validation happens
 // in the dispatcher so refusals can be logged with the attempted URL).
-func (a *Agent) nextProbe(ctx context.Context, scanID string, recent []probeRecord) (*rawProbe, error) {
-	user, err := a.agentCaseFile(scanID, recent)
+func (a *Agent) nextProbe(ctx context.Context, scanID string, recent []probeRecord, objective string, fr *Frontier) (*rawProbe, error) {
+	user, err := a.agentCaseFile(scanID, recent, objective, fr)
 	if err != nil {
 		return nil, err
 	}
@@ -104,14 +121,19 @@ func (a *Agent) nextProbe(ctx context.Context, scanID string, recent []probeReco
 	return &raw, nil
 }
 
-// agentCaseFile renders findings + recent probes as the loop's user message.
-func (a *Agent) agentCaseFile(scanID string, recent []probeRecord) (string, error) {
+// agentCaseFile renders the objective, findings, the queued frontier and
+// recent probes as the loop's user message.
+func (a *Agent) agentCaseFile(scanID string, recent []probeRecord, objective string, fr *Frontier) (string, error) {
 	findings, err := a.store.ListFindings(scanID)
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `{"target":%s,"known_findings":[`, jstr(truncate(a.target, 200)))
+	b.WriteString(`{`)
+	if o := strings.TrimSpace(objective); o != "" {
+		fmt.Fprintf(&b, `"objective":%s,`, jstr(truncate(o, 300)))
+	}
+	fmt.Fprintf(&b, `"target":%s,"known_findings":[`, jstr(truncate(a.target, 200)))
 	n := 0
 	for _, f := range findings {
 		if n >= maxFindingsInCtx {
@@ -123,6 +145,15 @@ func (a *Agent) agentCaseFile(scanID string, recent []probeRecord) (string, erro
 		fmt.Fprintf(&b, `{"title":%s,"severity":%s,"verdict":%s,"asset":%s}`,
 			jstr(truncate(f.Title, 120)), jstr(string(f.Severity)), jstr(string(f.Verdict)), jstr(truncate(f.Asset, 150)))
 		n++
+	}
+	b.WriteString(`],"queued_frontier":[`)
+	queued := fr.Peek(maxFrontierInCtx)
+	for i, c := range queued {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"url":%s,"depth":%d,"source":%s}`,
+			jstr(truncate(c.URL, 200)), c.Depth, jstr(c.Source))
 	}
 	b.WriteString(`],"recent_probes":[`)
 	for i, p := range recent {

@@ -61,11 +61,17 @@ func (s *Server) postScanAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, job)
 }
 
-// agentStartBody is the POST /agent payload.
+// agentStartBody is the POST /agent payload. Objective/MaxDepth/
+// BranchBudget steer the frontier (C2); Resume restores the checkpointed
+// frontier from the scan metadata instead of a cold start.
 type agentStartBody struct {
-	MaxSteps    int  `json:"max_steps"`
-	AllowWrites bool `json:"allow_writes"`
-	ApproveEach bool `json:"approve_each"`
+	MaxSteps     int    `json:"max_steps"`
+	Objective    string `json:"objective"`
+	MaxDepth     int    `json:"max_depth"`
+	BranchBudget int    `json:"branch_budget"`
+	Resume       bool   `json:"resume"`
+	AllowWrites  bool   `json:"allow_writes"`
+	ApproveEach  bool   `json:"approve_each"`
 }
 
 // launchAgent validates, registers and starts one agent run.
@@ -163,6 +169,8 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 		}
 		res, rerr := a.Run(ctx, agent.Options{
 			ScanID: scanID, MaxSteps: maxSteps,
+			Objective: body.Objective, MaxDepth: body.MaxDepth,
+			BranchBudget: body.BranchBudget, Resume: body.Resume,
 			AllowWrites: allowWrites, ApproveEach: job.ApproveEach, Pending: job.PendingFn,
 		})
 		s.finishAgentJob(job, res, errString(rerr))

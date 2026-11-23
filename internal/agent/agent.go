@@ -25,10 +25,10 @@ import (
 
 // Defaults for one agent run. All overridable at start, all capped.
 const (
-	DefaultMaxSteps   = 25
-	HardMaxSteps      = 60
+	DefaultMaxSteps   = 40
+	HardMaxSteps      = 120
 	DefaultSnippetCap = 400
-	MaxDiscoveries    = 5
+	MaxDiscoveries    = 15
 )
 
 // ErrRefused accumulates when the model keeps producing invalid probes; the
@@ -39,6 +39,14 @@ var errConsecutive = errors.New("agent: three consecutive invalid probes")
 type Options struct {
 	ScanID   string
 	MaxSteps int
+
+	// Steering (v3 C2/C6): the objective shapes the prompt; depth and
+	// branch caps shape the frontier (0 = defaults 3 / 8). Resume
+	// restores the last checkpointed frontier instead of starting fresh.
+	Objective    string
+	MaxDepth     int
+	BranchBudget int
+	Resume       bool
 
 	// Tier 2 (6b): write methods. A plain capability switch the operator
 	// flips at start; the dispatcher refuses writes without AllowWrites.
@@ -127,14 +135,64 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 	var recent []probeRecord
 	failures := 0
 
+	// frontier (v3 C2): findings seed it, the model's follow-ups fill it,
+	// and Options.Resume restores the last checkpoint instead of a cold start
+	fr := NewFrontier(opts.MaxDepth, opts.BranchBudget)
+	if opts.Resume && scan.Metadata != nil {
+		if cp := scan.Metadata["ai_agent_frontier"]; cp != "" {
+			if err := fr.Restore([]byte(cp)); err != nil {
+				res.noteError("resume: " + err.Error())
+			}
+		}
+	}
+	if findings, ferr := a.store.ListFindings(opts.ScanID); ferr == nil {
+		for _, f := range findings {
+			if u := strings.TrimSpace(f.Asset); u != "" {
+				fr.Push(Candidate{URL: u, Depth: 0, Source: "finding",
+					Reason: "asset flagged by the scan: " + truncate(f.Title, 80)})
+			}
+		}
+	}
+	checkpoint := func() {
+		if b, err := fr.Snapshot(); err == nil {
+			_ = a.store.UpdateScanMetadata(opts.ScanID, map[string]string{"ai_agent_frontier": string(b)})
+		}
+	}
+
 	for step := 1; step <= maxSteps; step++ {
 		if ctx.Err() != nil {
 			res.Stopped = "cancelled"
 			break
 		}
+		if step%10 == 0 {
+			checkpoint()
+		}
 
-		// 1. the model proposes one probe (raw; validation is the dispatcher's job)
-		raw, err := a.nextProbe(ctx, opts.ScanID, recent)
+		// 1a. the frontier drives when it can: pop → dispatch. A skipped
+		// candidate is logged and fed back — no strike, no refusal row
+		// (v3 prime directive: skips are statuses, not errors).
+		if c, ok := fr.Pop(); ok {
+			spec, verr := validateProbe(&rawProbe{URL: c.URL, Method: c.Method, Why: candidateWhy(c)}, a.scope, a.AllowWrites)
+			if verr == nil {
+				verr = a.dispatchChecks(spec)
+			}
+			if verr != nil {
+				_ = a.store.AddAgentLog(opts.ScanID, step, "GET", c.URL, candidateWhy(c), 0, "", "skipped: "+verr.Error())
+				continue
+			}
+			if !a.sendProbe(ctx, opts, step, spec, nil, res, &recent, fr) {
+				if ctx.Err() != nil {
+					res.Stopped = "cancelled"
+				}
+				break
+			}
+			failures = 0
+			continue
+		}
+
+		// 1b. frontier empty: the model free-proposes (it is the candidate
+		// generator); its follow-ups land in the frontier at depth+1
+		raw, err := a.nextProbe(ctx, opts.ScanID, recent, opts.Objective, fr)
 		if err != nil {
 			if ctx.Err() != nil {
 				res.Stopped = "cancelled"
@@ -149,6 +207,20 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 			continue
 		}
 		attemptedURL := strings.TrimSpace(raw.URL)
+		if attemptedURL == "" {
+			break // done contract: the model says exploration is complete
+		}
+		if fr.Tried(raw.Method, attemptedURL) {
+			// repeat proposal: log skipped + feed back + strike (C2 contract)
+			_ = a.store.AddAgentLog(opts.ScanID, step, strings.ToUpper(strings.TrimSpace(raw.Method)), attemptedURL, strings.TrimSpace(raw.Why), 0, "", "skipped: already explored")
+			failures++
+			res.noteError(fmt.Sprintf("step %d: already explored", step))
+			if failures >= 3 {
+				res.Stopped = "refused"
+				break
+			}
+			continue
+		}
 
 		// 2. dispatcher validates hard (scope, rules) — refuse, don't fix.
 		//    Refusals are logged with the attempted URL: the transcript must
@@ -169,71 +241,105 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 		failures = 0
 
-		// 3. tier 2: writes wait for the operator when per-step approval is on
-		if writeMethods[spec.Method] && opts.ApproveEach && opts.Pending != nil {
-			ok, perr := opts.Pending(&PendingProbe{
-				Method: spec.Method, URL: spec.URL, Why: spec.Why,
-				Expect: spec.Expect, Body: spec.Body,
-			})
-			if perr != nil {
-				if ctx.Err() != nil {
-					res.Stopped = "cancelled"
-					break
-				}
-				res.noteError(fmt.Sprintf("step %d: approval: %v", step, perr))
-				continue
-			}
-			if !ok {
-				// a human said no: log it, don't count it as a failure
-				_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, 0, "", "declined by operator")
-				res.Declined++
-				if res.Declined >= 10 {
-					res.Stopped = "refused"
-					break
-				}
-				continue
-			}
-		}
-
-		// 4. send through the scoped, rate-limited client
-		var body []byte
-		if spec.Body != "" {
-			body = []byte(spec.Body)
-		}
-		callCtx, cancel := context.WithTimeout(ctx, a.cfg.Timeout()+15*time.Second)
-		probe, err := a.http.Do(callCtx, spec.Method, spec.URL, body, spec.headerMap())
-		cancel()
-
-		status, snippet, reqErr := 0, "", ""
-		if err != nil {
-			reqErr = err.Error()
-			if ctx.Err() != nil { // operator pressed Stop mid-probe
-				_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, 0, "", "cancelled")
+		if !a.sendProbe(ctx, opts, step, spec, raw, res, &recent, fr) {
+			if ctx.Err() != nil {
 				res.Stopped = "cancelled"
-				break
 			}
-		} else {
-			status = probe.Status
-			snippet = truncate(probe.Body, DefaultSnippetCap)
+			break
 		}
-
-		// 5. the transcript is the audit trail
-		_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, status, snippet, reqErr)
-		res.Steps = step
-		if writeMethods[spec.Method] {
-			res.Writes++
-		}
-		recent = appendRecent(recent, probeRecord{
-			URL: spec.URL, Why: spec.Why, Status: status,
-			Snippet: modelSnippet(snippet, reqErr),
-		})
 	}
+	checkpoint()
 
 	// campaign summary + discoveries (best-effort; never erases the transcript)
 	if ctx.Err() == nil && res.Steps > 0 {
 		a.summarize(ctx, opts.ScanID, res)
 	}
 	return res, nil
+}
+
+// sendProbe runs tier-2 approval (writes), sends through the scoped client,
+// logs the transcript row and appends to the model's recent window. raw
+// (nil for frontier candidates) contributes follow-ups to the frontier at
+// depth+1. Returns false when the loop must stop (res.Stopped already set
+// where applicable); true = proceed to the next step.
+func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *probeSpec, raw *rawProbe, res *Result, recent *[]probeRecord, fr *Frontier) bool {
+	// tier 2: writes wait for the operator when per-step approval is on
+	if writeMethods[spec.Method] && opts.ApproveEach && opts.Pending != nil {
+		ok, perr := opts.Pending(&PendingProbe{
+			Method: spec.Method, URL: spec.URL, Why: spec.Why,
+			Expect: spec.Expect, Body: spec.Body,
+		})
+		if perr != nil {
+			if ctx.Err() == nil {
+				res.noteError(fmt.Sprintf("step %d: approval: %v", step, perr))
+			}
+			return false
+		}
+		if !ok {
+			// a human said no: log it, don't count it as a failure
+			_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, 0, "", "declined by operator")
+			res.Declined++
+			if res.Declined >= 10 {
+				res.Stopped = "refused"
+				return false
+			}
+			return true
+		}
+	}
+
+	var body []byte
+	if spec.Body != "" {
+		body = []byte(spec.Body)
+	}
+	callCtx, cancel := context.WithTimeout(ctx, a.cfg.Timeout()+15*time.Second)
+	probe, err := a.http.Do(callCtx, spec.Method, spec.URL, body, spec.headerMap())
+	cancel()
+
+	status, snippet, reqErr := 0, "", ""
+	if err != nil {
+		reqErr = err.Error()
+		if ctx.Err() != nil { // operator pressed Stop mid-probe
+			_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, 0, "", "cancelled")
+			return false
+		}
+	} else {
+		status = probe.Status
+		snippet = truncate(probe.Body, DefaultSnippetCap)
+	}
+
+	// the transcript is the audit trail
+	_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, status, snippet, reqErr)
+	res.Steps = step
+	if writeMethods[spec.Method] {
+		res.Writes++
+	}
+	*recent = appendRecent(*recent, probeRecord{
+		URL: spec.URL, Why: spec.Why, Status: status,
+		Snippet: modelSnippet(snippet, reqErr),
+	})
+
+	// the model's proposed follow-ups land in the frontier at depth+1
+	if raw != nil {
+		for i, fu := range raw.FollowUps {
+			if i >= maxFollowUpsPerStep {
+				break
+			}
+			fr.Push(Candidate{
+				URL: strings.TrimSpace(fu.URL), Depth: spec.depth + 1,
+				Parent: spec.URL, Source: "model",
+				Reason: truncate(strings.TrimSpace(fu.Why), probeMaxWhy),
+			})
+		}
+	}
+	return true
+}
+
+// candidateWhy renders the why line for a frontier candidate.
+func candidateWhy(c Candidate) string {
+	if w := strings.TrimSpace(c.Reason); w != "" {
+		return truncate(w, probeMaxWhy)
+	}
+	return truncate(fmt.Sprintf("frontier candidate (%s), depth %d", c.Source, c.Depth), probeMaxWhy)
 }
 
 func (r *Result) noteError(msg string) {
