@@ -1064,7 +1064,7 @@ export const api = {
   // terminal renders these as they stream over /api/agents/stream
   scanAgent: (id: string) =>
     req<{ job: AgentRunJob | null; log: AgentLogRow[]; summary: string; pending: AgentPendingProbe | null }>(`/api/scans/${id}/agent`),
-  startAgent: (id: string, body: { max_steps?: number; mode?: string; rate?: number; objective?: string; max_depth?: number; branch_budget?: number; resume?: boolean; delta_from?: string; allow_writes?: boolean; approve_each?: boolean; oob_domain?: string; oob_listen?: string; notify_webhook?: string; notify_kind?: string }) =>
+  startAgent: (id: string, body: { max_steps?: number; mode?: string; rate?: number; objective?: string; max_depth?: number; branch_budget?: number; resume?: boolean; delta_from?: string; allow_writes?: boolean; approve_each?: boolean; oob_domain?: string; oob_listen?: string; notify_webhook?: string; notify_kind?: string; session_cookie?: string; session_cookie_b?: string; bearer?: string; session_headers?: Record<string, string>; login_url?: string; login_username?: string; login_password?: string; roles?: string[] }) =>
     req<AgentRunJob>(`/api/scans/${id}/agent`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1101,7 +1101,7 @@ export const api = {
   // crawl agent (phase 6a-2): the AI directs the scraper, GET-only
   scrapeAgent: (id: string) =>
     req<{ job: AgentCrawlJob | null; log: AgentCrawlRow[]; summary: string }>(`/api/scrapes/${id}/agent`),
-  startScrapeAgent: (id: string, body: { max_steps?: number }) =>
+  startScrapeAgent: (id: string, body: { max_steps?: number; cookie?: string; bearer?: string }) =>
     req<AgentCrawlJob>(`/api/scrapes/${id}/agent`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

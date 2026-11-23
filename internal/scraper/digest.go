@@ -14,8 +14,12 @@ import (
 
 // FetchDigest fetches one URL through the given client and returns its
 // standard digest (no HTML stored here — the caller decides).
-func FetchDigest(ctx context.Context, client *httpclient.Client, rawURL string) (*Page, error) {
-	probe, err := client.Get(ctx, rawURL, nil)
+func FetchDigest(ctx context.Context, client *httpclient.Client, rawURL string, headers ...map[string]string) (*Page, error) {
+	var hdrs map[string]string
+	if len(headers) > 0 {
+		hdrs = headers[0]
+	}
+	probe, err := client.Get(ctx, rawURL, hdrs)
 	if err != nil {
 		return nil, err
 	}

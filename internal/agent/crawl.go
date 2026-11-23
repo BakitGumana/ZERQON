@@ -41,6 +41,9 @@ type CrawlOptions struct {
 	ScrapeID string
 	MaxSteps int
 
+	// Session (C8): the operator's cookie/bearer rides every fetch.
+	Session *SessionCredentials
+
 	// Emitter receives the live transcript lines (v3 C3); nil = silent.
 	Emitter Emitter
 }
@@ -166,9 +169,24 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 		failures = 0
 
 		// fetch through the scraper's own pipeline: the picked page becomes
-		// a first-class scrape digest
+		// a first-class scrape digest. The operator's session (C8) rides
+		// every fetch so gated pages land as first-class digests.
+		hdrs := map[string]string{}
+		if opts.Session != nil {
+			if opts.Session.CookieA != "" {
+				hdrs["Cookie"] = opts.Session.CookieA
+			}
+			if opts.Session.Bearer != "" {
+				hdrs["Authorization"] = "Bearer " + opts.Session.Bearer
+			}
+			for k, v := range opts.Session.Headers {
+				if strings.TrimSpace(k) != "" {
+					hdrs[k] = v
+				}
+			}
+		}
 		callCtx, cancel := context.WithTimeout(ctx, a.cfg.Timeout()+15*time.Second)
-		page, ferr := scraper.FetchDigest(callCtx, a.http, url)
+		page, ferr := scraper.FetchDigest(callCtx, a.http, url, hdrs)
 		cancel()
 
 		status, snippet, reqErr := 0, "", ""

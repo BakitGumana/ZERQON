@@ -198,12 +198,21 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
   const [oobDomain, setOobDomain] = useState(() => {
     try { return localStorage.getItem("zerqon.oobDomain") ?? ""; } catch { return ""; }
   });
+  // session (C8): the operator's own credentials, memory-only — never persisted
+  const [sessCookie, setSessCookie] = useState("");
+  const [sessCookieB, setSessCookieB] = useState("");
+  const [sessBearer, setSessBearer] = useState("");
+  const [loginURL, setLoginURL] = useState("");
+  const [loginUser, setLoginUser] = useState("");
+  const [loginPass, setLoginPass] = useState("");
+  const [roles, setRoles] = useState<"a" | "a,b" | "a,b,anon">("a");
   const [busyScan, setBusyScan] = useState(false);
 
   // ---- crawl agent form ----
   const [scrapes, setScrapes] = useState<ScrapeRow[]>([]);
   const [scrapeId, setScrapeId] = useState("");
   const [crawlSteps, setCrawlSteps] = useState(80);
+  const [crawlCookie, setCrawlCookie] = useState("");
   const [busyCrawl, setBusyCrawl] = useState(false);
 
   useEffect(() => {
@@ -239,6 +248,13 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         oob_domain: oobDomain.trim() || undefined,
         notify_webhook: notifyWebhook.trim() || undefined,
         notify_kind: "generic",
+        session_cookie: sessCookie.trim() || undefined,
+        session_cookie_b: roles !== "a" && sessCookieB.trim() ? sessCookieB.trim() : undefined,
+        bearer: sessBearer.trim() || undefined,
+        login_url: loginURL.trim() || undefined,
+        login_username: loginUser.trim() || undefined,
+        login_password: loginPass.trim() || undefined,
+        roles: roles.split(","),
       });
       showToast("scan agent started — watch it think below", "ok");
       props.onStarted(scanId, "scan", rate);
@@ -252,7 +268,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
     if (!scrapeId) return;
     setBusyCrawl(true);
     try {
-      await api.startScrapeAgent(scrapeId, { max_steps: crawlSteps });
+      await api.startScrapeAgent(scrapeId, { max_steps: crawlSteps, cookie: crawlCookie.trim() || undefined });
       showToast("crawl agent started — the pages it picks join the dump", "ok");
       props.onStarted(scrapeId, "crawl");
     } catch (e) {
@@ -325,6 +341,41 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
           <input type="text" value={notifyWebhook} placeholder="https://discord-or-generic/hook"
             onChange={(e) => setNotifyWebhook(e.target.value)} />
         </label>
+        <details style={{ marginTop: 6 }}>
+          <summary className="muted small" style={{ cursor: "pointer" }}>Authenticated session (memory-only, never stored or logged)</summary>
+          <label className="set-card-label">
+            Session cookie (role A) <input type="password" value={sessCookie} placeholder="session=…"
+              onChange={(e) => setSessCookie(e.target.value)} />
+          </label>
+          <label className="set-card-label">
+            Bearer token <input type="password" value={sessBearer} placeholder="eyJ…"
+              onChange={(e) => setSessBearer(e.target.value)} />
+          </label>
+          <label className="set-card-label">
+            Role B cookie (for A/B authorization diffing) <input type="password" value={sessCookieB}
+              placeholder="session=… (second account)" onChange={(e) => setSessCookieB(e.target.value)} />
+          </label>
+          <label className="set-card-label">
+            Roles
+            <select value={roles} onChange={(e) => setRoles(e.target.value as typeof roles)}>
+              <option value="a">A only (no diffing)</option>
+              <option value="a,b">A vs B (authz diff)</option>
+              <option value="a,b,anon">A / B / anonymous</option>
+            </select>
+          </label>
+          <label className="set-card-label">
+            Login URL (optional — the canary re-authenticates here when the session dies)
+            <input type="text" value={loginURL} placeholder="https://target/login" onChange={(e) => setLoginURL(e.target.value)} />
+          </label>
+          <div style={{ display: "flex", gap: 8 }}>
+            <label className="set-card-label" style={{ flex: 1 }}>
+              Username <input type="text" value={loginUser} onChange={(e) => setLoginUser(e.target.value)} />
+            </label>
+            <label className="set-card-label" style={{ flex: 1 }}>
+              Password <input type="password" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} />
+            </label>
+          </div>
+        </details>
         <button className="btn-primary" style={{ marginTop: 8 }} disabled={busyScan || !scanId} onClick={() => void startScanAgent()}>
           ▶ Start scan agent
         </button>
@@ -348,6 +399,11 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         <label className="set-card-label" style={{ width: 140 }}>
           Max pages
           <input type="number" min={1} max={80} value={crawlSteps} onChange={(e) => setCrawlSteps(Number(e.target.value))} />
+        </label>
+        <label className="set-card-label">
+          Session cookie (optional — gated pages land as first-class digests; memory-only)
+          <input type="password" value={crawlCookie} placeholder="session=…"
+            onChange={(e) => setCrawlCookie(e.target.value)} />
         </label>
         <div>
           <button className="btn-primary" style={{ marginTop: 8 }} disabled={busyCrawl || !scrapeId} onClick={() => void startCrawlAgent()}>

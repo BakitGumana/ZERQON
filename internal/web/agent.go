@@ -87,6 +87,17 @@ type agentStartBody struct {
 	OOBListen    string  `json:"oob_listen"`
 	NotifyWebhook string `json:"notify_webhook"` // immediate fire on signal-grade findings (C6)
 	NotifyKind    string `json:"notify_kind"`    // generic | discord | slack
+
+	// session (C8): the operator's own credentials, memory-only for the
+	// run — never stored, never in a prompt, redacted out of transcripts
+	SessionCookie   string            `json:"session_cookie"`
+	SessionCookieB  string            `json:"session_cookie_b"`
+	Bearer          string            `json:"bearer"`
+	SessionHeaders  map[string]string `json:"session_headers"`
+	LoginURL        string            `json:"login_url"`
+	LoginUsername   string            `json:"login_username"`
+	LoginPassword   string            `json:"login_password"`
+	Roles           []string          `json:"roles"` // a | a,b | a,b,anon (A/B diffing)
 }
 
 // launchAgent validates, registers and starts one agent run.
@@ -234,6 +245,16 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 			},
 			OOB:       oobRec,
 			OOBDomain: body.OOBDomain,
+			Session: &agent.SessionCredentials{
+				CookieA:  body.SessionCookie,
+				CookieB:  body.SessionCookieB,
+				Bearer:   body.Bearer,
+				Headers:  body.SessionHeaders,
+				LoginURL: body.LoginURL,
+				Username: body.LoginUsername,
+				Password: body.LoginPassword,
+			},
+			Roles: body.Roles,
 		})
 		s.finishAgentJob(job, res, errString(rerr))
 	}()

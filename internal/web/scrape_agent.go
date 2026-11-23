@@ -33,7 +33,9 @@ type crawlJob struct {
 // postScrapeAgent handles POST /api/scrapes/{id}/agent.
 func (s *Server) postScrapeAgent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		MaxSteps int `json:"max_steps"`
+		MaxSteps int    `json:"max_steps"`
+		Cookie   string `json:"cookie"` // operator session, memory-only (C8)
+		Bearer   string `json:"bearer"`
 	}
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
@@ -41,7 +43,7 @@ func (s *Server) postScrapeAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	job, err := s.launchCrawl(r.PathValue("id"), body.MaxSteps)
+	job, err := s.launchCrawl(r.PathValue("id"), body.MaxSteps, body.Cookie, body.Bearer)
 	if err != nil {
 		var aerr *analysisError
 		if errors.As(err, &aerr) {
@@ -55,7 +57,7 @@ func (s *Server) postScrapeAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 // launchCrawl validates, registers and starts one crawl run.
-func (s *Server) launchCrawl(scrapeID string, maxSteps int) (*crawlJob, error) {
+func (s *Server) launchCrawl(scrapeID string, maxSteps int, cookie, bearer string) (*crawlJob, error) {
 	hub := s.agentHub
 	scrape, err := s.Store.GetScrape(scrapeID)
 	if err != nil {
@@ -119,6 +121,7 @@ func (s *Server) launchCrawl(scrapeID string, maxSteps int) (*crawlJob, error) {
 		}
 		res, rerr := a.RunCrawl(ctx, agent.CrawlOptions{
 			ScrapeID: scrapeID, MaxSteps: maxSteps,
+			Session: &agent.SessionCredentials{CookieA: cookie, Bearer: bearer},
 			Emitter: func(ev agent.AgentEvent) { hub.publish(ev) },
 		})
 		s.finishCrawlJob(job, res, errString(rerr))

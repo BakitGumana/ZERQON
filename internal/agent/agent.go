@@ -75,6 +75,11 @@ type Options struct {
 	OOB       core.OOBRecorder
 	OOBDomain string
 
+	// Session (v3 C8): the operator's own credentials for their own
+	// target — memory-only for the run. Roles enables A/B diffing.
+	Session *SessionCredentials
+	Roles   []string
+
 	// ApproveEach: pause for operator approval before every non-GET probe.
 	// Pending is called with the proposed probe; it blocks until the
 	// operator decides or the run is cancelled. nil = no approval gate.
@@ -130,6 +135,11 @@ type Agent struct {
 	oobDomain   string
 	oobConsumed int
 
+	// session (C8): credentials + health, memory-only for the run
+	session       *SessionCredentials
+	sessionActive bool
+	roleSeen      map[string]bool
+
 	// response clustering (C6): body-hash → times seen this run
 	hashCounts map[string]int
 }
@@ -175,7 +185,7 @@ func New(st *storage.Store, model llm.Client, cfg llm.Config, target string, rat
 	http.SetScope(scope)
 	cfg.Normalize()
 	return &Agent{store: st, model: model, http: http, cfg: cfg, scope: scope, target: target,
-		hashCounts: map[string]int{}}, nil
+		hashCounts: map[string]int{}, roleSeen: map[string]bool{}}, nil
 }
 
 // Run executes the loop until the step cap, the stop signal, or three
@@ -254,6 +264,9 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 	if opts.ObjectiveRef != nil {
 		objective = strings.TrimSpace(*opts.ObjectiveRef) // live-editable (C6)
 	}
+	// session (C8): the operator's own credentials, memory-only
+	a.session = opts.Session
+	a.sessionActive = !a.session.empty()
 
 	for step := 1; step <= maxSteps; step++ {
 		if ctx.Err() != nil {
@@ -262,6 +275,9 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 		if step%10 == 0 {
 			checkpoint()
+		}
+		if a.session != nil && a.sessionActive {
+			a.checkSession(ctx, opts, step) // canary: first authed step, then every 15
 		}
 
 		// 1a. the frontier drives when it can: pop → dispatch. A skipped
@@ -280,6 +296,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 			if pr, ok := a.sendProbe(ctx, opts, step, spec, nil, res, &recent, fr); ok {
 				a.handleSignals(opts, step, spec, pr, res, fr, tracker)
 				a.handleOOB(opts, step, spec, res)
+				a.roleDiff(ctx, opts, step, spec, pr, res)
 				failures = 0
 				continue
 			}
@@ -349,6 +366,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		if pr, ok := a.sendProbe(ctx, opts, step, spec, raw, res, &recent, fr); ok {
 			a.handleSignals(opts, step, spec, pr, res, fr, tracker)
 			a.handleOOB(opts, step, spec, res)
+			a.roleDiff(ctx, opts, step, spec, pr, res)
 			continue
 		}
 		if ctx.Err() != nil {
@@ -420,9 +438,11 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 	if spec.Body != "" {
 		body = []byte(spec.Body)
 	}
+	hdrs := spec.headerMap()
+	a.applySession(hdrs) // the operator's session rides every probe (C8)
 	started := time.Now()
 	callCtx, cancel := context.WithTimeout(ctx, a.cfg.Timeout()+15*time.Second)
-	probe, err := a.http.Do(callCtx, spec.Method, spec.URL, body, spec.headerMap())
+	probe, err := a.http.Do(callCtx, spec.Method, spec.URL, body, hdrs)
 	cancel()
 	dur := time.Since(started)
 

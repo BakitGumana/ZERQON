@@ -18,6 +18,7 @@ const (
 	EventSkip     = "skip"     // dispatcher/validation skip — logged, fed back, never repeated
 	EventSignal   = "signal"   // baseline-diff hit (C4): the endpoint behaved differently
 	EventFind     = "find"     // an immediate suspected finding landed with evidence
+	EventCanary   = "canary"   // session health check (C8): OK | re-authed | lost
 	EventDeclined = "declined" // operator declined a tier-2 write
 	EventSummary  = "summary"  // end-of-run campaign summary
 	EventDone     = "done"     // run finished (text = stopped reason, if any)
