@@ -87,10 +87,11 @@ const maxFollowUpsPerStep = 3
 
 // probeRecord is one past probe fed back into the loop.
 type probeRecord struct {
-	URL     string
-	Why     string
-	Status  int
-	Snippet string
+	URL      string
+	Why      string
+	Status   int
+	Snippet  string
+	BodyHash string // response clustering identity (C4): identical responses collapse
 }
 
 func appendRecent(recent []probeRecord, r probeRecord) []probeRecord {
@@ -156,7 +157,7 @@ func (a *Agent) agentCaseFile(scanID string, recent []probeRecord, objective str
 			jstr(truncate(c.URL, 200)), c.Depth, jstr(c.Source))
 	}
 	b.WriteString(`],"recent_probes":[`)
-	for i, p := range recent {
+	for i, p := range clusterRecent(recent) {
 		if i > 0 {
 			b.WriteByte(',')
 		}

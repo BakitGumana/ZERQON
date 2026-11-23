@@ -16,6 +16,8 @@ const (
 	EventThink    = "think"    // the model's reasoning for its next move
 	EventProbe    = "probe"    // a request went out
 	EventSkip     = "skip"     // dispatcher/validation skip — logged, fed back, never repeated
+	EventSignal   = "signal"   // baseline-diff hit (C4): the endpoint behaved differently
+	EventFind     = "find"     // an immediate suspected finding landed with evidence
 	EventDeclined = "declined" // operator declined a tier-2 write
 	EventSummary  = "summary"  // end-of-run campaign summary
 	EventDone     = "done"     // run finished (text = stopped reason, if any)

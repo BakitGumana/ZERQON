@@ -162,6 +162,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 			_ = a.store.UpdateScanMetadata(opts.ScanID, map[string]string{"ai_agent_frontier": string(b)})
 		}
 	}
+	tracker := newSignalTracker()
 
 	for step := 1; step <= maxSteps; step++ {
 		if ctx.Err() != nil {
@@ -185,14 +186,15 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 				a.emit(opts.Emitter, "scan", opts.ScanID, EventSkip, "skipped: "+verr.Error(), c.URL, step, 0)
 				continue
 			}
-			if !a.sendProbe(ctx, opts, step, spec, nil, res, &recent, fr) {
-				if ctx.Err() != nil {
-					res.Stopped = "cancelled"
-				}
-				break
+			if pr, ok := a.sendProbe(ctx, opts, step, spec, nil, res, &recent, fr); ok {
+				a.handleSignals(opts, step, spec, pr, res, fr, tracker)
+				failures = 0
+				continue
 			}
-			failures = 0
-			continue
+			if ctx.Err() != nil {
+				res.Stopped = "cancelled"
+			}
+			break
 		}
 
 		// 1b. frontier empty: the model free-proposes (it is the candidate
@@ -252,12 +254,14 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		failures = 0
 		fr.MarkDispatched(spec.Method, spec.URL)
 
-		if !a.sendProbe(ctx, opts, step, spec, raw, res, &recent, fr) {
-			if ctx.Err() != nil {
-				res.Stopped = "cancelled"
-			}
-			break
+		if pr, ok := a.sendProbe(ctx, opts, step, spec, raw, res, &recent, fr); ok {
+			a.handleSignals(opts, step, spec, pr, res, fr, tracker)
+			continue
 		}
+		if ctx.Err() != nil {
+			res.Stopped = "cancelled"
+		}
+		break
 	}
 	checkpoint()
 
@@ -291,9 +295,9 @@ func (a *Agent) emit(e Emitter, runKind, runID, kind, text, url string, step, st
 // sendProbe runs tier-2 approval (writes), sends through the scoped client,
 // logs the transcript row and appends to the model's recent window. raw
 // (nil for frontier candidates) contributes follow-ups to the frontier at
-// depth+1. Returns false when the loop must stop (res.Stopped already set
-// where applicable); true = proceed to the next step.
-func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *probeSpec, raw *rawProbe, res *Result, recent *[]probeRecord, fr *Frontier) bool {
+// depth+1. Returns the observed result (nil = transport failure or
+// operator stop) and whether the loop should proceed.
+func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *probeSpec, raw *rawProbe, res *Result, recent *[]probeRecord, fr *Frontier) (*probeResult, bool) {
 	// tier 2: writes wait for the operator when per-step approval is on
 	if writeMethods[spec.Method] && opts.ApproveEach && opts.Pending != nil {
 		ok, perr := opts.Pending(&PendingProbe{
@@ -304,7 +308,7 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 			if ctx.Err() == nil {
 				res.noteError(fmt.Sprintf("step %d: approval: %v", step, perr))
 			}
-			return false
+			return nil, false
 		}
 		if !ok {
 			// a human said no: log it, don't count it as a failure
@@ -313,9 +317,9 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 			res.Declined++
 			if res.Declined >= 10 {
 				res.Stopped = "refused"
-				return false
+				return nil, false
 			}
-			return true
+			return nil, true
 		}
 	}
 
@@ -323,16 +327,18 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 	if spec.Body != "" {
 		body = []byte(spec.Body)
 	}
+	started := time.Now()
 	callCtx, cancel := context.WithTimeout(ctx, a.cfg.Timeout()+15*time.Second)
 	probe, err := a.http.Do(callCtx, spec.Method, spec.URL, body, spec.headerMap())
 	cancel()
+	dur := time.Since(started)
 
 	status, snippet, reqErr := 0, "", ""
 	if err != nil {
 		reqErr = err.Error()
 		if ctx.Err() != nil { // operator pressed Stop mid-probe
 			_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, 0, "", "cancelled")
-			return false
+			return nil, false
 		}
 	} else {
 		status = probe.Status
@@ -346,10 +352,12 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 	if writeMethods[spec.Method] {
 		res.Writes++
 	}
-	*recent = appendRecent(*recent, probeRecord{
-		URL: spec.URL, Why: spec.Why, Status: status,
-		Snippet: modelSnippet(snippet, reqErr),
-	})
+	if err == nil {
+		*recent = appendRecent(*recent, probeRecord{
+			URL: spec.URL, Why: spec.Why, Status: status,
+			Snippet: modelSnippet(snippet, reqErr), BodyHash: bodyHash(probe.Body),
+		})
+	}
 
 	// the model's proposed follow-ups land in the frontier at depth+1
 	if raw != nil {
@@ -364,7 +372,41 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 			})
 		}
 	}
-	return true
+
+	if err != nil {
+		return nil, true // transport failure: nothing to diff, next step
+	}
+	return &probeResult{Status: probe.Status, Headers: probe.Headers, Body: probe.Body, Duration: dur}, true
+}
+
+// handleSignals runs the baseline diff on one dispatched probe: every
+// raised signal becomes an immediate suspected finding (evidence attached),
+// a transcript + terminal line, and depth+1 follow-up candidates in the
+// frontier. Advisory only — suspected grade, never verdicts.
+func (a *Agent) handleSignals(opts Options, step int, spec *probeSpec, pr *probeResult, res *Result, fr *Frontier, tracker *signalTracker) {
+	if pr == nil {
+		return
+	}
+	for _, sig := range tracker.observe(spec.Method, spec.URL, *pr) {
+		line := sig.Kind + ": " + sig.Detail
+		_ = a.store.AddAgentLogKind(opts.ScanID, EventSignal, step, spec.Method, spec.URL, line, pr.Status, "", "")
+		a.emit(opts.Emitter, "scan", opts.ScanID, EventSignal, line, spec.URL, step, pr.Status)
+
+		f := a.signalFinding(opts.ScanID, spec, sig, *pr, step)
+		if err := a.store.AddFinding(f); err != nil {
+			continue
+		}
+		res.Discoveries++
+		findLine := f.Title + " — " + sig.Detail
+		_ = a.store.AddAgentLogKind(opts.ScanID, EventFind, step, spec.Method, spec.URL, findLine, pr.Status, "", "")
+		a.emit(opts.Emitter, "scan", opts.ScanID, EventFind, findLine, spec.URL, step, pr.Status)
+
+		for _, c := range signalFollowUps(spec.URL) {
+			c.Depth = spec.depth + 1
+			c.Parent = spec.URL
+			fr.Push(c)
+		}
+	}
 }
 
 // candidateWhy renders the why line for a frontier candidate.
