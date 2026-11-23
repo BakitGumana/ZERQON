@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,6 +94,10 @@ func newRun(st *storage.Store, target, workspaceID string, opts Options, ss *Scr
 		return nil, fmt.Errorf("record scrape: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	pagBudget := opts.MaxPages / paginationShare
+	if pagBudget < 4 {
+		pagBudget = 4
+	}
 	r := &Run{
 		id:         id,
 		target:     u.String(),
@@ -104,6 +109,9 @@ func newRun(st *storage.Store, target, workspaceID string, opts Options, ss *Scr
 		anonClient: anonClient,
 		authCookie: ss.Cookie,
 		bearer:     ss.Bearer,
+		router:     map[string]bool{},
+		lastSHA:    map[string]string{},
+		pagBudget:  pagBudget,
 		cancel:     cancel,
 		ctx:        ctx,
 	}
@@ -226,6 +234,7 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 			return
 		}
 		seen[u.String()] = true
+		r.noteKnown(u)
 		queue = append(queue, u)
 	}
 
@@ -262,7 +271,7 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 
 			u := queue[0]
 			queue = queue[1:]
-			if prefixCount[prefixKey(u)] >= pagesPerPrefix {
+			if prefixCount[prefixKey(u)] >= r.opts.PagesPerPrefix {
 				continue
 			}
 			r.setCurrent(u.String())
@@ -286,6 +295,8 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 			page.Kind = classifyPage(probe.Status, probe.Headers.Get("Content-Type"), body, page)
 			r.addBytes(int64(len(body)))
 			r.sniff.observe(probe.Headers, body, page.Links)
+			r.noteFetched(u)
+			r.mineRoutes(string(body))
 
 			htmlGz := []byte(nil)
 			if r.opts.RawHTML && page.Kind != kindAsset {
@@ -316,11 +327,26 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 				seenManifest[page.Manifest] = true
 				manifests = append(manifests, page.Manifest)
 			}
-			// follow only same-host page links; assets/external recorded not
-			// fetched. Enqueue through the same scope policy as the seeds:
-			// same host, target's scheme, fragment stripped — a "#!" anchor
-			// (bootstrap pattern) is the page itself, not a second fetch.
+			// pagination walk (C7): a content page carrying ?page=N&…
+			// enqueues N+1, bounded by the per-prefix cap, a run-level
+			// pagination budget, and duplicate-content early stop
+			if page.Kind == kindContent {
+				r.walkPagination(u, page, seen, enqueue)
+			}
+			// GET-form expansion (C7): a form with method=GET is a
+			// discovered parameterized endpoint the crawl would miss.
+			// Login pages count too — their GET forms are surface, and
+			// credential fields are never filled.
 			if page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin {
+				r.expandGETForms(u, page, seen, enqueue)
+			}
+			// follow only same-host page links; assets/external recorded not
+			// fetched. WAF-empty pages yield links too (C7): a challenge
+			// page that 200s with the real navigation is a dead end no more.
+			// Enqueue through the same scope policy as the seeds: same
+			// host, target's scheme, fragment stripped — a "#!" anchor
+			// (bootstrap pattern) is the page itself, not a second fetch.
+			if page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin || page.Kind == kindWAFEmpty {
 				for _, l := range page.Links {
 					if l.Kind != "page" || !l.Internal {
 						continue
@@ -361,6 +387,9 @@ var disallowRe = regexp.MustCompile(`(?im)^\s*Disallow:\s*(\S+)`)
 func (r *Run) probeDictionary(base *url.URL, extras []string, seen map[string]bool, enqueue func(*url.URL)) {
 	r.setStage("dictionary")
 	budget := r.opts.DictProbes
+	// generated routes (C7): SPA paths mined from the crawl join the
+	// robots blocklist as the highest-value extras
+	extras = append(extras, r.snapshotRoutes()...)
 	bases := dictBases(base)
 	tried := map[string]bool{} // core.RequestKey → dedupe across bases and sources
 	probed := 0
@@ -505,6 +534,125 @@ func prefixKey(u *url.URL) string {
 		}
 	}
 	return p // single-segment path: its own prefix
+}
+
+// pageParamRe matches the query keys a pagination walk follows.
+var pageParamRe = regexp.MustCompile(`^(page|p|pg|offset|start|from|pagina|page_id)$`)
+
+// walkPagination enqueues the next page of a paginated listing (C7): a
+// content page carrying ?page=N&… walks to N+1, bounded by the run-level
+// pagination budget (1/4 of the page budget) with duplicate-content early
+// stop — a page whose text hash equals its predecessor's ends the chain.
+func (r *Run) walkPagination(u *url.URL, page *Page, seen map[string]bool, enqueue func(*url.URL)) {
+	q := u.Query()
+	for _, k := range sortedQueryKeys(q) {
+		if !pageParamRe.MatchString(k) {
+			continue
+		}
+		n, err := strconv.Atoi(q.Get(k))
+		if err != nil || n < 0 {
+			continue
+		}
+		chain := prefixKey(u) + "?" + k
+		r.mu.Lock()
+		if prev, ok := r.lastSHA[chain]; ok && prev == page.TextSHA {
+			// identical content to the previous page: the listing is done
+			r.mu.Unlock()
+			return
+		}
+		r.lastSHA[chain] = page.TextSHA
+		r.pagUsed++
+		over := r.pagUsed > r.pagBudget
+		r.mu.Unlock()
+		if over {
+			return // pagination budget spent: the walk stops here
+		}
+		u2 := *u
+		q2 := url.Values{}
+		for k2, vs := range q {
+			for _, v2 := range vs {
+				if k2 == k && v2 == strconv.Itoa(n) {
+					q2.Add(k2, strconv.Itoa(n+1))
+				} else {
+					q2.Add(k2, v2)
+				}
+			}
+		}
+		u2.RawQuery = q2.Encode()
+		if !seen[u2.String()] {
+			enqueue(&u2)
+		}
+		return // one chain per page
+	}
+}
+
+// expandGETForms enqueues the parameterized endpoints GET forms reveal
+// (C7): action URL + one benign dummy value per field. Password fields
+// are never filled — the expansion discovers surface, not credentials.
+func (r *Run) expandGETForms(u *url.URL, page *Page, seen map[string]bool, enqueue func(*url.URL)) {
+	for _, f := range page.Forms {
+		if !strings.EqualFold(strings.TrimSpace(f.Method), "get") {
+			continue
+		}
+		target := u
+		if action := strings.TrimSpace(f.Action); action != "" {
+			a := sameHostURL(u, action)
+			if a == nil {
+				continue
+			}
+			target = a
+		}
+		q := url.Values{}
+		for _, fld := range f.Fields {
+			name := strings.TrimSpace(fld.Name)
+			if name == "" {
+				continue
+			}
+			if v := dummyValue(fld); v != "" {
+				q.Set(name, v)
+			}
+		}
+		if len(q) == 0 {
+			continue
+		}
+		u2 := *target
+		u2.RawQuery = q.Encode()
+		if !seen[u2.String()] {
+			enqueue(&u2)
+		}
+	}
+}
+
+// dummyValue picks a benign probe value for one form field.
+func dummyValue(f Field) string {
+	switch strings.ToLower(f.Type) {
+	case "email":
+		return "probe@example.com"
+	case "number":
+		return "1"
+	case "tel":
+		return "5558675309"
+	case "date":
+		return "2026-01-01"
+	case "password":
+		return "" // never fill credential fields
+	default:
+		return "zerqon-probe"
+	}
+}
+
+// sortedQueryKeys is a deterministic query-key order for walks.
+func sortedQueryKeys(q url.Values) []string {
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		keys = append(keys, k)
+	}
+	for i := 1; i < len(keys); i++ {
+		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
+			keys[j], keys[j-1] = keys[j-1], keys[j]
+		}
+	}
+	return keys
 }
 
 func gzBytes(b []byte) []byte {

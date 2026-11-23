@@ -271,6 +271,26 @@ export function ScraperScreen(props: {
         )}
       </div>
 
+      {/* coverage map (v3 C7): per-prefix fetched/known */}
+      {live?.coverage && Object.keys(live.coverage).length > 0 && (
+        <div className="panel" style={{ padding: "8px 12px", marginBottom: 10 }}>
+          <b className="small">Coverage</b>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 6 }}>
+            {Object.entries(live.coverage).sort((a, b) => a[0].localeCompare(b[0])).map(([prefix, c]) => {
+              const filled = Math.min(10, Math.round((c.fetched / Math.max(1, c.known)) * 10));
+              return (
+                <span key={prefix} className="mono small" title={`fetched ${c.fetched} of ${c.known} known under ${prefix}`}>
+                  {prefix} {c.fetched}/{c.known}{" "}
+                  <span style={{ letterSpacing: 1 }}>
+                    {"█".repeat(filled)}{"░".repeat(10 - filled)}
+                  </span>
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* past runs */}
       <h3 className="sect">Scrape runs</h3>
       <div className="panel">

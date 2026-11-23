@@ -21,16 +21,17 @@ import (
 // startScrape handles POST /api/scrape.
 func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Target        string `json:"target"`
-		WorkspaceID   string `json:"workspace_id"`
-		MaxPages      int    `json:"max_pages"`
-		MaxTotalMB    int    `json:"max_total_mb"`
-		RawHTML       bool   `json:"raw_html"`
-		ProbeAPIs     bool   `json:"probe_apis"`
-		ProbeParams   bool   `json:"probe_params"`
-		ProbeOpts     bool   `json:"probe_options"`
-		Harvest       *bool  `json:"harvest"`
-		DownloadFiles bool   `json:"download_files"`
+		Target         string `json:"target"`
+		WorkspaceID    string `json:"workspace_id"`
+		MaxPages       int    `json:"max_pages"`
+		MaxTotalMB     int    `json:"max_total_mb"`
+		PagesPerPrefix int    `json:"pages_per_prefix"` // 1..100, default 20 (C7)
+		RawHTML        bool   `json:"raw_html"`
+		ProbeAPIs      bool   `json:"probe_apis"`
+		ProbeParams    bool   `json:"probe_params"`
+		ProbeOpts      bool   `json:"probe_options"`
+		Harvest        *bool  `json:"harvest"`
+		DownloadFiles  bool   `json:"download_files"`
 		Collections []struct {
 			Select string            `json:"select"`
 			Views  map[string]string `json:"views"`
@@ -50,16 +51,17 @@ func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 		collections = append(collections, scraper.CollectionSpec{Select: c.Select, Views: c.Views})
 	}
 	st, err := s.Scrapes.Start(body.Target, body.WorkspaceID, scraper.Options{
-		MaxPages:      body.MaxPages,
-		MaxTotalMB:    body.MaxTotalMB,
-		RawHTML:       body.RawHTML,
-		ProbeAPIs:     body.ProbeAPIs,
-		ProbeParams:   body.ProbeParams,
-		ProbeOpts:     body.ProbeOpts,
-		Harvest:       body.Harvest,
-		DownloadFiles: body.DownloadFiles,
-		Collections:   collections,
-		DictProbes:    body.DictProbes,
+		MaxPages:       body.MaxPages,
+		MaxTotalMB:     body.MaxTotalMB,
+		PagesPerPrefix: body.PagesPerPrefix,
+		RawHTML:        body.RawHTML,
+		ProbeAPIs:      body.ProbeAPIs,
+		ProbeParams:    body.ProbeParams,
+		ProbeOpts:      body.ProbeOpts,
+		Harvest:        body.Harvest,
+		DownloadFiles:  body.DownloadFiles,
+		Collections:    collections,
+		DictProbes:     body.DictProbes,
 	}, &scraper.ScrapeSettings{
 		Rate:    body.Rate,
 		Timeout: body.Timeout,

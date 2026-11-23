@@ -569,6 +569,11 @@ export function authedURL(path: string): string {
 
 // ---- standalone website scraper (docs/scraper-plan.md) ----
 
+export type PrefixCoverage = {
+  fetched: number;
+  known: number;
+};
+
 export type ScrapeStatus = {
   status: string; // none | running | finished | stopped | failed
   stage?: string; // crawl | bundles | apis
@@ -583,6 +588,7 @@ export type ScrapeStatus = {
   started_at?: string | null;
   elapsed_seconds: number;
   stop_why?: string;
+  coverage?: Record<string, PrefixCoverage>; // per top-level prefix (C7)
 };
 
 export type ScrapeRow = {

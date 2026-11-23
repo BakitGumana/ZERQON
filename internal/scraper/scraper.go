@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -50,6 +51,7 @@ type CollectionSpec struct {
 type Options struct {
 	MaxPages      int              `json:"max_pages"`         // 1..500, default 50
 	MaxTotalMB    int              `json:"max_total_mb"`      // hard byte ceiling, default 200
+	PagesPerPrefix int             `json:"pages_per_prefix"`  // per-prefix page cap (1..100, default 20)
 	RawHTML       bool             `json:"raw_html"`          // store gzip'd HTML per page (default on)
 	ProbeAPIs     bool             `json:"probe_apis"`        // Stage C: same-host API walk (default on)
 	ProbeParams   bool             `json:"probe_params"`      // limit/skip/fields variants on 200 paths
@@ -75,6 +77,12 @@ func (o Options) normalize() Options {
 	if o.MaxTotalMB > 1024 {
 		o.MaxTotalMB = 1024
 	}
+	if o.PagesPerPrefix <= 0 {
+		o.PagesPerPrefix = pagesPerPrefix
+	}
+	if o.PagesPerPrefix > pagesPerPrefixMax {
+		o.PagesPerPrefix = pagesPerPrefixMax
+	}
 	if o.DictProbes <= 0 {
 		o.DictProbes = dictProbesDefault
 	}
@@ -96,10 +104,13 @@ const (
 	// Stage A
 	defaultMaxPages = 50
 	maxPagesHardCap = 500
-	pagesPerPrefix  = 20      // per path-prefix, stops calendar/search explosions
+	pagesPerPrefix  = 20      // per path-prefix, stops calendar/search explosions (option up to 100)
+	pagesPerPrefixMax = 100
+	paginationShare = 4       // pagination may spend 1/4 of the page budget (C7)
 	maxHTMLPerPage  = 2 << 20 // 2 MB of raw HTML stored per page
 	shellMaxBody    = 8 << 10 // a body under 8 KB can still be content; shells need the markers below
 	wafEmptyText    = 512     // "200 with no text" = WAF/bot page, not an empty site
+	maxRouterPaths  = 40      // SPA routes mined per run (C7)
 	// Stage B
 	maxBundles     = 20      // entry + discovered chunks
 	maxMapProbes   = 20      // .map attempts
@@ -239,6 +250,14 @@ type Status struct {	Status       string     `json:"status"`          // none | 
 	Started      *time.Time `json:"started_at,omitempty"`
 	Elapsed      float64    `json:"elapsed_seconds"`
 	StopWhy      string     `json:"stop_why,omitempty"` // operator | budget | error
+	Coverage     map[string]PrefixCoverage `json:"coverage,omitempty"` // per top-level prefix (C7)
+}
+
+// PrefixCoverage is one top-level path prefix's discovery ratio (C7):
+// fetched vs known — the coverage bars the console render.
+type PrefixCoverage struct {
+	Fetched int `json:"fetched"`
+	Known   int `json:"known"`
 }
 
 // ErrScrapeRunning is returned by Start when a scrape is already active;
@@ -314,6 +333,11 @@ type Run struct {
 	authCookie string             // present? drives the permission-map re-walk
 	bearer     string             // optional Authorization: Bearer value (memory-only)
 	sniff      stackSniffer       // stack fingerprints from crawled responses (dict order)
+	router     map[string]bool    // SPA routes mined from page markup (C7)
+	coverage   map[string]*PrefixCoverage // per top-level prefix (C7)
+	lastSHA    map[string]string  // pagination early-stop: chain key → last page SHA (C7)
+	pagUsed    int                // pagination requests spent (C7)
+	pagBudget  int                // = MaxPages / paginationShare (C7)
 	cancel     context.CancelFunc
 	ctx        context.Context
 
@@ -329,7 +353,47 @@ func (r *Run) snapshotLocked() Status {
 	if s.Started != nil {
 		s.Elapsed = time.Since(*s.Started).Seconds()
 	}
+	if len(r.coverage) > 0 {
+		s.Coverage = make(map[string]PrefixCoverage, len(r.coverage))
+		for p, c := range r.coverage {
+			if c != nil {
+				s.Coverage[p] = *c
+			}
+		}
+	}
 	return s
+}
+
+// noteKnown records a URL as discovered under its top-level prefix (C7).
+func (r *Run) noteKnown(u *url.URL) {
+	p := prefixKey(u)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.coverage == nil {
+		r.coverage = map[string]*PrefixCoverage{}
+	}
+	c := r.coverage[p]
+	if c == nil {
+		c = &PrefixCoverage{}
+		r.coverage[p] = c
+	}
+	c.Known++
+}
+
+// noteFetched records one successful fetch under its prefix (C7).
+func (r *Run) noteFetched(u *url.URL) {
+	p := prefixKey(u)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.coverage == nil {
+		r.coverage = map[string]*PrefixCoverage{}
+	}
+	c := r.coverage[p]
+	if c == nil {
+		c = &PrefixCoverage{}
+		r.coverage[p] = c
+	}
+	c.Fetched++
 }
 
 func (r *Run) setStage(stage string) {
