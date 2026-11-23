@@ -126,6 +126,9 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
   const [writes, setWrites] = useState(false);
   const [approveEach, setApproveEach] = useState(true);
   const [resume, setResume] = useState(false);
+  const [oobDomain, setOobDomain] = useState(() => {
+    try { return localStorage.getItem("zerqon.oobDomain") ?? ""; } catch { return ""; }
+  });
   const [busyScan, setBusyScan] = useState(false);
 
   // ---- crawl agent form ----
@@ -148,6 +151,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
   const startScanAgent = async () => {
     if (!scanId) return;
     setBusyScan(true);
+    try { localStorage.setItem("zerqon.oobDomain", oobDomain); } catch { /* ignore */ }
     try {
       await api.startAgent(scanId, {
         max_steps: steps,
@@ -156,6 +160,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         resume,
         allow_writes: writes,
         approve_each: approveEach,
+        oob_domain: oobDomain.trim() || undefined,
       });
       showToast("scan agent started — watch it think below", "ok");
       props.onStarted(scanId, "scan");
@@ -220,6 +225,11 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         <label className="perm mono" style={{ padding: 0 }}>
           <input type="checkbox" checked={resume} onChange={(e) => setResume(e.target.checked)} />
           resume the last checkpointed frontier
+        </label>
+        <label className="set-card-label">
+          OOB canary domain (optional — detects SSRF/blind callbacks out-of-band)
+          <input type="text" value={oobDomain} placeholder="tunnel.example.com"
+            onChange={(e) => setOobDomain(e.target.value)} />
         </label>
         <button className="btn-primary" style={{ marginTop: 8 }} disabled={busyScan || !scanId} onClick={() => void startScanAgent()}>
           ▶ Start scan agent

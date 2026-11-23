@@ -20,6 +20,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/oob"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
@@ -55,6 +56,11 @@ type Options struct {
 	// Emitter receives one event per transcript line (v3 C3): the live
 	// feed for the Mission Control terminal. nil = silent.
 	Emitter Emitter
+
+	// OOB (v3 C5): the run's out-of-band callback listener + the canary
+	// domain it serves. nil/empty = no OOB detection for this run.
+	OOB       core.OOBRecorder
+	OOBDomain string
 	// ApproveEach: pause for operator approval before every non-GET probe.
 	// Pending is called with the proposed probe; it blocks until the
 	// operator decides or the run is cancelled. nil = no approval gate.
@@ -83,6 +89,12 @@ type Agent struct {
 	scope       *core.Scope
 	target      string
 	AllowWrites bool
+
+	// out-of-band canary (C5): one id per run, exposed to the model in
+	// the case file, polled after every probe
+	oobCanary   string
+	oobDomain   string
+	oobConsumed int
 }
 
 // New wires an agent for one scan: the model client, a scoped HTTP client
@@ -134,6 +146,12 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		maxSteps = HardMaxSteps
 	}
 	a.AllowWrites = opts.AllowWrites
+	if opts.OOB != nil {
+		if id, cerr := oob.NewCanary(); cerr == nil {
+			a.oobCanary = id
+			a.oobDomain = strings.TrimSpace(opts.OOBDomain)
+		}
+	}
 
 	res := &Result{ScanID: opts.ScanID, Model: a.model.Model()}
 	var recent []probeRecord
@@ -188,6 +206,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 			}
 			if pr, ok := a.sendProbe(ctx, opts, step, spec, nil, res, &recent, fr); ok {
 				a.handleSignals(opts, step, spec, pr, res, fr, tracker)
+				a.handleOOB(opts, step, spec, res)
 				failures = 0
 				continue
 			}
@@ -256,6 +275,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 
 		if pr, ok := a.sendProbe(ctx, opts, step, spec, raw, res, &recent, fr); ok {
 			a.handleSignals(opts, step, spec, pr, res, fr, tracker)
+			a.handleOOB(opts, step, spec, res)
 			continue
 		}
 		if ctx.Err() != nil {

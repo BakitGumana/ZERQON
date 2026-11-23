@@ -134,6 +134,18 @@ func (a *Agent) agentCaseFile(scanID string, recent []probeRecord, objective str
 	if o := strings.TrimSpace(objective); o != "" {
 		fmt.Fprintf(&b, `"objective":%s,`, jstr(truncate(o, 300)))
 	}
+	if a.oobCanary != "" {
+		// v3 C5: the run's OOB canary — the model may embed it in any
+		// parameter to detect out-of-band fetches (SSRF, blind callbacks)
+		hint := "embed this canary in any parameter or URL; if the target fetches it, the callback is detected and confirmed immediately"
+		if a.oobDomain != "" {
+			hint += " (forms: http://" + a.oobCanary + "." + a.oobDomain + "/ or http://" + a.oobDomain + "/" + a.oobCanary + ")"
+		} else {
+			hint += " (path form: the callback path starts with /" + a.oobCanary + ")"
+		}
+		fmt.Fprintf(&b, `"oob_canary":{"id":%s,"domain":%s,"how":%s},`,
+			jstr(a.oobCanary), jstr(a.oobDomain), jstr(truncate(hint, 300)))
+	}
 	fmt.Fprintf(&b, `"target":%s,"known_findings":[`, jstr(truncate(a.target, 200)))
 	n := 0
 	for _, f := range findings {

@@ -1058,7 +1058,7 @@ export const api = {
   // terminal renders these as they stream over /api/agents/stream
   scanAgent: (id: string) =>
     req<{ job: AgentRunJob | null; log: AgentLogRow[]; summary: string; pending: AgentPendingProbe | null }>(`/api/scans/${id}/agent`),
-  startAgent: (id: string, body: { max_steps?: number; objective?: string; max_depth?: number; branch_budget?: number; resume?: boolean; allow_writes?: boolean; approve_each?: boolean }) =>
+  startAgent: (id: string, body: { max_steps?: number; objective?: string; max_depth?: number; branch_budget?: number; resume?: boolean; allow_writes?: boolean; approve_each?: boolean; oob_domain?: string; oob_listen?: string }) =>
     req<AgentRunJob>(`/api/scans/${id}/agent`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/agent"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/oob"
 )
 
 // agentRunJob is the live status of one agent run.
@@ -63,7 +65,8 @@ func (s *Server) postScanAgent(w http.ResponseWriter, r *http.Request) {
 
 // agentStartBody is the POST /agent payload. Objective/MaxDepth/
 // BranchBudget steer the frontier (C2); Resume restores the checkpointed
-// frontier from the scan metadata instead of a cold start.
+// frontier from the scan metadata instead of a cold start. OOBDomain
+// starts the run's out-of-band callback listener (C5).
 type agentStartBody struct {
 	MaxSteps     int    `json:"max_steps"`
 	Objective    string `json:"objective"`
@@ -72,6 +75,8 @@ type agentStartBody struct {
 	Resume       bool   `json:"resume"`
 	AllowWrites  bool   `json:"allow_writes"`
 	ApproveEach  bool   `json:"approve_each"`
+	OOBDomain    string `json:"oob_domain"`
+	OOBListen    string `json:"oob_listen"`
 }
 
 // launchAgent validates, registers and starts one agent run.
@@ -163,6 +168,26 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 		}
 		defer func() { <-sem }()
 		job.State = "running"
+
+		// out-of-band listener for this run (v3 C5): the operator supplies
+		// the canary domain; the agent exposes the canary to the model and
+		// polls for callbacks after every probe
+		var oobRec core.OOBRecorder
+		if domain := strings.TrimSpace(body.OOBDomain); domain != "" {
+			addr := body.OOBListen
+			if addr == "" {
+				addr = "127.0.0.1:8943"
+			}
+			ln := oob.New(addr)
+			ln.Domain = domain
+			if err := ln.Start(); err != nil {
+				// no callbacks without a bound port; the run continues on
+			} else {
+				oobRec = ln
+				defer ln.Close()
+			}
+		}
+
 		a, err := agent.New(s.Store, client, cfg, scan.Target)
 		if err != nil {
 			s.finishAgentJob(job, nil, err.Error())
@@ -173,7 +198,9 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 			Objective: body.Objective, MaxDepth: body.MaxDepth,
 			BranchBudget: body.BranchBudget, Resume: body.Resume,
 			AllowWrites: allowWrites, ApproveEach: job.ApproveEach, Pending: job.PendingFn,
-			Emitter: func(ev agent.AgentEvent) { hub.publish(ev) },
+			Emitter:   func(ev agent.AgentEvent) { hub.publish(ev) },
+			OOB:       oobRec,
+			OOBDomain: body.OOBDomain,
 		})
 		s.finishAgentJob(job, res, errString(rerr))
 	}()

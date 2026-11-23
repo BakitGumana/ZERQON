@@ -331,6 +331,65 @@ func (a *Agent) signalFinding(scanID string, spec *probeSpec, sig Signal, pr pro
 	}
 }
 
+// handleOOB polls the run's canary after a probe: callbacks that arrived
+// since the last poll attribute to this probe (delayed callbacks attribute
+// to the latest — the best available approximation) and raise an immediate
+// finding at confidence 0.8. One oob finding per path per run.
+func (a *Agent) handleOOB(opts Options, step int, spec *probeSpec, res *Result) {
+	if opts.OOB == nil || a.oobCanary == "" {
+		return
+	}
+	hits := opts.OOB.PollOOB(a.oobCanary)
+	if len(hits) <= a.oobConsumed {
+		a.oobConsumed = len(hits)
+		return
+	}
+	fresh := hits[a.oobConsumed:]
+	a.oobConsumed = len(hits)
+
+	path := pathOf(spec.URL)
+	detail := fmt.Sprintf("%d out-of-band callback(s) received on canary %s", len(fresh), a.oobCanary)
+	f := &core.Finding{
+		ID:          uuid.NewString(),
+		ScanID:      opts.ScanID,
+		Title:       truncate("[AI agent] oob-callback on "+path, 160),
+		Severity:    core.SevLow,
+		Verdict:     core.VerdictSuspected,
+		Confidence:  0.8,
+		Asset:       truncate(spec.URL, 200),
+		Module:      "ai_agent",
+		Description: truncate(detail+" — the target fetched the agent's canary while it probed "+spec.URL+". Strong lead for SSRF or blind injection; confirm the vector by hand.", 300),
+		Remediation: "Reproduce in the Repeater with the same canary; identify which parameter caused the target to call out.",
+		Tags:        []string{"ai-agent", "oob", "signal", "unverified"},
+		Fingerprint: agentFingerprint("oob-callback|"+path, spec.URL),
+		Evidence: []core.Evidence{
+			{Kind: "request", Content: fmt.Sprintf("%s %s", spec.Method, spec.URL),
+				Metadata: map[string]string{"step": strconv.Itoa(step), "why": spec.Why}},
+			{Kind: "timeline", Content: detail,
+				Metadata: map[string]string{"canary": a.oobCanary}},
+		},
+	}
+	for i, h := range fresh {
+		if i >= 3 {
+			break
+		}
+		f.Evidence = append(f.Evidence, core.Evidence{
+			Kind: "note", Content: fmt.Sprintf("callback from %s: %s", h.Source, h.Detail),
+			Metadata: map[string]string{"canary": h.ID},
+		})
+	}
+
+	line := "oob-callback: " + detail
+	_ = a.store.AddAgentLogKind(opts.ScanID, EventSignal, step, spec.Method, spec.URL, line, 0, "", "")
+	a.emit(opts.Emitter, "scan", opts.ScanID, EventSignal, line, spec.URL, step, 0)
+	if err := a.store.AddFinding(f); err == nil {
+		res.Discoveries++
+		findLine := f.Title + " — " + detail
+		_ = a.store.AddAgentLogKind(opts.ScanID, EventFind, step, spec.Method, spec.URL, findLine, 0, "", "")
+		a.emit(opts.Emitter, "scan", opts.ScanID, EventFind, findLine, spec.URL, step, 0)
+	}
+}
+
 // clusterRecent collapses identical responses in the model's recent-probe
 // window: the first occurrence carries the digest, later identical ones
 // collapse into it ("×N identical"). Order is preserved.

@@ -102,8 +102,12 @@ func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("zerqon oob\n"))
 }
 
-// Poll returns recorded hits for a canary ID.
+// Poll returns recorded hits for a canary ID. Nil-receiver safe: a
+// listener that failed to start reads as "no callbacks" everywhere.
 func (l *Listener) Poll(id string) []Hit {
+	if l == nil {
+		return nil
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return append([]Hit{}, l.hits[id]...)
