@@ -201,28 +201,6 @@ var (
 	sitemapLocRe  = regexp.MustCompile(`(?is)<loc>\s*([^<\s]+)\s*</loc>`)
 )
 
-// pathDict is the compact common-path dictionary Stage A probes once the
-// link graph dries up. Hidden-but-public surfaces — an admin panel, a
-// backup directory, a debug script, an open file dump — are exactly what
-// a target "exposes", yet nothing links to them and no sitemap lists
-// them. Directories carry trailing slashes (an Apache /images 404s where
-// /images/ lists).
-var pathDict = []string{
-	// directories
-	"admin/", "administrator/", "api/", "app/", "assets/", "backup/", "beta/",
-	"data/", "db/", "dev/", "docs/", "downloads/", "files/", "images/",
-	"img/", "internal/", "media/", "old/", "private/", "static/", "staging/",
-	"test/", "uploads/",
-	// common scripts (PHP hosts are the recurring case)
-	"admin.php", "config.php", "dashboard.php", "db.php", "home.php",
-	"info.php", "install.php", "list.php", "login.php", "main.php",
-	"phpinfo.php", "register.php", "registration.php", "search.php",
-	"sign-up.php", "signup.php", "status.php", "test.php", "upload.php",
-	"user.php", "view.php",
-	// high-value recon paths
-	".env", ".git/HEAD", "server-status",
-}
-
 // stageCrawl BFS-crawls same-host pages, persisting digests + HTML as it
 // goes. It returns the collected same-host script URLs (Stage B input) and
 // manifest URLs (fetched at the end, off the critical path).
@@ -307,6 +285,7 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 			page.Code = probe.Status
 			page.Kind = classifyPage(probe.Status, probe.Headers.Get("Content-Type"), body, page)
 			r.addBytes(int64(len(body)))
+			r.sniff.observe(probe.Headers, body, page.Links)
 
 			htmlGz := []byte(nil)
 			if r.opts.RawHTML && page.Kind != kindAsset {
@@ -367,42 +346,61 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 // disallowRe matches one robots.txt Disallow path (no wildcards).
 var disallowRe = regexp.MustCompile(`(?im)^\s*Disallow:\s*(\S+)`)
 
-// probeDictionary GETs the common-path dictionary plus robots.txt Disallow
+// probeDictionary GETs the multi-stack dictionary plus robots.txt Disallow
 // paths — the discovery pass for surfaces that are public but linked from
-// nowhere. Probes are plain GETs under the same rate/timeout/scope as the
-// crawl; ONLY live responses are enqueued for the normal crawl (classify,
-// digest, link-follow). Misses (404s, transport errors) leave no trace in
-// the dump — the probe itself was the request.
+// nowhere. v3 C1: probe order robots extras → DETECTED stacks (the
+// sniffer's verdict from the crawl) → general dirs → config paths → the
+// remaining stacks' lists; every candidate is tried at root AND under the
+// target's own subpath (/app/ target → /app/admin/ AND /admin/); candidates
+// dedupe by request key (core.RequestKey — the same format the agent
+// frontier uses) so no source double-spends the budget. Probes are plain
+// GETs under the same rate/timeout/scope as the crawl; ONLY live responses
+// are enqueued for the normal crawl (classify, digest, link-follow).
+// Misses (404s, transport errors) leave no trace in the dump — the probe
+// itself was the request.
 func (r *Run) probeDictionary(base *url.URL, extras []string, seen map[string]bool, enqueue func(*url.URL)) {
 	r.setStage("dictionary")
+	budget := r.opts.DictProbes
+	bases := dictBases(base)
+	tried := map[string]bool{} // core.RequestKey → dedupe across bases and sources
 	probed := 0
 	probe := func(path string) {
-		if probed >= maxDictProbes || r.ctx.Err() != nil {
-			return
+		for _, bp := range bases {
+			if probed >= budget || r.ctx.Err() != nil {
+				return
+			}
+			u, err := url.Parse(base.String())
+			if err != nil {
+				return
+			}
+			u.Path = bp + path
+			u.RawQuery = ""
+			key, kerr := core.RequestKey("GET", u.String())
+			if kerr != nil {
+				return
+			}
+			if tried[key] {
+				continue
+			}
+			tried[key] = true
+			if u.String() == base.String() || seen[u.String()] {
+				continue // already crawled (or the target itself): deduped, no spend
+			}
+			probed++
+			// NOTE: seen is only read here — enqueue owns the marking, and it
+			// dedupes against the same map
+			r.setCurrent(u.String())
+			resp, err := r.client.Get(r.ctx, u.String(), r.baseHeaders())
+			if err != nil || resp.Status >= 400 {
+				continue // miss: the dump stays clean
+			}
+			enqueue(u)
 		}
-		u, err := url.Parse(base.String())
-		if err != nil {
-			return
-		}
-		u.Path = path
-		u.RawQuery = ""
-		if u.String() == base.String() || seen[u.String()] {
-			return // already crawled (or the target itself)
-		}
-		probed++
-		// NOTE: seen is only read here — enqueue owns the marking, and it
-		// dedupes against the same map
-		r.setCurrent(u.String())
-		resp, err := r.client.Get(r.ctx, u.String(), r.baseHeaders())
-		if err != nil || resp.Status >= 400 {
-			return // miss: the dump stays clean
-		}
-		enqueue(u)
 	}
-	for _, p := range pathDict {
-		probe("/" + p)
-	}
-	for _, p := range extras {
+	for _, p := range dictCandidates(extras, r.sniff.detected()) {
+		if probed >= budget || r.ctx.Err() != nil {
+			break
+		}
 		probe(p)
 	}
 	if r.ctx.Err() == nil {

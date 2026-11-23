@@ -31,14 +31,15 @@ func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 		ProbeOpts     bool   `json:"probe_options"`
 		Harvest       *bool  `json:"harvest"`
 		DownloadFiles bool   `json:"download_files"`
-		Collections   []struct {
+		Collections []struct {
 			Select string            `json:"select"`
 			Views  map[string]string `json:"views"`
 		} `json:"collections"`
-		Rate    float64 `json:"rate"`
-		Timeout float64 `json:"timeout"`
-		Cookie  string  `json:"cookie"`
-		Bearer  string  `json:"bearer"`
+		DictProbes int     `json:"dict_probes"` // 10..300, default 120
+		Rate       float64 `json:"rate"`
+		Timeout    float64 `json:"timeout"`
+		Cookie     string  `json:"cookie"`
+		Bearer     string  `json:"bearer"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Target) == "" {
 		writeErr(w, http.StatusBadRequest, "need target")
@@ -58,6 +59,7 @@ func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 		Harvest:       body.Harvest,
 		DownloadFiles: body.DownloadFiles,
 		Collections:   collections,
+		DictProbes:    body.DictProbes,
 	}, &scraper.ScrapeSettings{
 		Rate:    body.Rate,
 		Timeout: body.Timeout,

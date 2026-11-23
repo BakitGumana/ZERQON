@@ -25,6 +25,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +57,7 @@ type Options struct {
 	Harvest       *bool            `json:"harvest,omitempty"` // harvest pass (default on)
 	DownloadFiles bool             `json:"download_files"`    // opt-in document downloads (default off)
 	Collections   []CollectionSpec `json:"collections,omitempty"`
+	DictProbes    int              `json:"dict_probes"` // Stage A dictionary GETs (10..300, default 120)
 }
 
 // normalize fills defaults and clamps extremes so a bad request cannot
@@ -71,6 +74,15 @@ func (o Options) normalize() Options {
 	}
 	if o.MaxTotalMB > 1024 {
 		o.MaxTotalMB = 1024
+	}
+	if o.DictProbes <= 0 {
+		o.DictProbes = dictProbesDefault
+	}
+	if o.DictProbes < dictProbesMin {
+		o.DictProbes = dictProbesMin
+	}
+	if o.DictProbes > dictProbesMax {
+		o.DictProbes = dictProbesMax
 	}
 	return o
 }
@@ -96,10 +108,14 @@ const (
 	maxAPIPaths     = 25 // one GET per candidate path
 	maxParamsPerPth = 4  // param variants per responding path
 	maxParamProbes  = 40 // total param GETs
-	// Stage A dictionary: one GET per common path — hidden-but-public
-	// pages (an admin panel, a backup dir, a debug script) are linked
-	// from nowhere, so no crawl or sitemap can find them
-	maxDictProbes = 50
+	// Stage A dictionary (v3 C1): one GET per common path — hidden-but-
+	// public pages (an admin panel, a backup dir, a debug script) are
+	// linked from nowhere, so no crawl or sitemap can find them. Budget is
+	// an operator option (Options.DictProbes): multi-stack lists + subpath
+	// expansion need far more than the old flat 50.
+	dictProbesDefault = 120
+	dictProbesMin     = 10
+	dictProbesMax     = 300
 	// Stage A harvest: what one run may record. Caps are the safety
 	// story; the tests assert them.
 	maxTablesPerPage  = 20
@@ -118,9 +134,99 @@ const (
 	// seeds always fetched: target, robots.txt, sitemap.xml, manifest.json
 )
 
+// stackSniffer collects light stack fingerprints from every crawled
+// response — headers, body markers, link suffixes — so the dictionary pass
+// can lead with the DETECTED stack instead of burning its budget on a
+// flat, PHP-weighted list (v3 C1: a Node target used to score zero hits).
+// It is deliberately cheap: substring checks only, no parsing.
+type stackSniffer struct {
+	mu   sync.Mutex
+	hits map[string]int
+}
+
+func (s *stackSniffer) bump(stack string) {
+	if s.hits == nil {
+		s.hits = map[string]int{}
+	}
+	s.hits[stack]++
+}
+
+// observe folds one crawled response into the fingerprint.
+func (s *stackSniffer) observe(h http.Header, body []byte, links []Link) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	powered := strings.ToLower(h.Get("X-Powered-By"))
+	server := strings.ToLower(h.Get("Server"))
+	switch {
+	case strings.Contains(powered, "php"):
+		s.bump("php")
+	case strings.Contains(powered, "asp.net"):
+		s.bump("aspnet")
+	case strings.Contains(powered, "express"), strings.Contains(powered, "next.js"):
+		s.bump("node")
+	case strings.Contains(powered, "servlet"), strings.Contains(powered, "jsp"):
+		s.bump("java")
+	}
+	if strings.Contains(server, "iis") || strings.Contains(server, "asp.net") || h.Get("X-AspNet-Version") != "" {
+		s.bump("aspnet")
+	}
+	for _, c := range h.Values("Set-Cookie") {
+		if strings.Contains(strings.ToLower(c), "phpsessid") {
+			s.bump("php")
+		}
+	}
+	lb := strings.ToLower(string(body))
+	for _, m := range []struct {
+		sub   string
+		stack string
+	}{
+		{"wp-content", "php"}, {"wp-json", "php"}, {"wp-login", "php"},
+		{"__next_data__", "node"}, {"/_next/", "node"}, {"__nuxt", "node"},
+		{"jsessionid", "java"}, {".jsp", "java"},
+		{"csrfmiddlewaretoken", "python"}, {"werkzeug", "python"}, {"flask", "python"},
+	} {
+		if strings.Contains(lb, m.sub) {
+			s.bump(m.stack)
+		}
+	}
+	for _, l := range links {
+		if strings.HasSuffix(strings.ToLower(l.Href), ".php") {
+			s.bump("php")
+		}
+	}
+}
+
+// detected returns stacks with at least one hit, most hits first, name as
+// the deterministic tiebreak — the dictionary pass probes matched lists in
+// exactly this order.
+func (s *stackSniffer) detected() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	type hit struct {
+		stack string
+		n     int
+	}
+	var out []hit
+	for k, n := range s.hits {
+		if n > 0 {
+			out = append(out, hit{k, n})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].n != out[j].n {
+			return out[i].n > out[j].n
+		}
+		return out[i].stack < out[j].stack
+	})
+	res := make([]string, 0, len(out))
+	for _, h := range out {
+		res = append(res, h.stack)
+	}
+	return res
+}
+
 // Status is a live snapshot of the active (or last) scrape. The UI polls it.
-type Status struct {
-	Status       string     `json:"status"`          // none | running | finished | stopped | failed
+type Status struct {	Status       string     `json:"status"`          // none | running | finished | stopped | failed
 	Stage        string     `json:"stage,omitempty"` // crawl | bundles | apis
 	ScrapeID     string     `json:"scrape_id,omitempty"`
 	Target       string     `json:"target,omitempty"`
@@ -207,6 +313,7 @@ type Run struct {
 	anonClient *httpclient.Client // never carries the session — the anonymous walk
 	authCookie string             // present? drives the permission-map re-walk
 	bearer     string             // optional Authorization: Bearer value (memory-only)
+	sniff      stackSniffer       // stack fingerprints from crawled responses (dict order)
 	cancel     context.CancelFunc
 	ctx        context.Context
 
