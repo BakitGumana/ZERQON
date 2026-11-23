@@ -30,6 +30,11 @@ const (
 	HardMaxSteps      = 120
 	DefaultSnippetCap = 400
 	MaxDiscoveries    = 15
+	// rate: an operator range, not a hardcoded ceiling (v3 C6) — the
+	// politeness floor is 0.5 req/s and auto-backoff guards the rest
+	DefaultRate    = 1.0
+	MinAgentRate   = 0.5
+	MaxAgentRate   = 10.0
 )
 
 // ErrRefused accumulates when the model keeps producing invalid probes; the
@@ -41,13 +46,21 @@ type Options struct {
 	ScanID   string
 	MaxSteps int
 
-	// Steering (v3 C2/C6): the objective shapes the prompt; depth and
-	// branch caps shape the frontier (0 = defaults 3 / 8). Resume
-	// restores the last checkpointed frontier instead of starting fresh.
+	// Steering (v3 C2/C6): the objective shapes the prompt (ObjectiveRef
+	// lets the console edit it mid-run); depth and branch caps shape the
+	// frontier (0 = per-mode defaults: survey d2/b8, deep d4/b16); Rate
+	// is the operator's req/s choice (0.5–10, 0 = default 1). Resume
+	// restores the last checkpointed frontier; Frontier hands in a
+	// pre-built queue so the console can pin into it live.
+	Mode         string // survey (default) | deep
+	Rate         float64
 	Objective    string
+	ObjectiveRef *string
 	MaxDepth     int
 	BranchBudget int
+	Frontier     *Frontier
 	Resume       bool
+	DeltaFrom    string // previous run's scan id: its probed URLs seed the frontier
 
 	// Tier 2 (6b): write methods. A plain capability switch the operator
 	// flips at start; the dispatcher refuses writes without AllowWrites.
@@ -61,11 +74,32 @@ type Options struct {
 	// domain it serves. nil/empty = no OOB detection for this run.
 	OOB       core.OOBRecorder
 	OOBDomain string
+
 	// ApproveEach: pause for operator approval before every non-GET probe.
 	// Pending is called with the proposed probe; it blocks until the
 	// operator decides or the run is cancelled. nil = no approval gate.
 	ApproveEach bool
 	Pending     func(*PendingProbe) (bool, error)
+}
+
+// ResolveCaps resolves the frontier caps from the run's mode and any
+// explicit operator overrides (v3 C6): survey d2/b8, deep d4/b16.
+func ResolveCaps(mode string, maxDepth, branchBudget int) (int, int) {
+	if maxDepth <= 0 {
+		if mode == "deep" {
+			maxDepth = 4
+		} else {
+			maxDepth = 2
+		}
+	}
+	if branchBudget <= 0 {
+		if mode == "deep" {
+			branchBudget = 16
+		} else {
+			branchBudget = 8
+		}
+	}
+	return maxDepth, branchBudget
 }
 
 // Result summarizes one agent run.
@@ -95,11 +129,16 @@ type Agent struct {
 	oobCanary   string
 	oobDomain   string
 	oobConsumed int
+
+	// response clustering (C6): body-hash → times seen this run
+	hashCounts map[string]int
 }
 
 // New wires an agent for one scan: the model client, a scoped HTTP client
 // built from the scan's target, and the scope used for every validation.
-func New(st *storage.Store, model llm.Client, cfg llm.Config, target string) (*Agent, error) {
+// The optional rate is the operator's req/s choice (clamped 0.5–10;
+// unset = the polite default 1) — a range, not a ceiling (v3 C6).
+func New(st *storage.Store, model llm.Client, cfg llm.Config, target string, rate ...float64) (*Agent, error) {
 	if st == nil || model == nil {
 		return nil, fmt.Errorf("agent: nil store or model")
 	}
@@ -110,10 +149,21 @@ func New(st *storage.Store, model llm.Client, cfg llm.Config, target string) (*A
 	if err != nil {
 		return nil, fmt.Errorf("agent: scope: %w", err)
 	}
+	r := DefaultRate
+	if len(rate) > 0 && rate[0] > 0 {
+		r = rate[0]
+	}
+	if r < MinAgentRate {
+		r = MinAgentRate
+	}
+	if r > MaxAgentRate {
+		r = MaxAgentRate
+	}
 	settings := core.DefaultSettings()
 	settings.Target = target
 	settings.Mode = core.ModeSafe
-	settings.Rate = 1 // the agent is deliberately slow and polite
+	settings.Rate = r
+	settings.AutoBackoff = true // 403/429/503 → back off and retry politely
 	settings.Concurrency = 1
 	settings.Timeout = 12
 	settings.MaxRedirects = 3
@@ -124,7 +174,8 @@ func New(st *storage.Store, model llm.Client, cfg llm.Config, target string) (*A
 	}
 	http.SetScope(scope)
 	cfg.Normalize()
-	return &Agent{store: st, model: model, http: http, cfg: cfg, scope: scope, target: target}, nil
+	return &Agent{store: st, model: model, http: http, cfg: cfg, scope: scope, target: target,
+		hashCounts: map[string]int{}}, nil
 }
 
 // Run executes the loop until the step cap, the stop signal, or three
@@ -157,13 +208,31 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 	var recent []probeRecord
 	failures := 0
 
-	// frontier (v3 C2): findings seed it, the model's follow-ups fill it,
-	// and Options.Resume restores the last checkpoint instead of a cold start
-	fr := NewFrontier(opts.MaxDepth, opts.BranchBudget)
+	// frontier (v3 C2/C6): the console may hand in a pre-built queue (it
+	// pins into it live); findings seed it, the model's follow-ups fill
+	// it, the previous run's probes seed it again (delta), and Resume
+	// restores the last checkpoint instead of a cold start
+	depth, budget := ResolveCaps(opts.Mode, opts.MaxDepth, opts.BranchBudget)
+	fr := opts.Frontier
+	if fr == nil {
+		fr = NewFrontier(depth, budget)
+	}
 	if opts.Resume && scan.Metadata != nil {
 		if cp := scan.Metadata["ai_agent_frontier"]; cp != "" {
 			if err := fr.Restore([]byte(cp)); err != nil {
 				res.noteError("resume: " + err.Error())
+			}
+		}
+	}
+	if opts.DeltaFrom != "" {
+		// delta seeds (C6): every URL the previous run probed is a known
+		// surface — re-probing it under a new session/delta is the point
+		if rows, derr := a.store.ListAgentLog(opts.DeltaFrom, 200); derr == nil {
+			for _, r := range rows {
+				if u := strings.TrimSpace(r.URL); u != "" {
+					fr.Push(Candidate{URL: u, Depth: 0, Source: "delta",
+						Reason: "probed by the previous run — re-check under current conditions"})
+				}
 			}
 		}
 	}
@@ -181,6 +250,10 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 	tracker := newSignalTracker()
+	objective := strings.TrimSpace(opts.Objective)
+	if opts.ObjectiveRef != nil {
+		objective = strings.TrimSpace(*opts.ObjectiveRef) // live-editable (C6)
+	}
 
 	for step := 1; step <= maxSteps; step++ {
 		if ctx.Err() != nil {
@@ -218,7 +291,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 
 		// 1b. frontier empty: the model free-proposes (it is the candidate
 		// generator); its follow-ups land in the frontier at depth+1
-		raw, err := a.nextProbe(ctx, opts.ScanID, recent, opts.Objective, fr)
+		raw, err := a.nextProbe(ctx, opts.ScanID, recent, objective, fr)
 		if err != nil {
 			if ctx.Err() != nil {
 				res.Stopped = "cancelled"
@@ -354,6 +427,7 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 	dur := time.Since(started)
 
 	status, snippet, reqErr := 0, "", ""
+	var bh string
 	if err != nil {
 		reqErr = err.Error()
 		if ctx.Err() != nil { // operator pressed Stop mid-probe
@@ -362,7 +436,11 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 		}
 	} else {
 		status = probe.Status
-		snippet = truncate(probe.Body, DefaultSnippetCap)
+		// structured digest (v3 C6): shape + signatures + cookie NAMES +
+		// cluster count, with a brief excerpt — never a raw body slice
+		bh = bodyHash(probe.Body)
+		a.hashCounts[bh]++
+		snippet = buildDigest(status, probe.Headers, probe.Body, a.hashCounts[bh])
 	}
 
 	// the transcript is the audit trail
@@ -375,7 +453,7 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 	if err == nil {
 		*recent = appendRecent(*recent, probeRecord{
 			URL: spec.URL, Why: spec.Why, Status: status,
-			Snippet: modelSnippet(snippet, reqErr), BodyHash: bodyHash(probe.Body),
+			Snippet: modelSnippet(snippet, reqErr), BodyHash: bh,
 		})
 	}
 

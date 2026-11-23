@@ -260,6 +260,11 @@ func (a *Agent) summarize(ctx context.Context, scanID string, res *Result, em Em
 			Description: truncate(strings.TrimSpace(d.Why), 300),
 			Tags:        []string{"ai-agent", "unverified"},
 			Fingerprint: agentFingerprint(title, d.URL),
+			Evidence: []core.Evidence{
+				{Kind: "request", Content: "GET " + truncate(strings.TrimSpace(d.URL), 200)},
+				{Kind: "note", Content: curlFor("GET", strings.TrimSpace(d.URL), "", nil),
+					Metadata: map[string]string{"format": "curl"}},
+			},
 		}
 		if err := a.store.AddFinding(f); err == nil {
 			res.Discoveries++

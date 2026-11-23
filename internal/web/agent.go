@@ -17,6 +17,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/agent"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/notify"
 	"github.com/IloveSinigang666/zerqon/internal/oob"
 )
 
@@ -28,6 +29,8 @@ type agentRunJob struct {
 	MaxSteps    int           `json:"max_steps"`
 	AllowWrites bool          `json:"allow_writes,omitempty"`
 	ApproveEach bool          `json:"approve_each,omitempty"`
+	Mode        string        `json:"mode,omitempty"`
+	Rate        float64       `json:"rate,omitempty"`
 	StartedAt   time.Time     `json:"started_at"`
 	FinishedAt  time.Time     `json:"finished_at,omitempty"`
 	Result      *agent.Result `json:"result,omitempty"`
@@ -38,7 +41,9 @@ type agentRunJob struct {
 	decisions chan bool                               `json:"-"` // operator → loop (buffered)
 	PendingFn func(*agent.PendingProbe) (bool, error) `json:"-"`
 
-	pending *agent.PendingProbe `json:"-"` // snapshot for GET while awaiting a decision
+	pending   *agent.PendingProbe `json:"-"` // snapshot for GET while awaiting a decision
+	fr        *agent.Frontier     `json:"-"` // live frontier: the pin endpoint steers it (C6)
+	objective *string             `json:"-"` // live-editable objective (C6)
 }
 
 // postScanAgent handles POST /api/scans/{id}/agent.
@@ -68,15 +73,20 @@ func (s *Server) postScanAgent(w http.ResponseWriter, r *http.Request) {
 // frontier from the scan metadata instead of a cold start. OOBDomain
 // starts the run's out-of-band callback listener (C5).
 type agentStartBody struct {
-	MaxSteps     int    `json:"max_steps"`
-	Objective    string `json:"objective"`
-	MaxDepth     int    `json:"max_depth"`
-	BranchBudget int    `json:"branch_budget"`
-	Resume       bool   `json:"resume"`
-	AllowWrites  bool   `json:"allow_writes"`
-	ApproveEach  bool   `json:"approve_each"`
-	OOBDomain    string `json:"oob_domain"`
-	OOBListen    string `json:"oob_listen"`
+	MaxSteps     int     `json:"max_steps"`
+	Mode         string  `json:"mode"` // survey (default) | deep
+	Rate         float64 `json:"rate"` // 0.5–10 req/s; 0 = default 1
+	Objective    string  `json:"objective"`
+	MaxDepth     int     `json:"max_depth"`
+	BranchBudget int     `json:"branch_budget"`
+	Resume       bool    `json:"resume"`
+	DeltaFrom    string  `json:"delta_from"` // previous run: its probed URLs seed the frontier
+	AllowWrites  bool    `json:"allow_writes"`
+	ApproveEach  bool    `json:"approve_each"`
+	OOBDomain    string  `json:"oob_domain"`
+	OOBListen    string  `json:"oob_listen"`
+	NotifyWebhook string `json:"notify_webhook"` // immediate fire on signal-grade findings (C6)
+	NotifyKind    string `json:"notify_kind"`    // generic | discord | slack
 }
 
 // launchAgent validates, registers and starts one agent run.
@@ -119,11 +129,22 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 		return nil, &analysisError{http.StatusConflict, "an agent run is already active for this scan"}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	// steering handles (v3 C6): the frontier is shared with the pin
+	// endpoint; the objective pointer with the objective endpoint
+	depth, budget := agent.ResolveCaps(body.Mode, body.MaxDepth, body.BranchBudget)
+	fr := agent.NewFrontier(depth, budget)
+	objective := strings.TrimSpace(body.Objective)
+	rate := body.Rate
+	if rate == 0 {
+		rate = agent.DefaultRate
+	}
 	job := &agentRunJob{
 		ScanID: scanID, State: "queued", Model: client.Model(),
 		MaxSteps: maxSteps, AllowWrites: allowWrites, ApproveEach: body.ApproveEach && allowWrites,
+		Mode: body.Mode, Rate: rate,
 		StartedAt: time.Now(), cancel: cancel,
 		decisions: make(chan bool, 1),
+		fr:        fr, objective: &objective,
 	}
 	// per-step approval (tier 2): the loop blocks on decisions; the pending
 	// probe is snapshotted so GET /agent can show what awaits the operator
@@ -188,17 +209,29 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 			}
 		}
 
-		a, err := agent.New(s.Store, client, cfg, scan.Target)
+		a, err := agent.New(s.Store, client, cfg, scan.Target, rate)
 		if err != nil {
 			s.finishAgentJob(job, nil, err.Error())
 			return
 		}
+		webhook, wkind := body.NotifyWebhook, body.NotifyKind
 		res, rerr := a.Run(ctx, agent.Options{
 			ScanID: scanID, MaxSteps: maxSteps,
-			Objective: body.Objective, MaxDepth: body.MaxDepth,
-			BranchBudget: body.BranchBudget, Resume: body.Resume,
+			Mode: body.Mode, Rate: rate,
+			Objective: objective, ObjectiveRef: job.objective,
+			MaxDepth: body.MaxDepth, BranchBudget: body.BranchBudget,
+			Frontier: fr, Resume: body.Resume, DeltaFrom: body.DeltaFrom,
 			AllowWrites: allowWrites, ApproveEach: job.ApproveEach, Pending: job.PendingFn,
-			Emitter:   func(ev agent.AgentEvent) { hub.publish(ev) },
+			Emitter: func(ev agent.AgentEvent) {
+				hub.publish(ev)
+				// immediate webhook on signal-grade findings (C6): the
+				// monitoring story is real-time, not end-of-scan
+				if ev.Kind == agent.EventFind && webhook != "" {
+					go func() {
+						_ = notify.FireNote(webhook, wkind, "ZERQON agent finding", ev.Text)
+					}()
+				}
+			},
 			OOB:       oobRec,
 			OOBDomain: body.OOBDomain,
 		})

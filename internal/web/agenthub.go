@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -76,6 +77,51 @@ func (h *agentHub) replay() []agent.AgentEvent {
 	out := make([]agent.AgentEvent, len(h.ring))
 	copy(out, h.ring)
 	return out
+}
+
+// pinAgent steers a running scan agent: the listed URL fragments are
+// pinned to the front of its live frontier. POST /api/scans/{id}/agent/pin.
+func (s *Server) pinAgent(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.analysisMu.Lock()
+	job := s.agentRuns[id]
+	s.analysisMu.Unlock()
+	if job == nil || job.fr == nil {
+		writeErr(w, http.StatusConflict, "no agent run for this scan")
+		return
+	}
+	var body struct {
+		URLs []string `json:"urls"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	n := job.fr.Pin(body.URLs)
+	writeJSON(w, http.StatusOK, map[string]int{"pinned": n, "queued": job.fr.Len()})
+}
+
+// agentObjective live-edits a running scan agent's objective. The loop
+// reads it through the shared pointer on every model call.
+// POST /api/scans/{id}/agent/objective.
+func (s *Server) agentObjective(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.analysisMu.Lock()
+	job := s.agentRuns[id]
+	s.analysisMu.Unlock()
+	if job == nil || job.objective == nil {
+		writeErr(w, http.StatusConflict, "no agent run for this scan")
+		return
+	}
+	var body struct {
+		Objective string `json:"objective"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	*job.objective = strings.TrimSpace(body.Objective)
+	writeJSON(w, http.StatusOK, map[string]string{"objective": *job.objective})
 }
 
 // agentStream upgrades to WebSocket and streams the live agent transcript:

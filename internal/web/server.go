@@ -116,6 +116,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}/agent", s.getScanAgent)
 	// live transcript fan-out for the Mission Control terminals (v3 C3)
 	mux.HandleFunc("GET /api/agents/stream", s.agentStream)
+	// live steering (v3 C6): pin frontier candidates + edit the objective
+	mux.HandleFunc("POST /api/scans/{id}/agent/pin", s.pinAgent)
+	mux.HandleFunc("POST /api/scans/{id}/agent/objective", s.agentObjective)
 	mux.HandleFunc("POST /api/scans/{id}/agent/stop", s.postScanAgentStop)
 	mux.HandleFunc("POST /api/scans/{id}/agent/approve", s.postScanAgentApprove)
 	mux.HandleFunc("DELETE /api/scans/{id}/agent", s.deleteScanAgent)

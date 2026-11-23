@@ -5,7 +5,9 @@ package agent
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -185,3 +187,70 @@ func scopeChecks(spec *probeSpec, scope *core.Scope) error {
 }
 
 var _ = core.Scope{} // scope type used above; keeps the import honest in tests
+
+// titleRe extracts the <title> for the structured digest.
+var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+
+// buildDigest renders the structured digest the model (and the stored
+// transcript) sees instead of a raw body slice (v3 C6): shape first —
+// status, length, content type, redirect, title, error signatures,
+// set-cookie NAMES (never values), the response's cluster hash — then a
+// brief whitespace-collapsed excerpt. clusterSize > 1 marks how many
+// identical responses the run has seen (context-window protection).
+func buildDigest(status int, h http.Header, body string, clusterSize int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "status=%d len=%d ctype=%s", status, len(body), orDash(h.Get("Content-Type")))
+	if loc := h.Get("Location"); loc != "" {
+		fmt.Fprintf(&b, " redirect→%s", truncate(loc, 120))
+	}
+	if m := titleRe.FindStringSubmatch(body); m != nil {
+		if title := strings.Join(strings.Fields(m[1]), " "); title != "" {
+			fmt.Fprintf(&b, " title=%s", truncate(title, 80))
+		}
+	}
+	var sigs []string
+	for _, p := range sigPatterns {
+		if p.re.MatchString(body) {
+			sigs = append(sigs, p.label)
+		}
+	}
+	if len(sigs) > 0 {
+		fmt.Fprintf(&b, " sigs=[%s]", strings.Join(sigs, "; "))
+	}
+	if names := cookieNames(h); len(names) > 0 {
+		fmt.Fprintf(&b, " set-cookie=[%s]", strings.Join(names, ","))
+	}
+	fmt.Fprintf(&b, " hash=%s", bodyHash(body))
+	if clusterSize > 1 {
+		fmt.Fprintf(&b, " ×%d identical", clusterSize)
+	}
+	if exc := excerpt(body, 200); exc != "" {
+		fmt.Fprintf(&b, "\n| %s", exc)
+	}
+	return b.String()
+}
+
+func orDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
+}
+
+// excerpt collapses whitespace and truncates — the readable part of the
+// digest, after all the structured fields.
+func excerpt(body string, n int) string {
+	return truncate(strings.Join(strings.Fields(body), " "), n)
+}
+
+// cookieNames returns Set-Cookie NAMES only — values never leave the run.
+func cookieNames(h http.Header) []string {
+	names := make([]string, 0, 4)
+	for _, c := range h.Values("Set-Cookie") {
+		name := strings.TrimSpace(strings.SplitN(c, "=", 2)[0])
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}

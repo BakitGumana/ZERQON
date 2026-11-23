@@ -1058,11 +1058,24 @@ export const api = {
   // terminal renders these as they stream over /api/agents/stream
   scanAgent: (id: string) =>
     req<{ job: AgentRunJob | null; log: AgentLogRow[]; summary: string; pending: AgentPendingProbe | null }>(`/api/scans/${id}/agent`),
-  startAgent: (id: string, body: { max_steps?: number; objective?: string; max_depth?: number; branch_budget?: number; resume?: boolean; allow_writes?: boolean; approve_each?: boolean; oob_domain?: string; oob_listen?: string }) =>
+  startAgent: (id: string, body: { max_steps?: number; mode?: string; rate?: number; objective?: string; max_depth?: number; branch_budget?: number; resume?: boolean; delta_from?: string; allow_writes?: boolean; approve_each?: boolean; oob_domain?: string; oob_listen?: string; notify_webhook?: string; notify_kind?: string }) =>
     req<AgentRunJob>(`/api/scans/${id}/agent`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+    }),
+  // live steering (v3 C6): pin frontier candidates + edit the objective mid-run
+  pinAgent: (id: string, urls: string[]) =>
+    req<{ pinned: number; queued: number }>(`/api/scans/${id}/agent/pin`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ urls }),
+    }),
+  setAgentObjective: (id: string, objective: string) =>
+    req<{ objective: string }>(`/api/scans/${id}/agent/objective`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ objective }),
     }),
   approveAgent: (id: string, approve: boolean) =>
     req<{ scan_id: string; status: string }>(`/api/scans/${id}/agent/approve`, {

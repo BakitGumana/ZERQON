@@ -327,8 +327,36 @@ func (a *Agent) signalFinding(scanID string, spec *probeSpec, sig Signal, pr pro
 				Metadata: map[string]string{"step": strconv.Itoa(step), "why": spec.Why}},
 			{Kind: "response", Content: truncate(pr.Body, 400),
 				Metadata: map[string]string{"status": strconv.Itoa(pr.Status), "signal": sig.Detail}},
+			{Kind: "note", Content: curlFor(spec.Method, spec.URL, spec.Body, spec.Headers),
+				Metadata: map[string]string{"format": "curl"}},
 		},
 	}
+}
+
+// curlFor renders a cURL one-liner reproducing a request. Credential
+// headers are dropped, never masked: the reproducer must be shareable
+// without leaking a session (v3 C6).
+func curlFor(method, rawURL, body string, headers [][2]string) string {
+	if method == "" {
+		method = "GET"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "curl -s -X %s %s", method, shellQuote(rawURL))
+	for _, h := range headers {
+		name := strings.ToLower(strings.TrimSpace(h[0]))
+		if name == "" || name == "cookie" || name == "authorization" || name == "x-api-key" {
+			continue // credentials never reproduce
+		}
+		fmt.Fprintf(&b, " -H %s", shellQuote(h[0]+": "+h[1]))
+	}
+	if body != "" {
+		fmt.Fprintf(&b, " --data-raw %s", shellQuote(body))
+	}
+	return b.String()
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // handleOOB polls the run's canary after a probe: callbacks that arrived
@@ -365,6 +393,8 @@ func (a *Agent) handleOOB(opts Options, step int, spec *probeSpec, res *Result) 
 		Evidence: []core.Evidence{
 			{Kind: "request", Content: fmt.Sprintf("%s %s", spec.Method, spec.URL),
 				Metadata: map[string]string{"step": strconv.Itoa(step), "why": spec.Why}},
+			{Kind: "note", Content: curlFor(spec.Method, spec.URL, spec.Body, spec.Headers),
+				Metadata: map[string]string{"format": "curl"}},
 			{Kind: "timeline", Content: detail,
 				Metadata: map[string]string{"canary": a.oobCanary}},
 		},

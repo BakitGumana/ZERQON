@@ -48,6 +48,30 @@ func Fire(webhook, kind string, s Summary) error {
 	default:
 		payload, err = json.Marshal(s)
 	}
+	return post(webhook, payload, err)
+}
+
+// FireNote posts a single-point event (an agent's immediate finding) to
+// the webhook in the requested style. Best-effort like Fire (v3 C6).
+func FireNote(webhook, kind, title, text string) error {
+	if strings.TrimSpace(webhook) == "" {
+		return nil
+	}
+	kind = strings.ToLower(kind)
+	var payload []byte
+	var err error
+	switch kind {
+	case "discord":
+		payload, err = json.Marshal(map[string]string{"content": title + " — " + text})
+	case "slack":
+		payload, err = json.Marshal(map[string]string{"text": title + " — " + text})
+	default:
+		payload, err = json.Marshal(map[string]string{"event": "agent_finding", "title": title, "detail": text})
+	}
+	return post(webhook, payload, err)
+}
+
+func post(webhook string, payload []byte, err error) error {
 	if err != nil {
 		return err
 	}

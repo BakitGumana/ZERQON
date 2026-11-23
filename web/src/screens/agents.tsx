@@ -8,7 +8,7 @@ import { showToast } from "../components/toast";
 // filtered per run tab), and both agent types start from here: the scan
 // agent (objective, depth, writes, resume) and the crawl agent.
 
-type RunTab = { runID: string; runKind: "scan" | "crawl"; last: string; kind: string };
+type RunTab = { runID: string; runKind: "scan" | "crawl"; last: string; kind: string; step: number };
 
 export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) => void }) {
   // live feed: one WS for everything; tabs filter
@@ -16,6 +16,8 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
   const [tab, setTab] = useState<string>("all");
   const [wsState, setWsState] = useState<"connecting" | "live" | "down">("connecting");
   const wsRef = useRef<WebSocket | null>(null);
+  // start-time metadata for ETA chips (runs started from this screen)
+  const [meta, setMeta] = useState<Record<string, { rate: number; maxSteps: number }>>({});
 
   useEffect(() => {
     let closed = false;
@@ -56,14 +58,23 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
     for (const ev of events) {
       const key = `${ev.run_kind}/${ev.run_id}`;
       const cur = map.get(key);
-      if (!cur || (ev.at ?? "") >= cur.last) {
-        map.set(key, { runID: ev.run_id, runKind: ev.run_kind, last: ev.at ?? "", kind: ev.kind });
+      if (!cur) {
+        map.set(key, { runID: ev.run_id, runKind: ev.run_kind, last: ev.at ?? "", kind: ev.kind, step: ev.step ?? 0 });
+      } else if ((ev.at ?? "") >= cur.last) {
+        cur.last = ev.at ?? "";
+        cur.kind = ev.kind;
+        if ((ev.step ?? 0) > cur.step) cur.step = ev.step ?? 0;
       }
     }
     return [...map.values()].reverse();
   }, [events]);
 
   const shown = tab === "all" ? events : events.filter((ev) => `${ev.run_kind}/${ev.run_id}` === tab);
+  const active = runs.find((r) => `${r.runKind}/${r.runID}` === tab);
+  const activeMeta = active ? meta[`${active.runKind}/${active.runID}`] : undefined;
+  const eta = active && activeMeta && active.step > 0 && active.step < activeMeta.maxSteps
+    ? Math.round((activeMeta.maxSteps - active.step) / activeMeta.rate)
+    : null;
 
   return (
     <div className="screen-pad">
@@ -72,6 +83,7 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
         <span className={`chip mono ${wsState === "live" ? "ok" : "warn"}`}>
           {wsState === "live" ? "● live" : wsState === "connecting" ? "○ connecting" : "○ reconnecting"}
         </span>
+        {eta !== null && <span className="chip info mono">ETA ~{eta}s</span>}
       </div>
       <p className="muted small">
         What the AI agents are thinking and doing, line by line, as it happens. Scan agents explore a
@@ -79,20 +91,74 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
         run's transcript — the terminal replays it after a restart.
       </p>
 
-      <AgentStartForms scans={props.scans} onStarted={(id, kind) => setTab(`${kind}/${id}`)} />
+      <AgentStartForms scans={props.scans} onStarted={(id, kind, rate) => {
+        setTab(`${kind}/${id}`);
+        if (kind === "scan") setMeta((m) => ({ ...m, [`scan/${id}`]: { rate: rate ?? 1, maxSteps: 40 } }));
+      }} />
 
-      <div className="row1" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 14 }}>
+      <div className="row1" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 14, alignItems: "center" }}>
         <button className={`pchip ${tab === "all" ? "on" : ""}`} onClick={() => setTab("all")}>all runs</button>
         {runs.map((r) => (
           <button key={`${r.runKind}/${r.runID}`} className={`pchip ${tab === `${r.runKind}/${r.runID}` ? "on" : ""}`}
             onClick={() => setTab(`${r.runKind}/${r.runID}`)}>
-            {r.runKind} · {r.runID.slice(0, 8)} · {r.kind}
+            {r.runKind} · {r.runID.slice(0, 8)} · {r.kind}{r.step > 0 ? ` · ${r.step}` : ""}
           </button>
         ))}
         {runs.length > 0 && <RunControls runs={runs} />}
       </div>
 
+      {active && active.runKind === "scan" && (
+        <SteerPanel runID={active.runID} frontierQueued={active.step} />
+      )}
+
       <AgentTerminal events={shown} />
+    </div>
+  );
+}
+
+// SteerPanel: live steering for a running scan agent — pin frontier
+// candidates to the front and edit the objective mid-run (v3 C6).
+function SteerPanel(props: { runID: string; frontierQueued: number }) {
+  const [pin, setPin] = useState("");
+  const [obj, setObj] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const doPin = async () => {
+    if (!pin.trim()) return;
+    setBusy(true);
+    try {
+      const r = await api.pinAgent(props.runID, pin.split(",").map((s) => s.trim()).filter(Boolean));
+      showToast(`pinned ${r.pinned} candidate(s) — ${r.queued} queued`, "ok");
+      setPin("");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+    setBusy(false);
+  };
+  const doObjective = async () => {
+    setBusy(true);
+    try {
+      await api.setAgentObjective(props.runID, obj);
+      showToast("objective updated — the next probe follows it", "ok");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="panel" style={{ padding: "8px 12px", marginBottom: 8, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      <b className="small">Steer:</b>
+      <input type="text" className="mono" style={{ maxWidth: 240, padding: "3px 8px", fontSize: 12 }}
+        placeholder="pin URL fragment, e.g. /admin" value={pin}
+        onChange={(e) => setPin(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && void doPin()} />
+      <button className="btn-curl" style={{ padding: "3px 10px", fontSize: 12 }} disabled={busy} onClick={() => void doPin()}>📌 Pin to front</button>
+      <input type="text" style={{ maxWidth: 280, padding: "3px 8px", fontSize: 12 }}
+        placeholder="edit objective mid-run…" value={obj}
+        onChange={(e) => setObj(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && void doObjective()} />
+      <button className="btn-curl" style={{ padding: "3px 10px", fontSize: 12 }} disabled={busy} onClick={() => void doObjective()}>Update objective</button>
     </div>
   );
 }
@@ -117,15 +183,18 @@ function RunControls(props: { runs: RunTab[] }) {
   );
 }
 
-function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "scan" | "crawl") => void }) {
+function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "scan" | "crawl", rate?: number) => void }) {
   // ---- scan agent form ----
   const [scanId, setScanId] = useState(props.scans[0]?.id ?? "");
   const [objective, setObjective] = useState("");
+  const [mode, setMode] = useState<"survey" | "deep">("survey");
+  const [rate, setRate] = useState(2);
   const [steps, setSteps] = useState(40);
-  const [depth, setDepth] = useState(0); // 0 = default (3)
+  const [depth, setDepth] = useState(0); // 0 = per-mode default
   const [writes, setWrites] = useState(false);
   const [approveEach, setApproveEach] = useState(true);
   const [resume, setResume] = useState(false);
+  const [notifyWebhook, setNotifyWebhook] = useState("");
   const [oobDomain, setOobDomain] = useState(() => {
     try { return localStorage.getItem("zerqon.oobDomain") ?? ""; } catch { return ""; }
   });
@@ -153,17 +222,26 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
     setBusyScan(true);
     try { localStorage.setItem("zerqon.oobDomain", oobDomain); } catch { /* ignore */ }
     try {
+      // delta seeds (C6): the previous completed scan of the same target
+      // feeds its probed URLs into the new run's frontier
+      const chosen = props.scans.find((s) => s.id === scanId);
+      const prev = props.scans.find((s) => s.id !== scanId && s.target === chosen?.target && s.status === "completed");
       await api.startAgent(scanId, {
         max_steps: steps,
+        mode,
+        rate,
         objective: objective.trim() || undefined,
         max_depth: depth > 0 ? depth : undefined,
         resume,
+        delta_from: prev?.id,
         allow_writes: writes,
         approve_each: approveEach,
         oob_domain: oobDomain.trim() || undefined,
+        notify_webhook: notifyWebhook.trim() || undefined,
+        notify_kind: "generic",
       });
       showToast("scan agent started — watch it think below", "ok");
-      props.onStarted(scanId, "scan");
+      props.onStarted(scanId, "scan", rate);
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -206,11 +284,22 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         </label>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <label className="set-card-label" style={{ width: 120 }}>
+            Mode
+            <select value={mode} onChange={(e) => setMode(e.target.value as "survey" | "deep")}>
+              <option value="survey">survey (d2/b8)</option>
+              <option value="deep">deep (d4/b16)</option>
+            </select>
+          </label>
+          <label className="set-card-label" style={{ width: 120 }}>
+            Rate (req/s)
+            <input type="number" min={0.5} max={10} step={0.5} value={rate} onChange={(e) => setRate(Number(e.target.value))} />
+          </label>
+          <label className="set-card-label" style={{ width: 120 }}>
             Max probes
             <input type="number" min={1} max={120} value={steps} onChange={(e) => setSteps(Number(e.target.value))} />
           </label>
-          <label className="set-card-label" style={{ width: 120 }}>
-            Max depth (0 = 3)
+          <label className="set-card-label" style={{ width: 130 }}>
+            Max depth (0 = auto)
             <input type="number" min={0} max={8} value={depth} onChange={(e) => setDepth(Number(e.target.value))} />
           </label>
         </div>
@@ -230,6 +319,11 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
           OOB canary domain (optional — detects SSRF/blind callbacks out-of-band)
           <input type="text" value={oobDomain} placeholder="tunnel.example.com"
             onChange={(e) => setOobDomain(e.target.value)} />
+        </label>
+        <label className="set-card-label">
+          Webhook for immediate findings (optional — fires the moment a signal lands)
+          <input type="text" value={notifyWebhook} placeholder="https://discord-or-generic/hook"
+            onChange={(e) => setNotifyWebhook(e.target.value)} />
         </label>
         <button className="btn-primary" style={{ marginTop: 8 }} disabled={busyScan || !scanId} onClick={() => void startScanAgent()}>
           ▶ Start scan agent
