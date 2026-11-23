@@ -29,6 +29,11 @@ export type Workspace = {
   scope_doc: string;
   asset_context: string;
   created_at?: string | null;
+  scope_allow?: string;
+  scope_deny?: string;
+  scope_subdomains?: boolean;
+  scope_enforce?: boolean;
+  headers_present?: boolean;
 };
 
 export type Note = {
@@ -840,13 +845,13 @@ export const api = {
 
   // ---- Session 3: workspaces, notebook, monitoring, bounty ----
   listWorkspaces: () => req<Workspace[]>("/api/workspaces"),
-  createWorkspace: (w: { name: string; scope_doc?: string; asset_context?: string }) =>
+  createWorkspace: (w: { name: string; scope_doc?: string; asset_context?: string; scope_allow?: string; scope_deny?: string; scope_subdomains?: boolean; scope_enforce?: boolean; headers_json?: string }) =>
     req<Workspace>("/api/workspaces", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(w),
     }),
-  updateWorkspace: (id: string, w: { name?: string; scope_doc?: string; asset_context?: string }) =>
+  updateWorkspace: (id: string, w: { name?: string; scope_doc?: string; asset_context?: string; scope_allow?: string; scope_deny?: string; scope_subdomains?: boolean; scope_enforce?: boolean; headers_json?: string }) =>
     req<Workspace>(`/api/workspaces/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },

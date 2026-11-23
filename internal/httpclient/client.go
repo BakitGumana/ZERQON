@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -57,6 +58,8 @@ type Client struct {
 	OnUnreachable func() // set by runners: cancel the scan on dead target
 
 	scope *core.Scope // optional: when set, redirects may not leave the scope
+
+	pins *dnsPinner // DNS pinning, enforced runs only (C9)
 
 	reauthMu sync.Mutex
 	reauthed bool // session re-login ran at most once per scan (auth.go)
@@ -183,7 +186,7 @@ func (c *Client) isTargetHost(rawURL string) bool {
 }
 
 // newTransport builds an http.Transport for one proxy URL ("" = direct).
-func newTransport(settings *core.ScanSettings, proxyURL string) (*http.Transport, error) {
+func newTransport(settings *core.ScanSettings, proxyURL string, pins *dnsPinner) (*http.Transport, error) {
 	t := &http.Transport{
 		MaxIdleConns:        settings.Concurrency * 2,
 		MaxConnsPerHost:     settings.Concurrency,
@@ -198,13 +201,23 @@ func newTransport(settings *core.ScanSettings, proxyURL string) (*http.Transport
 		// http/1.1 falls through as before.
 		ForceAttemptHTTP2: true,
 	}
+	// DNS pinning (v3 C9): enforced runs dial through the pinner - first
+	// resolution wins for the client's lifetime. Enforced runs therefore
+	// use the standard TLS stack; pinning is opt-in, unenforced runs keep
+	// the stealth dialer untouched.
+	if pins != nil {
+		d := &net.Dialer{Timeout: 15 * time.Second}
+		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return pins.dial(ctx, d, network, addr)
+		}
+	}
 	if proxyURL != "" {
 		u, err := url.Parse(proxyURL)
 		if err != nil {
 			return nil, fmt.Errorf("httpclient: bad proxy %q: %w", proxyURL, err)
 		}
 		t.Proxy = http.ProxyURL(u)
-	} else if !settings.TLSRotate {
+	} else if !settings.TLSRotate && pins == nil {
 		// direct + no rotation: race every resolved address on the standard
 		// stack (multi-A-record targets may list a dead address); h2 stays
 		// available as before
@@ -236,8 +249,19 @@ func New(settings *core.ScanSettings) (*Client, error) {
 	if len(pool) == 0 {
 		pool = []string{st.Proxy} // single entry: "" (direct) or the configured proxy
 	}
+	// DNS pinning (v3 C9): on enforced runs the first resolution of every
+	// host is pinned for the client's lifetime — a later dial can never
+	// resolve to a different address, so a rebinding/rotating target can
+	// not smuggle an "in-scope" hostname elsewhere. Unenforced runs are
+	// untouched. Note: enforced runs use Go's standard TLS stack (no JA3
+	// rotation) — the pin wraps the plain dialer.
+	var pins *dnsPinner
+	if st.EnforceScope {
+		pins = &dnsPinner{pins: map[string]string{}}
+	}
+	c.pins = pins
 	for _, p := range pool {
-		t, err := newTransport(&st, p)
+		t, err := newTransport(&st, p, pins)
 		if err != nil {
 			return nil, err
 		}

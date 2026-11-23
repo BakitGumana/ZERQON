@@ -387,6 +387,18 @@ CREATE INDEX IF NOT EXISTS idx_repeater_history ON repeater_history(tab_id, id);
 		 VALUES (?, 'Default', '', '', ?)`, DefaultWorkspaceID, time.Now()); err != nil {
 		return fmt.Errorf("storage: default workspace: %w", err)
 	}
+	// workspace scope definition (v3 C9) + write-only headers
+	for _, col := range []string{
+		`ALTER TABLE workspaces ADD COLUMN scope_allow TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE workspaces ADD COLUMN scope_deny TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE workspaces ADD COLUMN scope_subdomains INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE workspaces ADD COLUMN scope_enforce INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE workspaces ADD COLUMN headers_json TEXT NOT NULL DEFAULT ''`,
+	} {
+		if _, err := s.db.Exec(col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("storage: migrate workspace scope: %w", err)
+		}
+	}
 	// agent transcript line kinds (v3 C3): the live terminal's vocabulary
 	// (probe | think | skip | declined | summary | done) persists so
 	// history replays faithfully after a restart.

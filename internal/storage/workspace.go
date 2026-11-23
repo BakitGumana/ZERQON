@@ -29,6 +29,23 @@ type Workspace struct {
 	ScopeDoc     string     `json:"scope_doc"`     // free-text authorization/scope document
 	AssetContext string     `json:"asset_context"` // what the target holds (impact economics)
 	CreatedAt    *time.Time `json:"created_at"`
+
+	// Scope definition (v3 C9): allow/deny patterns + subdomain toggle.
+	// ScopeEnforce defaults OFF — ticking it is what prefills
+	// enforce_scope on the workspace's runs (opt-in confinement).
+	ScopeAllow     string `json:"scope_allow,omitempty"`
+	ScopeDeny      string `json:"scope_deny,omitempty"`
+	ScopeSubdomains bool  `json:"scope_subdomains,omitempty"`
+	ScopeEnforce   bool   `json:"scope_enforce,omitempty"`
+
+	// HeadersJSON is WRITE-ONLY (C9): the console may store shared auth
+	// headers here, but no read path ever returns the values — clients
+	// see only HeadersPresent. Never serialized into reports.
+	HeadersJSON    string `json:"-"`
+	HeadersPresent bool   `json:"headers_present,omitempty"`
+
+	// SpecJSON is WRITE-ONLY (C11): imported OpenAPI/Postman/HAR specs.
+	SpecJSON string `json:"-"`
 }
 
 // ErrWorkspaceNotFound is returned for unknown workspace ids.
@@ -37,7 +54,9 @@ var ErrWorkspaceNotFound = errors.New("workspace not found")
 // ListWorkspaces returns all workspaces, default first, then newest.
 func (s *Store) ListWorkspaces() ([]Workspace, error) {
 	rows, err := s.db.Query(
-		`SELECT id, name, COALESCE(scope_doc, ''), COALESCE(asset_context, ''), created_at
+		`SELECT id, name, COALESCE(scope_doc, ''), COALESCE(asset_context, ''), created_at,
+		        COALESCE(scope_allow, ''), COALESCE(scope_deny, ''), COALESCE(scope_subdomains, 0),
+		        COALESCE(scope_enforce, 0), COALESCE(headers_json, '')
 		 FROM workspaces ORDER BY (id = '` + DefaultWorkspaceID + `') DESC, created_at`)
 	if err != nil {
 		return nil, err
@@ -46,9 +65,11 @@ func (s *Store) ListWorkspaces() ([]Workspace, error) {
 	var out []Workspace
 	for rows.Next() {
 		var w Workspace
-		if err := rows.Scan(&w.ID, &w.Name, &w.ScopeDoc, &w.AssetContext, &w.CreatedAt); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.ScopeDoc, &w.AssetContext, &w.CreatedAt,
+			&w.ScopeAllow, &w.ScopeDeny, &w.ScopeSubdomains, &w.ScopeEnforce, &w.HeadersJSON); err != nil {
 			return nil, err
 		}
+		w.HeadersPresent = w.HeadersJSON != ""
 		out = append(out, w)
 	}
 	return out, rows.Err()
@@ -59,9 +80,12 @@ func (s *Store) GetWorkspace(id string) (*Workspace, error) {
 	var w Workspace
 	var created sql.NullTime
 	err := s.db.QueryRow(
-		`SELECT id, name, COALESCE(scope_doc, ''), COALESCE(asset_context, ''), created_at
+		`SELECT id, name, COALESCE(scope_doc, ''), COALESCE(asset_context, ''), created_at,
+		        COALESCE(scope_allow, ''), COALESCE(scope_deny, ''), COALESCE(scope_subdomains, 0),
+		        COALESCE(scope_enforce, 0), COALESCE(headers_json, '')
 		 FROM workspaces WHERE id = ?`, id).
-		Scan(&w.ID, &w.Name, &w.ScopeDoc, &w.AssetContext, &created)
+		Scan(&w.ID, &w.Name, &w.ScopeDoc, &w.AssetContext, &created,
+			&w.ScopeAllow, &w.ScopeDeny, &w.ScopeSubdomains, &w.ScopeEnforce, &w.HeadersJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -71,6 +95,7 @@ func (s *Store) GetWorkspace(id string) (*Workspace, error) {
 	if created.Valid {
 		w.CreatedAt = &created.Time
 	}
+	w.HeadersPresent = w.HeadersJSON != ""
 	return &w, nil
 }
 
@@ -85,16 +110,36 @@ func (s *Store) CreateWorkspace(w *Workspace) error {
 		w.CreatedAt = &now
 	}
 	_, err := s.db.Exec(
-		`INSERT INTO workspaces (id, name, scope_doc, asset_context, created_at) VALUES (?, ?, ?, ?, ?)`,
-		w.ID, w.Name, w.ScopeDoc, w.AssetContext, w.CreatedAt)
+		`INSERT INTO workspaces (id, name, scope_doc, asset_context, created_at,
+		 scope_allow, scope_deny, scope_subdomains, scope_enforce, headers_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.Name, w.ScopeDoc, w.AssetContext, w.CreatedAt,
+		w.ScopeAllow, w.ScopeDeny, w.ScopeSubdomains, w.ScopeEnforce, w.HeadersJSON)
 	return err
 }
 
-// UpdateWorkspace edits name/scope/asset context (id must exist).
+// UpdateWorkspaceHeaders sets or clears the workspace's shared auth
+// headers (C9): write-only storage — no read path returns the values.
+func (s *Store) UpdateWorkspaceHeaders(id, headersJSON string) error {
+	res, err := s.db.Exec(`UPDATE workspaces SET headers_json = ? WHERE id = ?`, headersJSON, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrWorkspaceNotFound
+	}
+	return nil
+}
+
+// UpdateWorkspace edits name/scope/asset context and the scope definition
+// (id must exist). headers_json is untouched here — see
+// UpdateWorkspaceHeaders (write-only storage, C9).
 func (s *Store) UpdateWorkspace(w *Workspace) error {
 	res, err := s.db.Exec(
-		`UPDATE workspaces SET name = ?, scope_doc = ?, asset_context = ? WHERE id = ?`,
-		w.Name, w.ScopeDoc, w.AssetContext, w.ID)
+		`UPDATE workspaces SET name = ?, scope_doc = ?, asset_context = ?,
+		 scope_allow = ?, scope_deny = ?, scope_subdomains = ?, scope_enforce = ? WHERE id = ?`,
+		w.Name, w.ScopeDoc, w.AssetContext,
+		w.ScopeAllow, w.ScopeDeny, w.ScopeSubdomains, w.ScopeEnforce, w.ID)
 	if err != nil {
 		return err
 	}

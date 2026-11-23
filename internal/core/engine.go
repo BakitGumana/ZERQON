@@ -386,7 +386,15 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	if err := settings.Valid(); err != nil {
 		return nil, err
 	}
-	scope, err := NewScope(settings.Target, true, settings.EnforceScope)
+	var scope *Scope
+	var err error
+	if len(settings.ScopeAllow) > 0 || len(settings.ScopeDeny) > 0 {
+		// workspace patterns (C9): deny wins over allow; the seed host is
+		// not implicitly included unless an allow entry names it
+		scope, err = NewScopeFromPatterns(settings.ScopeAllow, settings.ScopeDeny, settings.ScopeSubdomains, settings.EnforceScope)
+	} else {
+		scope, err = NewScope(settings.Target, true, settings.EnforceScope)
+	}
 	if err != nil {
 		return nil, err
 	}

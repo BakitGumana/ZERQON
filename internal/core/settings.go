@@ -26,7 +26,12 @@ type ScanSettings struct {
 	// may reach any host the target's pages lead to, and the operator
 	// owns the target list. true restores confinement to the declared
 	// target (+subdomains), the behavior earlier audits called for.
-	EnforceScope bool `json:"enforce_scope"`
+	// ScopeAllow/Deny are workspace patterns (C9) — when present they
+	// replace the seed-host allowlist; deny wins over allow.
+	EnforceScope    bool     `json:"enforce_scope"`
+	ScopeAllow      []string `json:"scope_allow,omitempty"`
+	ScopeDeny       []string `json:"scope_deny,omitempty"`
+	ScopeSubdomains bool     `json:"scope_subdomains,omitempty"`
 
 	// Request budget
 	Rate        float64 `json:"rate"`         // requests per second

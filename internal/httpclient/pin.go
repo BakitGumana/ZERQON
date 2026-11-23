@@ -1,0 +1,57 @@
+package httpclient
+
+// DNS pinning (v3 C9): on ENFORCED runs, every host's first resolution is
+// pinned for the client's lifetime — later dials reuse the pinned address
+// without re-resolving, so a rebinding or rotating-DNS target can never
+// move an in-scope hostname somewhere else mid-run. Unenforced runs are
+// untouched (the pinner is nil there). Enforced runs use the standard TLS
+// stack; pinning is opt-in.
+
+import (
+	"context"
+	"net"
+	"sync"
+	"time"
+)
+
+type dnsPinner struct {
+	mu   sync.Mutex
+	pins map[string]string // host → first-resolved IP
+}
+
+// dial resolves once, pins, and dials the pinned address.
+func (p *dnsPinner) dial(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
+	if p == nil {
+		return d.DialContext(ctx, network, addr)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || net.ParseIP(host) != nil {
+		return d.DialContext(ctx, network, addr) // literal IP: nothing to pin
+	}
+	p.mu.Lock()
+	pinned, ok := p.pins[host]
+	p.mu.Unlock()
+	if !ok {
+		resolver := d.Resolver
+		if resolver == nil {
+			resolver = &net.Resolver{}
+		}
+		ips, lerr := resolver.LookupIPAddr(ctx, host)
+		if lerr != nil || len(ips) == 0 {
+			return d.DialContext(ctx, network, addr) // resolution issues: dial as usual
+		}
+		pinned = ips[0].IP.String()
+		p.mu.Lock()
+		p.pins[host] = pinned
+		p.mu.Unlock()
+	}
+	return d.DialContext(ctx, network, net.JoinHostPort(pinned, port))
+}
+
+// pinDialer builds the dialer the pinned transports share.
+func (p *dnsPinner) pinDialer() func(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 15 * time.Second}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return p.dial(ctx, d, network, addr)
+	}
+}

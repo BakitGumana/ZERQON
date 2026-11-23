@@ -851,6 +851,17 @@ func missionReject(body startScanBody) (int, string, bool) {
 // launchScan validates the body, wires the workspace context, and starts
 // the scan runner. Shared by POST /api/scans and the workspace rerun
 // (Session 3d monitoring) so both paths behave identically.
+// splitList parses a comma-separated pattern list (workspace scope, C9).
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 	// ---- mission resolution (Session 7) ----
 	// A mission body resolves to the internal ladder; a legacy mode-only
@@ -962,6 +973,14 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 		}
 		settings.WorkspaceID = ws.ID
 		settings.AssetContext = ws.AssetContext
+		// workspace scope (C9): enforcement stays opt-in — the ticked
+		// scope_enforce prefills enforce_scope and hands the patterns in
+		if ws.ScopeEnforce {
+			settings.EnforceScope = true
+			settings.ScopeAllow = splitList(ws.ScopeAllow)
+			settings.ScopeDeny = splitList(ws.ScopeDeny)
+			settings.ScopeSubdomains = ws.ScopeSubdomains
+		}
 	}
 	if err := settings.Valid(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())

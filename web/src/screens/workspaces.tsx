@@ -21,6 +21,10 @@ export function WorkspacesScreen(props: {
   const [name, setName] = useState("");
   const [scopeDoc, setScopeDoc] = useState("");
   const [assetCtx, setAssetCtx] = useState("");
+  const [scopeAllow, setScopeAllow] = useState("");
+  const [scopeDeny, setScopeDeny] = useState("");
+  const [scopeSub, setScopeSub] = useState(false);
+  const [scopeEnforce, setScopeEnforce] = useState(false);
   const [creating, setCreating] = useState(false);
   const [err, setErr] = useState("");
 
@@ -68,19 +72,33 @@ export function WorkspacesScreen(props: {
     setName(w.name);
     setScopeDoc(w.scope_doc);
     setAssetCtx(w.asset_context);
+    setScopeAllow(w.scope_allow ?? "");
+    setScopeDeny(w.scope_deny ?? "");
+    setScopeSub(w.scope_subdomains ?? false);
+    setScopeEnforce(w.scope_enforce ?? false);
   };
 
   const blank = () => {
     setName(""); setScopeDoc(""); setAssetCtx("");
+    setScopeAllow(""); setScopeDeny(""); setScopeSub(false); setScopeEnforce(false);
   };
 
   const save = async (id: string) => {
     setErr("");
     try {
+      const body = {
+        name: name.trim(),
+        scope_doc: scopeDoc,
+        asset_context: assetCtx,
+        scope_allow: scopeAllow,
+        scope_deny: scopeDeny,
+        scope_subdomains: scopeSub,
+        scope_enforce: scopeEnforce,
+      };
       if (id === "new") {
-        await api.createWorkspace({ name: name.trim(), scope_doc: scopeDoc, asset_context: assetCtx });
+        await api.createWorkspace(body);
       } else {
-        await api.updateWorkspace(id, { name: name.trim(), scope_doc: scopeDoc, asset_context: assetCtx });
+        await api.updateWorkspace(id, body);
       }
       setEditing("");
       setCreating(false);
@@ -120,6 +138,27 @@ export function WorkspacesScreen(props: {
         />
         <span className="muted small">What the target holds — the engine phrases chain narratives, reports and bounty submissions against this.</span>
       </label>
+      <details>
+        <summary className="muted small" style={{ cursor: "pointer" }}>Scope enforcement (opt-in — confines the workspace's runs)</summary>
+        <label className="set-card-label">
+          In scope (comma-separated: acme.com, *.acme.com, acme.com/api/*)
+          <input type="text" value={scopeAllow} onChange={(e) => setScopeAllow(e.target.value)}
+            placeholder="acme.com, *.acme.com" />
+        </label>
+        <label className="set-card-label">
+          Out of scope (deny wins: /logout, /delete/*)
+          <input type="text" value={scopeDeny} onChange={(e) => setScopeDeny(e.target.value)}
+            placeholder="/logout, /delete/*" />
+        </label>
+        <label className="set-toggle">
+          <input type="checkbox" checked={scopeSub} onChange={(e) => setScopeSub(e.target.checked)} />
+          include subdomains of plain host entries
+        </label>
+        <label className="set-toggle">
+          <input type="checkbox" checked={scopeEnforce} onChange={(e) => setScopeEnforce(e.target.checked)} />
+          confine runs to this scope (prefills enforce_scope; DNS-pinned; default OFF)
+        </label>
+      </details>
       <div style={{ display: "flex", gap: 8 }}>
         <button className="btn-primary" onClick={() => void save(id)}>{id === "new" ? "Create" : "Save"}</button>
         <button className="btn-back" onClick={() => { setEditing(""); setCreating(false); }}>Cancel</button>

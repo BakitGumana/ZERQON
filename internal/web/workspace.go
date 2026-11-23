@@ -19,9 +19,14 @@ import (
 // ---- workspaces (3a) ----
 
 type workspaceBody struct {
-	Name         string `json:"name"`
-	ScopeDoc     string `json:"scope_doc"`
-	AssetContext string `json:"asset_context"`
+	Name         string   `json:"name"`
+	ScopeDoc     string   `json:"scope_doc"`
+	AssetContext string   `json:"asset_context"`
+	ScopeAllow   string   `json:"scope_allow"`     // comma-separated host/path globs (C9)
+	ScopeDeny    string   `json:"scope_deny"`      // comma-separated, deny wins (C9)
+	ScopeSubdomains bool  `json:"scope_subdomains"`
+	ScopeEnforce bool     `json:"scope_enforce"`   // default OFF: prefills enforce_scope when ticked
+	HeadersJSON  *string  `json:"headers_json"`    // write-only (C9): nil = untouched
 }
 
 func (s *Server) listWorkspaces(w http.ResponseWriter, r *http.Request) {
@@ -77,9 +82,21 @@ func (s *Server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.ScopeDoc = body.ScopeDoc
 	ws.AssetContext = body.AssetContext
+	ws.ScopeAllow = body.ScopeAllow
+	ws.ScopeDeny = body.ScopeDeny
+	ws.ScopeSubdomains = body.ScopeSubdomains
+	ws.ScopeEnforce = body.ScopeEnforce
 	if err := s.Store.UpdateWorkspace(ws); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// headers are write-only (C9): set/clear via the dedicated path, never
+	// echoed back — reads expose only headers_present (set at read time)
+	if body.HeadersJSON != nil {
+		if err := s.Store.UpdateWorkspaceHeaders(ws.ID, *body.HeadersJSON); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, ws)
 }
