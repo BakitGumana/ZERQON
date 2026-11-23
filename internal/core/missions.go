@@ -22,10 +22,6 @@ const (
 	MissionAuditor   Mission = "auditor"
 )
 
-// ConfirmPhrase is the typed confirmation the pentester mission requires
-// (UI field + server enforcement): authorization must be deliberate.
-const ConfirmPhrase = "I have permission"
-
 type MissionSpec struct {
 	Mission Mission
 	Ladder  Mode // internal module-gating mode
@@ -35,8 +31,8 @@ type MissionSpec struct {
 	// Emphasis names the modules that LEAD this mission (ordering hint;
 	// the engine still runs everything the ladder allows).
 	Emphasis []string
-	// RequiresConfirmation marks the exploitation mission: the API
-	// refuses it without permission AND the typed confirm phrase.
+	// RequiresConfirmation is retained for API/display compatibility; it
+	// no longer gates anything server-side.
 	RequiresConfirmation bool
 	Description          string
 }

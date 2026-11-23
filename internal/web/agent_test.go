@@ -27,7 +27,7 @@ func TestAgentFeatureOff(t *testing.T) {
 	api := httptest.NewServer(srv.Handler())
 	defer api.Close()
 
-	body, _ := json.Marshal(map[string]any{"permission": true, "max_steps": 2})
+	body, _ := json.Marshal(map[string]any{"max_steps": 2})
 	resp, err := http.Post(api.URL+"/api/scans/"+scanID+"/agent", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -35,37 +35,6 @@ func TestAgentFeatureOff(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("agent feature off should 409, got %d", resp.StatusCode)
-	}
-}
-
-func TestAgentRequiresPermission(t *testing.T) {
-	model := fakeOllama(t, `{"url":"https://lab.local/a","why":"w","expect":"x"}`)
-	defer model.Close()
-	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
-
-	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "agent.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	scanID := seedAnalysisScan(t, st)
-
-	srv := New(st, "")
-	api := httptest.NewServer(srv.Handler())
-	defer api.Close()
-
-	if err := putLLMConfigForTest(api.URL, model.URL, map[string]bool{"triage": true, "scraper": false, "report": false, "plan": false, "embeddings": false, "payloads": false, "agent": true}); err != nil {
-		t.Fatal(err)
-	}
-
-	body, _ := json.Marshal(map[string]any{"permission": false, "max_steps": 2})
-	resp, err := http.Post(api.URL+"/api/scans/"+scanID+"/agent", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("agent without permission should 403, got %d", resp.StatusCode)
 	}
 }
 
@@ -99,10 +68,10 @@ func TestAgentRunLogsProbes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// the model proposes the same in-scope URL each step; the real target
+	// the model proposes the same URL each step; the real target
 	// (https://lab.local) is unreachable, so probes are transport errors —
 	// the loop still runs, logs everything, and finishes honestly.
-	body, _ := json.Marshal(map[string]any{"permission": true, "max_steps": 2})
+	body, _ := json.Marshal(map[string]any{"max_steps": 2})
 	resp, err := http.Post(api.URL+"/api/scans/"+scanID+"/agent", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -210,20 +179,9 @@ func TestAgentWriteRunApprovalFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// wrong typed phrase → 403
-	body, _ := json.Marshal(map[string]any{"permission": true, "max_steps": 1, "allow_writes": true, "confirm": "yes sure"})
+	// allow_writes + approve-each → the run pauses on the pending POST
+	body, _ := json.Marshal(map[string]any{"max_steps": 1, "allow_writes": true, "approve_each": true})
 	resp, err := http.Post(api.URL+"/api/scans/"+scanID+"/agent", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("writes with wrong phrase should 403, got %d", resp.StatusCode)
-	}
-
-	// correct phrase + approve-each → the run pauses on the pending POST
-	body, _ = json.Marshal(map[string]any{"permission": true, "max_steps": 1, "allow_writes": true, "confirm": "I have permission", "approve_each": true})
-	resp, err = http.Post(api.URL+"/api/scans/"+scanID+"/agent", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}

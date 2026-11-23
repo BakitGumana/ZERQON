@@ -375,7 +375,7 @@ func (s *Server) deleteNote(w http.ResponseWriter, r *http.Request) {
 // ---- monitoring rerun (3d) ----
 
 type rerunBody struct {
-	Permission bool `json:"permission"`
+	EnforceScope bool `json:"enforce_scope"`
 }
 
 // rerunWorkspace starts a new scan with the workspace's latest completed
@@ -401,11 +401,11 @@ func (s *Server) rerunWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.launchScan(w, startScanBody{
-		Target:      base.Target,
-		Mode:        base.Mode,
-		Permission:  body.Permission,
-		WorkspaceID: ws.ID,
-		CompareTo:   base.ID,
+		Target:       base.Target,
+		Mode:         base.Mode,
+		EnforceScope: body.EnforceScope,
+		WorkspaceID:  ws.ID,
+		CompareTo:    base.ID,
 	})
 }
 

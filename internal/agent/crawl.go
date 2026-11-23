@@ -35,9 +35,8 @@ No prose outside the JSON object.`
 
 // CrawlOptions configures one crawl run.
 type CrawlOptions struct {
-	ScrapeID   string
-	MaxSteps   int
-	Permission bool // must be true
+	ScrapeID string
+	MaxSteps int
 }
 
 // CrawlResult summarizes one crawl run.
@@ -87,9 +86,6 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 	}
 	if row == nil {
 		return nil, fmt.Errorf("agent: scrape %s not found", opts.ScrapeID)
-	}
-	if !opts.Permission {
-		return nil, fmt.Errorf("agent: permission confirmation required")
 	}
 	maxSteps := opts.MaxSteps
 	if maxSteps <= 0 {

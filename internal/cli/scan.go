@@ -40,7 +40,7 @@ type scanOptions struct {
 	failOn           string // CI mode: exit non-zero when a finding reaches this severity (none|low|medium|high|critical)
 	notifyWebhook    string
 	notifyKind       string
-	permission       bool
+	enforceScope     bool // opt-in host confinement (--enforce-scope)
 	wafEvasion       bool
 	autoBackoff      bool
 	captchaAction    string
@@ -90,7 +90,7 @@ var reconCmd = &cobra.Command{
 	Short: "Passive reconnaissance only (no active probing)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		opts := scanOptions{mode: "passive", permission: true}
+		opts := scanOptions{mode: "passive"}
 		bindFlagDefaults(cmd, &opts)
 		return executeScan(args[0], &opts)
 	},
@@ -102,7 +102,6 @@ var roastCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		roastOpts.mode = "roast" // roast always runs the full pipeline
-		// the gate in executeScan enforces --i-have-permission for this mode
 		return executeScan(args[0], &roastOpts)
 	},
 }
@@ -161,14 +160,11 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.AuthUsername = opts.authUser
 	settings.AuthPassword = opts.authPass
 	settings.Modules = opts.modules
+	settings.EnforceScope = opts.enforceScope
 	settings.Runner = "cli"
 	settings.KEVFeed = strings.TrimSpace(opts.kevFeed)
 	if err := settings.Valid(); err != nil {
 		return err
-	}
-
-	if settings.Mode != core.ModePassive && settings.Mode != core.ModeSafe && !opts.permission {
-		return fmt.Errorf("mode %q performs active testing — pass --i-have-permission to confirm you are authorized to test %s", settings.Mode, target)
 	}
 
 	httpClient, err := httpclient.New(&settings)
@@ -275,9 +271,9 @@ func executeScan(target string, opts *scanOptions) error {
 	}
 	eng.ScanID = pre.ID
 
-	// scope invariant: the shared client refuses redirects that leave the
-	// scan's authorized target
-	if sc, serr := core.NewScope(settings.Target, false); serr == nil {
+	// scope: redirects confine to the target only when the operator opted
+	// in (--enforce-scope); by default the allowlist is inert
+	if sc, serr := core.NewScope(settings.Target, false, settings.EnforceScope); serr == nil {
 		httpClient.SetScope(sc)
 	}
 
@@ -306,7 +302,7 @@ func executeScan(target string, opts *scanOptions) error {
 		Requests:     result.Requests,
 		AssetContext: settings.AssetContext,
 	}); len(cands) > 0 {
-		scope, serr := core.NewScope(settings.Target, false)
+		scope, serr := core.NewScope(settings.Target, false, settings.EnforceScope)
 		if serr == nil {
 			mcChain := core.NewModuleContext("chaining", &settings, scope, bus, core.NewScanShared(), httpClient, eng.Finder, nil)
 			fmt.Printf("chaining: %d breach narrative(s) correlated\n", len(cands))

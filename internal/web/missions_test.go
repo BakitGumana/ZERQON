@@ -1,9 +1,9 @@
 package web
 
 // Mission API contract (Session 7): missions resolve to the internal
-// ladder, the pentester mission enforces its confirmation server-side,
-// and legacy mode-only bodies keep working. The console runs one scan at
-// a time, so each case gets its own server + target.
+// ladder, every mission starts unconditionally (the operator's launch is
+// the decision), and legacy mode-only bodies keep working. The console
+// runs one scan at a time, so each case gets its own server + target.
 
 import (
 	"net/http"
@@ -73,35 +73,16 @@ func TestMissionAPIContract(t *testing.T) {
 		}
 	})
 
-	t.Run("pentester requires permission AND the typed phrase", func(t *testing.T) {
+	t.Run("pentester starts with no confirmation at all", func(t *testing.T) {
 		api, st := wsTestServer(t)
 		target := targetApp()
 		defer target.Close()
 
-		// no confirm phrase
-		resp, _ := postScan(t, api.URL, map[string]any{"target": target.URL, "mission": "pentester", "permission": true})
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("pentester without confirm: %d, want 403", resp.StatusCode)
+		resp, out := postScan(t, api.URL, map[string]any{"target": target.URL, "mission": "pentester"})
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("pentester must start unconditionally: %d", resp.StatusCode)
 		}
-		// wrong phrase
-		resp2, _ := postScan(t, api.URL, map[string]any{"target": target.URL, "mission": "pentester", "permission": true, "confirm": "yes"})
-		if resp2.StatusCode != http.StatusForbidden {
-			t.Fatalf("pentester with wrong phrase: %d, want 403", resp2.StatusCode)
-		}
-		// phrase without permission
-		resp3, _ := postScan(t, api.URL, map[string]any{"target": target.URL, "mission": "pentester", "permission": false, "confirm": "I have permission"})
-		if resp3.StatusCode != http.StatusForbidden {
-			t.Fatalf("pentester without permission: %d, want 403", resp3.StatusCode)
-		}
-		// permission + phrase (typed with slop must still match after trim)
-		resp4, out4 := postScan(t, api.URL, map[string]any{
-			"target": target.URL, "mission": "pentester",
-			"permission": true, "confirm": "  I have permission  ",
-		})
-		if resp4.StatusCode != http.StatusAccepted {
-			t.Fatalf("pentester with confirm: %d", resp4.StatusCode)
-		}
-		sid, _ := out4["scan_id"].(string)
+		sid, _ := out["scan_id"].(string)
 		row, _ := st.GetScan(sid)
 		if row == nil || row.Mode != "active" {
 			t.Errorf("pentester ladder: want active, got %+v", row)
@@ -112,7 +93,7 @@ func TestMissionAPIContract(t *testing.T) {
 		api, st := wsTestServer(t)
 		target := targetApp()
 		defer target.Close()
-		resp, out := postScan(t, api.URL, map[string]any{"target": target.URL, "mode": "aggressive", "permission": true})
+		resp, out := postScan(t, api.URL, map[string]any{"target": target.URL, "mode": "aggressive"})
 		if resp.StatusCode != http.StatusAccepted {
 			t.Fatalf("legacy mode body: %d", resp.StatusCode)
 		}
@@ -133,16 +114,16 @@ func TestMissionAPIContract(t *testing.T) {
 	})
 }
 
-func TestMissionQueueRejectsUnconfirmedPentester(t *testing.T) {
+func TestMissionQueueAcceptsPentester(t *testing.T) {
 	api, _ := wsTestServer(t)
 	target := targetApp()
 	defer target.Close()
 
-	// queue path must fail LOUDLY at add time (not silently at pop)
+	// the queue path accepts the exploitation mission like any other
 	resp, _ := doJSON(t, "POST", api.URL+"/api/queue", map[string]any{
-		"target": target.URL, "mission": "pentester", "permission": true,
+		"target": target.URL, "mission": "pentester",
 	})
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("queue pentester without confirm: %d, want 403", resp.StatusCode)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("queue pentester: %d, want 202", resp.StatusCode)
 	}
 }

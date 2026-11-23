@@ -21,6 +21,13 @@ type ScanSettings struct {
 	Mode    Mode    `json:"mode"`
 	Mission Mission `json:"mission,omitempty"`
 
+	// Scope confinement (opt-in): when false (the default) the host
+	// allowlist is inert — probes, redirects, crawls and agent requests
+	// may reach any host the target's pages lead to, and the operator
+	// owns the target list. true restores confinement to the declared
+	// target (+subdomains), the behavior earlier audits called for.
+	EnforceScope bool `json:"enforce_scope"`
+
 	// Request budget
 	Rate        float64 `json:"rate"`         // requests per second
 	Concurrency int     `json:"concurrency"`  // per-module goroutine limit

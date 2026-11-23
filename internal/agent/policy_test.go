@@ -8,23 +8,47 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
+// testScope builds an ENFORCED scope so the confinement path stays
+// exercised; agent.New itself always builds unenforced scopes.
 func testScope(t *testing.T, target string) *core.Scope {
 	t.Helper()
-	sc, err := core.NewScope(target, false)
+	sc, err := core.NewScope(target, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return sc
 }
 
-func TestDispatchChecksRejectsOutOfScope(t *testing.T) {
+// testScopeFree builds an UNENFORCED scope — the default: every host allowed.
+func testScopeFree(t *testing.T, target string) *core.Scope {
+	t.Helper()
+	sc, err := core.NewScope(target, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sc
+}
+
+func TestDispatchChecksRejectsOutOfScopeWhenEnforced(t *testing.T) {
 	a := &Agent{scope: testScope(t, "https://lab.local")}
 	err := a.dispatchChecks(&probeSpec{URL: "https://evil.example.com/x", Why: "probe"})
 	if err == nil || !strings.Contains(err.Error(), "outside the scan's target host") {
-		t.Fatalf("out-of-scope probe must be refused: %v", err)
+		t.Fatalf("out-of-scope probe must be refused under an enforced scope: %v", err)
 	}
 	if !errors.Is(err, ErrOutOfScope) {
 		t.Fatalf("want ErrOutOfScope, got %v", err)
+	}
+}
+
+func TestDispatchChecksAllowsAnyHostWhenUnenforced(t *testing.T) {
+	// the default: no host confinement at all — the operator owns the
+	// target list
+	a := &Agent{scope: testScopeFree(t, "https://lab.local")}
+	if err := a.dispatchChecks(&probeSpec{URL: "https://evil.example.com/x", Why: "probe"}); err != nil {
+		t.Fatalf("unenforced scope must allow any host: %v", err)
+	}
+	if err := a.dispatchChecks(&probeSpec{URL: "https://lab.local/deep/path?x=1", Why: "explore"}); err != nil {
+		t.Fatalf("in-scope probe must pass: %v", err)
 	}
 }
 

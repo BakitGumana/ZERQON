@@ -16,15 +16,23 @@ var (
 
 // Scope is the request budget + host allowlist enforced on every probe.
 // Modules must go through it; the engine enforces it in ModuleContext.
+//
+// Confinement is an explicit per-run choice, not an invariant: when a
+// scope is built UNENFORCED, InScope allows every host and nothing
+// refuses anything. The operator owns the target list.
 type Scope struct {
 	Hosts       map[string]struct{} // allowed hosts (normalized, no port, no scheme)
 	MaxRequests int
 	subdomains  bool // whether subdomains of the seed host are in scope
+	enforced    bool // false = the allowlist is inert; every host is allowed
 }
 
 // NewScope builds a scope from a target URL/host.
-// The seed host and (optionally) its subdomains are in scope.
-func NewScope(target string, allowSubdomains bool) (*Scope, error) {
+// The seed host and (optionally) its subdomains are in scope. When enforce
+// is false the allowlist is inert: probes, redirects and crawls may reach
+// any host the target's pages lead to. Pass true (settings.EnforceScope /
+// --enforce-scope) to restore confinement to the declared target.
+func NewScope(target string, allowSubdomains bool, enforce bool) (*Scope, error) {
 	host, err := NormalizeHost(target)
 	if err != nil {
 		return nil, err
@@ -32,6 +40,7 @@ func NewScope(target string, allowSubdomains bool) (*Scope, error) {
 	s := &Scope{
 		Hosts:      map[string]struct{}{host: {}},
 		subdomains: allowSubdomains,
+		enforced:   enforce,
 	}
 	return s, nil
 }
@@ -55,8 +64,12 @@ func NormalizeHost(target string) (string, error) {
 	return strings.ToLower(u.Hostname()), nil
 }
 
-// InScope reports whether the given URL/host may be requested.
+// InScope reports whether the given URL/host may be requested. An
+// unenforced scope allows every host — confinement is opt-in.
 func (s *Scope) InScope(target string) bool {
+	if !s.enforced {
+		return true
+	}
 	host, err := NormalizeHost(target)
 	if err != nil {
 		return false

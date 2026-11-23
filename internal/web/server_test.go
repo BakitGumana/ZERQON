@@ -155,7 +155,7 @@ func TestAPIScanLifecycle(t *testing.T) {
 	}
 }
 
-func TestAPIScanPermissionGate(t *testing.T) {
+func TestAPIScanStartsActiveWithoutConfirmation(t *testing.T) {
 	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "perm.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -165,14 +165,16 @@ func TestAPIScanPermissionGate(t *testing.T) {
 	api := httptest.NewServer(srv.Handler())
 	defer api.Close()
 
+	// active mode starts with no permission flag, no confirm phrase —
+	// launching the scan IS the operator's decision
 	body, _ := json.Marshal(map[string]any{"target": "https://example.com", "mode": "active"})
 	resp, err := http.Post(api.URL+"/api/scans", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("active without permission must be 403, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("active mode must start unconditionally, got %d", resp.StatusCode)
 	}
 }
 

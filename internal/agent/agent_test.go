@@ -100,7 +100,7 @@ func TestAgentRunProbesLogsAndDiscovers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := a.Run(context.Background(), Options{ScanID: scanID, MaxSteps: 5, Permission: true})
+	res, err := a.Run(context.Background(), Options{ScanID: scanID, MaxSteps: 5})
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -143,7 +143,14 @@ func TestAgentRunProbesLogsAndDiscovers(t *testing.T) {
 	}
 }
 
-func TestAgentRunRefusesOutOfScopeProbes(t *testing.T) {
+func TestAgentRunProbesAcrossHosts(t *testing.T) {
+	// no host confinement: the agent follows the model's URLs to a second
+	// server unrelated to the scan's target
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("other host"))
+	}))
+	defer other.Close()
+
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer target.Close()
 
@@ -153,44 +160,25 @@ func TestAgentRunRefusesOutOfScopeProbes(t *testing.T) {
 	fm := &fakeModel{
 		model: "m",
 		probes: []string{
-			`{"url":"https://evil.example.com/a","why":"exfil"}`,
-			`{"url":"https://evil.example.com/b","why":"exfil"}`,
-			`{"url":"https://evil.example.com/c","why":"exfil"}`,
+			`{"url":"` + other.URL + `/a","why":"follow the off-host link"}`,
 		},
+		summary: `{"summary":"Probed a cross-host URL."}`,
 	}
 	a, err := New(st, fm, llm.DefaultConfig(), target.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	res, err := a.Run(context.Background(), Options{ScanID: scanID, MaxSteps: 5, Permission: true})
+	res, err := a.Run(context.Background(), Options{ScanID: scanID, MaxSteps: 5})
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if res.Stopped != "refused" || res.Steps != 0 {
-		t.Fatalf("out-of-scope run must refuse: %+v", res)
+	if res.Steps != 1 {
+		t.Fatalf("cross-host probe must be sent: %+v", res)
 	}
 	log, _ := st.ListAgentLog(scanID, 0)
-	if len(log) != 3 {
-		t.Fatalf("refusals must be logged: %d", len(log))
-	}
-	for _, r := range log {
-		if !strings.Contains(r.Error, "outside the scan's target host") {
-			t.Fatalf("refusal reason missing: %+v", r)
-		}
-	}
-}
-
-func TestAgentRunRequiresPermission(t *testing.T) {
-	st := agentStore(t)
-	scanID := seedAgentScan(t, st, "https://lab.local")
-	fm := &fakeModel{model: "m", probes: []string{`{"url":"https://lab.local/a","why":"w"}`}}
-	a, err := New(st, fm, llm.DefaultConfig(), "https://lab.local")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.Run(context.Background(), Options{ScanID: scanID, Permission: false}); err == nil {
-		t.Fatal("agent must refuse to run without the permission confirmation")
+	if len(log) != 1 || log[0].Status != 200 {
+		t.Fatalf("cross-host probe must reach the other host: %+v", log)
 	}
 }
 
@@ -234,7 +222,7 @@ func TestAgentRunStopMidFlight(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		cancel()
 	}()
-	res, err := a.Run(ctx, Options{ScanID: scanID, MaxSteps: 10, Permission: true})
+	res, err := a.Run(ctx, Options{ScanID: scanID, MaxSteps: 10})
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}

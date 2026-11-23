@@ -53,7 +53,9 @@ func testHarness(t *testing.T, tsURL string) (*core.ModuleContext, *assetCollect
 	settings.Concurrency = 8
 	settings.MaxPages = 20
 	settings.Rate = 1000
-	scope, err := core.NewScope(tsURL, false)
+	// enforced scope: keeps the modules' scope-filter paths (wayback H-3
+	// etc.) exercised even though scans default to unenforced
+	scope, err := core.NewScope(tsURL, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}

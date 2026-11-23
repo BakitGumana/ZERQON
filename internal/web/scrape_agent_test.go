@@ -48,7 +48,7 @@ func TestScrapeCrawlAgentEndpoints(t *testing.T) {
 	defer api.Close()
 
 	// feature off → 409
-	body, _ := json.Marshal(map[string]any{"permission": true, "max_steps": 2})
+	body, _ := json.Marshal(map[string]any{"max_steps": 2})
 	resp, err := http.Post(api.URL+"/api/scrapes/"+scrapeID+"/agent", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -62,19 +62,8 @@ func TestScrapeCrawlAgentEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// permission gate
-	noPerm, _ := json.Marshal(map[string]any{"permission": false, "max_steps": 2})
-	resp, err = http.Post(api.URL+"/api/scrapes/"+scrapeID+"/agent", "application/json", bytes.NewReader(noPerm))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("crawl without permission should 403, got %d", resp.StatusCode)
-	}
-
 	// run
-	body, _ = json.Marshal(map[string]any{"permission": true, "max_steps": 1})
+	body, _ = json.Marshal(map[string]any{"max_steps": 1})
 	resp, err = http.Post(api.URL+"/api/scrapes/"+scrapeID+"/agent", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)

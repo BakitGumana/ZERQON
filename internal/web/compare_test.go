@@ -34,7 +34,7 @@ func TestCompareScans(t *testing.T) {
 	scanA := &core.ScanResult{ID: "scan-a", Target: target.URL, Mode: "safe", Status: "completed"}
 	st.CreateScan(scanA)
 	sinkA := &detection.Sink{Store: st, ScanID: "scan-a"}
-	scopeA, _ := core.NewScope(target.URL, false)
+	scopeA, _ := core.NewScope(target.URL, false, false)
 	mcA := core.NewModuleContext("headers", &settings, scopeA, &core.EventBus{}, core.NewScanShared(), nil, sinkA, nil)
 	_ = mcA.AddFinding(context.Background(), &core.Candidate{
 		Title: "CSP missing", Severity: core.SevMedium, Asset: "/", Kind: "missing-header:csp",

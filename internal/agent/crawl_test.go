@@ -42,7 +42,7 @@ func TestCrawlAgentFetchesAndSaves(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := a.RunCrawl(context.Background(), CrawlOptions{ScrapeID: scrapeID, MaxSteps: 2, Permission: true})
+	res, err := a.RunCrawl(context.Background(), CrawlOptions{ScrapeID: scrapeID, MaxSteps: 2})
 	if err != nil {
 		t.Fatalf("crawl: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestCrawlAgentNeverRefetches(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := a.RunCrawl(context.Background(), CrawlOptions{ScrapeID: scrapeID, MaxSteps: 2, Permission: true})
+	res, err := a.RunCrawl(context.Background(), CrawlOptions{ScrapeID: scrapeID, MaxSteps: 2})
 	if err != nil {
 		t.Fatalf("crawl: %v", err)
 	}
@@ -116,7 +116,14 @@ func TestCrawlAgentNeverRefetches(t *testing.T) {
 	}
 }
 
-func TestCrawlAgentRefusesOutOfScope(t *testing.T) {
+func TestCrawlAgentFetchesAcrossHosts(t *testing.T) {
+	// no host confinement: the crawl agent follows the model's picks to a
+	// second server unrelated to the scrape's seed target
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html>other host page</html>"))
+	}))
+	defer other.Close()
+
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer target.Close()
 
@@ -127,11 +134,10 @@ func TestCrawlAgentRefusesOutOfScope(t *testing.T) {
 	}
 
 	fm := &fakeModel{
-		model: "m",
+		model:   "m",
+		summary: `{"summary":"Crawled one cross-host page."}`,
 		probes: []string{
-			`{"url":"https://evil.example.com/a","why":"exfil"}`,
-			`{"url":"https://evil.example.com/b","why":"exfil"}`,
-			`{"url":"https://evil.example.com/c","why":"exfil"}`,
+			`{"url":"` + other.URL + `/a","why":"follow the off-host link"}`,
 		},
 	}
 	a, err := New(st, fm, llm.DefaultConfig(), target.URL)
@@ -139,31 +145,15 @@ func TestCrawlAgentRefusesOutOfScope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := a.RunCrawl(context.Background(), CrawlOptions{ScrapeID: scrapeID, MaxSteps: 5, Permission: true})
+	res, err := a.RunCrawl(context.Background(), CrawlOptions{ScrapeID: scrapeID, MaxSteps: 5})
 	if err != nil {
 		t.Fatalf("crawl: %v", err)
 	}
-	if res.Stopped != "refused" || res.Steps != 0 {
-		t.Fatalf("out-of-scope crawl must refuse: %+v", res)
+	if res.Steps != 1 {
+		t.Fatalf("cross-host crawl must proceed: %+v", res)
 	}
-	log, _ := st.ListAgentCrawlLog(scrapeID, 0)
-	if len(log) != 3 || !strings.Contains(log[0].Error, "outside the scan's target host") {
-		t.Fatalf("refusals must be logged: %+v", log)
-	}
-}
-
-func TestCrawlAgentRequiresPermission(t *testing.T) {
-	st := agentStore(t)
-	scrapeID := "scrape-crawl"
-	if err := st.CreateScrape(scrapeID, "", "https://lab.local", "{}"); err != nil {
-		t.Fatal(err)
-	}
-	fm := &fakeModel{model: "m", probes: []string{`{"url":"https://lab.local/a","why":"w"}`}}
-	a, err := New(st, fm, llm.DefaultConfig(), "https://lab.local")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.RunCrawl(context.Background(), CrawlOptions{ScrapeID: scrapeID, Permission: false}); err == nil {
-		t.Fatal("crawl agent must refuse without the permission confirmation")
+	pages, _ := st.ListScrapePages(scrapeID)
+	if len(pages) != 1 {
+		t.Fatalf("cross-host page must land as a digest, got %d pages", len(pages))
 	}
 }

@@ -36,16 +36,15 @@ type findingMsg struct{ line string }
 type doneMsg struct{ err string }
 
 type model struct {
-	store     *storage.Store
-	input     textinput.Model
-	mode      int
-	events    []string
-	findings  []string
-	running   bool
-	err       string
-	confirmed bool // permission gate for active/aggressive modes
-	msgs      chan tea.Msg
-	bus       *core.EventBus
+	store    *storage.Store
+	input    textinput.Model
+	mode     int
+	events   []string
+	findings []string
+	running  bool
+	err      string
+	msgs     chan tea.Msg
+	bus      *core.EventBus
 }
 
 func initialModel(st *storage.Store) model {
@@ -76,12 +75,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			mode := modes[m.mode]
-			if mode != "passive" && mode != "safe" && !m.confirmed {
-				// first enter on an active/aggressive mode = confirm it
-				m.confirmed = true
-				m.err = fmt.Sprintf("mode %q performs active testing — press Enter again to confirm you are authorized to test %s", mode, strings.TrimSpace(m.input.Value()))
-				return m, nil
-			}
 			m.running = true
 			m.err = ""
 			m.events = nil
@@ -140,8 +133,7 @@ func (m *model) drain() {
 }
 
 // run executes the scan against the store. The scan context is tied to
-// the TUI's quit signal (audit H-6: quitting must stop network activity),
-// and active/aggressive modes are permission-gated like the CLI/web.
+// the TUI's quit signal (audit H-6: quitting must stop network activity).
 func (m *model) run(target, mode string, stop <-chan os.Signal) {
 	bus := m.bus
 	settings := core.DefaultSettings()
@@ -149,12 +141,6 @@ func (m *model) run(target, mode string, stop <-chan os.Signal) {
 	settings.Mode = core.Mode(mode)
 	if err := settings.Valid(); err != nil {
 		m.msgs <- doneMsg{err: err.Error()}
-		return
-	}
-	// permission gate (audit H-6): active/aggressive modes in the TUI
-	// previously required nothing — now they need explicit confirmation
-	if mode != "passive" && mode != "safe" && !m.confirmed {
-		m.msgs <- doneMsg{err: fmt.Sprintf("mode %q performs active testing — set ZERQON_PERMISSION=1 or use the CLI/web with permission confirmation", mode)}
 		return
 	}
 	client, err := httpclient.New(&settings)

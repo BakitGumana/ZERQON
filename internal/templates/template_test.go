@@ -142,7 +142,7 @@ func TestModuleProducesFinding(t *testing.T) {
 
 	settings := core.DefaultSettings()
 	settings.Target = target
-	scope, err := core.NewScope(target, false)
+	scope, err := core.NewScope(target, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,16 +4,15 @@ import { showToast } from "../components/toast";
 
 // Repeater workbench — the Burp Suite layout: tab strip on top, raw HTTP
 // request editor LEFT, raw response RIGHT, both filling all available
-// space with internal scrolling. Free-form scope — the operator types any
-// URL and owns the authorization (one-time acknowledgment). Rails are
-// server-side: method whitelist, 60/hour budget, rate-limited client.
+// space with internal scrolling. Free-form target — the operator types
+// any URL and owns the authorization. Rails are server-side: method
+// whitelist, 60/hour budget, rate-limited client.
 //
 // The request is one raw block ("POST /path HTTP/1.1" + headers + blank
 // line + body). The request line carries the ABSOLUTE URL so Send can
 // hand it straight to the backend; a relative path resolves against the
 // tab's stored URL.
 
-const ACK_KEY = "zerqon.repeaterAck";
 const HISTORY_CAP = 20;
 
 function hostOf(u: string) {
@@ -75,9 +74,6 @@ export function RepeaterScreen(props: {
   const [resp, setResp] = useState<{ status: number; duration_ms: number; headers: Record<string, string>; body: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState("");
-  const [acked, setAcked] = useState<boolean>(() => {
-    try { return localStorage.getItem(ACK_KEY) === "1"; } catch { return false; }
-  });
   const [histOpen, setHistOpen] = useState(false);
   const saveTimer = useRef<number | null>(null);
   const seededRef = useRef(false);
@@ -207,22 +203,8 @@ export function RepeaterScreen(props: {
             + New tab
           </button>
         </div>
-        {acked && <span className="muted small" style={{ marginLeft: "auto" }}>free-form target — you own the authorization</span>}
+        <span className="muted small" style={{ marginLeft: "auto" }}>free-form target — you own the authorization</span>
       </div>
-
-      {!acked && (
-        <div className="rep-ack">
-          <span>
-            <b>The Repeater sends whatever you type to ANY host.</b> Unlike scans, there is no
-            scope guard here — you are the authorization. Rails that remain: method whitelist,
-            60 sends/hour, rate-limited client.
-          </span>
-          <button className="btn-primary" style={{ padding: "5px 14px", fontSize: 12, flex: "none" }}
-            onClick={() => { try { localStorage.setItem(ACK_KEY, "1"); } catch { /* ignore */ } setAcked(true); }}>
-            I understand
-          </button>
-        </div>
-      )}
 
       {tabs.length === 0 ? (
         <div className="panel panel-pad">

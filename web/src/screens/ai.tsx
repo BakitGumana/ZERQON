@@ -7,7 +7,7 @@ import { showToast } from "../components/toast";
 // separate sub-tab with its own run controls, so the findings header stays
 // calm. Everything here is advisory: the engine's verdict/severity/confidence
 // are shown side by side and never modified. The Agent pass is the one thing
-// that sends requests — GET-only, capped, permission-gated, stoppable.
+// that sends requests — GET-only, capped, stoppable.
 
 type Pass = "triage" | "deep" | "plan" | "agent";
 
@@ -34,7 +34,7 @@ const PASSES: Array<{ key: Pass; label: string; icon: string; blurb: string }> =
     key: "agent",
     label: "Agent",
     icon: "🤖",
-    blurb: "The model directs a GET-only exploration: it proposes one request at a time, a dispatcher validates it (target host only), and it is sent and logged. Capped, permission-gated, stoppable.",
+    blurb: "The model directs a GET-only exploration: it proposes one request at a time, a dispatcher validates it, and it is sent and logged. Capped, stoppable.",
   },
 ];
 
@@ -68,9 +68,7 @@ export function AIScreen(props: {
   const [agentLog, setAgentLog] = useState<AgentLogRow[]>([]);
   const [agentSummary, setAgentSummary] = useState("");
   const [agentSteps, setAgentSteps] = useState(25);
-  const [agentPerm, setAgentPerm] = useState(false);
   const [agentWrites, setAgentWrites] = useState(false);
-  const [agentConfirm, setAgentConfirm] = useState("");
   const [agentApproveEach, setAgentApproveEach] = useState(true);
   const [agentPending, setAgentPending] = useState<AgentPendingProbe | null>(null);
 
@@ -171,9 +169,7 @@ export function AIScreen(props: {
     try {
       const j = await api.startAgent(scanId, {
         max_steps: agentSteps,
-        permission: agentPerm,
         allow_writes: agentWrites,
-        confirm: agentConfirm,
         approve_each: agentApproveEach,
       });
       setAgentJob(j);
@@ -333,33 +329,22 @@ export function AIScreen(props: {
                 <>
                   <p className="muted small" style={{ margin: "0 0 10px" }}>
                     Tier 1 is <b>GET-only</b>: no forms, no logins, no state changes. Every probe is
-                    validated against the target host in code and logged below. Discoveries land as
+                    logged below. Discoveries land as
                     <b> suspected</b> findings for your confirmation — never as verdicts.
                   </p>
-                  <label className="perm mono" style={{ padding: 0 }}>
-                    <input type="checkbox" checked={agentPerm} onChange={(e) => setAgentPerm(e.target.checked)} />
-                    I have permission to test this target with automated requests
-                  </label>
                   <Switch
                     label="Write methods (tier 2)"
-                    desc="Let the agent propose POST/PUT/PATCH/DELETE. Requires the typed confirmation; the dispatcher still refuses anything out of scope."
+                    desc="Let the agent propose POST/PUT/PATCH/DELETE; every write is logged."
                     checked={agentWrites}
                     onChange={setAgentWrites}
                   />
                   {agentWrites && (
-                    <>
-                      <label className="set-card-label" style={{ maxWidth: 340 }}>
-                        Type <b>I have permission</b> to unlock write methods
-                        <input type="text" value={agentConfirm} placeholder="I have permission"
-                          onChange={(e) => setAgentConfirm(e.target.value)} />
-                      </label>
-                      <Switch
-                        label="Ask me before each write"
-                        desc="The run pauses before every non-GET probe; you approve or decline it."
-                        checked={agentApproveEach}
-                        onChange={setAgentApproveEach}
-                      />
-                    </>
+                    <Switch
+                      label="Ask me before each write"
+                      desc="The run pauses before every non-GET probe; you approve or decline it."
+                      checked={agentApproveEach}
+                      onChange={setAgentApproveEach}
+                    />
                   )}
                   <label className="set-card-label" style={{ marginTop: 8, maxWidth: 260 }}>
                     Max probes (hard cap 60)

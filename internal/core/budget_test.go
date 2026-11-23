@@ -36,7 +36,7 @@ func TestScanWideBudget(t *testing.T) {
 	settings.Concurrency = 8
 
 	shared := NewScanShared()
-	scope, err := NewScope(settings.Target, false)
+	scope, err := NewScope(settings.Target, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

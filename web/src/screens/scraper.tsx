@@ -360,7 +360,6 @@ function ScrapeDetail(props: {
   const [crawlLog, setCrawlLog] = useState<AgentCrawlRow[]>([]);
   const [crawlSummary, setCrawlSummary] = useState("");
   const [crawlSteps, setCrawlSteps] = useState(15);
-  const [crawlPerm, setCrawlPerm] = useState(false);
   const [crawlOpen, setCrawlOpen] = useState(false);
 
   const annKey = (kind: string, ref: string) => `${kind}|${ref}`;
@@ -459,7 +458,7 @@ function ScrapeDetail(props: {
 
   const startCrawl = async () => {
     try {
-      const j = await api.startScrapeAgent(props.openID, { max_steps: crawlSteps, permission: crawlPerm });
+      const j = await api.startScrapeAgent(props.openID, { max_steps: crawlSteps });
       setCrawlJob(j);
       setCrawlOpen(false);
       showToast("crawl agent started — GET-only, every fetch is logged and the pages join the dump", "ok");
@@ -631,10 +630,6 @@ function ScrapeDetail(props: {
             </p>
           ) : crawlOpen ? (
             <div style={{ marginTop: 8 }}>
-              <label className="perm mono" style={{ padding: 0 }}>
-                <input type="checkbox" checked={crawlPerm} onChange={(e) => setCrawlPerm(e.target.checked)} />
-                I have permission to crawl this target with automated requests
-              </label>
               <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
                 <label className="muted small" htmlFor="crawl-steps">Max pages:</label>
                 <input id="crawl-steps" type="number" min={1} max={60} value={crawlSteps}
@@ -950,7 +945,7 @@ function ScrapeDetail(props: {
           <div className="panel panel-pad" style={{ borderColor: "rgba(214,166,79,0.4)" }}>
           <p className="muted small" style={{ margin: "0 0 10px" }}>
             The scraper never sends state-changing requests. Each plan below is the exact empty-POST
-            the schema oracle needs: fire it yourself in the Repeater, with authorization.
+            the schema oracle needs: fire it yourself in the Repeater.
           </p>
           {withProbePlan.map(({ it, ap }) => (
             <div key={it.id} className="panel" style={{ padding: "10px 12px", marginBottom: 8, background: "var(--glass-soft)" }}>

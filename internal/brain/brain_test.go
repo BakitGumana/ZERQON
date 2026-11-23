@@ -99,7 +99,7 @@ func TestProfileEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope, err := core.NewScope(ts.URL, false)
+	scope, err := core.NewScope(ts.URL, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -78,7 +78,7 @@ func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().StringSliceVar(&opts.modules, "modules", nil, "run only these modules (comma-separated)")
 	cmd.Flags().StringVar(&opts.output, "output", "", "save report to file")
 	cmd.Flags().StringVarP(&opts.format, "format", "f", "table", "report format: table|json|markdown|html|sarif")
-	cmd.Flags().BoolVar(&opts.permission, "i-have-permission", false, "confirm you are authorised to test the target")
+	cmd.Flags().BoolVar(&opts.enforceScope, "enforce-scope", false, "confine probes, redirects and crawls to the declared target (+subdomains); default is unconstrained")
 	cmd.Flags().StringVar(&opts.failOn, "fail-on", "", "CI mode: exit non-zero when a finding reaches this severity (low|medium|high|critical)")
 	cmd.Flags().StringVar(&opts.notifyWebhook, "notify-webhook", "", "POST a completion summary to this webhook URL (Discord/Slack/generic)")
 	cmd.Flags().StringVar(&opts.notifyKind, "notify-kind", "generic", "webhook payload style: generic|discord|slack")

@@ -79,8 +79,9 @@ func newRun(st *storage.Store, target, workspaceID string, opts Options, ss *Scr
 		return nil, fmt.Errorf("http client (anon): %w", err)
 	}
 	// generous request allowance: the stage caps below are the real
-	// budget; the scope ceiling just backstops a logic bug.
-	if sc, serr := core.NewScope(u.String(), false); serr == nil {
+	// budget; the scope ceiling just backstops a logic bug. The allowlist
+	// is inert (unenforced): the scraper follows where the target leads.
+	if sc, serr := core.NewScope(u.String(), false, false); serr == nil {
 		sc.MaxRequests = 2000
 		client.SetScope(sc)
 	}

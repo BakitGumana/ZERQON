@@ -1,13 +1,8 @@
 # ZERQON
 
-Authorised website vulnerability assessment — with a **verification engine** that re-sends probes, diffs responses against baselines, and suppresses false positives before anything reaches your report.
-
-| Landing | Web console |
-| --- | --- |
+| Landing                                       | Web console                                              |
+| --------------------------------------------- | -------------------------------------------------------- |
 | ![Landing page](docs/screenshots/landing.png) | ![Web console dashboard](docs/screenshots/dashboard.png) |
-
-> [!CAUTION]
-> **Authorised use only.** Only scan systems you own or have explicit written permission to test. Active scan modes require explicit confirmation.
 
 ## What it does
 
@@ -38,7 +33,7 @@ Or from the command line:
 dist/zerqon.exe scan https://target.example --mode safe   # CLI scan
 dist/zerqon.exe web                                       # web console (http://127.0.0.1:8080)
 dist/zerqon.exe console                                   # terminal UI
-dist/zerqon.exe roast https://target.example --i-have-permission   # full pipeline
+dist/zerqon.exe roast https://target.example   # full pipeline
 dist/zerqon.exe report --scan-id <id> --format html       # report from a stored scan
 ```
 
@@ -91,19 +86,19 @@ Then open **http://127.0.0.1:8080** in your browser. The console is bound to `12
 
 - **`go` / `npm` / `git` is not recognized** — restart PowerShell after installing; Windows only refreshes `PATH` on new sessions.
 - **Console shows "console UI not built"** — you skipped the `npm install && npm run build` step in `web\`.
-- **Windows SmartScreen blocked the exe** — it's unsigned; click *More info* → *Run anyway*, or build it yourself as above.
+- **Windows SmartScreen blocked the exe** — it's unsigned; click _More info_ → _Run anyway_, or build it yourself as above.
 - **Chrome/Edge not found** — the browser modules skip themselves honestly; install Chrome or point `zerqon` at your browser if prompted.
 
 ## Brain missions (web console)
 
 In the console you don't pick an aggression ladder — you tell the brain what to **do**. Each mission resolves to an internal module ladder and a budget footprint:
 
-| Mission | What the brain does | Budget | Authorization |
-| --- | --- | --- | --- |
-| **Recon** | Map only — assets, JS intel, stack, extracted inventory. Zero probing. | ¼ | none |
-| **Analyst** (default) | Find and verify — honest verdicts, baseline-diffed, no exploitation emphasis. | 1× | none |
-| **Pentester** | Proof of impact — chains, breach paths, read-only extraction evidence. | 1.2× | permission checkbox **+ typed confirmation** |
-| **Auditor** | Everything — full crawl, every module, maximum coverage with a completeness report. | 2× | permission checkbox |
+| Mission               | What the brain does                                                                 | Budget | Authorization                                |
+| --------------------- | ----------------------------------------------------------------------------------- | ------ | -------------------------------------------- |
+| **Recon**             | Map only — assets, JS intel, stack, extracted inventory. Zero probing.              | ¼      | none                                         |
+| **Analyst** (default) | Find and verify — honest verdicts, baseline-diffed, no exploitation emphasis.       | 1×     | none                                         |
+| **Pentester**         | Proof of impact — chains, breach paths, read-only extraction evidence.              | 1.2×   | permission checkbox **+ typed confirmation** |
+| **Auditor**           | Everything — full crawl, every module, maximum coverage with a completeness report. | 2×     | permission checkbox                          |
 
 The **analyst → pentester handoff**: select findings on the Findings screen (one click selects all vulnerable + suspected) and hit **⛓ Pentest this**. The child run inherits the parent's target model — noise profile, filter profiles, parameter semantics — so its probes start calibrated with zero re-profiling, and the report records the lineage.
 
@@ -124,15 +119,17 @@ The **Scraper** screen is a standalone website dump - separate from scans, own b
 
 The CLI keeps the classic ladder; the console missions resolve to these internally.
 
-| Mode | Command | Runs |
-| --- | --- | --- |
-| `passive` | `rmw recon example.com` | DNS, subdomains, CT, Wayback, tech, ports, crawl, secrets |
-| `safe` | `rmw scan example.com --mode safe` | Recon plus headers, exposed files, TLS, CVEs, API discovery, cloud, email security, CORS, CSRF, GraphQL, session, takeover |
-| `active` | `rmw scan example.com --mode active --i-have-permission` | Safe plus injection, XSS, SSRF, IDOR, open redirect, host header, cache deception |
-| `aggressive` | `rmw scan example.com --mode aggressive --i-have-permission` | Active plus auth, browser, DOM XSS |
-| `roast` | `rmw roast example.com --i-have-permission` | Full aggressive pipeline |
+| Mode         | Command                                                      | Runs                                                                                                                       |
+| ------------ | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `passive`    | `rmw recon example.com`                                      | DNS, subdomains, CT, Wayback, tech, ports, crawl, secrets                                                                  |
+| `safe`       | `rmw scan example.com --mode safe`                           | Recon plus headers, exposed files, TLS, CVEs, API discovery, cloud, email security, CORS, CSRF, GraphQL, session, takeover |
+| `active`     | `rmw scan example.com --mode active`     | Safe plus injection, XSS, SSRF, IDOR, open redirect, host header, cache deception                                          |
+| `aggressive` | `rmw scan example.com --mode aggressive` | Active plus auth, browser, DOM XSS                                                                                         |
+| `roast`      | `rmw roast example.com`                  | Full aggressive pipeline                                                                                                   |
 
-Passive and safe need no permission flag; everything above safe requires `--i-have-permission` (or the checkbox in the console).
+No permission flags or confirmations: launching a scan is the operator's decision. Host
+confinement to the declared target is opt-in via `--enforce-scope` (or `enforce_scope` in
+the API); by default probes, redirects and crawls follow wherever the target's pages lead.
 
 ## Stealth flags
 
@@ -156,7 +153,7 @@ npm run build    # outputs to web/dist, which zerqon serves automatically
 # .github/workflows/security.yml
 name: security-scan
 on:
-  schedule: [{ cron: "0 4 * * 1" }]   # weekly
+  schedule: [{ cron: "0 4 * * 1" }] # weekly
   workflow_dispatch:
 jobs:
   scan:
@@ -168,7 +165,7 @@ jobs:
       - run: go build -o zerqon ./cmd/zerqon
       - run: ./zerqon scan https://your-staging-target.example --mode safe --fail-on high --format sarif --output sarif.json
         env:
-          ZERQON_PERMISSION: "true"   # only scan targets you are authorised to test
+          ZERQON_PERMISSION: "true" # only scan targets you are authorised to test
       - uses: github/codeql-action/upload-sarif@v3
         if: always()
         with: { sarif_file: sarif.json }
@@ -178,7 +175,7 @@ jobs:
 
 ## Notes
 
-- Findings are *potential* issues — always verify before acting. The engine already suppresses the common soft-404 false positives, but manual verification still matters.
+- Findings are _potential_ issues — always verify before acting. The engine already suppresses the common soft-404 false positives, but manual verification still matters.
 - The Python v1 implementation is archived under `legacy/` for reference.
 - Scan results live in `%APPDATA%\zerqon\zerqon.db` (SQLite).
 

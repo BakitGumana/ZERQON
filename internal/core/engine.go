@@ -386,7 +386,7 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	if err := settings.Valid(); err != nil {
 		return nil, err
 	}
-	scope, err := NewScope(settings.Target, true)
+	scope, err := NewScope(settings.Target, true, settings.EnforceScope)
 	if err != nil {
 		return nil, err
 	}

@@ -68,7 +68,14 @@ func TestReplayInScope(t *testing.T) {
 	}
 }
 
-func TestReplayOutOfScope(t *testing.T) {
+func TestReplayAnyHost(t *testing.T) {
+	// the Repeater is unconstrained: a replay may target any host the
+	// operator types — here a second server unrelated to the scan's target
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "<html>other host answered</html>")
+	}))
+	defer other.Close()
+
 	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "replay2.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -78,17 +85,24 @@ func TestReplayOutOfScope(t *testing.T) {
 	scanID := newScanForReplay(t, srv, st, "https://real-target.example")
 
 	body, _ := json.Marshal(map[string]any{
-		"scan_id": scanID, "method": "GET", "url": "https://evil.example/steal",
+		"scan_id": scanID, "method": "GET", "url": other.URL + "/steal",
 	})
 	req := httptest.NewRequest("POST", "/api/replay", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code != 400 {
-		t.Fatalf("out-of-scope replay must be rejected, got %d", rec.Code)
+	if rec.Code != 200 {
+		t.Fatalf("cross-host replay must be allowed, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "scope") {
-		t.Errorf("error should mention scope: %s", rec.Body.String())
+	var out struct {
+		Status int    `json:"status"`
+		Body   string `json:"body"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Body, "other host answered") {
+		t.Errorf("cross-host replay should reach the other host, got %.60q", out.Body)
 	}
 }
 

@@ -8,7 +8,7 @@ import { useScrollReveal } from "./hooks/useScrollReveal";
 // stay under ~52 chars so the window never wraps mid-story. Written
 // mission-agnostic; Phase 6 re-words the log lines to mission language.
 const termScript = (modules: number | null | string): Array<[string, string]> => [
-  ["in", "$ zerqon roast https://target.example --i-have-permission"],
+  ["in", "$ zerqon roast https://target.example"],
   ["start", `mission · analyst · ${modules} modules queued`],
   ["info", "brain · 14 params classified · 2 object-ids"],
   ["info", "brain · noise p50 42ms · variance 3%"],
@@ -388,7 +388,7 @@ export default function Landing({
           <path d="M8 1.5 1.5 14h13L8 1.5Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
           <path d="M8 6v3.5M8 11.5v.01" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
-        <b>Authorised use only</b> run it against targets you have written permission to test. Active modes ask for explicit confirmation.
+        <b>Authorised use only</b> run it against targets you have written permission to test.
       </div>
 
       <div ref={heroRef.ref} className="hero reveal" id="hero">

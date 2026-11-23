@@ -45,7 +45,7 @@ func TestAgentWriteRunSendsPOST(t *testing.T) {
 	}
 
 	res, err := a.Run(context.Background(), Options{
-		ScanID: scanID, MaxSteps: 2, Permission: true, AllowWrites: true,
+		ScanID: scanID, MaxSteps: 2, AllowWrites: true,
 	})
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -110,7 +110,7 @@ func TestAgentApproveEachDeclinesAndApproves(t *testing.T) {
 	}
 
 	res, err := a.Run(context.Background(), Options{
-		ScanID: scanID, MaxSteps: 2, Permission: true,
+		ScanID: scanID, MaxSteps: 2,
 		AllowWrites: true, ApproveEach: true, Pending: approveEach,
 	})
 	if err != nil {

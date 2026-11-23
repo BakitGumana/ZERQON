@@ -3,8 +3,8 @@ package analyst
 // Payload drafting (phase 5). The analyst reads one finding's evidence and
 // produces a single request for the operator to review in the Repeater. It
 // never sends anything: the draft is returned as JSON and the operator
-// presses Send. The URL must stay on the original scan's target host —
-// enforced server-side via core.Scope, not just prompt text.
+// presses Send. Draft URLs are validated as absolute http(s) URLs; host
+// confinement applies only when the scan's scope was built enforced.
 
 import (
 	"context"
@@ -85,7 +85,7 @@ func (a *Analyzer) SuggestPayload(ctx context.Context, findingID string) (*core.
 	if scan == nil {
 		return nil, fmt.Errorf("analyst: scan %s not found", f.ScanID)
 	}
-	scope, err := core.NewScope(scan.Target, false)
+	scope, err := core.NewScope(scan.Target, false, false)
 	if err != nil {
 		return nil, fmt.Errorf("analyst: scope: %w", err)
 	}
@@ -117,8 +117,8 @@ func normalizePayload(raw *rawPayloadDraft, findingID, model string, scope *core
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("%w: url scheme must be http or https", ErrInvalidDraft)
 	}
-	// host must be in the scan's scope — a hallucinated or prompt-injected
-	// draft pointing anywhere else is rejected outright
+	// host confinement applies only when the scope was built enforced; by
+	// default the operator reviews and fires every draft themselves
 	if !scope.InScope(raw.URL) {
 		return nil, fmt.Errorf("%w: %s", ErrOutOfScope, raw.URL)
 	}

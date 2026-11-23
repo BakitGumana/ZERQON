@@ -106,7 +106,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/findings/{id}/suggest-payload", s.postSuggestPayload)
 
 	// AI agent (phase 6a/6b): GET-only exploration loop; tier 2 adds write
-	// methods behind typed confirmation + optional per-step approval
+	// methods behind the allow_writes switch + optional per-step approval
 	mux.HandleFunc("POST /api/scans/{id}/agent", s.postScanAgent)
 	mux.HandleFunc("GET /api/scans/{id}/agent", s.getScanAgent)
 	mux.HandleFunc("POST /api/scans/{id}/agent/stop", s.postScanAgentStop)
@@ -684,12 +684,14 @@ func (s *Server) triage(w http.ResponseWriter, r *http.Request) {
 
 // startScanBody is the POST /api/scans payload.
 type startScanBody struct {
-	Target     string  `json:"target"`
-	Mode       string  `json:"mode"`    // legacy ladder; missions preferred
-	Mission    string  `json:"mission"` // brain mission (Session 7): recon|analyst|pentester|auditor
-	Confirm    string  `json:"confirm"` // typed confirmation phrase (pentester mission)
-	Rate       float64 `json:"rate"`
-	Permission bool    `json:"permission"`
+	Target  string  `json:"target"`
+	Mode    string  `json:"mode"`    // legacy ladder; missions preferred
+	Mission string  `json:"mission"` // brain mission (Session 7): recon|analyst|pentester|auditor
+	Rate    float64 `json:"rate"`
+
+	// Scope confinement (opt-in): false (default) = the host allowlist is
+	// inert; true = probes/redirects/crawls confine to the declared target.
+	EnforceScope bool `json:"enforce_scope"`
 
 	// Analyst→pentester handoff (Session 7): a child run inherits the
 	// parent's target model and carries the focus manifest.
@@ -768,10 +770,7 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 // handoffScan launches a pentester CHILD run for selected findings of a
 // completed analyst scan (Session 7). The child inherits the parent's
 // target model (skips re-profiling) and carries the focus manifest. The
-// endpoint itself is the deliberate authorization act — the operator
-// picked specific findings from a run they own — so it supplies the
-// permission + confirmation on the operator's behalf; the parent scan
-// must exist, be completed, and own every focused fingerprint.
+// parent scan must exist, be completed, and own every focused fingerprint.
 func (s *Server) handoffScan(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ParentScanID string   `json:"parent_scan_id"`
@@ -819,8 +818,6 @@ func (s *Server) handoffScan(w http.ResponseWriter, r *http.Request) {
 	s.launchScan(w, startScanBody{
 		Target:        parent.Target,
 		Mission:       string(core.MissionPentester),
-		Permission:    true,
-		Confirm:       core.ConfirmPhrase, // the handoff action IS the deliberate authorization
 		WorkspaceID:   parent.WorkspaceID,
 		ParentScanID:  body.ParentScanID,
 		FocusFindings: focus,
@@ -829,21 +826,14 @@ func (s *Server) handoffScan(w http.ResponseWriter, r *http.Request) {
 
 // missionReject validates a scan body's mission field. Returns the HTTP
 // status + message to reject with, or nil-ok when the body is acceptable.
-// The pentester mission (exploitation) demands permission AND the typed
-// confirmation phrase — enforced HERE, server-side, not in the UI.
+// Missions no longer gate on permission or confirmation phrases — the
+// operator's launch is the decision.
 func missionReject(body startScanBody) (int, string, bool) {
 	if body.Mission == "" {
 		return 0, "", false
 	}
-	m, ok := core.ParseMission(body.Mission)
-	if !ok {
+	if _, ok := core.ParseMission(body.Mission); !ok {
 		return http.StatusBadRequest, "unknown mission " + body.Mission + " (recon|analyst|pentester|auditor)", true
-	}
-	spec, _ := m.Spec()
-	if spec.RequiresConfirmation {
-		if !body.Permission || strings.TrimSpace(body.Confirm) != core.ConfirmPhrase {
-			return http.StatusForbidden, "pentester mission requires permission=true and the typed confirmation \"" + core.ConfirmPhrase + "\"", true
-		}
 	}
 	return 0, "", false
 }
@@ -867,6 +857,7 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 	settings := core.DefaultSettings()
 	settings.Target = body.Target
 	settings.Mode = core.Mode(body.Mode)
+	settings.EnforceScope = body.EnforceScope
 	if body.Mission != "" {
 		m, _ := core.ParseMission(body.Mission)
 		if err := settings.ApplyMission(m); err != nil {
@@ -966,10 +957,6 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if settings.Mode != core.ModePassive && settings.Mode != core.ModeSafe && !body.Permission {
-		writeErr(w, http.StatusForbidden, "mode requires active testing; send permission=true to confirm you are authorized to test "+body.Target)
-		return
-	}
 
 	httpClient, err := httpclient.New(&settings)
 	if err != nil {
@@ -1040,9 +1027,9 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		s.pumpQueue()
 	}()
 
-	// scope invariant: the shared client refuses redirects that leave the
-	// scan's authorized target
-	if sc, serr := core.NewScope(settings.Target, false); serr == nil {
+	// scope: attached so redirects confine to the target when the operator
+	// opted in (enforce_scope); by default the allowlist is inert
+	if sc, serr := core.NewScope(settings.Target, false, settings.EnforceScope); serr == nil {
 		client.SetScope(sc)
 	}
 
@@ -1164,7 +1151,7 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		Requests:     result.Requests,
 		AssetContext: settings.AssetContext,
 	}); len(cands) > 0 {
-		scope, serr := core.NewScope(settings.Target, false)
+		scope, serr := core.NewScope(settings.Target, false, settings.EnforceScope)
 		if serr == nil {
 			mcChain := core.NewModuleContext("chaining", settings, scope, bus, core.NewScanShared(), client, finder, nil)
 			bus.Publish(core.Event{Kind: core.EventReasoning, Module: "chaining", ScanID: scanID,

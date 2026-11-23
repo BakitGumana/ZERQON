@@ -1,8 +1,8 @@
 package web
 
 // Crawl-agent endpoints (phase 6a-2): the AI picks which pages the scraper
-// fetches next. Read-only GETs through the scraper's pipeline, same-host
-// only, capped, permission-gated, stoppable, fully transcripted.
+// fetches next. Read-only GETs through the scraper's pipeline, capped,
+// stoppable, fully transcripted.
 
 import (
 	"context"
@@ -33,8 +33,7 @@ type crawlJob struct {
 // postScrapeAgent handles POST /api/scrapes/{id}/agent.
 func (s *Server) postScrapeAgent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		MaxSteps   int  `json:"max_steps"`
-		Permission bool `json:"permission"`
+		MaxSteps int `json:"max_steps"`
 	}
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
@@ -42,7 +41,7 @@ func (s *Server) postScrapeAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	job, err := s.launchCrawl(r.PathValue("id"), body.MaxSteps, body.Permission)
+	job, err := s.launchCrawl(r.PathValue("id"), body.MaxSteps)
 	if err != nil {
 		var aerr *analysisError
 		if errors.As(err, &aerr) {
@@ -56,7 +55,7 @@ func (s *Server) postScrapeAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 // launchCrawl validates, registers and starts one crawl run.
-func (s *Server) launchCrawl(scrapeID string, maxSteps int, permission bool) (*crawlJob, error) {
+func (s *Server) launchCrawl(scrapeID string, maxSteps int) (*crawlJob, error) {
 	scrape, err := s.Store.GetScrape(scrapeID)
 	if err != nil {
 		if errors.Is(err, storage.ErrScrapeNotFound) {
@@ -73,9 +72,6 @@ func (s *Server) launchCrawl(scrapeID string, maxSteps int, permission bool) (*c
 	}
 	if !cfg.Features.Agent {
 		return nil, &analysisError{http.StatusConflict, "the AI agent is off — enable it under Settings → Local AI → What it may do"}
-	}
-	if !permission {
-		return nil, &analysisError{http.StatusForbidden, "the crawl agent fetches real pages — send permission=true to confirm you are authorized to crawl " + scrape.Target}
 	}
 	cfg.Normalize()
 	client, err := llm.New(cfg)
@@ -120,7 +116,7 @@ func (s *Server) launchCrawl(scrapeID string, maxSteps int, permission bool) (*c
 			s.finishCrawlJob(job, nil, err.Error())
 			return
 		}
-		res, rerr := a.RunCrawl(ctx, agent.CrawlOptions{ScrapeID: scrapeID, MaxSteps: maxSteps, Permission: true})
+		res, rerr := a.RunCrawl(ctx, agent.CrawlOptions{ScrapeID: scrapeID, MaxSteps: maxSteps})
 		s.finishCrawlJob(job, res, errString(rerr))
 	}()
 

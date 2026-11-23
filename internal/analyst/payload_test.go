@@ -47,16 +47,20 @@ func TestSuggestPayloadStoresNothingAndValidates(t *testing.T) {
 	}
 }
 
-func TestSuggestPayloadRejectsOutOfScope(t *testing.T) {
+func TestSuggestPayloadAllowsAnyHost(t *testing.T) {
+	// drafts are unconstrained: the model may draft a request for any host,
+	// and the human operator still reviews and fires it in the Repeater
 	st := testStore(t)
 	seedScan(t, st)
 	fc := &fakeClient{model: "m", reply: draftReply("https://evil.example.com/exfil")}
 	a := analyzerFor(t, st, fc, llm.DefaultConfig())
 
-	if _, err := a.SuggestPayload(context.Background(), "f-suspected-1"); err == nil {
-		t.Fatal("out-of-scope URL must be rejected")
-	} else if !strings.Contains(err.Error(), "outside the scan's target host") {
-		t.Fatalf("wrong error: %v", err)
+	draft, err := a.SuggestPayload(context.Background(), "f-suspected-1")
+	if err != nil {
+		t.Fatalf("cross-host draft must be accepted: %v", err)
+	}
+	if draft.URL != "https://evil.example.com/exfil" {
+		t.Fatalf("unexpected draft URL: %s", draft.URL)
 	}
 }
 

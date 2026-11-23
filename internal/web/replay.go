@@ -13,10 +13,11 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 )
 
-// The Repeater: interactive request replay from the console. Safety rails:
-// the URL must be in the original scan's scope, the method is
-// whitelist-restricted, requests ride a rate-limited client, and a manual
-// budget caps replays per hour so the feature cannot be abused as a proxy.
+// The Repeater: interactive request replay from the console. Rails that
+// remain: the method is whitelist-restricted, requests ride a rate-limited
+// client, and a manual budget caps replays per hour so the feature cannot
+// be abused as a proxy. The URL is unconstrained — the operator owns the
+// target list and replay is a hand-driven, human-paced action.
 type replayLimiter struct {
 	mu     sync.Mutex
 	window time.Time
@@ -78,16 +79,6 @@ func (s *Server) replay(w http.ResponseWriter, r *http.Request) {
 	scan, err := s.Store.GetScan(body.ScanID)
 	if err != nil || scan == nil {
 		writeErr(w, http.StatusNotFound, "scan not found")
-		return
-	}
-	// scope: the replay may only touch hosts the original scan covered
-	scope, serr := core.NewScope(scan.Target, false)
-	if serr != nil {
-		writeErr(w, http.StatusBadRequest, "bad scan target")
-		return
-	}
-	if !scope.InScope(body.URL) {
-		writeErr(w, http.StatusBadRequest, "URL is outside the original scan's scope")
 		return
 	}
 	if !replays.allow() {

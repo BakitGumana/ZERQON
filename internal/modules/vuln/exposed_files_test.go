@@ -47,7 +47,7 @@ func vulnHarnessWithOOB(t *testing.T, settings *core.ScanSettings, oob core.OOBR
 	t.Helper()
 	settings.Concurrency = 8
 	settings.Rate = 1000
-	scope, err := core.NewScope(settings.Target, false)
+	scope, err := core.NewScope(settings.Target, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestExposedFilesScopeEnforced(t *testing.T) {
 
 	mc, rec := vulnHarness(t, ts.URL)
 	// Shrink scope to a different host: module must do nothing.
-	mc.Scope, _ = core.NewScope("https://other.example", false)
+	mc.Scope, _ = core.NewScope("https://other.example", false, true)
 	if err := (ExposedFiles{}).Run(context.Background(), mc); err != nil {
 		t.Fatal(err)
 	}

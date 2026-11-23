@@ -145,7 +145,7 @@ function DefaultsTab({ opts, setOpt }: { opts: ScanOptions; setOpt: SetOpt }) {
         </div>
         <p className="muted small" style={{ marginTop: 10 }}>
           A preset sets rate, concurrency and timeout together. Aggressive is a real starting
-          point — the politeness meter and the permission flow still guard the scan.
+          point — the politeness meter still guards the scan.
         </p>
       </Card>
 
@@ -634,16 +634,15 @@ function LocalAITab() {
         />
         <Switch
           label="Agent (sends real requests)"
-          desc="The model directs an exploration loop over a scan or a scrape. Off by default. Requires the typed permission phrase to start; GET-only unless you also enable write methods. Every probe is logged and stoppable."
+          desc="The model directs an exploration loop over a scan or a scrape. Off by default. GET-only unless you also enable write methods. Every probe is logged and stoppable."
           checked={cfg.features.agent}
           onChange={(v) => patchFeature("agent", v)}
           dimmed={!cfg.enabled}
         />
         <p className="muted small">
           Triage, scraper, report, plan, payload and semantic features are purely advisory — the model
-          never sends a request. The agent is the only pass that does, and only after you confirm the
-          authorization phrase and press Start. Nothing the model produces can edit a verdict, severity
-          or confidence.
+          never sends a request. The agent is the only pass that does, and only after you press Start.
+          Nothing the model produces can edit a verdict, severity or confidence.
         </p>
       </Card>
 

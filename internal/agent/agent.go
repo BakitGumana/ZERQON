@@ -5,7 +5,7 @@
 // power than a validated probe.
 //
 // This package is explicitly networked — that is its whole purpose. The
-// advisory analyst (internal/analyst) remains request-free by guard test.
+// advisory analyst (internal/analyst) remains request-free by design.
 // Agent discoveries are stored as suspected-grade findings for human
 // confirmation; they are never verdicts.
 package agent
@@ -37,12 +37,11 @@ var errConsecutive = errors.New("agent: three consecutive invalid probes")
 
 // Options configures one agent run.
 type Options struct {
-	ScanID     string
-	MaxSteps   int
-	Permission bool // must be true: the same authorization a scan requires
+	ScanID   string
+	MaxSteps int
 
-	// Tier 2 (6b): write methods. Requires the typed confirmation at the
-	// API layer; the dispatcher refuses writes without AllowWrites.
+	// Tier 2 (6b): write methods. A plain capability switch the operator
+	// flips at start; the dispatcher refuses writes without AllowWrites.
 	AllowWrites bool
 	// ApproveEach: pause for operator approval before every non-GET probe.
 	// Pending is called with the proposed probe; it blocks until the
@@ -83,7 +82,7 @@ func New(st *storage.Store, model llm.Client, cfg llm.Config, target string) (*A
 	if strings.TrimSpace(target) == "" {
 		return nil, fmt.Errorf("agent: empty target")
 	}
-	scope, err := core.NewScope(target, false)
+	scope, err := core.NewScope(target, false, false)
 	if err != nil {
 		return nil, fmt.Errorf("agent: scope: %w", err)
 	}
@@ -114,9 +113,6 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	if scan == nil {
 		return nil, fmt.Errorf("agent: scan %s not found", opts.ScanID)
-	}
-	if !opts.Permission {
-		return nil, fmt.Errorf("agent: permission confirmation required")
 	}
 	maxSteps := opts.MaxSteps
 	if maxSteps <= 0 {

@@ -3,8 +3,8 @@ package web
 // AI agent endpoints (phase 6a). One run per scan; the run shares the
 // single-worker semaphore with every other AI job. The agent sends real
 // GET requests to the target — that is its purpose — so starting one
-// requires the feature flag AND the same permission confirmation a scan
-// needs. Every probe lands in agent_log; the transcript is the audit trail.
+// requires the feature flag. Every probe lands in agent_log; the
+// transcript is the audit trail.
 
 import (
 	"context"
@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/agent"
-	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 )
 
@@ -64,16 +63,14 @@ func (s *Server) postScanAgent(w http.ResponseWriter, r *http.Request) {
 
 // agentStartBody is the POST /agent payload.
 type agentStartBody struct {
-	MaxSteps    int    `json:"max_steps"`
-	Permission  bool   `json:"permission"`
-	AllowWrites bool   `json:"allow_writes"`
-	Confirm     string `json:"confirm"` // typed phrase, required for writes
-	ApproveEach bool   `json:"approve_each"`
+	MaxSteps    int  `json:"max_steps"`
+	AllowWrites bool `json:"allow_writes"`
+	ApproveEach bool `json:"approve_each"`
 }
 
 // launchAgent validates, registers and starts one agent run.
 func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, error) {
-	maxSteps, permission, allowWrites := body.MaxSteps, body.Permission, body.AllowWrites
+	maxSteps, allowWrites := body.MaxSteps, body.AllowWrites
 	scan, err := s.Store.GetScan(scanID)
 	if err != nil {
 		return nil, &analysisError{http.StatusInternalServerError, err.Error()}
@@ -90,13 +87,6 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 	}
 	if !cfg.Features.Agent {
 		return nil, &analysisError{http.StatusConflict, "the AI agent is off — enable it under Settings → Local AI → What it may do"}
-	}
-	if !permission {
-		return nil, &analysisError{http.StatusForbidden, "the agent sends real requests — send permission=true to confirm you are authorized to test " + scan.Target}
-	}
-	// tier 2 gate: write methods require the typed confirmation, server-side
-	if allowWrites && strings.TrimSpace(body.Confirm) != core.ConfirmPhrase {
-		return nil, &analysisError{http.StatusForbidden, "write methods require the typed confirmation \"" + core.ConfirmPhrase + "\""}
 	}
 	cfg.Normalize()
 	client, err := llm.New(cfg)
@@ -172,7 +162,7 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 			return
 		}
 		res, rerr := a.Run(ctx, agent.Options{
-			ScanID: scanID, MaxSteps: maxSteps, Permission: true,
+			ScanID: scanID, MaxSteps: maxSteps,
 			AllowWrites: allowWrites, ApproveEach: job.ApproveEach, Pending: job.PendingFn,
 		})
 		s.finishAgentJob(job, res, errString(rerr))

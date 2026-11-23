@@ -26,7 +26,7 @@ func TestNormalizeHost(t *testing.T) {
 }
 
 func TestScopeInScope(t *testing.T) {
-	s, err := NewScope("https://example.com", true)
+	s, err := NewScope("https://example.com", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,9 +40,28 @@ func TestScopeInScope(t *testing.T) {
 		t.Error("unrelated host must be out of scope")
 	}
 
-	strict, _ := NewScope("example.com", false)
+	strict, _ := NewScope("example.com", false, true)
 	if strict.InScope("https://api.example.com") {
 		t.Error("subdomain must be out of scope when not allowed")
+	}
+}
+
+func TestScopeUnenforcedAllowsEverything(t *testing.T) {
+	// the default: confinement is opt-in — an unenforced scope allows
+	// every host and the allowlist is inert
+	free, err := NewScope("https://example.com", true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{
+		"https://example.com/a",
+		"https://sub.example.com/x",
+		"https://evil.com/steal",
+		"http://169.254.169.254/latest/meta-data",
+	} {
+		if !free.InScope(u) {
+			t.Errorf("unenforced scope must allow %s", u)
+		}
 	}
 }
 

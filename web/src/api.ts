@@ -750,7 +750,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fingerprint, status, note: "" }),
     }),
-  startScan: (target: string, mission: string, permission: boolean, opts?: Partial<ScanOptions>, workspaceId?: string, confirm?: string) => {
+  startScan: (target: string, mission: string, opts?: Partial<ScanOptions>, workspaceId?: string) => {
     const o = { ...defaultScanOptions, ...opts };
     return req<{ scan_id: string; compare_to?: string; workspace_id?: string }>("/api/scans", {
       method: "POST",
@@ -758,8 +758,6 @@ export const api = {
       body: JSON.stringify({
         target,
         mission,
-        permission,
-        confirm: confirm || "",
         workspace_id: workspaceId || "",
         rate: o.rate,
         concurrency: o.concurrency,
@@ -847,11 +845,11 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ body }),
     }),
-  rerunWorkspace: (id: string, permission: boolean) =>
+  rerunWorkspace: (id: string) =>
     req<{ scan_id: string; compare_to?: string }>(`/api/workspaces/${id}/rerun`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ permission }),
+      body: JSON.stringify({}),
     }),
   scanNotes: (scanId: string) => req<Note[]>(`/api/scans/${scanId}/notes`),
   addScanNote: (scanId: string, body: string, fingerprint?: string) =>
@@ -863,7 +861,7 @@ export const api = {
   deleteNote: (id: string) => req<{ deleted: string }>(`/api/notes/${id}`, { method: "DELETE" }),
 
   // scan queue (Session 4): enqueue when a scan is already running
-  queueScan: (target: string, mission: string, permission: boolean, opts?: Partial<ScanOptions>, workspaceId?: string, confirm?: string) => {
+  queueScan: (target: string, mission: string, opts?: Partial<ScanOptions>, workspaceId?: string) => {
     const o = { ...defaultScanOptions, ...opts };
     return req<{ queued?: string; scan_id?: string; queue_depth?: string }>("/api/queue", {
       method: "POST",
@@ -871,8 +869,6 @@ export const api = {
       body: JSON.stringify({
         target,
         mission,
-        permission,
-        confirm: confirm || "",
         workspace_id: workspaceId || "",
         rate: o.rate,
         concurrency: o.concurrency,
@@ -1043,10 +1039,10 @@ export const api = {
     }),
 
   // AI agent (phase 6a/6b): GET-only tier 1; tier 2 adds writes behind
-  // typed confirmation + optional per-step approval
+  // the allow_writes switch + optional per-step approval
   scanAgent: (id: string) =>
     req<{ job: AgentRunJob | null; log: AgentLogRow[]; summary: string; pending: AgentPendingProbe | null }>(`/api/scans/${id}/agent`),
-  startAgent: (id: string, body: { max_steps?: number; permission: boolean; allow_writes?: boolean; confirm?: string; approve_each?: boolean }) =>
+  startAgent: (id: string, body: { max_steps?: number; allow_writes?: boolean; approve_each?: boolean }) =>
     req<AgentRunJob>(`/api/scans/${id}/agent`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1070,7 +1066,7 @@ export const api = {
   // crawl agent (phase 6a-2): the AI directs the scraper, GET-only
   scrapeAgent: (id: string) =>
     req<{ job: AgentCrawlJob | null; log: AgentCrawlRow[]; summary: string }>(`/api/scrapes/${id}/agent`),
-  startScrapeAgent: (id: string, body: { max_steps?: number; permission: boolean }) =>
+  startScrapeAgent: (id: string, body: { max_steps?: number }) =>
     req<AgentCrawlJob>(`/api/scrapes/${id}/agent`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

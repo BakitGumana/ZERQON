@@ -84,13 +84,15 @@ func (a *Agent) dispatchChecks(spec *probeSpec) error {
 	if strings.ContainsAny(spec.URL, " \t\r\n\x00") {
 		return fmt.Errorf("%w: url contains whitespace or control characters", ErrInvalidProbe)
 	}
-	// THE invariant: a probe may never leave the scan's target host. This is
-	// checked here in code on every single request — not trusted to the prompt.
+	// Host confinement: enforced only when the run's scope was built
+	// enforced (settings.EnforceScope / --enforce-scope). By default the
+	// scope is unenforced and every host is allowed — the operator owns
+	// the target list.
 	if !a.scope.InScope(spec.URL) {
 		return fmt.Errorf("%w: %s", ErrOutOfScope, spec.URL)
 	}
-	// method rules: tier 1 is GET-only; tier 2 requires the run to have been
-	// started with AllowWrites (which requires the typed confirmation)
+	// method rules: tier 1 is GET-only; tier 2 requires the run to have
+	// been started with AllowWrites (a plain capability switch)
 	if writeMethods[spec.Method] && !a.AllowWrites {
 		return fmt.Errorf("%w: method %s requires a write-enabled run (typed confirmation)", ErrInvalidProbe, spec.Method)
 	}

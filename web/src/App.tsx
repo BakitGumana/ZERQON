@@ -512,8 +512,6 @@ export default function App() {
   // aggression ladder is internal (resolved server-side from the mission)
   const [target, setTarget] = useState("");
   const [mission, setMission] = useState("analyst");
-  const [confirmPhrase, setConfirmPhrase] = useState("");
-  const [permission, setPermission] = useState(false);
   const [error, setError] = useState("");
   const [runningId, setRunningId] = useState("");
   const [liveTarget, setLiveTarget] = useState("");
@@ -783,7 +781,7 @@ export default function App() {
       return;
     }
     try {
-      const { scan_id } = await api.startScan(target.trim(), mission, permission, opts, activeWs, mission === "pentester" ? confirmPhrase : undefined);
+      const { scan_id } = await api.startScan(target.trim(), mission, opts, activeWs);
       setRunningId(scan_id);
       setLiveTarget(target.trim());
       setLiveMode(mission);
@@ -798,10 +796,8 @@ export default function App() {
   // completed scan and open the delta against the previous run
   const rerunWs = async () => {
     if (!activeWs) return;
-    const last = scans.find((s) => s.workspace_id === activeWs && s.status === "completed");
-    const needsPermission = ["pentester", "auditor"].includes(last?.mission ?? "") || ["active", "aggressive", "roast"].includes(last?.mode ?? "");
     try {
-      const { scan_id, compare_to } = await api.rerunWorkspace(activeWs, needsPermission);
+      const { scan_id, compare_to } = await api.rerunWorkspace(activeWs);
       setRunningId(scan_id);
       setLiveTarget(scans.find((s) => s.id === compare_to)?.target ?? "");
       setRefresh((n) => n + 1);
@@ -817,7 +813,7 @@ export default function App() {
     setError("");
     if (!target.trim()) return;
     try {
-      const r = await api.queueScan(target.trim(), mission, permission, opts, activeWs, mission === "pentester" ? confirmPhrase : undefined);
+      const r = await api.queueScan(target.trim(), mission, opts, activeWs);
       if (r.queued) {
         setQueueDepth(Number(r.queue_depth ?? "0"));
         showToast(`queued — ${r.queue_depth ?? 1} scan(s) waiting`, "ok");
@@ -1102,13 +1098,12 @@ export default function App() {
                 <div
                   key={m.key}
                   className={`mission-card ${mission === m.key ? "on" : ""}`}
-                  onClick={() => { setMission(m.key); if (m.key !== "pentester") setConfirmPhrase(""); }}
+                  onClick={() => setMission(m.key)}
                 >
                   <div className="row1">
                     <span className="m-ic">{m.icon}</span>
                     <b>{m.name}</b>
                     <span className="chip info mono">{m.budget}</span>
-                    {m.key === "pentester" && <span className="chip warn mono" title="requires typed authorization">auth</span>}
                   </div>
                   <p>{m.blurb}</p>
                 </div>
@@ -1128,31 +1123,11 @@ export default function App() {
 
             {mission === "pentester" && (
               <div className="panel pentest-gate">
-                <label className="perm mono" style={{ padding: 0 }}>
-                  <input type="checkbox" checked={permission} onChange={(e) => setPermission(e.target.checked)} />
-                  I have permission to actively test this target
-                </label>
-                <div className="set-card-label" style={{ marginBottom: 0 }}>
-                  Type <b className="mono">I have permission</b> to unlock the exploitation mission
-                  <input
-                    type="text"
-                    value={confirmPhrase}
-                    onChange={(e) => setConfirmPhrase(e.target.value)}
-                    placeholder="I have permission"
-                    spellCheck={false}
-                  />
-                </div>
-                <p className="muted small" style={{ margin: "8px 0 0" }}>
+                <p className="muted small" style={{ margin: 0 }}>
                   Pentester mode goes for proof of impact: chains, breach paths and read-only extraction evidence.
                   It never writes, deletes or floods — evidence is captured request/response proof.
                 </p>
               </div>
-            )}
-            {mission === "auditor" && (
-              <label className="perm mono">
-                <input type="checkbox" checked={permission} onChange={(e) => setPermission(e.target.checked)} />
-                I have permission to actively test this target
-              </label>
             )}
             {error && <div className="panel err mono">{error}</div>}
 
