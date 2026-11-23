@@ -17,15 +17,24 @@ type AgentCrawlRow struct {
 	Status    int        `json:"status"`
 	Snippet   string     `json:"snippet,omitempty"`
 	Error     string     `json:"error,omitempty"`
+	Kind      string     `json:"kind,omitempty"` // probe | think | skip | done (v3 C3)
 	CreatedAt *time.Time `json:"created_at"`
 }
 
 // AddAgentCrawlLog records one crawl fetch (status 0 = transport error or refusal).
 func (s *Store) AddAgentCrawlLog(scrapeID string, step int, url, why string, status int, snippet, reqErr string) error {
+	return s.AddAgentCrawlLogKind(scrapeID, "probe", step, url, why, status, snippet, reqErr)
+}
+
+// AddAgentCrawlLogKind records one crawl transcript line with its kind (v3 C3).
+func (s *Store) AddAgentCrawlLogKind(scrapeID, kind string, step int, url, why string, status int, snippet, reqErr string) error {
+	if kind == "" {
+		kind = "probe"
+	}
 	_, err := s.db.Exec(
-		`INSERT INTO agent_crawl_log (scrape_id, step, url, why, status, snippet, error, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		scrapeID, step, url, why, status, snippet, reqErr, time.Now())
+		`INSERT INTO agent_crawl_log (scrape_id, step, url, why, status, snippet, error, kind, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		scrapeID, step, url, why, status, snippet, reqErr, kind, time.Now())
 	return err
 }
 
@@ -36,7 +45,7 @@ func (s *Store) ListAgentCrawlLog(scrapeID string, limit int) ([]AgentCrawlRow, 
 	}
 	rows, err := s.db.Query(
 		`SELECT step, url, COALESCE(why, ''), COALESCE(status, 0),
-		        COALESCE(snippet, ''), COALESCE(error, ''), created_at
+		        COALESCE(snippet, ''), COALESCE(error, ''), COALESCE(kind, 'probe'), created_at
 		 FROM agent_crawl_log WHERE scrape_id = ? ORDER BY step, id LIMIT ?`, scrapeID, limit)
 	if err != nil {
 		return nil, err
@@ -45,7 +54,7 @@ func (s *Store) ListAgentCrawlLog(scrapeID string, limit int) ([]AgentCrawlRow, 
 	var out []AgentCrawlRow
 	for rows.Next() {
 		var r AgentCrawlRow
-		if err := rows.Scan(&r.Step, &r.URL, &r.Why, &r.Status, &r.Snippet, &r.Error, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.Step, &r.URL, &r.Why, &r.Status, &r.Snippet, &r.Error, &r.Kind, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

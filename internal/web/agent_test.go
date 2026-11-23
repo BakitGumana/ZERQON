@@ -97,10 +97,18 @@ func TestAgentRunLogsProbes(t *testing.T) {
 		r.Body.Close()
 		if parsed.Job != nil && parsed.Job.State != "queued" && parsed.Job.State != "running" {
 			state = parsed.Job.State
-			if len(parsed.Log) < 2 {
-				t.Fatalf("expected 2 transcript rows, got %d", len(parsed.Log))
+			// the transcript carries think/probe/... kinds (v3 C3): the
+			// first PROBE row is the assertion target
+			var first map[string]any
+			for _, row := range parsed.Log {
+				if row["kind"] == "probe" || row["kind"] == nil {
+					first = row
+					break
+				}
 			}
-			first := parsed.Log[0]
+			if first == nil {
+				t.Fatalf("no probe row in transcript: %v", parsed.Log)
+			}
 			if first["method"] != "GET" || first["url"] != target.URL+"/probed" {
 				t.Fatalf("bad transcript row: %v", first)
 			}
@@ -231,13 +239,24 @@ func TestAgentWriteRunApprovalFlow(t *testing.T) {
 			Log []struct {
 				Method string `json:"method"`
 				Status int    `json:"status"`
+				Kind   string `json:"kind"`
 			} `json:"log"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&parsed)
 		r.Body.Close()
 		if parsed.Job != nil && parsed.Job.State != "queued" && parsed.Job.State != "running" {
 			state = parsed.Job.State
-			if len(parsed.Log) != 1 || parsed.Log[0].Method != "POST" || parsed.Log[0].Status != 201 {
+			var probes []struct {
+				Method string `json:"method"`
+				Status int    `json:"status"`
+				Kind   string `json:"kind"`
+			}
+			for _, row := range parsed.Log {
+				if row.Kind == "probe" || row.Kind == "" {
+					probes = append(probes, row)
+				}
+			}
+			if len(probes) != 1 || probes[0].Method != "POST" || probes[0].Status != 201 {
 				t.Fatalf("approved write must be sent and logged: %+v", parsed.Log)
 			}
 			break

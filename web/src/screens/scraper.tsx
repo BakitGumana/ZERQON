@@ -46,6 +46,7 @@ export function ScraperScreen(props: {
   lastTarget: string;
   authCookie: string;
   onSendToRepeater?: (seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string }) => void;
+  onOpenAgents?: () => void;
 }) {
   const [target, setTarget] = useState(props.lastTarget);
   const [maxPages, setMaxPages] = useState(50);
@@ -317,6 +318,7 @@ export function ScraperScreen(props: {
           onClose={() => { setOpenID(""); setDetail(null); }}
           onOpenPage={(m) => void openDrawer(m)}
           onSendToRepeater={props.onSendToRepeater}
+          onOpenAgents={props.onOpenAgents}
         />
       )}
 
@@ -340,6 +342,7 @@ function ScrapeDetail(props: {
   onClose: () => void;
   onOpenPage: (m: ScrapePageMeta) => void;
   onSendToRepeater?: (seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string }) => void;
+  onOpenAgents?: () => void;
 }) {
   const { scrape, pages, bundles, apis } = props.detail;
   const { harvest } = props;
@@ -620,7 +623,14 @@ function ScrapeDetail(props: {
         <div className="panel" style={{ marginBottom: 10, padding: "12px 14px", borderColor: "rgba(91,155,213,0.4)" }}>
           <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <b className="small">🤖 AI crawl agent</b>
-            <span className="muted small">GET-only · same host · every fetch logged · Stop anytime</span>
+            <span className="muted small">
+              GET-only · same host · every fetch logged · Stop anytime
+              {props.onOpenAgents && (
+                <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11, marginLeft: 8 }} onClick={props.onOpenAgents}>
+                  ◉ Mission Control
+                </button>
+              )}
+            </span>
           </div>
 
           {crawlActive ? (

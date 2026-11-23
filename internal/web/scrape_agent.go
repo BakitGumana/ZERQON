@@ -56,6 +56,7 @@ func (s *Server) postScrapeAgent(w http.ResponseWriter, r *http.Request) {
 
 // launchCrawl validates, registers and starts one crawl run.
 func (s *Server) launchCrawl(scrapeID string, maxSteps int) (*crawlJob, error) {
+	hub := s.agentHub
 	scrape, err := s.Store.GetScrape(scrapeID)
 	if err != nil {
 		if errors.Is(err, storage.ErrScrapeNotFound) {
@@ -116,7 +117,10 @@ func (s *Server) launchCrawl(scrapeID string, maxSteps int) (*crawlJob, error) {
 			s.finishCrawlJob(job, nil, err.Error())
 			return
 		}
-		res, rerr := a.RunCrawl(ctx, agent.CrawlOptions{ScrapeID: scrapeID, MaxSteps: maxSteps})
+		res, rerr := a.RunCrawl(ctx, agent.CrawlOptions{
+			ScrapeID: scrapeID, MaxSteps: maxSteps,
+			Emitter: func(ev agent.AgentEvent) { hub.publish(ev) },
+		})
 		s.finishCrawlJob(job, res, errString(rerr))
 	}()
 

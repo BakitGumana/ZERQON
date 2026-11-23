@@ -60,11 +60,12 @@ func TestAgentWriteRunSendsPOST(t *testing.T) {
 	}
 
 	log, _ := st.ListAgentLog(scanID, 0)
-	if log[0].Method != "POST" {
-		t.Fatalf("transcript must record the write method: %+v", log[0])
+	probes := probeRows(log)
+	if len(probes) == 0 || probes[0].Method != "POST" {
+		t.Fatalf("transcript must record the write method: %+v", probes)
 	}
-	if !strings.Contains(log[0].Snippet, "result POST") {
-		t.Fatalf("write response missing: %q", log[0].Snippet)
+	if !strings.Contains(probes[0].Snippet, "result POST") {
+		t.Fatalf("write response missing: %q", probes[0].Snippet)
 	}
 }
 
@@ -126,7 +127,13 @@ func TestAgentApproveEachDeclinesAndApproves(t *testing.T) {
 	}
 
 	log, _ := st.ListAgentLog(scanID, 0)
-	if len(log) != 2 || !strings.Contains(log[0].Error, "declined by operator") {
-		t.Fatalf("declined probe must be logged: %+v", log)
+	var declined int
+	for _, r := range log {
+		if r.Kind == "declined" {
+			declined++
+		}
+	}
+	if declined != 1 {
+		t.Fatalf("declined probe must be logged once, got %d declined rows in %+v", declined, log)
 	}
 }

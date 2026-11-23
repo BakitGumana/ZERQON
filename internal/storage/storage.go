@@ -387,6 +387,19 @@ CREATE INDEX IF NOT EXISTS idx_repeater_history ON repeater_history(tab_id, id);
 		 VALUES (?, 'Default', '', '', ?)`, DefaultWorkspaceID, time.Now()); err != nil {
 		return fmt.Errorf("storage: default workspace: %w", err)
 	}
+	// agent transcript line kinds (v3 C3): the live terminal's vocabulary
+	// (probe | think | skip | declined | summary | done) persists so
+	// history replays faithfully after a restart.
+	if _, err := s.db.Exec(`ALTER TABLE agent_log ADD COLUMN kind TEXT NOT NULL DEFAULT 'probe'`); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("storage: migrate agent_log kind column: %w", err)
+		}
+	}
+	if _, err := s.db.Exec(`ALTER TABLE agent_crawl_log ADD COLUMN kind TEXT NOT NULL DEFAULT 'probe'`); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("storage: migrate agent_crawl_log kind column: %w", err)
+		}
+	}
 	return nil
 }
 

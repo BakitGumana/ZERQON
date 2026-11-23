@@ -51,6 +51,10 @@ type Options struct {
 	// Tier 2 (6b): write methods. A plain capability switch the operator
 	// flips at start; the dispatcher refuses writes without AllowWrites.
 	AllowWrites bool
+
+	// Emitter receives one event per transcript line (v3 C3): the live
+	// feed for the Mission Control terminal. nil = silent.
+	Emitter Emitter
 	// ApproveEach: pause for operator approval before every non-GET probe.
 	// Pending is called with the proposed probe; it blocks until the
 	// operator decides or the run is cancelled. nil = no approval gate.
@@ -177,7 +181,8 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 				verr = a.dispatchChecks(spec)
 			}
 			if verr != nil {
-				_ = a.store.AddAgentLog(opts.ScanID, step, "GET", c.URL, candidateWhy(c), 0, "", "skipped: "+verr.Error())
+				_ = a.store.AddAgentLogKind(opts.ScanID, EventSkip, step, "GET", c.URL, candidateWhy(c), 0, "", "skipped: "+verr.Error())
+				a.emit(opts.Emitter, "scan", opts.ScanID, EventSkip, "skipped: "+verr.Error(), c.URL, step, 0)
 				continue
 			}
 			if !a.sendProbe(ctx, opts, step, spec, nil, res, &recent, fr) {
@@ -208,11 +213,15 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 		attemptedURL := strings.TrimSpace(raw.URL)
 		if attemptedURL == "" {
+			a.emit(opts.Emitter, "scan", opts.ScanID, EventDone, "exploration complete (model done)", "", step, 0)
 			break // done contract: the model says exploration is complete
 		}
+		a.emit(opts.Emitter, "scan", opts.ScanID, EventThink, truncate(strings.TrimSpace(raw.Why), probeMaxWhy), attemptedURL, step, 0)
+		_ = a.store.AddAgentLogKind(opts.ScanID, EventThink, step, strings.ToUpper(strings.TrimSpace(raw.Method)), attemptedURL, strings.TrimSpace(raw.Why), 0, "", "")
 		if fr.Tried(raw.Method, attemptedURL) {
 			// repeat proposal: log skipped + feed back + strike (C2 contract)
-			_ = a.store.AddAgentLog(opts.ScanID, step, strings.ToUpper(strings.TrimSpace(raw.Method)), attemptedURL, strings.TrimSpace(raw.Why), 0, "", "skipped: already explored")
+			_ = a.store.AddAgentLogKind(opts.ScanID, EventSkip, step, strings.ToUpper(strings.TrimSpace(raw.Method)), attemptedURL, strings.TrimSpace(raw.Why), 0, "", "skipped: already explored")
+			a.emit(opts.Emitter, "scan", opts.ScanID, EventSkip, "skipped: already explored", attemptedURL, step, 0)
 			failures++
 			res.noteError(fmt.Sprintf("step %d: already explored", step))
 			if failures >= 3 {
@@ -230,7 +239,8 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 			verr = a.dispatchChecks(spec)
 		}
 		if verr != nil {
-			_ = a.store.AddAgentLog(opts.ScanID, step, "GET", attemptedURL, strings.TrimSpace(raw.Why), 0, "", verr.Error())
+			_ = a.store.AddAgentLogKind(opts.ScanID, EventSkip, step, "GET", attemptedURL, strings.TrimSpace(raw.Why), 0, "", verr.Error())
+			a.emit(opts.Emitter, "scan", opts.ScanID, EventSkip, verr.Error(), attemptedURL, step, 0)
 			failures++
 			res.noteError(fmt.Sprintf("step %d: %v", step, verr))
 			if failures >= 3 {
@@ -240,6 +250,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 			continue
 		}
 		failures = 0
+		fr.MarkDispatched(spec.Method, spec.URL)
 
 		if !a.sendProbe(ctx, opts, step, spec, raw, res, &recent, fr) {
 			if ctx.Err() != nil {
@@ -252,9 +263,29 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 
 	// campaign summary + discoveries (best-effort; never erases the transcript)
 	if ctx.Err() == nil && res.Steps > 0 {
-		a.summarize(ctx, opts.ScanID, res)
+		a.summarize(ctx, opts.ScanID, res, opts.Emitter)
 	}
+	_ = a.store.AddAgentLogKind(opts.ScanID, EventDone, res.Steps, "", "", doneText(res), 0, "", "")
+	a.emit(opts.Emitter, "scan", opts.ScanID, EventDone, doneText(res), "", res.Steps, 0)
 	return res, nil
+}
+
+// doneText renders the terminal's final line for one run.
+func doneText(res *Result) string {
+	if res.Stopped != "" {
+		return "run " + res.Stopped + " after " + itoa(res.Steps) + " probe(s)"
+	}
+	return "run finished: " + itoa(res.Steps) + " probe(s), " + itoa(res.Discoveries) + " discovery finding(s)"
+}
+
+func itoa(n int) string { return fmt.Sprintf("%d", n) }
+
+// emit is the nil-safe event helper.
+func (a *Agent) emit(e Emitter, runKind, runID, kind, text, url string, step, status int) {
+	if e == nil {
+		return
+	}
+	e(AgentEvent{RunKind: runKind, RunID: runID, Kind: kind, Text: text, URL: url, Step: step, Status: status})
 }
 
 // sendProbe runs tier-2 approval (writes), sends through the scoped client,
@@ -277,7 +308,8 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 		}
 		if !ok {
 			// a human said no: log it, don't count it as a failure
-			_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, 0, "", "declined by operator")
+			_ = a.store.AddAgentLogKind(opts.ScanID, EventDeclined, step, spec.Method, spec.URL, spec.Why, 0, "", "declined by operator")
+			a.emit(opts.Emitter, "scan", opts.ScanID, EventDeclined, "declined by operator", spec.URL, step, 0)
 			res.Declined++
 			if res.Declined >= 10 {
 				res.Stopped = "refused"
@@ -309,6 +341,7 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 
 	// the transcript is the audit trail
 	_ = a.store.AddAgentLog(opts.ScanID, step, spec.Method, spec.URL, spec.Why, status, snippet, reqErr)
+	a.emit(opts.Emitter, "scan", opts.ScanID, EventProbe, spec.Why, spec.URL, step, status)
 	res.Steps = step
 	if writeMethods[spec.Method] {
 		res.Writes++

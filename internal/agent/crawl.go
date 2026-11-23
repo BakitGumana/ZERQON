@@ -40,6 +40,9 @@ No prose outside the JSON object.`
 type CrawlOptions struct {
 	ScrapeID string
 	MaxSteps int
+
+	// Emitter receives the live transcript lines (v3 C3); nil = silent.
+	Emitter Emitter
 }
 
 // CrawlResult summarizes one crawl run.
@@ -133,15 +136,18 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 		}
 		url := strings.TrimSpace(raw.URL)
 		if url == "" {
+			a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventDone, "crawl complete (model done)", "", fetchCount, 0)
 			break // done contract: the model says the dump covers the site
 		}
 		why := truncate(strings.TrimSpace(raw.Why), probeMaxWhy)
+		a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventThink, why, url, step, 0)
 
 		// dispatcher: scope + crawl-specific rules (no refetch). Skips are
 		// logged and fed back — they strike, but never read as refusals.
 		spec := &probeSpec{URL: url, Why: why}
 		if verr := a.dispatchChecks(spec); verr != nil {
-			_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, 0, "", "skipped: "+verr.Error())
+			_ = a.store.AddAgentCrawlLogKind(opts.ScrapeID, EventSkip, step, url, why, 0, "", "skipped: "+verr.Error())
+			a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventSkip, "skipped: "+verr.Error(), url, step, 0)
 			failures++
 			res.noteError(fmt.Sprintf("step %d: %v", step, verr))
 			if failures >= 3 {
@@ -151,7 +157,8 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 			continue
 		}
 		if fetched[strings.TrimRight(url, "/")] {
-			_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, 0, "", "skipped: already fetched")
+			_ = a.store.AddAgentCrawlLogKind(opts.ScrapeID, EventSkip, step, url, why, 0, "", "skipped: already fetched")
+			a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventSkip, "skipped: already fetched", url, step, 0)
 			failures++
 			res.noteError(fmt.Sprintf("step %d: already fetched", step))
 			continue
@@ -183,6 +190,7 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 			fetched[strings.TrimRight(url, "/")] = true
 		}
 		_ = a.store.AddAgentCrawlLog(opts.ScrapeID, step, url, why, status, snippet, reqErr)
+		a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventProbe, why, url, step, status)
 		fetchCount++
 		res.Steps = fetchCount
 		recent = appendRecent(recent, probeRecord{URL: url, Why: why, Status: status, Snippet: modelSnippet(snippet, reqErr)})
@@ -191,7 +199,17 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 	if ctx.Err() == nil && res.Steps > 0 {
 		a.crawlSummary(ctx, opts.ScrapeID, res)
 	}
+	a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventDone, crawlDoneText(res), "", res.Steps, 0)
+	_ = a.store.AddAgentCrawlLogKind(opts.ScrapeID, EventDone, res.Steps, "", crawlDoneText(res), 0, "", "")
 	return res, nil
+}
+
+// crawlDoneText renders the terminal's final line for one crawl run.
+func crawlDoneText(res *CrawlResult) string {
+	if res.Stopped != "" {
+		return "crawl " + res.Stopped + " after " + itoa(res.Steps) + " page(s)"
+	}
+	return "crawl finished: " + itoa(res.Steps) + " page(s) fetched"
 }
 
 func (r *CrawlResult) noteError(msg string) {

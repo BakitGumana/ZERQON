@@ -77,6 +77,7 @@ type agentStartBody struct {
 // launchAgent validates, registers and starts one agent run.
 func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, error) {
 	maxSteps, allowWrites := body.MaxSteps, body.AllowWrites
+	hub := s.agentHub
 	scan, err := s.Store.GetScan(scanID)
 	if err != nil {
 		return nil, &analysisError{http.StatusInternalServerError, err.Error()}
@@ -172,6 +173,7 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 			Objective: body.Objective, MaxDepth: body.MaxDepth,
 			BranchBudget: body.BranchBudget, Resume: body.Resume,
 			AllowWrites: allowWrites, ApproveEach: job.ApproveEach, Pending: job.PendingFn,
+			Emitter: func(ev agent.AgentEvent) { hub.publish(ev) },
 		})
 		s.finishAgentJob(job, res, errString(rerr))
 	}()

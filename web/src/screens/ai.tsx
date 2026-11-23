@@ -48,6 +48,7 @@ export function AIScreen(props: {
   scans: Scan[];
   activeScanId: string | null;
   onOpenFindings: (scanId: string) => void;
+  onOpenAgents: () => void;
 }) {
   const [scanId, setScanId] = useState(props.activeScanId ?? "");
   useEffect(() => {
@@ -360,6 +361,7 @@ export function AIScreen(props: {
                     )}
                     <button className="btn-back" onClick={() => void clearAgent()}>Clear transcript</button>
                     <button className="btn-back" onClick={() => props.onOpenFindings(scanId)}>Open findings</button>
+                    <button className="btn-back" onClick={props.onOpenAgents} title="live terminal: watch the agents think and act">◉ Mission Control</button>
                   </div>
                   {agentJob?.state === "error" && (
                     <p className="muted small" style={{ marginTop: 8, color: "var(--warn, #d29922)" }}>last run failed: {agentJob.error}</p>

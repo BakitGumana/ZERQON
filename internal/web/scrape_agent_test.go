@@ -85,13 +85,24 @@ func TestScrapeCrawlAgentEndpoints(t *testing.T) {
 			Log []struct {
 				URL    string `json:"url"`
 				Status int    `json:"status"`
+				Kind   string `json:"kind"`
 			} `json:"log"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&parsed)
 		r.Body.Close()
 		if parsed.Job != nil && parsed.Job.State != "queued" && parsed.Job.State != "running" {
 			state = parsed.Job.State
-			if len(parsed.Log) != 1 || parsed.Log[0].URL != target.URL+"/found" || parsed.Log[0].Status != 200 {
+			var probes []struct {
+				URL    string `json:"url"`
+				Status int    `json:"status"`
+				Kind   string `json:"kind"`
+			}
+			for _, row := range parsed.Log {
+				if row.Kind == "probe" || row.Kind == "" {
+					probes = append(probes, row)
+				}
+			}
+			if len(probes) != 1 || probes[0].URL != target.URL+"/found" || probes[0].Status != 200 {
 				t.Fatalf("bad crawl transcript: %+v", parsed.Log)
 			}
 			break

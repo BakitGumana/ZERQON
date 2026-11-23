@@ -169,7 +169,7 @@ func (a *Agent) agentCaseFile(scanID string, recent []probeRecord, objective str
 
 // summarize asks for a campaign summary and up to N discoveries, storing the
 // summary in scan metadata and discoveries as suspected-grade findings.
-func (a *Agent) summarize(ctx context.Context, scanID string, res *Result) {
+func (a *Agent) summarize(ctx context.Context, scanID string, res *Result, em Emitter) {
 	var recent []probeRecord
 	logRows, err := a.store.ListAgentLog(scanID, maxRecentProbes)
 	if err == nil && len(logRows) > 0 {
@@ -216,6 +216,8 @@ func (a *Agent) summarize(ctx context.Context, scanID string, res *Result) {
 	summary := strings.TrimSpace(raw.Summary)
 	if summary != "" {
 		_ = a.store.UpdateScanMetadata(scanID, map[string]string{"ai_agent_summary": summary})
+		_ = a.store.AddAgentLogKind(scanID, EventSummary, res.Steps, "", "", summary, 0, "", "")
+		a.emit(em, "scan", scanID, EventSummary, summary, "", res.Steps, 0)
 	}
 
 	for i, d := range raw.Discoveries {

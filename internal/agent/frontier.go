@@ -144,6 +144,19 @@ func (f *Frontier) Tried(method, rawURL string) bool {
 	return f.tried[key]
 }
 
+// MarkDispatched records a request as seen without queueing it — the
+// model's free proposals enter the tried set the moment they dispatch,
+// so a repeat proposal is caught by Tried on the next step.
+func (f *Frontier) MarkDispatched(method, rawURL string) {
+	key, err := core.RequestKey(method, rawURL)
+	if err != nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tried[key] = true
+}
+
 // Pin moves every queued candidate whose URL contains one of the given
 // fragments to the front (pinned), preserving relative order. Returns the
 // number of candidates pinned.

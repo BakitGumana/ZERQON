@@ -1,0 +1,256 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type AgentEvent, type Scan, type ScrapeRow } from "../api";
+import { AgentTerminal } from "../components/terminal";
+import { showToast } from "../components/toast";
+
+// Agents — Mission Control (v3 C3): the AI agents' own screen. A live
+// terminal streams what every agent is thinking and doing (one WebSocket,
+// filtered per run tab), and both agent types start from here: the scan
+// agent (objective, depth, writes, resume) and the crawl agent.
+
+type RunTab = { runID: string; runKind: "scan" | "crawl"; last: string; kind: string };
+
+export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) => void }) {
+  // live feed: one WS for everything; tabs filter
+  const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [tab, setTab] = useState<string>("all");
+  const [wsState, setWsState] = useState<"connecting" | "live" | "down">("connecting");
+  const wsRef = useRef<WebSocket | null>(null);
+
+  useEffect(() => {
+    let closed = false;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const connect = () => {
+      if (closed) return;
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const tok = window.ZERQON_TOKEN ? `?zerqon_token=${encodeURIComponent(window.ZERQON_TOKEN)}` : "";
+      const ws = new WebSocket(`${proto}://${location.host}/api/agents/stream${tok}`);
+      wsRef.current = ws;
+      ws.onopen = () => setWsState("live");
+      ws.onmessage = (m) => {
+        try {
+          const ev = JSON.parse(m.data as string) as AgentEvent;
+          setEvents((prev) => {
+            const next = [...prev, ev];
+            return next.length > 4000 ? next.slice(next.length - 3000) : next;
+          });
+        } catch { /* skip malformed frame */ }
+      };
+      ws.onclose = () => {
+        setWsState("down");
+        if (!closed) retry = setTimeout(connect, 3000); // auto-reconnect
+      };
+      ws.onerror = () => ws.close();
+    };
+    connect();
+    return () => {
+      closed = true;
+      if (retry) clearTimeout(retry);
+      wsRef.current?.close();
+    };
+  }, []);
+
+  // run tabs derive from the stream itself: every run that has spoken
+  const runs: RunTab[] = useMemo(() => {
+    const map = new Map<string, RunTab>();
+    for (const ev of events) {
+      const key = `${ev.run_kind}/${ev.run_id}`;
+      const cur = map.get(key);
+      if (!cur || (ev.at ?? "") >= cur.last) {
+        map.set(key, { runID: ev.run_id, runKind: ev.run_kind, last: ev.at ?? "", kind: ev.kind });
+      }
+    }
+    return [...map.values()].reverse();
+  }, [events]);
+
+  const shown = tab === "all" ? events : events.filter((ev) => `${ev.run_kind}/${ev.run_id}` === tab);
+
+  return (
+    <div className="screen-pad">
+      <div className="row1" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <h1 className="sect" style={{ margin: 0 }}>Agents — Mission Control</h1>
+        <span className={`chip mono ${wsState === "live" ? "ok" : "warn"}`}>
+          {wsState === "live" ? "● live" : wsState === "connecting" ? "○ connecting" : "○ reconnecting"}
+        </span>
+      </div>
+      <p className="muted small">
+        What the AI agents are thinking and doing, line by line, as it happens. Scan agents explore a
+        completed scan's target; crawl agents direct the scraper. Every line is also stored in the
+        run's transcript — the terminal replays it after a restart.
+      </p>
+
+      <AgentStartForms scans={props.scans} onStarted={(id, kind) => setTab(`${kind}/${id}`)} />
+
+      <div className="row1" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 14 }}>
+        <button className={`pchip ${tab === "all" ? "on" : ""}`} onClick={() => setTab("all")}>all runs</button>
+        {runs.map((r) => (
+          <button key={`${r.runKind}/${r.runID}`} className={`pchip ${tab === `${r.runKind}/${r.runID}` ? "on" : ""}`}
+            onClick={() => setTab(`${r.runKind}/${r.runID}`)}>
+            {r.runKind} · {r.runID.slice(0, 8)} · {r.kind}
+          </button>
+        ))}
+        {runs.length > 0 && <RunControls runs={runs} />}
+      </div>
+
+      <AgentTerminal events={shown} />
+    </div>
+  );
+}
+
+function RunControls(props: { runs: RunTab[] }) {
+  const [busy, setBusy] = useState(false);
+  const stopAll = async () => {
+    setBusy(true);
+    for (const r of props.runs) {
+      try {
+        if (r.runKind === "scan") await api.stopAgent(r.runID);
+        else await api.stopScrapeAgent(r.runID);
+      } catch { /* not running / already done */ }
+    }
+    setBusy(false);
+    showToast("stop sent to every visible run", "info");
+  };
+  return (
+    <button className="btn-back" style={{ padding: "3px 10px", fontSize: 12 }} disabled={busy} onClick={() => void stopAll()}>
+      ■ stop all
+    </button>
+  );
+}
+
+function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "scan" | "crawl") => void }) {
+  // ---- scan agent form ----
+  const [scanId, setScanId] = useState(props.scans[0]?.id ?? "");
+  const [objective, setObjective] = useState("");
+  const [steps, setSteps] = useState(40);
+  const [depth, setDepth] = useState(0); // 0 = default (3)
+  const [writes, setWrites] = useState(false);
+  const [approveEach, setApproveEach] = useState(true);
+  const [resume, setResume] = useState(false);
+  const [busyScan, setBusyScan] = useState(false);
+
+  // ---- crawl agent form ----
+  const [scrapes, setScrapes] = useState<ScrapeRow[]>([]);
+  const [scrapeId, setScrapeId] = useState("");
+  const [crawlSteps, setCrawlSteps] = useState(80);
+  const [busyCrawl, setBusyCrawl] = useState(false);
+
+  useEffect(() => {
+    api.listScrapes().then((rows) => {
+      setScrapes(rows);
+      if (rows.length > 0) setScrapeId((cur) => cur || rows[0].id);
+    }).catch(() => setScrapes([]));
+  }, []);
+
+  useEffect(() => {
+    if (!scanId && props.scans.length > 0) setScanId(props.scans[0].id);
+  }, [props.scans, scanId]);
+
+  const startScanAgent = async () => {
+    if (!scanId) return;
+    setBusyScan(true);
+    try {
+      await api.startAgent(scanId, {
+        max_steps: steps,
+        objective: objective.trim() || undefined,
+        max_depth: depth > 0 ? depth : undefined,
+        resume,
+        allow_writes: writes,
+        approve_each: approveEach,
+      });
+      showToast("scan agent started — watch it think below", "ok");
+      props.onStarted(scanId, "scan");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+    setBusyScan(false);
+  };
+
+  const startCrawlAgent = async () => {
+    if (!scrapeId) return;
+    setBusyCrawl(true);
+    try {
+      await api.startScrapeAgent(scrapeId, { max_steps: crawlSteps });
+      showToast("crawl agent started — the pages it picks join the dump", "ok");
+      props.onStarted(scrapeId, "crawl");
+    } catch (e) {
+      showToast(String(e), "err");
+    }
+    setBusyCrawl(false);
+  };
+
+  return (
+    <div className="panel" style={{ padding: "12px 14px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+      <div>
+        <b className="small">Scan agent</b>
+        <p className="muted small" style={{ margin: "4px 0 8px" }}>
+          Explores a scan's target: one probe at a time, frontier-driven, follow-ups queued automatically.
+        </p>
+        <label className="set-card-label">
+          Scan
+          <select value={scanId} onChange={(e) => setScanId(e.target.value)}>
+            {props.scans.length === 0 && <option value="">(no scans yet — run one first)</option>}
+            {props.scans.map((s) => (
+              <option key={s.id} value={s.id}>{(s.target || s.id).slice(0, 60)} · {s.status}</option>
+            ))}
+          </select>
+        </label>
+        <label className="set-card-label">
+          Objective (optional — shapes what the model looks for)
+          <input type="text" value={objective} placeholder="e.g. find admin panels and leaked configs"
+            onChange={(e) => setObjective(e.target.value)} />
+        </label>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <label className="set-card-label" style={{ width: 120 }}>
+            Max probes
+            <input type="number" min={1} max={120} value={steps} onChange={(e) => setSteps(Number(e.target.value))} />
+          </label>
+          <label className="set-card-label" style={{ width: 120 }}>
+            Max depth (0 = 3)
+            <input type="number" min={0} max={8} value={depth} onChange={(e) => setDepth(Number(e.target.value))} />
+          </label>
+        </div>
+        <label className="perm mono" style={{ padding: 0 }}>
+          <input type="checkbox" checked={writes} onChange={(e) => setWrites(e.target.checked)} />
+          write methods (tier 2 — every write is logged; approve-each below)
+        </label>
+        <label className="perm mono" style={{ padding: 0 }}>
+          <input type="checkbox" checked={approveEach} onChange={(e) => setApproveEach(e.target.checked)} disabled={!writes} />
+          ask me before each write
+        </label>
+        <label className="perm mono" style={{ padding: 0 }}>
+          <input type="checkbox" checked={resume} onChange={(e) => setResume(e.target.checked)} />
+          resume the last checkpointed frontier
+        </label>
+        <button className="btn-primary" style={{ marginTop: 8 }} disabled={busyScan || !scanId} onClick={() => void startScanAgent()}>
+          ▶ Start scan agent
+        </button>
+      </div>
+
+      <div>
+        <b className="small">Crawl agent</b>
+        <p className="muted small" style={{ margin: "4px 0 8px" }}>
+          Directs the scraper: the model picks which page to fetch next, GET-only, every fetch lands
+          in the dump.
+        </p>
+        <label className="set-card-label">
+          Scrape
+          <select value={scrapeId} onChange={(e) => setScrapeId(e.target.value)}>
+            {scrapes.length === 0 && <option value="">(no scrapes yet — run the scraper first)</option>}
+            {scrapes.map((s) => (
+              <option key={s.id} value={s.id}>{(s.target || s.id).slice(0, 60)} · {s.status}</option>
+            ))}
+          </select>
+        </label>
+        <label className="set-card-label" style={{ width: 140 }}>
+          Max pages
+          <input type="number" min={1} max={80} value={crawlSteps} onChange={(e) => setCrawlSteps(Number(e.target.value))} />
+        </label>
+        <div>
+          <button className="btn-primary" style={{ marginTop: 8 }} disabled={busyCrawl || !scrapeId} onClick={() => void startCrawlAgent()}>
+            ▶ Start crawl agent
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

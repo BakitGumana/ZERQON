@@ -75,6 +75,29 @@ func seedAgentScan(t *testing.T, st *storage.Store, target string) string {
 	return "scan-agent"
 }
 
+// probeRows filters the transcript down to the rows that actually went
+// out (v3 C3 added think/skip/summary/done kinds alongside probes).
+func probeRows(rows []storage.AgentLogRow) []storage.AgentLogRow {
+	var out []storage.AgentLogRow
+	for _, r := range rows {
+		if r.Kind == "" || r.Kind == "probe" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// skipRows filters the transcript down to dispatcher skips.
+func skipRows(rows []storage.AgentLogRow) []storage.AgentLogRow {
+	var out []storage.AgentLogRow
+	for _, r := range rows {
+		if r.Kind == "skip" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func TestAgentRunProbesLogsAndDiscovers(t *testing.T) {
 	var hits int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,14 +135,18 @@ func TestAgentRunProbesLogsAndDiscovers(t *testing.T) {
 	}
 
 	log, err := st.ListAgentLog(scanID, 0)
-	if err != nil || len(log) != 2 {
-		t.Fatalf("transcript: %d %v", len(log), err)
+	if err != nil {
+		t.Fatalf("transcript: %v", err)
 	}
-	if log[0].Method != "GET" || log[0].Status != 200 || log[0].Step != 1 {
-		t.Fatalf("bad log row: %+v", log[0])
+	probes := probeRows(log)
+	if len(probes) != 2 {
+		t.Fatalf("probe rows: %d, want 2 (transcript now also carries think/summary/done)", len(probes))
 	}
-	if !strings.Contains(log[0].Snippet, "page /one") {
-		t.Fatalf("snippet missing: %q", log[0].Snippet)
+	if probes[0].Method != "GET" || probes[0].Status != 200 || probes[0].Step != 1 {
+		t.Fatalf("bad probe row: %+v", probes[0])
+	}
+	if !strings.Contains(probes[0].Snippet, "page /one") {
+		t.Fatalf("snippet missing: %q", probes[0].Snippet)
 	}
 
 	scan, _ := st.GetScan(scanID)
@@ -177,8 +204,9 @@ func TestAgentRunProbesAcrossHosts(t *testing.T) {
 		t.Fatalf("cross-host probe must be sent: %+v", res)
 	}
 	log, _ := st.ListAgentLog(scanID, 0)
-	if len(log) != 1 || log[0].Status != 200 {
-		t.Fatalf("cross-host probe must reach the other host: %+v", log)
+	probes := probeRows(log)
+	if len(probes) != 1 || probes[0].Status != 200 {
+		t.Fatalf("cross-host probe must reach the other host: %+v", probes)
 	}
 }
 

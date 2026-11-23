@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 func TestCrawlAgentFetchesAndSaves(t *testing.T) {
@@ -60,8 +61,9 @@ func TestCrawlAgentFetchesAndSaves(t *testing.T) {
 	}
 
 	log, _ := st.ListAgentCrawlLog(scrapeID, 0)
-	if len(log) != 2 || log[0].Status != 200 {
-		t.Fatalf("crawl transcript wrong: %+v", log)
+	probes := crawlProbeRows(log)
+	if len(probes) != 2 || probes[0].Status != 200 {
+		t.Fatalf("crawl transcript wrong: %+v", probes)
 	}
 
 	summary, _ := st.ScrapeOption(scrapeID, "ai_agent_summary")
@@ -111,9 +113,33 @@ func TestCrawlAgentNeverRefetches(t *testing.T) {
 		t.Fatalf("the already-fetched page must not be refetched, hits=%d", hits)
 	}
 	log, _ := st.ListAgentCrawlLog(scrapeID, 0)
-	if len(log) != 2 || !strings.Contains(log[0].Error, "already fetched") {
-		t.Fatalf("refetch refusal must be logged: %+v", log)
+	skips := crawlSkipRows(log)
+	if len(skips) != 1 || !strings.Contains(skips[0].Error, "already fetched") {
+		t.Fatalf("refetch skip must be logged: %+v", skips)
 	}
+}
+
+// crawlProbeRows filters the crawl transcript to sent fetches (v3 C3 added
+// think/skip/done kinds alongside probes).
+func crawlProbeRows(rows []storage.AgentCrawlRow) []storage.AgentCrawlRow {
+	var out []storage.AgentCrawlRow
+	for _, r := range rows {
+		if r.Kind == "" || r.Kind == "probe" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// crawlSkipRows filters the crawl transcript to dispatcher skips.
+func crawlSkipRows(rows []storage.AgentCrawlRow) []storage.AgentCrawlRow {
+	var out []storage.AgentCrawlRow
+	for _, r := range rows {
+		if r.Kind == "skip" {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func TestCrawlAgentFetchesAcrossHosts(t *testing.T) {

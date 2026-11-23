@@ -257,6 +257,19 @@ export type AgentRunJob = {
   error?: string;
 };
 
+// one line of an agent's live transcript (v3 C3) — the Mission Control
+// terminal renders these as they stream over /api/agents/stream
+export type AgentEvent = {
+  at?: string;
+  run_id: string;
+  run_kind: "scan" | "crawl";
+  kind: "think" | "probe" | "skip" | "declined" | "summary" | "done" | "error";
+  step?: number;
+  text?: string;
+  url?: string;
+  status?: number;
+};
+
 // a write probe awaiting the operator's decision (approve-each mode)
 export type AgentPendingProbe = {
   method: string;
@@ -1040,6 +1053,9 @@ export const api = {
 
   // AI agent (phase 6a/6b): GET-only tier 1; tier 2 adds writes behind
   // the allow_writes switch + optional per-step approval
+
+  // one line of an agent's live transcript (v3 C3) — the Mission Control
+  // terminal renders these as they stream over /api/agents/stream
   scanAgent: (id: string) =>
     req<{ job: AgentRunJob | null; log: AgentLogRow[]; summary: string; pending: AgentPendingProbe | null }>(`/api/scans/${id}/agent`),
   startAgent: (id: string, body: { max_steps?: number; objective?: string; max_depth?: number; branch_budget?: number; resume?: boolean; allow_writes?: boolean; approve_each?: boolean }) =>
