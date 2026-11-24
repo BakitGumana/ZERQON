@@ -128,6 +128,35 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 		return s.build(cand, core.VerdictVulnerable, prior, nil, nil, ""), false, "", nil
 	}
 
+	// 2b. Baseline re-derivation (v4 A3, H-02/H-30): the module-supplied
+	// baseline is a CLAIM, not a fact. When the module provides a re-fetch,
+	// verify() pulls a fresh control observation and cross-checks: a supplied
+	// baseline that disagrees with reality is discarded (fresh one wins) and
+	// the finding is tagged baseline-rederived. Re-fetch failure is honest
+	// inconclusive - never a confident verdict built on an unverifiable base.
+	baselineRederived := false
+	if cand.Baseline != nil && cand.RefetchBaseline != nil {
+		fresh, ferr := cand.RefetchBaseline(ctx)
+		if ferr != nil {
+			if s.Bus != nil {
+				s.Bus.Publish(core.Event{Kind: core.EventCandidate, Module: cand.Module,
+					Message: "baseline re-fetch failed: " + cand.Title,
+					Data:    map[string]any{"reason": ferr.Error()}})
+			}
+			return s.build(cand, core.VerdictInconclusive, 0.25, nil, nil,
+				"inconclusive: baseline re-fetch failed ("+ferr.Error()+") - no verdict on an unverifiable base"), false, "", nil
+		}
+		if fresh != nil {
+			supplied := SemanticNormalize(cand.Baseline.Body, nil)
+			reFetched := SemanticNormalize(fresh.Body, nil)
+			agree := fresh.Status == cand.Baseline.Status && Similarity(supplied, reFetched) >= 0.90
+			if !agree {
+				cand.Baseline = fresh
+				baselineRederived = true
+			}
+		}
+	}
+
 	// 3. Baseline vs payload similarity on normalized bodies.
 	// Candidates without a baseline (self-evident responses) skip the
 	// soft-404 comparison; similarity counts as maximal difference.
@@ -240,7 +269,15 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	default:
 		verdict = core.VerdictInconclusive
 	}
-	return s.build(cand, verdict, confidence, waf, timeline, breakdown), false, "", nil
+	f := s.build(cand, verdict, confidence, waf, timeline, breakdown)
+	if baselineRederived {
+		f.Tags = append(f.Tags, "baseline-rederived")
+		f.Evidence = append(f.Evidence, core.Evidence{
+			Kind:    "note",
+			Content: "module-supplied baseline disagreed with an independent re-fetch and was replaced (anti-laundering check, v4 A3)",
+		})
+	}
+	return f, false, "", nil
 }
 
 // persistSuppressed stores the candidate the pipeline declined. The full

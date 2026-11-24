@@ -39,7 +39,13 @@ type Candidate struct {
 	Baseline      *Probe
 	Payload       *Probe
 	Resend        func(ctx context.Context) (*Probe, error)
-	Deterministic bool
+	// RefetchBaseline, when non-nil, lets the pipeline INDEPENDENTLY re-fetch
+	// the control observation before trusting the module-supplied Baseline
+	// (v4 A3, H-02/H-30): a wrong or stale module baseline can no longer be
+	// laundered into a confident diff. The pipeline compares the fresh fetch
+	// against the supplied one and discards the supplied one on disagreement.
+	RefetchBaseline func(ctx context.Context) (*Probe, error)
+	Deterministic   bool
 
 	// Kind is a stable classifier, e.g. "sqli-error", "exposed-file",
 	// "missing-header". Part of the fingerprint.

@@ -263,3 +263,117 @@ func TestSinkPersistsSuppressed(t *testing.T) {
 		t.Fatalf("candidate JSON must ride along for review: %s", got[0].Candidate)
 	}
 }
+
+// TestBaselineReDerivation (v4 A3, H-02/H-30): a module supplying a WRONG
+// baseline (a 500 error page as "control") can no longer launder garbage
+// into a confident diff. verify() re-fetches independently; the fake
+// baseline is discarded, and the payload vs real baseline comparison
+// suppresses the candidate it would otherwise have promoted.
+func TestBaselineReDerivation(t *testing.T) {
+	realPage := "<html><body><h1>Welcome</h1><p>ordinary content</p></body></html>"
+	srv := staticServer(t, 200, realPage)
+
+	fakeBaseline := &core.Probe{Status: 500, Body: "Internal Server Error: malformed query"}
+	payload := &core.Probe{Status: 200, Body: realPage}
+	cand := &core.Candidate{
+		Title: "Reflected XSS", Kind: "xss-reflect", Asset: "/search",
+		URL: srv.URL + "/search",
+		Baseline: fakeBaseline,
+		Payload:  payload,
+		// the independent control: reality disagrees with the module's claim
+		RefetchBaseline: func(ctx context.Context) (*core.Probe, error) {
+			return &core.Probe{Status: 200, Body: realPage}, nil
+		},
+	}
+
+	// WITHOUT re-derivation (nil RefetchBaseline): payload vs fake 500
+	// baseline looks maximally different - the laundered path promotes it.
+	sinkNaive := &Sink{}
+	f, suppressed, _, err := sinkNaive.verify(context.Background(), mcFor(), func() *core.Candidate {
+		c := *cand
+		c.RefetchBaseline = nil
+		return &c
+	}())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suppressed || f == nil || f.Verdict == core.VerdictInconclusive {
+		t.Fatalf("laundry control: naive path must promote, got suppressed=%v verdict=%v", suppressed, verdictOf(f))
+	}
+
+	// WITH re-derivation: fake baseline discarded, payload matches the real
+	// page, so the finding is suppressed as indistinguishable from baseline.
+	sink := &Sink{}
+	f2, suppressed2, reason, err := sink.verify(context.Background(), mcFor(), cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !suppressed2 {
+		t.Fatalf("re-derivation must catch the fake baseline (verdict=%v)", verdictOf(f2))
+	}
+	if reason == "" || !strings.Contains(reason, "soft-404") && !strings.Contains(reason, "indistinguishable") {
+		t.Fatalf("honest reason expected, got %q", reason)
+	}
+
+	// AND the re-derivation tag path: a candidate whose payload genuinely
+	// differs from the REAL baseline still lands, tagged baseline-rederived.
+	evil := &core.Probe{Status: 200, Body: realPage + "<script>alert(1)</script><!-- zqmarker zqprobe -->"}
+	candEvil := &core.Candidate{
+		Title: "Reflected XSS", Kind: "xss-reflect", Asset: "/search",
+		URL: srv.URL + "/search",
+		Baseline: fakeBaseline,
+		Payload:  evil,
+		Resend: func(ctx context.Context) (*core.Probe, error) {
+			return evil, nil
+		},
+		RefetchBaseline: func(ctx context.Context) (*core.Probe, error) {
+			return &core.Probe{Status: 200, Body: realPage}, nil
+		},
+	}
+	f3, suppressed3, _, err := (&Sink{VerifyRounds: 2}).verify(context.Background(), mcFor(), candEvil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suppressed3 {
+		t.Fatalf("genuine finding must survive re-derivation")
+	}
+	foundTag := false
+	for _, tag := range f3.Tags {
+		if tag == "baseline-rederived" {
+			foundTag = true
+		}
+	}
+	if !foundTag {
+		t.Fatalf("baseline-rederived tag missing from tags %v", f3.Tags)
+	}
+}
+
+// TestBaselineRefetchFailureHonest (v4 A3): a failed re-fetch yields an
+// honest inconclusive - never a confident verdict on an unverifiable base.
+func TestBaselineRefetchFailureHonest(t *testing.T) {
+	cand := &core.Candidate{
+		Title: "Reflected XSS", Kind: "xss-reflect", Asset: "/search",
+		Baseline: &core.Probe{Status: 200, Body: "<html>clean</html>"},
+		Payload:  &core.Probe{Status: 200, Body: "<html>clean<script>zq</script></html>"},
+		RefetchBaseline: func(ctx context.Context) (*core.Probe, error) {
+			return nil, context.DeadlineExceeded
+		},
+	}
+	f, suppressed, _, err := (&Sink{VerifyRounds: 0}).verify(context.Background(), mcFor(), cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suppressed || f == nil {
+		t.Fatalf("refetch failure must surface a finding row (inconclusive), got suppressed=%v", suppressed)
+	}
+	if f.Verdict != core.VerdictInconclusive {
+		t.Fatalf("verdict = %v, want inconclusive", f.Verdict)
+	}
+}
+
+func verdictOf(f *core.Finding) core.Verdict {
+	if f == nil {
+		return ""
+	}
+	return f.Verdict
+}

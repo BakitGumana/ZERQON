@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -44,6 +45,7 @@ type proxyEntry struct {
 // Client is the shared scan HTTP client.
 type Client struct {
 	bucket     *core.TokenBucket
+	hosts      *core.HostLimiter // per-host rate slice + breaker (v4 A4)
 	st         *core.ScanSettings
 	targetHost string // host of the scan target; only these failures count
 
@@ -234,6 +236,7 @@ func New(settings *core.ScanSettings) (*Client, error) {
 	}
 	c := &Client{
 		bucket: core.NewTokenBucket(st.Rate, 1, time.Duration(st.Jitter*float64(time.Second))),
+		hosts:  core.NewHostLimiter(st.Rate, core.HostLimiterConfig{}),
 		st:     &st,
 		rng:    rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
@@ -419,6 +422,16 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, hea
 		if err := c.bucket.Wait(ctx); err != nil {
 			return nil, err
 		}
+		// per-host gate (v4 A4): a hostile/dead host pauses ITSELF, never the scan
+		if err := c.hosts.Gate(ctx, rawURL, c.st.Rate); err != nil {
+			if errors.Is(err, core.ErrHostCircuitOpen) {
+				// the breaker tripped on repeated failures against this host:
+				// count toward dead-target tracking so a truly dead target is
+				// still reported (and a throttled one rescued by the probe)
+				c.noteFail(rawURL)
+			}
+			return nil, err
+		}
 		if c.st.HumanTiming {
 			c.humanPause(ctx)
 		}
@@ -427,11 +440,16 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, body []byte, hea
 		resp, err := c.sendWith(c.chooseClient(e, false), e, ctx, method, rawURL, body2, headers)
 		if err != nil {
 			lastErr = err
+			c.hosts.Release(rawURL, false) // transport failure: breaker counts it
 			if ctx.Err() == nil {
 				failed = true // transport failure (refused/reset/timeout): dead-target tracking
 			}
 			continue // network error: retry
 		}
+		// ANY HTTP response proves the host is alive: a payload-triggered 500
+		// is scan DATA (error-based detection), never a breaker failure. The
+		// auto-backoff path above handles rate-limit statuses separately.
+		c.hosts.Release(rawURL, true)
 		c.noteSuccess(rawURL)
 
 		// Auto-backoff: blocked/rate-limited → pause, reduce rate, rotate away.
@@ -487,12 +505,20 @@ func (c *Client) GetNoRedirect(ctx context.Context, rawURL string, headers map[s
 		if err := c.bucket.Wait(ctx); err != nil {
 			return nil, err
 		}
+		if err := c.hosts.Gate(ctx, rawURL, c.st.Rate); err != nil {
+			if errors.Is(err, core.ErrHostCircuitOpen) {
+				c.noteFail(rawURL) // keep dead-target tracking alive (see Do)
+			}
+			return nil, err // per-host breaker open: skip, not block (I1)
+		}
 		e := c.pick()
 		resp, err := c.sendWith(c.chooseClient(e, true), e, ctx, http.MethodGet, rawURL, nil, headers)
 		if err != nil {
 			lastErr = err
+			c.hosts.Release(rawURL, false)
 			continue
 		}
+		c.hosts.Release(rawURL, true) // any response = host alive (see Do)
 		c.noteSuccess(rawURL)
 		return resp, nil
 	}
