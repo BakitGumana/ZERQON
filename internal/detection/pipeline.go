@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -47,6 +48,12 @@ type Sink struct {
 	VerifyRounds int
 	Triage       TriageLookup
 	OnFinding    func(*core.Finding) // optional observer (tests, API)
+
+	// cross-module dedupe (v4 A5, H-76): dedupeKey -> first finding's
+	// fingerprint. Same class + asset from two modules = one row, two
+	// evidence sources.
+	dedupeMu sync.Mutex
+	seen     map[string]string
 }
 
 // AddFinding verifies a candidate and, when warranted, returns the finding
@@ -85,6 +92,34 @@ func (s *Sink) AddFinding(ctx context.Context, mc *core.ModuleContext, cand *cor
 		return nil
 	}
 	if s.Store != nil {
+		// cross-module dedupe (v4 A5, H-76): same family+asset+class from a
+		// second module merges into the first row instead of double-reporting
+		key := cand.DedupeKey()
+		s.dedupeMu.Lock()
+		if s.seen == nil {
+			s.seen = map[string]string{}
+		}
+		target, dup := s.seen[key]
+		if !dup {
+			s.seen[key] = f.Fingerprint
+		}
+		s.dedupeMu.Unlock()
+		if dup {
+			if _, err := s.Store.MergeFinding(f, target); err != nil {
+				return fmt.Errorf("detection: merge finding: %w", err)
+			}
+			if s.Bus != nil {
+				s.Bus.Publish(core.Event{
+					Kind: core.EventCandidate, Module: cand.Module,
+					Message: "deduped: " + cand.Title,
+					Data:    map[string]any{"reason": "same class+asset already reported (evidence merged)"},
+				})
+			}
+			if s.OnFinding != nil {
+				s.OnFinding(f)
+			}
+			return nil
+		}
 		if err := s.Store.AddFinding(f); err != nil {
 			return fmt.Errorf("detection: persist finding: %w", err)
 		}
@@ -422,6 +457,10 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 	if steps := AttackScenario(cand); len(steps) > 0 {
 		f.Evidence = append(f.Evidence, core.Evidence{Kind: "attack", Content: strings.Join(steps, "\n")})
 	}
+
+	// root-cause hint (v4 A5, H-76): the evidence family that proved the
+	// issue, as a tag so reports and triage group by WHY, not just WHAT.
+	f.Tags = append(f.Tags, "root:"+cand.RootCauseHint())
 
 	// Response evidence: status, notable headers and a body preview.
 	if cand.Payload != nil {

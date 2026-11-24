@@ -327,6 +327,58 @@ func (s *Store) CountFindings(scanID string) (map[string]int, error) {
 	return counts, vrows.Err()
 }
 
+// MergeFinding (v4 A5, H-76): cross-module dedupe. When another module
+// reports the same class on the same asset (same DedupeKey, different
+// fingerprint), append its evidence to the existing row, raise
+// confidence/verdict when the new one is stronger, and report merged=true so
+// the pipeline logs it instead of double-reporting. target is the FIRST
+// finding's fingerprint (the row to merge into).
+func (s *Store) MergeFinding(f *core.Finding, target string) (merged bool, err error) {
+	var existingID string
+	var existingConf float64
+	var existingVerdict string
+	err = s.db.QueryRow(
+		`SELECT id, confidence, verdict FROM findings WHERE scan_id = ? AND fingerprint = ? LIMIT 1`,
+		f.ScanID, target,
+	).Scan(&existingID, &existingConf, &existingVerdict)
+	if err == sql.ErrNoRows {
+		return false, s.AddFinding(f)
+	}
+	if err != nil {
+		return false, err
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback() //nolint:errcheck // read-only after commit
+
+	for _, ev := range f.Evidence {
+		meta, _ := json.Marshal(ev.Metadata)
+		if _, err := tx.Exec(
+			`INSERT INTO evidence (finding_id, kind, content, metadata) VALUES (?, ?, ?, ?)`,
+			existingID, ev.Kind, ev.Content, string(meta),
+		); err != nil {
+			return false, fmt.Errorf("storage: merge evidence: %w", err)
+		}
+	}
+	// stronger observation wins: higher confidence, or a vulnerable over a
+	// suspected verdict at equal confidence
+	better := f.Confidence > existingConf ||
+		(f.Confidence == existingConf && f.Verdict == core.VerdictVulnerable && existingVerdict != string(core.VerdictVulnerable))
+	if better {
+		if _, err := tx.Exec(
+			`UPDATE findings SET confidence = ?, verdict = ?, title = ? WHERE id = ?`,
+			f.Confidence, string(f.Verdict), f.Title, existingID,
+		); err != nil {
+			return false, fmt.Errorf("storage: merge update: %w", err)
+		}
+	}
+	f.ID = existingID // the merged-into row's id, so callers reference it
+	return true, tx.Commit()
+}
+
 // Triage records a human decision on a finding fingerprint (triage memory).
 // ttlDays > 0 puts a TTL on the decision: a false_positive whose TTL lapses
 // stops suppressing (v4 A1, H-05) — one bad triage must not silence a

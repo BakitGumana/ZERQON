@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -75,6 +76,61 @@ type Candidate struct {
 func (c *Candidate) Fingerprint() string {
 	h := sha256.Sum256([]byte(c.Module + "|" + c.Asset + "|" + c.Kind))
 	return hex.EncodeToString(h[:])[:24]
+}
+
+// moduleFamily collapses module names into detection families for
+// cross-module dedupe (v4 A5, H-76): two modules reporting the SAME class on
+// the SAME asset are one finding with two evidence sources, not two rows.
+// Different classes (SQLi vs NoSQLi on one param) stay separate - the Kind
+// in the key keeps them apart.
+var moduleFamily = map[string]string{
+	"xss": "xss", "dom_xss": "xss", "stored_xss": "xss",
+	"injection": "injection", "nosql": "injection", "ssti": "injection",
+	"idor": "access-control", "mass_assign": "access-control", "bola": "access-control", "auth_matrix": "access-control",
+	"ssrf": "ssrf", "ssrf_cloud": "ssrf",
+	"cache_deception": "cache", "cache_poisoning": "cache",
+	"host_header": "header", "header_refl": "header", "crlf": "header",
+	"open_redirect": "redirect",
+	"graphql": "graphql", "api_discovery": "api",
+	"csrf": "session", "session": "session", "auth": "session",
+}
+
+// Family maps a module name to its detection family (itself when unmapped).
+func Family(module string) string {
+	if f, ok := moduleFamily[module]; ok {
+		return f
+	}
+	return module
+}
+
+// DedupeKey is the cross-module identity: family|asset|kind. Two modules in
+// one family reporting the same class on the same asset collide here and
+// merge into one finding with two evidence sources.
+func (c *Candidate) DedupeKey() string {
+	h := sha256.Sum256([]byte(Family(c.Module) + "|" + c.Asset + "|" + c.Kind))
+	return hex.EncodeToString(h[:])[:24]
+}
+
+// RootCauseHint names the evidence FAMILY that proved the issue - the
+// "why it's believed" one-liner for reports and triage.
+func (c *Candidate) RootCauseHint() string {
+	k := c.Kind
+	switch {
+	case strings.Contains(k, "oob"):
+		return "out-of-band callback (server contacted attacker host)"
+	case strings.Contains(k, "timing") || strings.Contains(k, "race"):
+		return "response timing delta above the target's noise floor"
+	case strings.Contains(k, "sqli") || strings.Contains(k, "nosql") || strings.Contains(k, "error"):
+		return "error-based response delta (engine error surfaced on payload)"
+	case strings.Contains(k, "xss") || strings.Contains(k, "reflect"):
+		return "payload reflected in the response body"
+	case strings.Contains(k, "header") || strings.Contains(k, "cors") || strings.Contains(k, "redirect") || strings.Contains(k, "cache"):
+		return "response header evidence (unkeyed / attacker-controlled header)"
+	case strings.Contains(k, "exposed") || strings.Contains(k, "missing"):
+		return "structural observation (deterministic, single request)"
+	default:
+		return "response differential vs re-derived baseline"
+	}
 }
 
 // FindingSink receives verified findings.

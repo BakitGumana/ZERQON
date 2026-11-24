@@ -377,3 +377,64 @@ func verdictOf(f *core.Finding) core.Verdict {
 	}
 	return f.Verdict
 }
+// TestCrossModuleDedupe (v4 A5, H-76): two modules reporting the same class
+// on the same asset produce ONE finding with TWO evidence sources - not two
+// rows. The root-cause hint tag rides on every finding.
+func TestCrossModuleDedupe(t *testing.T) {
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "dedupe.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	res := &core.ScanResult{ID: "66666666-6666-6666-6666-666666666666", Target: "t", Mode: "safe", Status: "completed"}
+	if err := st.CreateScan(res); err != nil {
+		t.Fatal(err)
+	}
+
+	sink := &Sink{Store: st, ScanID: res.ID}
+	mk := func(module string) *core.Candidate {
+		return &core.Candidate{
+			Module: module, Title: "Reflected XSS in /search", Kind: "xss-reflect:q",
+			Asset: "/search", URL: "http://x.test/search?q=%3Cscript%3E",
+			Baseline: &core.Probe{Status: 200, Body: "<html>clean page</html>"},
+			Payload:  &core.Probe{Status: 200, Body: "<html>clean page<script>zq</script></html>"},
+			Deterministic: true,
+		}
+	}
+	if err := sink.AddFinding(context.Background(), mcFor(), mk("xss")); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.AddFinding(context.Background(), mcFor(), mk("dom_xss")); err != nil {
+		t.Fatal(err)
+	}
+
+	fs, err := st.ListFindings(res.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 1 {
+		t.Fatalf("findings = %d, want 1 (cross-module dedupe)", len(fs))
+	}
+	if len(fs[0].EvidenceRows) < 4 {
+		t.Fatalf("merged evidence rows = %d, want >= 4 (both modules' evidence)", len(fs[0].EvidenceRows))
+	}
+	hasRoot := false
+	for _, tag := range fs[0].Tags {
+		if strings.HasPrefix(tag, "root:") {
+			hasRoot = true
+		}
+	}
+	if !hasRoot {
+		t.Fatalf("root-cause hint tag missing: %v", fs[0].Tags)
+	}
+
+	// different classes on the same asset stay separate findings
+	other := mk("xss")
+	other.Kind = "sqli-error:q"
+	if err := sink.AddFinding(context.Background(), mcFor(), other); err != nil {
+		t.Fatal(err)
+	}
+	if fs, _ = st.ListFindings(res.ID); len(fs) != 2 {
+		t.Fatalf("different class must stay separate: findings = %d, want 2", len(fs))
+	}
+}
