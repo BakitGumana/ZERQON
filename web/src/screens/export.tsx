@@ -4,16 +4,16 @@ import { Select } from "../components/select";
 import { Skeleton } from "../components/skeleton";
 
 // Export screen (Session 6): every deliverable in one place.
-//   Bounty — the WORKSPACE-level submission: latest completed scan per
+//   Bounty - the WORKSPACE-level submission: latest completed scan per
 //            target, asset context leading, workspace notes attached.
 //            Rendered markdown preview + inline editing before download,
 //            and it shows exactly which asset-context phrase was used.
-//   Report — per-scan reports (md/html/json/pdf) for any completed scan.
-//   Delta  — the markdown changelog between two scans (what's new,
+//   Report - per-scan reports (md/html/json/pdf) for any completed scan.
+//   Delta  - the markdown changelog between two scans (what's new,
 //            resolved, changed) for monitoring engagements.
 type Tab = "bounty" | "report" | "delta";
 
-const BOUNTY_HINT = "one submission, every target — the version a bug-bounty program covering several assets receives";
+const BOUNTY_HINT = "one submission, every target - the version a bug-bounty program covering several assets receives";
 
 export function ExportScreen(props: {
   workspaceId: string | null;
@@ -81,7 +81,7 @@ export function ExportScreen(props: {
       <>
         <h2 className="sect">Export</h2>
         <div className="panel soon"><p><b>No workspace active.</b></p>
-          <p className="muted">Pick a workspace in the sidebar — exports are per-program.</p></div>
+          <p className="muted">Pick a workspace in the sidebar - exports are per-program.</p></div>
       </>
     );
   }
@@ -104,11 +104,11 @@ export function ExportScreen(props: {
           {props.assetContext ? (
             <p className="muted small" style={{ marginBottom: 10 }}>
               asset context used for impact phrasing: <span className="chip info mono">{props.assetContext}</span>
-              {" "}— edit it on the <b>Workspaces</b> screen to change the narrative.
+              {" "}- edit it on the <b>Workspaces</b> screen to change the narrative.
             </p>
           ) : (
             <p className="muted small" style={{ marginBottom: 10 }}>
-              no asset context set on this workspace — the submission falls back to severity labels. Add one on the <b>Workspaces</b> screen to lead with what the target holds.
+              no asset context set on this workspace - the submission falls back to severity labels. Add one on the <b>Workspaces</b> screen to lead with what the target holds.
             </p>
           )}
           {bountyLoading && <Skeleton lines={8} />}
@@ -120,7 +120,7 @@ export function ExportScreen(props: {
                 {editing ? (
                   <>
                     <button className="btn-curl" onClick={() => { setEdited(bounty); setEditing(false); }}>Revert</button>
-                    <span className="muted small">editing — changes apply to the download</span>
+                    <span className="muted small">editing - changes apply to the download</span>
                   </>
                 ) : (
                   <button className="btn-curl" onClick={() => { setEditing(true); }}>Edit inline</button>
@@ -142,7 +142,7 @@ export function ExportScreen(props: {
           <div className="set-card-label" style={{ maxWidth: 420, marginBottom: 14 }}>
             Scan
             <Select value={scanId} onChange={setScanId} style={{ width: "100%" }}
-              options={scans.map((s) => ({ value: s.id, label: `${s.target} — ${s.mode} — ${s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}` }))} />
+              options={scans.map((s) => ({ value: s.id, label: `${s.target} - ${s.mode} - ${s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}` }))} />
           </div>
           {scans.length === 0 ? (
             <div className="panel soon"><p><b>No completed scans in this workspace.</b></p></div>
@@ -164,16 +164,16 @@ export function ExportScreen(props: {
             <div className="set-card-label" style={{ minWidth: 260 }}>
               Base scan
               <Select value={baseId} onChange={setBaseId} style={{ width: "100%" }}
-                options={scans.map((s) => ({ value: s.id, label: `${s.target} — ${s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}` }))} />
+                options={scans.map((s) => ({ value: s.id, label: `${s.target} - ${s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}` }))} />
             </div>
             <div className="set-card-label" style={{ minWidth: 260 }}>
               Compared against
               <Select value={againstId} onChange={setAgainstId} style={{ width: "100%" }}
-                options={scans.map((s) => ({ value: s.id, label: `${s.target} — ${s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}` }))} />
+                options={scans.map((s) => ({ value: s.id, label: `${s.target} - ${s.started_at ? new Date(s.started_at).toLocaleString() : s.id.slice(0, 8)}` }))} />
             </div>
           </div>
           {baseId === againstId ? (
-            <p className="muted small">pick two different scans — the delta is what's new, resolved and changed between them.</p>
+            <p className="muted small">pick two different scans - the delta is what's new, resolved and changed between them.</p>
           ) : deltaLoading ? (
             <Skeleton lines={5} />
           ) : deltaErr ? (
@@ -220,7 +220,7 @@ function WorkspaceNotes(props: { workspaceId: string | null }) {
   return (
     <div className="panel panel-pad" style={{ marginBottom: 14 }}>
       <p className="muted small" style={{ margin: "0 0 8px" }}>
-        <b>Assessment notes</b> — these ride the bounty export as "Notes from the assessment"
+        <b>Assessment notes</b> - these ride the bounty export as "Notes from the assessment"
         and survive scan deletion.
       </p>
       <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>

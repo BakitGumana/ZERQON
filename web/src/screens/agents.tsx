@@ -3,7 +3,7 @@ import { api, type AgentEvent, type Scan, type ScrapeRow } from "../api";
 import { AgentTerminal } from "../components/terminal";
 import { showToast } from "../components/toast";
 
-// Agents — Mission Control (v3 C3): the AI agents' own screen. A live
+// Agents - Mission Control (v3 C3): the AI agents' own screen. A live
 // terminal streams what every agent is thinking and doing (one WebSocket,
 // filtered per run tab), and both agent types start from here: the scan
 // agent (objective, depth, writes, resume) and the crawl agent.
@@ -79,7 +79,7 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
   return (
     <div className="screen-pad">
       <div className="row1" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <h1 className="sect" style={{ margin: 0 }}>Agents — Mission Control</h1>
+        <h1 className="sect" style={{ margin: 0 }}>Agents - Mission Control</h1>
         <span className={`chip mono ${wsState === "live" ? "ok" : "warn"}`}>
           {wsState === "live" ? "● live" : wsState === "connecting" ? "○ connecting" : "○ reconnecting"}
         </span>
@@ -88,7 +88,7 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
       <p className="muted small">
         What the AI agents are thinking and doing, line by line, as it happens. Scan agents explore a
         completed scan's target; crawl agents direct the scraper. Every line is also stored in the
-        run's transcript — the terminal replays it after a restart.
+        run's transcript - the terminal replays it after a restart.
       </p>
 
       <AgentStartForms scans={props.scans} onStarted={(id, kind, rate) => {
@@ -116,7 +116,7 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
   );
 }
 
-// SteerPanel: live steering for a running scan agent — pin frontier
+// SteerPanel: live steering for a running scan agent - pin frontier
 // candidates to the front and edit the objective mid-run (v3 C6).
 function SteerPanel(props: { runID: string; frontierQueued: number }) {
   const [pin, setPin] = useState("");
@@ -128,7 +128,7 @@ function SteerPanel(props: { runID: string; frontierQueued: number }) {
     setBusy(true);
     try {
       const r = await api.pinAgent(props.runID, pin.split(",").map((s) => s.trim()).filter(Boolean));
-      showToast(`pinned ${r.pinned} candidate(s) — ${r.queued} queued`, "ok");
+      showToast(`pinned ${r.pinned} candidate(s) - ${r.queued} queued`, "ok");
       setPin("");
     } catch (e) {
       showToast(String(e), "err");
@@ -139,7 +139,7 @@ function SteerPanel(props: { runID: string; frontierQueued: number }) {
     setBusy(true);
     try {
       await api.setAgentObjective(props.runID, obj);
-      showToast("objective updated — the next probe follows it", "ok");
+      showToast("objective updated - the next probe follows it", "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -198,7 +198,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
   const [oobDomain, setOobDomain] = useState(() => {
     try { return localStorage.getItem("zerqon.oobDomain") ?? ""; } catch { return ""; }
   });
-  // session (C8): the operator's own credentials, memory-only — never persisted
+  // session (C8): the operator's own credentials, memory-only - never persisted
   const [sessCookie, setSessCookie] = useState("");
   const [sessCookieB, setSessCookieB] = useState("");
   const [sessBearer, setSessBearer] = useState("");
@@ -256,7 +256,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         login_password: loginPass.trim() || undefined,
         roles: roles.split(","),
       });
-      showToast("scan agent started — watch it think below", "ok");
+      showToast("scan agent started - watch it think below", "ok");
       props.onStarted(scanId, "scan", rate);
     } catch (e) {
       showToast(String(e), "err");
@@ -269,7 +269,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
     setBusyCrawl(true);
     try {
       await api.startScrapeAgent(scrapeId, { max_steps: crawlSteps, cookie: crawlCookie.trim() || undefined });
-      showToast("crawl agent started — the pages it picks join the dump", "ok");
+      showToast("crawl agent started - the pages it picks join the dump", "ok");
       props.onStarted(scrapeId, "crawl");
     } catch (e) {
       showToast(String(e), "err");
@@ -287,14 +287,14 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         <label className="set-card-label">
           Scan
           <select value={scanId} onChange={(e) => setScanId(e.target.value)}>
-            {props.scans.length === 0 && <option value="">(no scans yet — run one first)</option>}
+            {props.scans.length === 0 && <option value="">(no scans yet - run one first)</option>}
             {props.scans.map((s) => (
               <option key={s.id} value={s.id}>{(s.target || s.id).slice(0, 60)} · {s.status}</option>
             ))}
           </select>
         </label>
         <label className="set-card-label">
-          Objective (optional — shapes what the model looks for)
+          Objective (optional - shapes what the model looks for)
           <input type="text" value={objective} placeholder="e.g. find admin panels and leaked configs"
             onChange={(e) => setObjective(e.target.value)} />
         </label>
@@ -321,7 +321,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         </div>
         <label className="perm mono" style={{ padding: 0 }}>
           <input type="checkbox" checked={writes} onChange={(e) => setWrites(e.target.checked)} />
-          write methods (tier 2 — every write is logged; approve-each below)
+          write methods (tier 2 - every write is logged; approve-each below)
         </label>
         <label className="perm mono" style={{ padding: 0 }}>
           <input type="checkbox" checked={approveEach} onChange={(e) => setApproveEach(e.target.checked)} disabled={!writes} />
@@ -332,28 +332,34 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
           resume the last checkpointed frontier
         </label>
         <label className="set-card-label">
-          OOB canary domain (optional — detects SSRF/blind callbacks out-of-band)
+          OOB canary domain (optional - detects SSRF/blind callbacks out-of-band)
           <input type="text" value={oobDomain} placeholder="tunnel.example.com"
             onChange={(e) => setOobDomain(e.target.value)} />
         </label>
         <label className="set-card-label">
-          Webhook for immediate findings (optional — fires the moment a signal lands)
+          Webhook for immediate findings (optional - fires the moment a signal lands)
           <input type="text" value={notifyWebhook} placeholder="https://discord-or-generic/hook"
             onChange={(e) => setNotifyWebhook(e.target.value)} />
         </label>
         <details style={{ marginTop: 6 }}>
           <summary className="muted small" style={{ cursor: "pointer" }}>Authenticated session (memory-only, never stored or logged)</summary>
           <label className="set-card-label">
-            Session cookie (role A) <input type="password" value={sessCookie} placeholder="session=…"
-              onChange={(e) => setSessCookie(e.target.value)} />
+            Session cookie (role A) <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
+              <input type="password" value={sessCookie} placeholder="session=…"
+                onChange={(e) => setSessCookie(e.target.value)} />
+            </form>
           </label>
           <label className="set-card-label">
-            Bearer token <input type="password" value={sessBearer} placeholder="eyJ…"
-              onChange={(e) => setSessBearer(e.target.value)} />
+            Bearer token <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
+              <input type="password" value={sessBearer} placeholder="eyJ…"
+                onChange={(e) => setSessBearer(e.target.value)} />
+            </form>
           </label>
           <label className="set-card-label">
-            Role B cookie (for A/B authorization diffing) <input type="password" value={sessCookieB}
-              placeholder="session=… (second account)" onChange={(e) => setSessCookieB(e.target.value)} />
+            Role B cookie (for A/B authorization diffing) <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
+              <input type="password" value={sessCookieB}
+                placeholder="session=… (second account)" onChange={(e) => setSessCookieB(e.target.value)} />
+            </form>
           </label>
           <label className="set-card-label">
             Roles
@@ -364,7 +370,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
             </select>
           </label>
           <label className="set-card-label">
-            Login URL (optional — the canary re-authenticates here when the session dies)
+            Login URL (optional - the canary re-authenticates here when the session dies)
             <input type="text" value={loginURL} placeholder="https://target/login" onChange={(e) => setLoginURL(e.target.value)} />
           </label>
           <div style={{ display: "flex", gap: 8 }}>
@@ -372,7 +378,9 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
               Username <input type="text" value={loginUser} onChange={(e) => setLoginUser(e.target.value)} />
             </label>
             <label className="set-card-label" style={{ flex: 1 }}>
-              Password <input type="password" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} />
+              Password <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
+                <input type="password" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} />
+              </form>
             </label>
           </div>
         </details>
@@ -390,7 +398,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         <label className="set-card-label">
           Scrape
           <select value={scrapeId} onChange={(e) => setScrapeId(e.target.value)}>
-            {scrapes.length === 0 && <option value="">(no scrapes yet — run the scraper first)</option>}
+            {scrapes.length === 0 && <option value="">(no scrapes yet - run the scraper first)</option>}
             {scrapes.map((s) => (
               <option key={s.id} value={s.id}>{(s.target || s.id).slice(0, 60)} · {s.status}</option>
             ))}
@@ -401,9 +409,11 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
           <input type="number" min={1} max={80} value={crawlSteps} onChange={(e) => setCrawlSteps(Number(e.target.value))} />
         </label>
         <label className="set-card-label">
-          Session cookie (optional — gated pages land as first-class digests; memory-only)
-          <input type="password" value={crawlCookie} placeholder="session=…"
-            onChange={(e) => setCrawlCookie(e.target.value)} />
+          Session cookie (optional - gated pages land as first-class digests; memory-only)
+          <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
+            <input type="password" value={crawlCookie} placeholder="session=…"
+              onChange={(e) => setCrawlCookie(e.target.value)} />
+          </form>
         </label>
         <div>
           <button className="btn-primary" style={{ marginTop: 8 }} disabled={busyCrawl || !scrapeId} onClick={() => void startCrawlAgent()}>

@@ -1,4 +1,4 @@
-// AnimatedSelect — a drop-in replacement for native <select> with an
+// AnimatedSelect - a drop-in replacement for native <select> with an
 // animated open/close panel, keyboard navigation and click-outside close.
 // Rendered through a portal so no ancestor overflow ever clips it.
 import { createPortal } from "react-dom";
@@ -16,7 +16,7 @@ export function Select(props: {
   disabled?: boolean;
   id?: string;
 }) {
-  const { value, onChange, options, placeholder = "— select —", style, className, disabled, id } = props;
+  const { value, onChange, options, placeholder = "- select -", style, className, disabled, id } = props;
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);

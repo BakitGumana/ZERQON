@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type TargetModel } from "../api";
 import { Skeleton } from "../components/skeleton";
 
-// Brain screen (Session 6): what the engine LEARNED about the target —
+// Brain screen (Session 6): what the engine LEARNED about the target -
 // the playbook derived from the stack, what every parameter actually does
 // (semantics), the filter profile the canary discovered (what characters
 // survive, what gets stripped or encoded), and the noise profile that
@@ -29,7 +29,7 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
       <>
         <h2 className="sect">Brain</h2>
         <div className="panel soon"><p><b>No scan selected.</b></p>
-          <p className="muted">Run a scan — the brain builds the target model between discovery and attack phases.</p></div>
+          <p className="muted">Run a scan - the brain builds the target model between discovery and attack phases.</p></div>
       </>
     );
   }
@@ -62,7 +62,7 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
         <div className="panel" style={{ padding: "12px 16px", marginBottom: 16, borderColor: "rgba(123, 123, 123, 0.4)" }}>
           <div className="row1">
             <span className="chip info mono">mission · {props.mission}</span>
-            <span className="muted small">this run's orders — the ladder, budget and module emphasis derive from it</span>
+            <span className="muted small">this run's orders - the ladder, budget and module emphasis derive from it</span>
           </div>
         </div>
       )}
@@ -111,7 +111,7 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
 
       <h2 className="sect">Filter profiles ({filters.length})</h2>
       {filters.length === 0 ? (
-        <p className="muted small">no filter profile observed yet — the injection canary builds this during active probing.</p>
+        <p className="muted small">no filter profile observed yet - the injection canary builds this during active probing.</p>
       ) : (
         <div className="panel" style={{ marginBottom: 10 }}>
           <table>
@@ -120,16 +120,16 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
               {filters.map((f, i) => (
                 <tr key={i}>
                   <td className="mono small" style={{ maxWidth: 260, wordBreak: "break-all" }}>{f.key}</td>
-                  <td className="mono">{f.survived ? <code>{f.survived}</code> : <span className="muted">—</span>}</td>
-                  <td className="mono muted">{f.stripped ? <code>{f.stripped}</code> : <span className="muted">—</span>}</td>
+                  <td className="mono">{f.survived ? <code>{f.survived}</code> : <span className="muted">-</span>}</td>
+                  <td className="mono muted">{f.stripped ? <code>{f.stripped}</code> : <span className="muted">-</span>}</td>
                   <td className="mono muted small">
                     {f.encoded && Object.keys(f.encoded).length > 0
                       ? Object.entries(f.encoded).slice(0, 6).map(([c, enc]) => `${JSON.stringify(c)}→${enc}`).join(" · ") + (Object.keys(f.encoded).length > 6 ? " · …" : "")
-                      : "—"}
+                      : "-"}
                   </td>
                   <td className="muted small">
                     {f.math_eval ? <span className="chip warn" style={{ marginRight: 6 }}>math eval: {f.math_eval}</span> : null}
-                    {(f.notes ?? []).join(" · ") || "—"}
+                    {(f.notes ?? []).join(" · ") || "-"}
                   </td>
                 </tr>
               ))}
@@ -149,7 +149,7 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
           <div className="nitem"><div className="nl">jitter</div><div className="nv">{ms(model.noise.timing_jitter)}</div></div>
           <div className="nitem"><div className="nl">body variance</div><div className="nv">{pct(model.noise.body_variance)}</div></div>
           <div className="nitem"><div className="nl">dynamic tokens</div><div className="nv">{model.noise.dynamic_tokens?.length ?? 0}</div></div>
-          <div className="nitem"><div className="nl">soft-404</div><div className="nv">{model.noise.soft404_status || "—"} <span className="muted small">sim {model.noise.soft404_sim.toFixed(2)}</span></div></div>
+          <div className="nitem"><div className="nl">soft-404</div><div className="nv">{model.noise.soft404_status || "-"} <span className="muted small">sim {model.noise.soft404_sim.toFixed(2)}</span></div></div>
           <div className="nitem"><div className="nl">connection drops</div><div className="nv">{model.noise.connection_drops}</div></div>
         </div>
         {(model.noise.dynamic_tokens?.length ?? 0) > 0 && (

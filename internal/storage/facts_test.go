@@ -64,7 +64,7 @@ func TestWorkspaceTriagePrior(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := st.Triage("fp-a", "false_positive", ""); err != nil {
+	if err := st.Triage("fp-a", "false_positive", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	rate, n, err := st.WorkspaceTriagePrior("ws", "ai_agent")

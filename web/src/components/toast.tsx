@@ -1,4 +1,4 @@
-// Toasts: a global feedback layer. Any module can call showToast() —
+// Toasts: a global feedback layer. Any module can call showToast() -
 // the <Toasts /> component mounted in App renders them and auto-expires.
 export type ToastKind = "ok" | "err" | "info";
 type Toast = { id: number; message: string; kind: ToastKind };

@@ -12,13 +12,28 @@ export type Scan = {
   counts?: Record<string, number>;
 };
 
+// SuppressedCandidate (v4 A2, H-06): one candidate the verify pipeline
+// declined (soft-404 / WAF-blocked / triage memory / threshold). Persisted
+// so the operator can review what the tool WOULD have reported.
+export type SuppressedCandidate = {
+  id: string;
+  scan_id?: string;
+  fingerprint: string;
+  module: string;
+  kind: string;
+  title: string;
+  reason: string;
+  candidate_json?: string;
+  created_at?: string | null;
+};
+
 // Brain missions (Session 7): what the brain should DO. The aggression
-// ladder is internal now — the UI picks a mission.
+// ladder is internal now - the UI picks a mission.
 export const MISSIONS = [
-  { key: "recon", name: "Recon", icon: "◈", budget: "¼ budget", blurb: "Map only — assets, JS intel, stack, extracted inventory. Zero probing." },
-  { key: "analyst", name: "Analyst", icon: "◐", budget: "1× budget", blurb: "Find and verify — honest verdicts, baseline-diffed, no exploitation." },
-  { key: "pentester", name: "Pentester", icon: "⛓", budget: "1.2× budget", blurb: "Proof of impact — chains, breach paths, read-only extraction evidence." },
-  { key: "auditor", name: "Auditor", icon: "⚖", budget: "2× budget", blurb: "Everything — full crawl, every module, maximum coverage." },
+  { key: "recon", name: "Recon", icon: "◈", budget: "¼ budget", blurb: "Map only - assets, JS intel, stack, extracted inventory. Zero probing." },
+  { key: "analyst", name: "Analyst", icon: "◐", budget: "1× budget", blurb: "Find and verify - honest verdicts, baseline-diffed, no exploitation." },
+  { key: "pentester", name: "Pentester", icon: "⛓", budget: "1.2× budget", blurb: "Proof of impact - chains, breach paths, read-only extraction evidence." },
+  { key: "auditor", name: "Auditor", icon: "⚖", budget: "2× budget", blurb: "Everything - full crawl, every module, maximum coverage." },
 ] as const;
 
 // Workspace is the hunter's organizational unit (Session 3a): scope doc +
@@ -262,7 +277,7 @@ export type AgentRunJob = {
   error?: string;
 };
 
-// one line of an agent's live transcript (v3 C3) — the Mission Control
+// one line of an agent's live transcript (v3 C3) - the Mission Control
 // terminal renders these as they stream over /api/agents/stream
 export type AgentEvent = {
   at?: string;
@@ -423,7 +438,7 @@ export type ScanEvent = {
   data?: { requests?: number; finding?: Finding; reason?: string; step?: string; model?: TargetModel };
 };
 
-// TargetModel mirrors core.TargetModel — the brain's mental map of the
+// TargetModel mirrors core.TargetModel - the brain's mental map of the
 // target, built between the discovery and attack waves.
 export type TechEntry = {
   kind: string;
@@ -484,7 +499,7 @@ export type IntelEntry = {
 };
 
 // FilterProfile mirrors core.FilterProfile: what the injection canary
-// survived per url|param — the filter model the payload shaper adapts to.
+// survived per url|param - the filter model the payload shaper adapts to.
 export type FilterProfile = {
   key: string; // url|param
   survived: string; // chars reflected raw
@@ -629,7 +644,7 @@ export type ScrapeStartBody = {
   bearer?: string;
 };
 
-// HarvestRecord mirrors the Go scraper.HarvestRecord — one harvested
+// HarvestRecord mirrors the Go scraper.HarvestRecord - one harvested
 // datum (table row, contact, exposed document, label:value finding,
 // select option, or captured per-item view).
 export type HarvestRecord = {
@@ -768,12 +783,17 @@ export const api = {
   getScan: (id: string) => req<{ scan: Scan; counts: Record<string, number> }>(`/api/scans/${id}`),
   listFindings: (id: string) => req<Finding[]>(`/api/scans/${id}/findings`),
   listAssets: (id: string) => req<Asset[]>(`/api/scans/${id}/assets`),
-  triage: (fingerprint: string, status: string) =>
+  triage: (fingerprint: string, status: string, ttlDays?: number) =>
     req<{ ok: boolean }>("/api/triage", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fingerprint, status, note: "" }),
+      body: JSON.stringify({ fingerprint, status, note: "", ttl_days: ttlDays ?? 0 }),
     }),
+  // v4 A2 (H-06): the tool never hides a finding - suppressed candidates
+  // are listed, reviewable and removable (un-suppress via re-triage).
+  listSuppressed: (id: string) => req<SuppressedCandidate[]>(`/api/scans/${id}/suppressed`),
+  deleteSuppressed: (id: string) =>
+    req<{ ok: boolean }>(`/api/suppressed/${id}`, { method: "DELETE" }),
   startScan: (target: string, mission: string, opts?: Partial<ScanOptions>, workspaceId?: string) => {
     const o = { ...defaultScanOptions, ...opts };
     return req<{ scan_id: string; compare_to?: string; workspace_id?: string }>("/api/scans", {
@@ -928,7 +948,7 @@ export const api = {
   listQueue: () => req<{ queue: Array<{ id: string; body: { target: string; mode: string; mission?: string } }>; depth: number }>("/api/queue"),
 
   // browser-assisted session capture (Session 8b): for Google/SSO/OAuth
-  // logins — open a real browser window, the operator completes the login,
+  // logins - open a real browser window, the operator completes the login,
   // the console harvests the session cookies
   captureStart: (target: string, loginUrl?: string) =>
     req<{ status: string; target_host: string; cookie_count: number; user_agent?: string }>("/api/auth/capture", {
@@ -993,7 +1013,7 @@ export const api = {
     req<{ deleted: string }>(`/api/repeater/tabs/${id}`, { method: "DELETE" }),
 
   // analyst→pentester handoff (Session 7): launch a pentester child run
-  // for selected findings of a completed scan — it inherits the parent's
+  // for selected findings of a completed scan - it inherits the parent's
   // target model (no re-profiling) and carries the focus manifest
   pentestHandoff: (parentScanId: string, fingerprints: string[]) =>
     req<{ scan_id: string }>("/api/handoff", {
@@ -1079,7 +1099,7 @@ export const api = {
   // AI agent (phase 6a/6b): GET-only tier 1; tier 2 adds writes behind
   // the allow_writes switch + optional per-step approval
 
-  // one line of an agent's live transcript (v3 C3) — the Mission Control
+  // one line of an agent's live transcript (v3 C3) - the Mission Control
   // terminal renders these as they stream over /api/agents/stream
   scanAgent: (id: string) =>
     req<{ job: AgentRunJob | null; log: AgentLogRow[]; summary: string; pending: AgentPendingProbe | null }>(`/api/scans/${id}/agent`),

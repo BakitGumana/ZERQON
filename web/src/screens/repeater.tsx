@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { api, type RepeaterHistoryEntry, type RepeaterTab } from "../api";
 import { showToast } from "../components/toast";
 
-// Repeater workbench — the Burp Suite layout: tab strip on top, raw HTTP
+// Repeater workbench - the Burp Suite layout: tab strip on top, raw HTTP
 // request editor LEFT, raw response RIGHT, both filling all available
-// space with internal scrolling. Free-form target — the operator types
+// space with internal scrolling. Free-form target - the operator types
 // any URL and owns the authorization. Rails are server-side: method
 // whitelist, 60/hour budget, rate-limited client.
 //
@@ -177,7 +177,7 @@ export function RepeaterScreen(props: {
   };
 
   // save-as-template (v3 C11): the operator's captured request becomes a
-  // reusable agent seed — the model clones it and mutates one param at a time
+  // reusable agent seed - the model clones it and mutates one param at a time
   const saveAsTemplate = async () => {
     try {
       const p = parseRaw(raw, active?.url || "");
@@ -185,7 +185,7 @@ export function RepeaterScreen(props: {
         workspace_id: props.activeWs, name: active?.name || hostOf(p.url) || "capture",
         method: p.method, url: p.url, headers: p.headers, body: p.body,
       });
-      showToast("saved as a template — every scan agent seeds from it", "ok");
+      showToast("saved as a template - every scan agent seeds from it", "ok");
     } catch (e) {
       showToast(String((e as Error).message || e));
     }
@@ -218,7 +218,7 @@ export function RepeaterScreen(props: {
             + New tab
           </button>
         </div>
-        <span className="muted small" style={{ marginLeft: "auto" }}>free-form target — you own the authorization</span>
+        <span className="muted small" style={{ marginLeft: "auto" }}>free-form target - you own the authorization</span>
       </div>
 
       {tabs.length === 0 ? (
@@ -234,7 +234,7 @@ export function RepeaterScreen(props: {
             <div className="rep-toolbar">
               <span className="rep-viewtab on">Raw</span>
               <button className="btn-curl" style={{ padding: "4px 10px", fontSize: 11, marginLeft: "auto" }}
-                title="save this request as a template — the scan agent seeds from it"
+                title="save this request as a template - the scan agent seeds from it"
                 disabled={!raw.trim()} onClick={() => void saveAsTemplate()}>
                 💾 Save as template
               </button>

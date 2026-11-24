@@ -85,10 +85,10 @@ func TestTriageMemory(t *testing.T) {
 	if err != nil || st != "" {
 		t.Fatalf("unknown fp should return empty, got %q err %v", st, err)
 	}
-	if err := s.Triage(fp, "false_positive", "custom 404 page"); err != nil {
+	if err := s.Triage(fp, "false_positive", "custom 404 page", 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Triage(fp, "confirmed", ""); err != nil {
+	if err := s.Triage(fp, "confirmed", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	st, err = s.TriageStatus(fp)
@@ -170,7 +170,7 @@ func TestListFindingsHydratesTriage(t *testing.T) {
 	if err := s.AddFinding(f); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Triage("fp-triage", "false_positive", "custom 404"); err != nil {
+	if err := s.Triage("fp-triage", "false_positive", "custom 404", 0); err != nil {
 		t.Fatal(err)
 	}
 	fs, err := s.ListFindings(res.ID)
@@ -179,5 +179,95 @@ func TestListFindingsHydratesTriage(t *testing.T) {
 	}
 	if fs[0].TriageStatus != "false_positive" {
 		t.Errorf("triage status = %q, want false_positive", fs[0].TriageStatus)
+	}
+}
+
+// TestTriageTTLExpiry (v4 A1, H-05): a false_positive with a TTL stops
+// suppressing once the TTL lapses - the lapsed row is pruned on read.
+func TestTriageTTLExpiry(t *testing.T) {
+	s := openTest(t)
+	fp := "module|asset|kind-ttl"
+	if err := s.Triage(fp, "false_positive", "noisy custom 404", 7); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.TriageStatus(fp); st != "false_positive" {
+		t.Fatalf("fresh TTL decision must suppress, got %q", st)
+	}
+	// force the TTL into the past (no sleeping)
+	past := time.Now().AddDate(0, 0, -8)
+	if _, err := s.db.Exec(`UPDATE triage SET expires_at = ? WHERE fingerprint = ?`, past, fp); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.TriageStatus(fp)
+	if err != nil || st != "" {
+		t.Fatalf("lapsed FP must stop suppressing, got %q err %v", st, err)
+	}
+	// the lapsed row is pruned lazily
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM triage WHERE fingerprint = ?`, fp).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("lapsed row should be pruned, %d rows remain", n)
+	}
+	// next scan re-arms the suppression cleanly
+	if err := s.Triage(fp, "false_positive", "", 7); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.TriageStatus(fp); st != "false_positive" {
+		t.Fatalf("re-triage after expiry must re-arm, got %q", st)
+	}
+}
+
+// TestTriageUnSuppress (v4 A1): re-triage flips the decision - the
+// un-suppress path for a forever-FP the operator changed their mind about.
+func TestTriageUnSuppress(t *testing.T) {
+	s := openTest(t)
+	fp := "module|asset|kind-unsuppress"
+	if err := s.Triage(fp, "false_positive", "looked fake", 0); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.TriageStatus(fp); st != "false_positive" {
+		t.Fatalf("FP should suppress, got %q", st)
+	}
+	if err := s.Triage(fp, "confirmed", "actually real", 0); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.TriageStatus(fp)
+	if err != nil || st != "confirmed" {
+		t.Fatalf("un-suppress via re-triage failed: %q err %v", st, err)
+	}
+}
+
+// TestSuppressedCandidates (v4 A2, H-06): suppressed candidates are persisted
+// with reason + candidate JSON, listed, counted, and deletable.
+func TestSuppressedCandidates(t *testing.T) {
+	s := openTest(t)
+	res := &core.ScanResult{ID: "44444444-4444-4444-4444-444444444444", Target: "t", Mode: "safe", Status: "completed"}
+	if err := s.CreateScan(res); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSuppressed(&SuppressedCandidate{
+		ScanID: res.ID, Fingerprint: "mod|/x|kind", Module: "mod", Kind: "kind",
+		Title: "would-be finding", Reason: "soft-404: payload indistinguishable from baseline",
+		Candidate: `{"url":"http://x.test/x"}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListSuppressed(res.ID)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("list suppressed: err=%v n=%d", err, len(got))
+	}
+	if got[0].Reason == "" || got[0].Candidate == "{}" {
+		t.Fatalf("reason/candidate must persist: %+v", got[0])
+	}
+	if n, _ := s.CountSuppressed(res.ID); n != 1 {
+		t.Fatalf("count = %d, want 1", n)
+	}
+	if err := s.DeleteSuppressed(got[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.CountSuppressed(res.ID); n != 0 {
+		t.Fatalf("count after delete = %d, want 0", n)
 	}
 }

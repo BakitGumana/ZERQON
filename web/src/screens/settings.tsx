@@ -6,7 +6,7 @@ import { Select } from "../components/select";
 // (Scan defaults, Stealth & WAF, Authenticated, Network & OOB), sliders
 // with live values, a politeness meter, presets, real toggle switches,
 // and an auth test that actually verifies credentials against the
-// target. Workspaces live on their own screen (Session 6) — they are a
+// target. Workspaces live on their own screen (Session 6) - they are a
 // first-class concept, not a setting.
 
 type Tab = "defaults" | "stealth" | "auth" | "network" | "ai";
@@ -145,19 +145,19 @@ function DefaultsTab({ opts, setOpt }: { opts: ScanOptions; setOpt: SetOpt }) {
         </div>
         <p className="muted small" style={{ marginTop: 10 }}>
           A preset sets rate, concurrency and timeout together. Aggressive is a real starting
-          point — the politeness meter still guards the scan.
+          point - the politeness meter still guards the scan.
         </p>
       </Card>
 
       <Card title="Request profile">
         <Slider label="Rate (req/s)" value={opts.rate} min={0.5} max={20} step={0.5}
-          hint={(v) => (v <= 2 ? `${v} — polite` : v <= 6 ? `${v} — moderate` : `${v} — aggressive`)}
+          hint={(v) => (v <= 2 ? `${v} - polite` : v <= 6 ? `${v} - moderate` : `${v} - aggressive`)}
           onChange={(v) => setOpt("rate", v)} />
         <Slider label="Concurrency" value={opts.concurrency} min={1} max={20} step={1}
           hint={(v) => `${v} parallel ${v === 1 ? "worker" : "workers"} per module`}
           onChange={(v) => setOpt("concurrency", v)} />
         <Slider label="Timeout (s)" value={opts.timeout} min={2} max={60} step={1}
-          hint={(v) => `${v}s per request${v < 6 ? " — tight, slow targets may time out" : ""}`}
+          hint={(v) => `${v}s per request${v < 6 ? " - tight, slow targets may time out" : ""}`}
           onChange={(v) => setOpt("timeout", v)} />
       </Card>
 
@@ -190,7 +190,7 @@ function DefaultsTab({ opts, setOpt }: { opts: ScanOptions; setOpt: SetOpt }) {
 /* ---------- stealth & waf ---------- */
 
 const STEALTH_ITEMS: Array<{ key: keyof ScanOptions; label: string; desc: string }> = [
-  { key: "waf_evasion", label: "WAF evasion preset", desc: "master switch — enables the whole bundle below with sane values" },
+  { key: "waf_evasion", label: "WAF evasion preset", desc: "master switch - enables the whole bundle below with sane values" },
   { key: "randomize_headers", label: "Randomize headers", desc: "browser-realistic noise headers on every request" },
   { key: "rotate_referer", label: "Rotate Referer", desc: "search-engine referers so hits look like inbound traffic" },
   { key: "human_timing", label: "Human timing", desc: "occasional 2-5s reading pauses between requests" },
@@ -276,20 +276,20 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
   };
 
   // capture flow: open a real browser window, the operator completes the
-  // Google/SSO login, "Use" harvests the session (memory-only — it never
+  // Google/SSO login, "Use" harvests the session (memory-only - it never
   // reaches localStorage, per audit H-5)
   const pollRef = useRef<number | null>(null);
   const startPolling = () => {
     if (pollRef.current) window.clearInterval(pollRef.current);
     pollRef.current = window.setInterval(() => {
-      api.captureStatus().then(setCapStatus).catch(() => {});
+      api.captureStatus().then(setCapStatus).catch(() => setCapErr("scraper capture unavailable"));
     }, 2000);
   };
   const openCapture = async () => {
     setCapErr("");
     setCapBusy(true);
     // the capture flow is an entry point to authenticated testing, not a
-    // sub-feature of it — enabling here avoids a chicken-and-egg dead end
+    // sub-feature of it - enabling here avoids a chicken-and-egg dead end
     if (!opts.auth_enabled) setOpt("auth_enabled", true);
     try {
       const st = await api.captureStart(testTarget || lastTarget, capLoginUrl);
@@ -342,8 +342,10 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
           <>
             <label className="set-card-label">
               Cookie header value (role A)
-              <input type="password" placeholder="MoodleSession=abc123; other=x" value={opts.auth_cookie}
-                onChange={(e) => setOpt("auth_cookie", e.target.value)} disabled={!opts.auth_enabled} />
+              <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
+                <input type="password" placeholder="MoodleSession=abc123; other=x" value={opts.auth_cookie}
+                  onChange={(e) => setOpt("auth_cookie", e.target.value)} disabled={!opts.auth_enabled} />
+              </form>
             </label>
 
             {/* browser-assisted capture (Session 8b): Google/SSO/OAuth logins */}
@@ -352,7 +354,7 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
               <p className="muted small" style={{ margin: "4px 0 8px" }}>
                 The site only offers Google sign-in or another SSO? Open a real browser window, log in
                 yourself (2FA and all), and the console harvests the session. The scanner never automates
-                the identity provider — and never carries the IdP's own cookies.
+                the identity provider - and never carries the IdP's own cookies.
               </p>
               {capOpen ? (
                 <div>
@@ -387,15 +389,17 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
               )}
               {capErr && <p className="mono small" style={{ color: "var(--crit)", margin: "8px 0 0" }}>{capErr}</p>}
               <p className="muted small" style={{ margin: "8px 0 0" }}>
-                Session lives in memory only (audit H-5) — re-capture after a console restart. Cookies stay
+                Session lives in memory only (audit H-5) - re-capture after a console restart. Cookies stay
                 local; the scan never sends the IdP's own cookies.
               </p>
             </div>
 
             <label className="set-card-label">
-              Second role's cookie (role B — optional, enables the multi-role A/B matrix)
-              <input type="password" placeholder="session=…; a DIFFERENT role's cookie" value={opts.auth_cookie_b}
-                onChange={(e) => setOpt("auth_cookie_b", e.target.value)} disabled={!opts.auth_enabled} />
+              Second role's cookie (role B - optional, enables the multi-role A/B matrix)
+              <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
+                <input type="password" placeholder="session=…; a DIFFERENT role's cookie" value={opts.auth_cookie_b}
+                  onChange={(e) => setOpt("auth_cookie_b", e.target.value)} disabled={!opts.auth_enabled} />
+              </form>
             </label>
             <p className="muted small">
               With two roles configured, the auth_matrix module diffs access on privileged URLs:
@@ -417,14 +421,16 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
               </label>
               <label className="set-card-label">
                 Password
-                <input type="password" value={opts.auth_password} onChange={(e) => setOpt("auth_password", e.target.value)} disabled={!opts.auth_enabled} />
+                <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
+                  <input type="password" value={opts.auth_password} onChange={(e) => setOpt("auth_password", e.target.value)} disabled={!opts.auth_enabled} />
+                </form>
               </label>
             </div>
           </>
         )}
       </Card>
 
-      <Card title="Verify — no scan needed">
+      <Card title="Verify - no scan needed">
         <label className="set-card-label">
           Target to test against
           <input type="text" placeholder="https://target.example" value={testTarget}
@@ -442,7 +448,7 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
           </div>
         )}
         <p className="muted small" style={{ marginTop: 10 }}>
-          Runs the scanner's own login logic against the target — what the button reports is
+          Runs the scanner's own login logic against the target - what the button reports is
           exactly what a scan will experience. Credentials stay local; reports never include them.
         </p>
       </Card>
@@ -538,7 +544,7 @@ function LocalAITab() {
       <Card title="Local model">
         <Switch
           label="Enable local AI"
-          desc="Off by default. Advisory only — the engine still decides every verdict."
+          desc="Off by default. Advisory only - the engine still decides every verdict."
           checked={cfg.enabled}
           onChange={(v) => patch({ enabled: v })}
         />
@@ -627,7 +633,7 @@ function LocalAITab() {
         />
         <Switch
           label="Payload suggestions (drafts only)"
-          desc="Draft one request per finding for review in the Repeater. Drafts are never sent automatically — you press Send."
+          desc="Draft one request per finding for review in the Repeater. Drafts are never sent automatically - you press Send."
           checked={cfg.features.payloads}
           onChange={(v) => patchFeature("payloads", v)}
           dimmed={!cfg.enabled}
@@ -640,7 +646,7 @@ function LocalAITab() {
           dimmed={!cfg.enabled}
         />
         <p className="muted small">
-          Triage, scraper, report, plan, payload and semantic features are purely advisory — the model
+          Triage, scraper, report, plan, payload and semantic features are purely advisory - the model
           never sends a request. The agent is the only pass that does, and only after you press Start.
           Nothing the model produces can edit a verdict, severity or confidence.
         </p>
@@ -758,7 +764,7 @@ function NetworkTab({ opts, setOpt }: { opts: ScanOptions; setOpt: SetOpt }) {
               { value: "abort", label: "abort scan" },
             ]} />
         </label>
-        <p className="muted small">The scanner never solves CAPTCHAs — it reacts to them honestly.</p>
+        <p className="muted small">The scanner never solves CAPTCHAs - it reacts to them honestly.</p>
       </Card>
       <Card title="Completion webhook">
         <label className="set-card-label">

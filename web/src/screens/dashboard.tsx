@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type EcoGroup, type ReconRow, type Scan, type Stats, type Workspace } from "../api";
 
 // Dashboard: the overview tab. What happened, how bad, and where to look
-// next. CSS-only distribution bars — no chart library. When a workspace is
+// next. CSS-only distribution bars - no chart library. When a workspace is
 // active it leads with the workspace panel (Session 3a/3d/3g/3h): asset
 // context, recon accumulation, ecosystem inventory and the monitoring rerun.
 export function DashboardScreen(props: {
@@ -17,13 +17,16 @@ export function DashboardScreen(props: {
   const ws = props.workspace;
   const [recon, setRecon] = useState<ReconRow[]>([]);
   const [eco, setEco] = useState<EcoGroup[]>([]);
-  useEffect(() => {
+  const [reconErr, setReconErr] = useState(false);
+  const loadRecon = () => {
     if (!ws) return;
+    setReconErr(false);
     api.workspaceRecon(ws.id).then((r) => {
       setRecon(r.recon ?? []);
       setEco(r.ecosystem ?? []);
-    }).catch(() => { setRecon([]); setEco([]); });
-  }, [ws?.id, stats?.scan_id]);
+    }).catch(() => { setRecon([]); setEco([]); setReconErr(true); });
+  };
+  useEffect(() => { loadRecon(); }, [ws?.id, stats?.scan_id]); // eslint-disable-line react-hooks/exhaustive-deps
   const wsScans = ws ? scans.filter((s) => s.workspace_id === ws.id) : scans;
   const counts = stats?.counts ?? {};
   const sevOrder = ["critical", "high", "medium", "low", "info"] as const;
@@ -59,11 +62,11 @@ export function DashboardScreen(props: {
               <b>{ws.name}</b>
               {ws.asset_context ? (
                 <p className="muted small" style={{ marginTop: 4 }}>
-                  <b>What this target holds:</b> {ws.asset_context} — chains and reports phrase impact against this.
+                  <b>What this target holds:</b> {ws.asset_context} - chains and reports phrase impact against this.
                 </p>
               ) : (
                 <p className="muted small" style={{ marginTop: 4 }}>
-                  No asset-value context yet — set it in Settings to rank findings by what an attacker would monetize.
+                  No asset-value context yet - set it in Settings to rank findings by what an attacker would monetize.
                 </p>
               )}
             </div>
@@ -80,6 +83,11 @@ export function DashboardScreen(props: {
             <span>·</span>
             <span>{eco.length} third-party script host{eco.length === 1 ? "" : "s"} (ecosystem)</span>
           </div>
+          {reconErr && (
+            <p className="muted small" style={{ marginTop: 6, color: "var(--crit)" }}>
+              couldn't load recon/ecosystem - <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={loadRecon}>retry</button>
+            </p>
+          )}
           {eco.length > 0 && (
             <div className="eco mono small muted" style={{ marginTop: 6 }}>
               ecosystem: {eco.slice(0, 4).map((g) => `${g.host} (${g.scripts.length})`).join(" · ")}
@@ -115,7 +123,7 @@ export function DashboardScreen(props: {
 
       <div className="dist-grid" style={{ marginTop: 14 }}>
         <div className="panel dist">
-          <h4>Findings by severity</h4>
+          <h3>Findings by severity</h3>
           {sevOrder.map((s) => (
             <div className="dist-row" key={s}>
               <span className="dl">{s}</span>
@@ -125,7 +133,7 @@ export function DashboardScreen(props: {
           ))}
         </div>
         <div className="panel dist">
-          <h4>Findings by verdict</h4>
+          <h3>Findings by verdict</h3>
           {verdictOrder.map((v) => (
             <div className="dist-row" key={v}>
               <span className="dl">{v}</span>
@@ -147,27 +155,27 @@ export function DashboardScreen(props: {
               <tr key={s.id} className="clickable" onClick={() => props.onOpenScan(s.id)}>
                 <td className="mono">{s.target}</td>
                 <td><span className="chip info" title={s.mission ? `ladder: ${s.mode}` : s.mode}>{s.mission || s.mode}</span></td>
-                <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
+                <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "-"}</td>
                 <td className="mono">{fmtDuration(s.duration_seconds)}</td>
                 <td><span className={`badge status-${s.status}`}>{s.status}</span></td>
                 <td><SevCounts counts={s.counts} /></td>
               </tr>
             ))}
             {wsScans.length === 0 && (
-              <tr><td colSpan={6} className="muted">No scans in this workspace yet — start one from the Scan tab.</td></tr>
+              <tr><td colSpan={6} className="muted">No scans in this workspace yet - start one from the Scan tab.</td></tr>
             )}
           </tbody>
         </table>
       </div>
       {latest && latest.status === "running" && (
-        <p className="muted small" style={{ marginTop: 10 }}>a scan is running — open the Live tab to watch it think.</p>
+        <p className="muted small" style={{ marginTop: 10 }}>a scan is running - open the Live tab to watch it think.</p>
       )}
     </>
   );
 }
 
 function SevCounts({ counts }: { counts?: Record<string, number> }) {
-  if (!counts) return <span className="muted small">—</span>;
+  if (!counts) return <span className="muted small">-</span>;
   return (
     <span className="sev-counts">
       {(["critical", "high", "medium", "low"] as const).map((s) =>
@@ -182,7 +190,7 @@ function StatusWord({ s }: { s?: string }) {
 }
 
 export function fmtDuration(seconds?: number): string {
-  if (!seconds || seconds < 0) return "—";
+  if (!seconds || seconds < 0) return "-";
   const m = Math.floor(seconds / 60);
   const s = Math.round(seconds % 60);
   return m > 0 ? `${m}m ${s}s` : `${s}s`;

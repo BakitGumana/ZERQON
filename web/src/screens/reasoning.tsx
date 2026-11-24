@@ -4,7 +4,7 @@ import { Select } from "../components/select";
 import { Skeleton } from "../components/skeleton";
 
 // Reasoning screen: the scanner's case files. Every hypothesis, probe
-// (with why), belief update, conclusion, and suppression — persisted
+// (with why), belief update, conclusion, and suppression - persisted
 // during the scan so you can audit WHY the tool believes (or dismissed)
 // anything.
 export function ReasoningScreen(props: { scanId: string | null }) {
@@ -45,7 +45,7 @@ export function ReasoningScreen(props: { scanId: string | null }) {
       <>
         <h2 className="sect">Reasoning</h2>
         <div className="panel soon"><p><b>No scan selected.</b></p>
-          <p className="muted">Pick a scan in History — its reasoning log is persisted for post-scan review.</p></div>
+          <p className="muted">Pick a scan in History - its reasoning log is persisted for post-scan review.</p></div>
       </>
     );
   }

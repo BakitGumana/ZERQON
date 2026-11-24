@@ -13,7 +13,7 @@ const KIND_META: Record<string, { tag: string; cls: string }> = {
   summary: { tag: "sum", cls: "term-sum" },
   done: { tag: "done", cls: "term-done" },
   error: { tag: "err", cls: "term-err" },
-  // kinds later commits add — rendered with sensible defaults
+  // kinds later commits add - rendered with sensible defaults
   signal: { tag: "signal", cls: "term-sig" },
   oob: { tag: "oob", cls: "term-oob" },
   canary: { tag: "session", cls: "term-ses" },
@@ -87,14 +87,14 @@ export function AgentTerminal(props: { events: AgentEvent[] }) {
         </div>
         <span className="muted small" style={{ marginLeft: "auto" }}>
           {filtered.length} line{filtered.length === 1 ? "" : "s"}
-          {!auto && <span className="chip warn" style={{ marginLeft: 8 }}>paused — scroll to bottom to resume</span>}
+          {!auto && <span className="chip warn" style={{ marginLeft: 8 }}>paused - scroll to bottom to resume</span>}
         </span>
         <button className="btn-curl" style={{ padding: "3px 10px", fontSize: 12 }} onClick={download}>
           download .log
         </button>
       </div>
       <div className="term" ref={boxRef} onScroll={onScroll}>
-        {shown.length === 0 && <div className="term-row term-think">— no transcript lines yet; start a run —</div>}
+        {shown.length === 0 && <div className="term-row term-think">- no transcript lines yet; start a run -</div>}
         {shown.map((ev, i) => {
           const meta = KIND_META[ev.kind] ?? { tag: ev.kind, cls: "term-probe" };
           return (

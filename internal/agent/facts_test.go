@@ -90,7 +90,7 @@ func TestTriagePriorDemotesRepeatedFPKind(t *testing.T) {
 			Confidence: 0.3, Module: "ai_agent", Fingerprint: fp}); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.Triage(fp, "false_positive", "noise"); err != nil {
+		if err := st.Triage(fp, "false_positive", "noise", 0); err != nil {
 			t.Fatal(err)
 		}
 	}

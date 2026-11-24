@@ -2,15 +2,15 @@ import { useEffect, useState } from "react";
 import { api, type ExtractedEntry, type WorkspaceRecon } from "../api";
 import { Skeleton } from "../components/skeleton";
 
-// Extracted screen (Session 6): the loot inventory — what the engine
+// Extracted screen (Session 6): the loot inventory - what the engine
 // FOUND lying around, aggregated across the whole workspace (survives
 // scan deletion via the persisted target models + recon rows). Three
 // sub-tabs:
-//   Secrets & files  — secrets baked into bundles/paths, exposed files,
+//   Secrets & files  - secrets baked into bundles/paths, exposed files,
 //                      source maps (masked values only, by design)
-//   JS intelligence  — endpoints, hidden parameters, DOM sinks
-//   Ecosystem & recon— third-party script hosts + persisted recon rows
-// Deliberate exclusion: no scraped PII contents — this is inventory
+//   JS intelligence  - endpoints, hidden parameters, DOM sinks
+//   Ecosystem & recon- third-party script hosts + persisted recon rows
+// Deliberate exclusion: no scraped PII contents - this is inventory
 // plus proofs, never harvested user data.
 type Tab = "loot" | "js" | "eco";
 
@@ -25,9 +25,9 @@ const KIND_META: Record<string, { icon: string; blurb: string }> = {
   "exposed-file": { icon: "📄", blurb: "backup/config files and directories reachable without authentication" },
   sourcemap: { icon: "🗺", blurb: "source maps publishing the original source code" },
   endpoint: { icon: "🛣", blurb: "routes that exist in code but may never have been crawled" },
-  param: { icon: "🎛", blurb: "parameters read client-side — attack surface the crawl never saw" },
+  param: { icon: "🎛", blurb: "parameters read client-side - attack surface the crawl never saw" },
   sink: { icon: "⚡", blurb: "locations where tainted input would execute (innerHTML, eval…)" },
-  "third-party": { icon: "🌐", blurb: "off-scope scripts the target loads — the supply-chain picture" },
+  "third-party": { icon: "🌐", blurb: "off-scope scripts the target loads - the supply-chain picture" },
 };
 
 export function ExtractedScreen(props: { workspaceId: string | null; scanId: string | null }) {
@@ -35,6 +35,7 @@ export function ExtractedScreen(props: { workspaceId: string | null; scanId: str
   const [data, setData] = useState<Awaited<ReturnType<typeof api.workspaceExtracted>> | null>(null);
   const [recon, setRecon] = useState<WorkspaceRecon | null>(null);
   const [loading, setLoading] = useState(false);
+  const [extractedErr, setExtractedErr] = useState(false);
 
   useEffect(() => {
     if (!props.workspaceId) {
@@ -51,7 +52,7 @@ export function ExtractedScreen(props: { workspaceId: string | null; scanId: str
         setData(d);
         setRecon(rc);
       })
-      .catch(() => setData(null))
+      .catch(() => { setData(null); setExtractedErr(true); })
       .finally(() => setLoading(false));
   }, [props.workspaceId, props.scanId]);
 
@@ -60,7 +61,19 @@ export function ExtractedScreen(props: { workspaceId: string | null; scanId: str
       <>
         <h2 className="sect">Extracted</h2>
         <div className="panel soon"><p><b>No workspace active.</b></p>
-          <p className="muted">Pick a workspace in the sidebar — the extracted inventory aggregates across its scans.</p></div>
+          <p className="muted">Pick a workspace in the sidebar - the extracted inventory aggregates across its scans.</p></div>
+      </>
+    );
+  }
+
+  if (extractedErr && !data) {
+    return (
+      <>
+        <h2 className="sect">Extracted</h2>
+        <div className="panel err mono small">
+          couldn't load extracted inventory -
+          <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => { window.location.reload(); }}>retry</button>
+        </div>
       </>
     );
   }
@@ -143,7 +156,7 @@ export function ExtractedScreen(props: { workspaceId: string | null; scanId: str
         const meta = KIND_META[g.kind] ?? { icon: "◆", blurb: "" };
         return (
           <div key={g.kind}>
-            <p className="msec">{meta.icon} {g.kind} · {g.items.length} <span className="muted">— {meta.blurb}</span></p>
+            <p className="msec">{meta.icon} {g.kind} · {g.items.length} <span className="muted">- {meta.blurb}</span></p>
             <div className="panel" style={{ marginBottom: 12 }}>
               {g.items.map((e, i) => (
                 <div key={i} className="intel-row">

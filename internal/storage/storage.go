@@ -148,11 +148,29 @@ CREATE TABLE IF NOT EXISTS fingerprints (
 );
 
 CREATE TABLE IF NOT EXISTS triage (
-	fingerprint TEXT PRIMARY KEY REFERENCES fingerprints(hash),
-	status      TEXT NOT NULL, -- confirmed | false_positive | ignored
-	note        TEXT,
-	decided_at  DATETIME
+	fingerprint   TEXT PRIMARY KEY REFERENCES fingerprints(hash),
+	status        TEXT NOT NULL, -- confirmed | false_positive | ignored
+	note          TEXT,
+	decided_at    DATETIME,
+	expires_at    DATETIME, -- NULL = never expires; TTL for false-positive suppression
+	updated_at    DATETIME
 );
+
+-- v4 A2 (H-06): the tool never hides a finding from the operator. Every
+-- suppressed candidate is persisted with its reason and full candidate JSON
+-- so it can be reviewed and un-suppressed later.
+CREATE TABLE IF NOT EXISTS suppressed_candidates (
+	id           TEXT PRIMARY KEY,
+	scan_id      TEXT REFERENCES scans(id) ON DELETE CASCADE,
+	fingerprint  TEXT NOT NULL,
+	module       TEXT NOT NULL,
+	kind         TEXT NOT NULL,
+	title        TEXT NOT NULL,
+	reason       TEXT NOT NULL,
+	candidate_json TEXT,
+	created_at   DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_suppressed_scan ON suppressed_candidates(scan_id, created_at);
 
 CREATE TABLE IF NOT EXISTS scan_profile (
 	scan_id  TEXT PRIMARY KEY REFERENCES scans(id),
@@ -431,6 +449,16 @@ CREATE INDEX IF NOT EXISTS idx_repeater_history ON repeater_history(tab_id, id);
 	} {
 		if _, err := s.db.Exec(col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return fmt.Errorf("storage: migrate workspace scope: %w", err)
+		}
+	}
+	// triage TTL (v4 A1, H-05): false-positive suppression can expire —
+	// one bad triage must not silence a fingerprint forever
+	for _, col := range []string{
+		`ALTER TABLE triage ADD COLUMN expires_at DATETIME`,
+		`ALTER TABLE triage ADD COLUMN updated_at DATETIME`,
+	} {
+		if _, err := s.db.Exec(col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("storage: migrate triage ttl: %w", err)
 		}
 	}
 	// agent transcript line kinds (v3 C3): the live terminal's vocabulary

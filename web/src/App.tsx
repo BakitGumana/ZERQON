@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, authedURL, defaultScanOptions, MISSIONS, type Finding, type ModuleInfo, type NextStepPlan, type Note, type PayloadDraft, type Scan, type ScanOptions, type Stats, type TemplateT, type Workspace } from "./api";
+import { api, authedURL, defaultScanOptions, MISSIONS, type Finding, type ModuleInfo, type NextStepPlan, type Note, type PayloadDraft, type Scan, type ScanOptions, type Stats, type SuppressedCandidate, type TemplateT, type Workspace } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
 import { Sidebar, type ScreenKey } from "./components/sidebar";
@@ -34,7 +34,7 @@ function SevChip({ sev }: { sev: string }) {
 const VERDICT_HELP: Record<string, string> = {
   vulnerable: "verified: the evidence reproduced and the confidence cleared the vulnerable bar",
   suspected: "strong signal, but manual confirmation is advised before acting",
-  filtered: "a WAF or filter interacted with the probe — the response is not evidence of absence",
+  filtered: "a WAF or filter interacted with the probe - the response is not evidence of absence",
   inconclusive: "the server's behavior was too unstable or the evidence did not reproduce",
 };
 
@@ -45,7 +45,7 @@ function VerdictBadge({ v }: { v: string }) {
 // SevCounts renders the per-row severity chips used in the scans table.
 export function SevCounts({ counts }: { counts?: Record<string, number> }) {
   const order = ["critical", "high", "medium", "low"];
-  if (!counts || order.every((s) => !counts[s])) return <span className="muted small">—</span>;
+  if (!counts || order.every((s) => !counts[s])) return <span className="muted small">-</span>;
   return (
     <div className="sev-counts">
       {order.map((s) =>
@@ -66,7 +66,7 @@ export function StatusRing({ scan }: { scan: Scan }) {
 }
 
 function fmtDuration(sec: number): string {
-  if (!sec) return "—";
+  if (!sec) return "-";
   const m = Math.floor(sec / 60);
   const s = Math.round(sec % 60);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
@@ -119,14 +119,14 @@ function OnboardingCard(props: { done: Record<string, boolean>; onDismiss: () =>
   const steps: Array<[string, string, string]> = [
     ["started", "Run your first scan", "Scan tab → enter a target → GO"],
     ["openedFindings", "Review the findings", "open a scan from History or follow a live scan"],
-    ["triaged", "Triage one finding", "confirm it or mark it false positive — the scanner remembers"],
+    ["triaged", "Triage one finding", "confirm it or mark it false positive - the scanner remembers"],
     ["exported", "Export a report", "Markdown/HTML/JSON from the findings header"],
   ];
   const allDone = steps.every(([key]) => props.done[key]);
   return (
     <div className="panel onboarding">
       <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <b>{allDone ? "You're set — every guide step completed." : "Getting started"}</b>
+        <b>{allDone ? "You're set - every guide step completed." : "Getting started"}</b>
         <button className="btn-back" onClick={props.onDismiss}>dismiss</button>
       </div>
       <ul className="echain" style={{ marginTop: 10 }}>
@@ -135,7 +135,7 @@ function OnboardingCard(props: { done: Record<string, boolean>; onDismiss: () =>
           return (
             <li key={key} style={{ opacity: done ? 1 : 0.8 }}>
               {done ? "✓ " : "○ "}{label}
-              {!done && <span className="muted small"> — {hint}</span>}
+              {!done && <span className="muted small"> - {hint}</span>}
             </li>
           );
         })}
@@ -167,7 +167,7 @@ function TemplatesScreen() {
       <p className="muted small" style={{ marginBottom: 14 }}>
         Drop <span className="mono">*.yaml</span> files into{" "}
         <span className="mono">templates/</span> next to zerqon.exe (or{" "}
-        <span className="mono">%APPDATA%\zerqon\templates</span>) — they run
+        <span className="mono">%APPDATA%\zerqon\templates</span>) - they run
         as regular scan modules. See the example in the repo.
       </p>
       {data.templates.length === 0 && errors.length === 0 && (
@@ -400,7 +400,7 @@ function EvidenceDrawer({
               )}
               {t === "attack" && (
                 <div className="attack-wrap">
-                  <div className="ribbon">⚠ Authorised testing only — steps derived from your own scan evidence; the defender's priority closes every path.</div>
+                  <div className="ribbon">⚠ Authorised testing only - steps derived from your own scan evidence; the defender's priority closes every path.</div>
                   <ul className="echain attack">
                     {(evFor("attack")[0]?.content ?? "").split("\n").filter(Boolean).map((step, i) => (
                       <li key={i}><Redacted text={step} /></li>
@@ -462,7 +462,7 @@ function EvidenceDrawer({
       </div>
       <div className="drawer-foot">
         <button className="btn-tri" title="open this request in the Repeater workbench" onClick={() => onSendToRepeater(finding)}>⇥ Repeater</button>
-        <button className="btn-tri" title="ask the local model to draft one test request (draft only — nothing is sent)" onClick={() => onSuggestPayload(finding)}>✦ Payload</button>
+        <button className="btn-tri" title="ask the local model to draft one test request (draft only - nothing is sent)" onClick={() => onSuggestPayload(finding)}>✦ Payload</button>
         <button className={`btn-tri confirm ${finding.triage_status === "confirmed" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "confirmed")}>Confirm</button>
         <button className={`btn-tri fp ${finding.triage_status === "false_positive" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "false_positive")}>FP</button>
         <button className={`btn-tri ignore ${finding.triage_status === "ignored" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "ignored")}>Ignore</button>
@@ -522,7 +522,7 @@ export default function App() {
 
   // per-scan tuning + stealth options (Settings screen), persisted locally.
   // Credentials are NOT persisted: they live in memory only and must be
-  // re-entered per scan (audit H-5 — plaintext credentials in localStorage
+  // re-entered per scan (audit H-5 - plaintext credentials in localStorage
   // were readable by any local process or browser extension).
   const [opts, setOpts] = useState<ScanOptions>(() => {
     try {
@@ -553,6 +553,11 @@ export default function App() {
   const [plan, setPlan] = useState<NextStepPlan | null>(null);
   // payload drafts (phase 5): review modal holds the draft; nothing is sent
   const [payloadDraft, setPayloadDraft] = useState<PayloadDraft | null>(null);
+  // v4 A2 (H-06): the tool never hides a finding - suppressed candidates
+  // from the verify pipeline are reviewable right here on the scan.
+  const [suppressed, setSuppressed] = useState<SuppressedCandidate[]>([]);
+  const [suppressedOpen, setSuppressedOpen] = useState(false);
+
   // findings table filters, sorting, bulk triage
   const [fSev, setFSev] = useState("");
   const [fMod, setFMod] = useState("");
@@ -564,19 +569,21 @@ export default function App() {
     const ids = Object.keys(bulkSel).filter((k) => bulkSel[k]);
     return findings.filter((f) => ids.includes(f.id)).map((f) => f.fingerprint);
   };
-  const bulkTriage = async (status: string) => {
+  const bulkTriage = async (status: string, ttlDays?: number) => {
     const fps = bulkFingerprints();
     if (fps.length === 0) return;
     for (const fp of fps) {
-      try { await api.triage(fp, status); } catch { /* continue: report below */ }
+      try { await api.triage(fp, status, ttlDays); } catch { /* continue: report below */ }
     }
-    showToast(`${fps.length} finding${fps.length === 1 ? "" : "s"} marked ${status.replace("_", " ")}`, "ok");
+    showToast(ttlDays && ttlDays > 0
+      ? `${fps.length} finding${fps.length === 1 ? "" : "s"} marked ${status.replace("_", " ")} (suppresses ${ttlDays} days)`
+      : `${fps.length} finding${fps.length === 1 ? "" : "s"} marked ${status.replace("_", " ")}`, "ok");
     setBulkSel({});
     if (openScan) void openScanById(openScan.id); // refresh triage states
   };
 
   // analyst→pentester handoff (Session 7): send the selected findings to a
-  // pentester child run — it inherits this scan's target model (no
+  // pentester child run - it inherits this scan's target model (no
   // re-profiling) and focuses on the selected assets
   const pentestSelected = async () => {
     const fps = bulkFingerprints();
@@ -589,7 +596,7 @@ export default function App() {
       setLiveMode("pentester");
       setRefresh((n) => n + 1);
       setScreen("live");
-      showToast(`pentester run launched — inherits this scan's target model · ${fps.length} finding${fps.length === 1 ? "" : "s"} focused`, "ok");
+      showToast(`pentester run launched - inherits this scan's target model · ${fps.length} finding${fps.length === 1 ? "" : "s"} focused`, "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -717,6 +724,7 @@ export default function App() {
       setFlag("openedFindings");
       void loadNotes(id); // notebook (Session 3c)
       api.scanPlan(id).then((r) => setPlan(r.plan)).catch(() => setPlan(null)); // advisory plan (phase 4)
+      api.listSuppressed(id).then(setSuppressed).catch(() => setSuppressed([])); // v4 A2: never hidden
     } catch (e) {
       setError(String(e));
     }
@@ -727,7 +735,7 @@ export default function App() {
     try {
       await api.addScanNote(openScan.id, body.trim(), fingerprint);
       await loadNotes(openScan.id);
-      showToast("note saved — it flows into reports and bounty exports", "ok");
+      showToast("note saved - it flows into reports and bounty exports", "ok");
     } catch (e) {
       setError(String(e));
     }
@@ -742,7 +750,7 @@ export default function App() {
     try {
       await api.clearPlan(openScan.id);
       setPlan(null);
-      showToast("plan cleared — findings untouched", "ok");
+      showToast("plan cleared - findings untouched", "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -771,7 +779,7 @@ export default function App() {
     setRepSeed(seed);
     setPayloadDraft(null);
     setScreen("repeater");
-    showToast("draft loaded into the Repeater — nothing is sent until you press Send", "ok");
+    showToast("draft loaded into the Repeater - nothing is sent until you press Send", "ok");
   };
 
   const runScan = async (force = false) => {
@@ -803,7 +811,7 @@ export default function App() {
       setLiveTarget(scans.find((s) => s.id === compare_to)?.target ?? "");
       setRefresh((n) => n + 1);
       setScreen("live");
-      showToast(compare_to ? "monitoring run started — will compare against the previous scan" : "monitoring run started", "ok");
+      showToast(compare_to ? "monitoring run started - will compare against the previous scan" : "monitoring run started", "ok");
     } catch (e) {
       setError(String(e));
     }
@@ -817,7 +825,7 @@ export default function App() {
       const r = await api.queueScan(target.trim(), mission, opts, activeWs);
       if (r.queued) {
         setQueueDepth(Number(r.queue_depth ?? "0"));
-        showToast(`queued — ${r.queue_depth ?? 1} scan(s) waiting`, "ok");
+        showToast(`queued - ${r.queue_depth ?? 1} scan(s) waiting`, "ok");
       } else if (r.scan_id) {
         // nothing was running: it started immediately
         setRunningId(r.scan_id);
@@ -830,11 +838,13 @@ export default function App() {
     }
   };
 
-  const markTriage = async (fingerprint: string, status: string) => {
+  const markTriage = async (fingerprint: string, status: string, ttlDays?: number) => {
     try {
-      await api.triage(fingerprint, status);
+      await api.triage(fingerprint, status, ttlDays);
       setFlag("triaged");
-      showToast(`marked ${status.replace("_", " ")}`, "ok");
+      showToast(ttlDays && ttlDays > 0
+        ? `marked ${status.replace("_", " ")} (suppresses for ${ttlDays} days)`
+        : `marked ${status.replace("_", " ")}`, "ok");
       // optimistic update: keep the drawer open and show the decision at once
       setFindings((prev) =>
         prev.map((f) => (f.fingerprint === fingerprint ? { ...f, triage_status: status } : f)),
@@ -844,6 +854,22 @@ export default function App() {
       );
     } catch (e) {
       setError(String(e));
+    }
+  };
+
+  // un-suppress (v4 A2): the operator reviewed a suppressed candidate and
+  // wants the scanner to re-evaluate it next run - drop the record, and if
+  // triage memory was the reason, flip the FP verdict to confirmed.
+  const unSuppress = async (c: SuppressedCandidate) => {
+    try {
+      if (c.reason.includes("triage memory")) {
+        await api.triage(c.fingerprint, "confirmed", 0);
+      }
+      await api.deleteSuppressed(c.id);
+      setSuppressed((prev) => prev.filter((s) => s.id !== c.id));
+      showToast("un-suppressed - the scanner re-evaluates it next run", "ok");
+    } catch (e) {
+      showToast(String(e), "err");
     }
   };
 
@@ -1100,13 +1126,14 @@ export default function App() {
                   key={m.key}
                   className={`mission-card ${mission === m.key ? "on" : ""}`}
                   onClick={() => setMission(m.key)}
+                  title={m.blurb}
                 >
                   <div className="row1">
                     <span className="m-ic">{m.icon}</span>
                     <b>{m.name}</b>
                     <span className="chip info mono">{m.budget}</span>
                   </div>
-                  <p>{m.blurb}</p>
+                  <p className="muted small">{m.blurb}</p>
                 </div>
               ))}
             </div>
@@ -1126,7 +1153,7 @@ export default function App() {
               <div className="panel pentest-gate">
                 <p className="muted small" style={{ margin: 0 }}>
                   Pentester mode goes for proof of impact: chains, breach paths and read-only extraction evidence.
-                  It never writes, deletes or floods — evidence is captured request/response proof.
+                  It never writes, deletes or floods - evidence is captured request/response proof.
                 </p>
               </div>
             )}
@@ -1170,7 +1197,7 @@ export default function App() {
                     <tr key={s.id} className="clickable" onClick={() => openScanById(s.id)}>
                       <td className="mono">{s.target}</td>
                       <td><span className="chip info">{s.mode}</span></td>
-                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "—"}</td>
+                      <td className="mono muted">{s.started_at ? new Date(s.started_at).toLocaleString() : "-"}</td>
                       <td className="mono">{fmtDuration(s.duration_seconds)}</td>
                       <td><StatusRing scan={s} /></td>
                       <td><SevCounts counts={s.counts} /></td>
@@ -1270,7 +1297,7 @@ export default function App() {
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center" }}>
                     {/* AI actions live on their own screen now */}
                     <button className="btn-primary" style={{ padding: "5px 12px", fontSize: 12 }}
-                      title="triage, deep review, planner and clear — on the AI analyst screen"
+                      title="triage, deep review, planner and clear - on the AI analyst screen"
                       onClick={() => setScreen("ai")}>✦ AI analyst</button>
                     <span style={{ width: 1, height: 18, background: "var(--glass-border, #273449)", margin: "0 4px" }} />
                     {/* exports */}
@@ -1307,6 +1334,30 @@ export default function App() {
                   </div>
                 ))}
               </div>
+              {suppressed.length > 0 && (
+                <details className="panel" style={{ marginBottom: 12, padding: "10px 14px" }}
+                  open={suppressedOpen} onToggle={(e) => setSuppressedOpen((e.target as HTMLDetailsElement).open)}>
+                  <summary className="muted small" style={{ cursor: "pointer" }}>
+                    Suppressed by the verify pipeline ({suppressed.length}) - reviewed, never hidden
+                  </summary>
+                  <p className="muted small" style={{ margin: "6px 0 8px" }}>
+                    These candidates were declined (soft-404 / WAF-blocked / triage memory / below threshold).
+                    Un-suppressing drops the record: the scanner re-evaluates the candidate on the next run.
+                  </p>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {suppressed.map((c) => (
+                      <div key={c.id} style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+                        <span className="chip info mono">{c.module}</span>
+                        <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{c.title}</span>
+                        <span className="muted small mono" title={c.candidate_json}>reason: {c.reason}</span>
+                        <button className="btn-back" style={{ padding: "2px 8px", fontSize: 11, marginLeft: "auto", flex: "none" }}
+                          title="drop this suppression record - re-evaluated next run"
+                          onClick={() => void unSuppress(c)}>Un-suppress</button>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
               {plan && (
                 <div className="panel" style={{ marginBottom: 12, borderColor: "rgba(91,155,213,0.4)" }}>
                   <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -1316,7 +1367,7 @@ export default function App() {
                     </span>
                   </div>
                   <p className="muted small" style={{ margin: "4px 0 8px" }}>
-                    Advisory suggestions from a local model ({plan?.model}, prompt v{plan?.prompt_version}) — the planner
+                    Advisory suggestions from a local model ({plan?.model}, prompt v{plan?.prompt_version}) - the planner
                     cannot run anything; every step is a manual check you choose to do.
                   </p>
                   {plan && (
@@ -1374,10 +1425,13 @@ export default function App() {
                     {bulkCount > 0 && (
                       <div className="bulkbar panel">
                         <span className="mono small">{bulkCount} selected</span>
-                        <button className="btn-tri fp" onClick={() => void bulkTriage("false_positive")}>Mark FP</button>
+                        <button className="btn-tri fp" onClick={() => void bulkTriage("false_positive")}
+                          title="suppress forever">Mark FP</button>
+                        <button className="btn-tri fp" onClick={() => void bulkTriage("false_positive", 90)}
+                          title="suppress for 90 days, then re-evaluate (v4 TTL)">Mark FP 90d</button>
                         <button className="btn-tri ignore" onClick={() => void bulkTriage("ignored")}>Ignore</button>
                         <button className="btn-tri confirm" onClick={() => void bulkTriage("confirmed")}>Confirm</button>
-                        <button className="btn-primary" style={{ padding: "6px 14px", fontSize: 12 }} title="launch a pentester child run for these findings — inherits this scan's target model, no re-profiling" onClick={() => void pentestSelected()}>
+                        <button className="btn-primary" style={{ padding: "6px 14px", fontSize: 12 }} title="launch a pentester child run for these findings - inherits this scan's target model, no re-profiling" onClick={() => void pentestSelected()}>
                           ⛓ Pentest this
                         </button>
                         <button className="btn-back" onClick={() => setBulkSel({})}>Clear</button>
@@ -1395,7 +1449,7 @@ export default function App() {
                             <th className="sortable" onClick={() => { setSortKey("severity"); setSortDir(sortKey === "severity" && sortDir === 1 ? -1 : 1); }}>Severity{arrow("severity")}</th>
                             <th>Verdict</th>
                             <th className="sortable" onClick={() => { setSortKey("confidence"); setSortDir(sortKey === "confidence" && sortDir === 1 ? -1 : 1); }}>Confidence{arrow("confidence")}</th>
-                            <th className="sortable" title="advisory local-AI priority (1–5) — a second opinion, never the verdict" onClick={() => { setSortKey("ai"); setSortDir(sortKey === "ai" && sortDir === 1 ? -1 : 1); }}>AI{arrow("ai")}</th>
+                            <th className="sortable" title="advisory local-AI priority (1–5) - a second opinion, never the verdict" onClick={() => { setSortKey("ai"); setSortDir(sortKey === "ai" && sortDir === 1 ? -1 : 1); }}>AI{arrow("ai")}</th>
                             <th className="sortable" onClick={() => { setSortKey("title"); setSortDir(sortKey === "title" && sortDir === 1 ? -1 : 1); }}>Title{arrow("title")}</th>
                             <th className="sortable" onClick={() => { setSortKey("module"); setSortDir(sortKey === "module" && sortDir === 1 ? -1 : 1); }}>Module{arrow("module")}</th>
                           </tr>
@@ -1412,7 +1466,7 @@ export default function App() {
                               </td>
                               <td><SevChip sev={f.severity} /></td>
                               <td><VerdictBadge v={f.verdict} /></td>
-                              <td className="mono" title="calibrated 0–1: body difference + reproducibility + status delta blended with the module's prior — full breakdown in the Confidence tab">
+                              <td className="mono" title="calibrated 0–1: body difference + reproducibility + status delta blended with the module's prior - full breakdown in the Confidence tab">
                                 {Math.round(f.confidence * 100)}%
                               </td>
                               <td title={f.analysis ? `advisory only: ${f.analysis.assessment.replace("_", " ")} · ${f.analysis.model}${f.analysis.pass === "deep" ? " (deep)" : ""}` : "no AI annotation"}>
@@ -1424,7 +1478,7 @@ export default function App() {
                                     ✦ {f.analysis.priority}
                                   </span>
                                 ) : (
-                                  <span className="muted small">—</span>
+                                  <span className="muted small">-</span>
                                 )}
                               </td>
                               <td>
@@ -1468,11 +1522,11 @@ export default function App() {
           <div className="panel soon" style={{ position: "fixed", inset: 0, zIndex: 100, margin: 0, borderRadius: 0, overflowY: "auto" }}>
             <div style={{ maxWidth: 820, margin: "40px auto", background: "var(--glass-soft)", border: "1px solid var(--glass-border)", borderRadius: 12, padding: 20 }}>
               <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <b>✦ Payload draft — advisory only, nothing is sent</b>
+                <b>✦ Payload draft - advisory only, nothing is sent</b>
                 <button className="btn-back" onClick={() => setPayloadDraft(null)}>close</button>
               </div>
               <p className="muted small" style={{ marginTop: 6 }}>
-                Local model {payloadDraft.model}, prompt v{payloadDraft.prompt_version}. This is a suggestion — the
+                Local model {payloadDraft.model}, prompt v{payloadDraft.prompt_version}. This is a suggestion - the
                 scanner never auto-fires it. Review it, edit it, and press Send in the Repeater yourself.
               </p>
               <div className="set-card-label">

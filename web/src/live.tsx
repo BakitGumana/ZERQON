@@ -234,7 +234,7 @@ export function LiveScan({
         {!finished && !connected && <span className="muted small mono">connecting…</span>}
         {!finished && wsStalled && (
           <span className="muted small mono" title="the live stream for this scan is not available">
-            scan isn't streaming — started elsewhere or stalled; Stop settles it
+            scan isn't streaming - started elsewhere or stalled; Stop settles it
           </span>
         )}
       </div>
@@ -296,7 +296,7 @@ export function LiveScan({
         </div>
         <aside className="feed">
           <h3>Live findings {findings.length > 0 && `(${findings.length})`}</h3>
-          {findings.length === 0 && <p className="muted small">no findings yet — clean so far</p>}
+          {findings.length === 0 && <p className="muted small">no findings yet - clean so far</p>}
           {findings.map((f, i) => (
             <div key={i} className={`fcard ${f.severity}`}>
               <div className="row1">

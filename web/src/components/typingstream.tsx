@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 
 // Live typing stream (Phase 3B): the landing terminal's typing feel for
-// the live event feed — with a catch-up rule, because this feed streams
+// the live event feed - with a catch-up rule, because this feed streams
 // REAL events: freshness beats animation.
 //
 // Contract: the caller renders every line plain EXCEPT the tail, which
 // gets <TypeLine live>. When a newer event arrives, the old tail's `live`
 // flips false and it snaps to full text; the new tail types from zero.
-// `instant` is the burst signal (caller counts arrivals) — during bursts
+// `instant` is the burst signal (caller counts arrivals) - during bursts
 // even the tail renders instantly so the display never lags the scan.
 
 function reducedMotion(): boolean {
@@ -46,7 +46,7 @@ export function TypeLine(props: { text: string; live: boolean; instant?: boolean
   );
 }
 
-// lineClass maps an event to a color class for the message — the same
+// lineClass maps an event to a color class for the message - the same
 // visual language as the landing terminal.
 export function lineClass(kind: string, message: string): string {
   if (kind === "finding") return "k-finding";

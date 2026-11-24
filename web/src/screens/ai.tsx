@@ -7,7 +7,7 @@ import { showToast } from "../components/toast";
 // separate sub-tab with its own run controls, so the findings header stays
 // calm. Everything here is advisory: the engine's verdict/severity/confidence
 // are shown side by side and never modified. The Agent pass is the one thing
-// that sends requests — GET-only, capped, stoppable.
+// that sends requests - GET-only, capped, stoppable.
 
 type Pass = "triage" | "deep" | "plan" | "agent";
 
@@ -22,7 +22,7 @@ const PASSES: Array<{ key: Pass; label: string; icon: string; blurb: string }> =
     key: "deep",
     label: "Deep review",
     icon: "✦✦",
-    blurb: "Re-reads the same findings with qwen3.5:9b — better judgment, slower, partial RAM offload. Best as a batch when the laptop is idle.",
+    blurb: "Re-reads the same findings with qwen3.5:9b - better judgment, slower, partial RAM offload. Best as a batch when the laptop is idle.",
   },
   {
     key: "plan",
@@ -111,7 +111,7 @@ export function AIScreen(props: {
         if (ann.job && ann.job.state !== "queued" && ann.job.state !== "running") {
           const res = ann.job.result;
           if (ann.job.state === "cancelled") {
-            showToast(`analysis stopped — ${res?.analyzed ?? 0} annotation${(res?.analyzed ?? 0) === 1 ? "" : "s"} kept`, "info");
+            showToast(`analysis stopped - ${res?.analyzed ?? 0} annotation${(res?.analyzed ?? 0) === 1 ? "" : "s"} kept`, "info");
           } else if (ann.job.state === "error") {
             showToast(`local AI: ${ann.job.error ?? "analysis failed"}`, "err");
           } else if (res) {
@@ -153,7 +153,7 @@ export function AIScreen(props: {
         if (r.job && r.job.state !== "queued" && r.job.state !== "running") {
           const res = r.job.result;
           if (r.job.state === "cancelled") {
-            showToast(`agent stopped after ${res?.steps ?? 0} probes — the transcript is kept`, "info");
+            showToast(`agent stopped after ${res?.steps ?? 0} probes - the transcript is kept`, "info");
           } else if (r.job.state === "error") {
             showToast(`agent: ${r.job.error ?? "run failed"}`, "err");
           } else if (res) {
@@ -174,7 +174,7 @@ export function AIScreen(props: {
         approve_each: agentApproveEach,
       });
       setAgentJob(j);
-      showToast(agentWrites ? "agent started — write-enabled: every request is logged, writes await your approval" : "agent started — GET-only, every request is logged and visible below", "ok");
+      showToast(agentWrites ? "agent started - write-enabled: every request is logged, writes await your approval" : "agent started - GET-only, every request is logged and visible below", "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -186,7 +186,7 @@ export function AIScreen(props: {
       await api.approveAgent(scanId, approve);
       // optimistically clear the card; the poll will confirm the final state
       setAgentPending(null);
-      if (!approve) showToast("probe declined — logged in the transcript", "info");
+      if (!approve) showToast("probe declined - logged in the transcript", "info");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -196,7 +196,7 @@ export function AIScreen(props: {
     if (!scanId) return;
     try {
       await api.stopAgent(scanId);
-      showToast("stopping the agent — the transcript is kept", "info");
+      showToast("stopping the agent - the transcript is kept", "info");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -209,7 +209,7 @@ export function AIScreen(props: {
       setAgentJob(null);
       setAgentLog([]);
       setAgentSummary("");
-      showToast("agent transcript cleared — discovery findings (if any) stay as normal suspected findings", "ok");
+      showToast("agent transcript cleared - discovery findings (if any) stay as normal suspected findings", "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -219,7 +219,7 @@ export function AIScreen(props: {
     if (!scanId) return;
     try {
       await api.stopAnalysis(scanId);
-      showToast("stopping — annotations made so far are kept", "info");
+      showToast("stopping - annotations made so far are kept", "info");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -231,7 +231,7 @@ export function AIScreen(props: {
       const { deleted } = await api.clearAnalysis(scanId);
       setJob(null);
       await load(scanId);
-      showToast(`cleared ${deleted} AI annotation${deleted === 1 ? "" : "s"} — findings untouched`, "ok");
+      showToast(`cleared ${deleted} AI annotation${deleted === 1 ? "" : "s"} - findings untouched`, "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -242,7 +242,7 @@ export function AIScreen(props: {
     setPlanBusy(true);
     try {
       setPlan(await api.generatePlan(scanId));
-      showToast("next-step plan generated — advisory only, nothing runs automatically", "ok");
+      showToast("next-step plan generated - advisory only, nothing runs automatically", "ok");
     } catch (e) {
       showToast(String(e), "err");
     } finally {
@@ -255,7 +255,7 @@ export function AIScreen(props: {
     try {
       await api.clearPlan(scanId);
       setPlan(null);
-      showToast("plan cleared — findings untouched", "ok");
+      showToast("plan cleared - findings untouched", "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -270,7 +270,7 @@ export function AIScreen(props: {
       <h2 className="sect">AI analyst</h2>
       <p className="muted small" style={{ marginBottom: 14 }}>
         Advisory passes over stored evidence. The engine's verdict, severity and confidence are
-        never modified — configure the models under <b>Settings → Local AI</b>.
+        never modified - configure the models under <b>Settings → Local AI</b>.
       </p>
 
       {/* scan picker */}
@@ -278,7 +278,7 @@ export function AIScreen(props: {
         <label className="muted small" htmlFor="ai-scan-pick">Scan:</label>
         <Select id="ai-scan-pick" value={scanId} onChange={setScanId} style={{ maxWidth: 420 }}
           options={[
-            { value: "", label: "— pick a scan —" },
+            { value: "", label: "- pick a scan -" },
             ...props.scans.map((s) => ({
               value: s.id,
               label: `${s.target} · ${s.status} · ${s.started_at ? new Date(s.started_at).toLocaleString() : ""}`,
@@ -297,7 +297,7 @@ export function AIScreen(props: {
       {!scanId ? (
         <div className="panel soon">
           <p><b>No scan selected.</b></p>
-          <p className="muted">Pick one above, or open one from History — the last opened scan is preselected.</p>
+          <p className="muted">Pick one above, or open one from History - the last opened scan is preselected.</p>
         </div>
       ) : (
         <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
@@ -331,7 +331,7 @@ export function AIScreen(props: {
                   <p className="muted small" style={{ margin: "0 0 10px" }}>
                     Tier 1 is <b>GET-only</b>: no forms, no logins, no state changes. Every probe is
                     logged below. Discoveries land as
-                    <b> suspected</b> findings for your confirmation — never as verdicts.
+                    <b> suspected</b> findings for your confirmation - never as verdicts.
                   </p>
                   <Switch
                     label="Write methods (tier 2)"
@@ -396,7 +396,7 @@ export function AIScreen(props: {
                             <tr key={r.step}>
                               <td className="mono muted">{r.step}</td>
                               <td className="mono" style={{ maxWidth: 340, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.method} {r.url}</td>
-                              <td className="mono">{r.error ? <span className="chip err" title={r.error}>err</span> : <span className={`chip ${r.status >= 200 && r.status < 400 ? "ok" : r.status >= 500 ? "err" : "info"}`}>{r.status || "—"}</span>}</td>
+                              <td className="mono">{r.error ? <span className="chip err" title={r.error}>err</span> : <span className={`chip ${r.status >= 200 && r.status < 400 ? "ok" : r.status >= 500 ? "err" : "info"}`}>{r.status || "-"}</span>}</td>
                               <td className="muted small" style={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.snippet}>{r.why}</td>
                             </tr>
                           ))}
@@ -421,7 +421,7 @@ export function AIScreen(props: {
                       {jobActive && !deep ? "working…" : "✦ Run triage (4B)"}
                     </button>
                     <button className="btn-back" disabled={jobActive}
-                      title="slower, better judgment — batch when idle"
+                      title="slower, better judgment - batch when idle"
                       onClick={() => void start(true)}>
                       {jobActive && deep ? "working…" : "✦✦ Run deep review (9B)"}
                     </button>
@@ -430,10 +430,10 @@ export function AIScreen(props: {
                   {jobActive && (
                     <div className="pill-row" style={{ marginTop: 8 }}>
                       <span className="muted small" style={{ alignSelf: "center" }}>
-                        ✦ {job?.state} — one worker at a time (the GPU is shared). You can keep using the console.
+                        ✦ {job?.state} - one worker at a time (the GPU is shared). You can keep using the console.
                       </span>
                       <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }}
-                        title="cancel the running pass — annotations already made are kept"
+                        title="cancel the running pass - annotations already made are kept"
                         onClick={() => void stopAnalysis()}>■ Stop</button>
                     </div>
                   )}
@@ -469,7 +469,7 @@ export function AIScreen(props: {
                         ))}
                       </ol>
                       <p className="muted small" style={{ marginTop: 10 }}>
-                        from {plan.model}, prompt v{plan.prompt_version} — stored with the scan; nothing here runs by itself.
+                        from {plan.model}, prompt v{plan.prompt_version} - stored with the scan; nothing here runs by itself.
                       </p>
                     </div>
                   ) : (
@@ -486,7 +486,7 @@ export function AIScreen(props: {
                   <thead>
                     <tr>
                       <th>Severity</th><th>Verdict</th><th>Title</th>
-                      <th title="engine confidence — unchanged by AI">Engine</th>
+                      <th title="engine confidence - unchanged by AI">Engine</th>
                       <th title="advisory assessment from the model">AI says</th>
                       <th title="model's suggested priority 1-5">Pri</th>
                     </tr>
@@ -507,10 +507,10 @@ export function AIScreen(props: {
                               {f.analysis.assessment.replace("_", " ")}
                             </span>
                           ) : (
-                            <span className="muted small">—</span>
+                            <span className="muted small">-</span>
                           )}
                         </td>
-                        <td className="mono">{f.analysis?.priority ?? "—"}</td>
+                        <td className="mono">{f.analysis?.priority ?? "-"}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -95,6 +95,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}/assets", s.listAssets)
 	mux.HandleFunc("GET /api/scans/{id}/profile", s.getProfile)
 	mux.HandleFunc("GET /api/scans/{id}/reasoning", s.listReasoning)
+	// v4 A2 (H-06): the tool never hides a finding - suppressed candidates
+	// are listed, reviewable and deletable (un-suppress)
+	mux.HandleFunc("GET /api/scans/{id}/suppressed", s.listSuppressed)
+	mux.HandleFunc("DELETE /api/suppressed/{id}", s.deleteSuppressed)
 	mux.HandleFunc("GET /api/scans/{id}/report", s.downloadReport)
 	mux.HandleFunc("GET /api/scans/{id}/compare", s.compareScans)
 	mux.HandleFunc("GET /api/scans/{id}/events", s.scanEvents) // WebSocket
@@ -377,6 +381,31 @@ func (s *Server) listReasoning(w http.ResponseWriter, r *http.Request) {
 		rows = []storage.ReasonRow{}
 	}
 	writeJSON(w, http.StatusOK, rows)
+}
+
+// listSuppressed (v4 A2, H-06): every candidate the pipeline suppressed,
+// with its reason and the full would-have-been candidate JSON.
+// GET /api/scans/{id}/suppressed.
+func (s *Server) listSuppressed(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Store.ListSuppressed(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rows == nil {
+		rows = []storage.SuppressedCandidate{}
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+// deleteSuppressed drops one persisted suppression record (after the
+// operator un-suppresses via re-triage). DELETE /api/suppressed/{id}.
+func (s *Server) deleteSuppressed(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.DeleteSuppressed(r.PathValue("id")); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // authTestBody is the POST /api/auth/test payload: credentials the user
@@ -679,6 +708,7 @@ func (s *Server) triage(w http.ResponseWriter, r *http.Request) {
 		Fingerprint string `json:"fingerprint"`
 		Status      string `json:"status"`
 		Note        string `json:"note"`
+		TTLDays     int    `json:"ttl_days"` // 0 = never expires; false_positive suppression can carry a TTL (v4 A1)
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Fingerprint == "" || body.Status == "" {
 		writeErr(w, http.StatusBadRequest, "need fingerprint and status")
@@ -690,7 +720,7 @@ func (s *Server) triage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "status must be confirmed, false_positive or ignored")
 		return
 	}
-	if err := s.Store.Triage(body.Fingerprint, body.Status, body.Note); err != nil {
+	if err := s.Store.Triage(body.Fingerprint, body.Status, body.Note, body.TTLDays); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

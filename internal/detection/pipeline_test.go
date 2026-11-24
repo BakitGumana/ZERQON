@@ -4,9 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
+	"strings"
+
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 // staticServer serves a fixed body with the given status.
@@ -220,3 +224,42 @@ func (f fakeTriage) TriageStatus(fp string) (string, error) { return f[fp], nil 
 type fakeTriagePrefix map[string]string
 
 func (f fakeTriagePrefix) TriageStatus(fp string) (string, error) { return f[fp], nil }
+
+// TestSinkPersistsSuppressed (v4 A2, H-06): a candidate the pipeline
+// suppresses is persisted with its reason - the tool never hides a finding.
+func TestSinkPersistsSuppressed(t *testing.T) {
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "det.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	res := &core.ScanResult{ID: "55555555-5555-5555-5555-555555555555", Target: "t", Mode: "safe", Status: "completed"}
+	if err := st.CreateScan(res); err != nil {
+		t.Fatal(err)
+	}
+
+	sink := &Sink{Store: st, ScanID: res.ID}
+	page := "<html><body><h1>Not Found</h1><p>Sorry, that page does not exist</p></body></html>"
+	cand := &core.Candidate{
+		Title: "Fake exposed file", Kind: "exposed-file", Asset: "/backup.sql",
+		Baseline: &core.Probe{Status: 200, Body: page},
+		Payload:  &core.Probe{Status: 200, Body: page}, // identical: classic soft-404
+	}
+	if err := sink.AddFinding(context.Background(), mcFor(), cand); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.ListSuppressed(res.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("suppressed candidates = %d, want 1", len(got))
+	}
+	if got[0].Fingerprint != cand.Fingerprint() || got[0].Reason == "" {
+		t.Fatalf("suppressed row missing fingerprint/reason: %+v", got[0])
+	}
+	if !strings.Contains(got[0].Candidate, "backup.sql") {
+		t.Fatalf("candidate JSON must ride along for review: %s", got[0].Candidate)
+	}
+}

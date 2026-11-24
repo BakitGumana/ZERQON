@@ -26,7 +26,7 @@ const VERDICT_HELP: Record<string, string> = {
 };
 
 // Compare screen: the continuous-monitoring view. Re-scan a target and
-// read the delta — new, resolved and changed findings between two scans.
+// read the delta - new, resolved and changed findings between two scans.
 // Without a picked baseline the server resolves the workspace rerun's
 // recorded compare_to automatically (Session 5 polish).
 export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onOpenScan: (id: string) => void }) {
@@ -60,7 +60,7 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
       <>
         <h2 className="sect">Compare</h2>
         <div className="panel soon"><p><b>Need two scans of the same target.</b></p>
-          <p className="muted">Run a target twice — the compare view reads the delta: what's new, what's resolved, what changed. A workspace rerun (monitoring) records its baseline automatically.</p></div>
+          <p className="muted">Run a target twice - the compare view reads the delta: what's new, what's resolved, what changed. A workspace rerun (monitoring) records its baseline automatically.</p></div>
       </>
     );
   }

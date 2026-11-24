@@ -2,7 +2,7 @@ import { type Scan } from "../api";
 import { SevCounts, StatusRing } from "../App";
 import { fmtDuration } from "./dashboard";
 
-// HistoryScreen: the full scan ledger (Session 5 componentization —
+// HistoryScreen: the full scan ledger (Session 5 componentization -
 // extracted from App.tsx). Every scan with stop/delete controls;
 // completed scans open on click.
 export function HistoryScreen(props: {
@@ -41,7 +41,7 @@ export function HistoryScreen(props: {
               </tr>
             ))}
             {props.scans.length === 0 && (
-              <tr><td colSpan={7} className="muted">No scans yet — start one from the Scan tab.</td></tr>
+              <tr><td colSpan={7} className="muted">No scans yet - start one from the Scan tab.</td></tr>
             )}
           </tbody>
         </table>

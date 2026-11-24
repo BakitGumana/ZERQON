@@ -328,29 +328,55 @@ func (s *Store) CountFindings(scanID string) (map[string]int, error) {
 }
 
 // Triage records a human decision on a finding fingerprint (triage memory).
-func (s *Store) Triage(fingerprint, status, note string) error {
+// ttlDays > 0 puts a TTL on the decision: a false_positive whose TTL lapses
+// stops suppressing (v4 A1, H-05) — one bad triage must not silence a
+// fingerprint forever. Re-triaging an existing fingerprint is an UPDATE,
+// which is also the un-suppress path (status flips, TTL resets).
+func (s *Store) Triage(fingerprint, status, note string, ttlDays int) error {
 	if _, err := s.db.Exec(
 		`INSERT OR IGNORE INTO fingerprints (hash, created_at) VALUES (?, ?)`,
 		fingerprint, time.Now(),
 	); err != nil {
 		return err
 	}
+	var expires any
+	if ttlDays > 0 {
+		expires = time.Now().AddDate(0, 0, ttlDays)
+	}
 	_, err := s.db.Exec(
-		`INSERT INTO triage (fingerprint, status, note, decided_at) VALUES (?, ?, ?, ?)
-		 ON CONFLICT(fingerprint) DO UPDATE SET status = excluded.status, note = excluded.note, decided_at = excluded.decided_at`,
-		fingerprint, status, note, time.Now(),
+		`INSERT INTO triage (fingerprint, status, note, decided_at, expires_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(fingerprint) DO UPDATE SET
+		   status = excluded.status, note = excluded.note,
+		   decided_at = excluded.decided_at,
+		   expires_at = excluded.expires_at, updated_at = excluded.updated_at`,
+		fingerprint, status, note, time.Now(), expires, time.Now(),
 	)
 	return err
 }
 
-// TriageStatus looks up a previously decided fingerprint. Returns "" when unknown.
+// TriageStatus looks up a previously decided fingerprint. Returns "" when
+// unknown OR when the decision's TTL has lapsed (a false positive past its
+// expiry is no longer a suppression — the finding re-arms on the next scan).
 func (s *Store) TriageStatus(fingerprint string) (string, error) {
 	var status string
-	err := s.db.QueryRow(`SELECT status FROM triage WHERE fingerprint = ?`, fingerprint).Scan(&status)
+	var expires sql.NullTime
+	err := s.db.QueryRow(
+		`SELECT status, expires_at FROM triage WHERE fingerprint = ?`, fingerprint,
+	).Scan(&status, &expires)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
-	return status, err
+	if err != nil {
+		return "", err
+	}
+	if expires.Valid && time.Now().After(expires.Time) {
+		// lazy prune: the lapsed decision stops suppressing from this call on
+		if _, derr := s.db.Exec(`DELETE FROM triage WHERE fingerprint = ? AND expires_at IS NOT NULL AND expires_at < ?`, fingerprint, time.Now()); derr == nil {
+			return "", nil
+		}
+	}
+	return status, nil
 }
 
 func timePtr(t time.Time) any {

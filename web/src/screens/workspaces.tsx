@@ -4,7 +4,7 @@ import { showToast } from "../components/toast";
 
 // Workspaces screen (Session 6): promoted from a Settings tab to a
 // first-class screen. A workspace groups one program's scans; its
-// asset-value context is the impact-economics input — chains, reports
+// asset-value context is the impact-economics input - chains, reports
 // and bounty exports lead with what the target actually holds. Each
 // card shows live counts (scans, notes, recon entries, third-party
 // ecosystem hosts) and a "use" action that switches the whole console
@@ -28,9 +28,10 @@ export function WorkspacesScreen(props: {
   const [scopeEnforce, setScopeEnforce] = useState(false);
   const [creating, setCreating] = useState(false);
   const [err, setErr] = useState("");
+  const [wsErr, setWsErr] = useState(false);
 
   useEffect(() => {
-    api.listWorkspaces().then(setWss).catch(() => setWss([]));
+    api.listWorkspaces().then(setWss).catch(() => { setWss([]); setWsErr(true); });
     api.listScans().then(setScans).catch(() => setScans([]));
   }, []);
 
@@ -119,7 +120,7 @@ export function WorkspacesScreen(props: {
     }
   };
 
-// ImportSection (v3 C11): paste an OpenAPI/Postman/HAR document — parsed,
+// ImportSection (v3 C11): paste an OpenAPI/Postman/HAR document - parsed,
 // validated and stored; the agent's seeds regenerate from it every run.
 function ImportSection(props: { wsID: string }) {
   const [format, setFormat] = useState<"openapi" | "postman" | "har">("openapi");
@@ -127,9 +128,10 @@ function ImportSection(props: { wsID: string }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
   const [tmpls, setTmpls] = useState<Array<{ id: string; name: string; method: string; url: string }>>([]);
+  const [tmplErr, setTmplErr] = useState(false);
 
   useEffect(() => {
-    api.listTemplates(props.wsID).then(setTmpls).catch(() => {});
+    api.listTemplates(props.wsID).then(setTmpls).catch(() => { setTmplErr(true); });
   }, [props.wsID]);
 
   const doImport = async () => {
@@ -139,7 +141,7 @@ function ImportSection(props: { wsID: string }) {
       const r = await api.importSpec(props.wsID, format, content);
       setResult(`imported ${r.imported} path(s)` + (r.auth_notes.length > 0 ? ` · auth headers found: ${r.auth_notes.join(", ")}` : ""));
       setContent("");
-      showToast(`spec imported — ${r.imported} seed(s)`, "ok");
+      showToast(`spec imported - ${r.imported} seed(s)`, "ok");
     } catch (e) {
       setResult(String(e));
     }
@@ -148,7 +150,7 @@ function ImportSection(props: { wsID: string }) {
 
   return (
     <details>
-      <summary className="muted small" style={{ cursor: "pointer" }}>Import spec (OpenAPI / Postman / HAR — seeds every agent run)</summary>
+      <summary className="muted small" style={{ cursor: "pointer" }}>Import spec (OpenAPI / Postman / HAR - seeds every agent run)</summary>
       <label className="set-card-label">
         Format
         <select value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
@@ -168,10 +170,16 @@ function ImportSection(props: { wsID: string }) {
         </button>
         {result && <span className="muted small mono">{result}</span>}
       </div>
+      {tmplErr && (
+        <p className="muted small" style={{ marginTop: 4, color: "var(--crit)" }}>
+          couldn't load saved templates -
+          <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => { window.location.reload(); }}>retry</button>
+        </p>
+      )}
       {tmpls.length > 0 && (
         <details>
           <summary className="muted small" style={{ cursor: "pointer" }}>
-            Saved templates ({tmpls.length}) — seeded into every agent run
+            Saved templates ({tmpls.length}) - seeded into every agent run
           </summary>
           <div className="ws-tmpl-list">
             {tmpls.map((t) => (
@@ -206,10 +214,10 @@ function ImportSection(props: { wsID: string }) {
           placeholder="fintech LMS holding 40,000 student PII records"
           rows={2}
         />
-        <span className="muted small">What the target holds — the engine phrases chain narratives, reports and bounty submissions against this.</span>
+        <span className="muted small">What the target holds - the engine phrases chain narratives, reports and bounty submissions against this.</span>
       </label>
       <details>
-        <summary className="muted small" style={{ cursor: "pointer" }}>Scope enforcement (opt-in — confines the workspace's runs)</summary>
+        <summary className="muted small" style={{ cursor: "pointer" }}>Scope enforcement (opt-in - confines the workspace's runs)</summary>
         <label className="set-card-label">
           In scope (comma-separated: acme.com, *.acme.com, acme.com/api/*)
           <input type="text" value={scopeAllow} onChange={(e) => setScopeAllow(e.target.value)}
@@ -245,6 +253,12 @@ function ImportSection(props: { wsID: string }) {
         context used by impact economics, the monitoring baseline, and the workspace-wide inventory.
       </p>
       {err && <div className="panel err mono small">{err}</div>}
+      {wsErr && (
+        <div className="panel err mono small">
+          couldn't load workspaces -
+          <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => void window.location.reload()}>retry</button>
+        </div>
+      )}
       <div className="lgrid">
         {wss.map((w) => {
           const c = counts[w.id] ?? { scans: 0, notes: 0, recon: 0, eco: 0 };
@@ -261,7 +275,7 @@ function ImportSection(props: { wsID: string }) {
                     {active && <span className="chip ok">active</span>}
                   </div>
                   <div className="mono small" style={{ marginBottom: 4 }}>
-                    {w.asset_context || <span className="muted">no asset context — impact phrasing falls back to severity labels</span>}
+                    {w.asset_context || <span className="muted">no asset context - impact phrasing falls back to severity labels</span>}
                   </div>
                   {w.scope_doc && <div className="mono small muted" style={{ marginBottom: 4 }}>scope: {w.scope_doc}</div>}
                   <div className="mono small muted" style={{ marginBottom: 12 }}>

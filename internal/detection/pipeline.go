@@ -2,6 +2,7 @@ package detection
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -59,6 +60,19 @@ func (s *Sink) AddFinding(ctx context.Context, mc *core.ModuleContext, cand *cor
 		return err
 	}
 	if suppressed {
+		// v4 A2 (H-06): the tool never hides a finding from the operator —
+		// every suppressed candidate is persisted for review/un-suppress.
+		if s.Store != nil {
+			if err := s.persistSuppressed(cand, reason); err != nil {
+				// persistence is best-effort: never fail the scan (I1)
+				if s.Bus != nil {
+					s.Bus.Publish(core.Event{Kind: core.EventCandidate, Module: cand.Module,
+						Message: "suppressed (not persisted): " + cand.Title,
+						Data:    map[string]any{"reason": reason, "persist_error": err.Error()}})
+				}
+				return nil
+			}
+		}
 		if s.Bus != nil {
 			s.Bus.Publish(core.Event{
 				Kind: core.EventCandidate, Module: cand.Module,
@@ -227,6 +241,54 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 		verdict = core.VerdictInconclusive
 	}
 	return s.build(cand, verdict, confidence, waf, timeline, breakdown), false, "", nil
+}
+
+// persistSuppressed stores the candidate the pipeline declined. The full
+// candidate rides along as JSON so the console can show what WOULD have been
+// reported and the operator can un-suppress it. The Resend closure cannot be
+// marshaled (encoding/json rejects ANY func field, even nil), so this writes
+// an explicit reviewable projection instead.
+func (s *Sink) persistSuppressed(cand *core.Candidate, reason string) error {
+	b, err := json.Marshal(struct {
+		ID, Module, Title, Kind, Asset, URL string
+		Description, Remediation            string
+		Severity                            string
+		Tags                                []string
+		Baseline, Payload                   *core.Probe
+		Prior                               float64
+		Deterministic, SimilarOK            bool
+		Reasoning                           []string
+	}{
+		ID:            cand.ID,
+		Module:        cand.Module,
+		Title:         cand.Title,
+		Kind:          cand.Kind,
+		Asset:         cand.Asset,
+		URL:           cand.URL,
+		Description:   cand.Description,
+		Remediation:   cand.Remediation,
+		Severity:      string(cand.Severity),
+		Tags:          cand.Tags,
+		Baseline:      cand.Baseline,
+		Payload:       cand.Payload,
+		Prior:         cand.Prior,
+		Deterministic: cand.Deterministic,
+		SimilarOK:     cand.SimilarOK,
+		Reasoning:     cand.Reasoning,
+	})
+	if err != nil {
+		// never fail the scan on persistence (I1): store the reason at least
+		b = []byte(`{"marshal_error":"candidate not serializable"}`)
+	}
+	return s.Store.AddSuppressed(&storage.SuppressedCandidate{
+		ScanID:      s.ScanID,
+		Fingerprint: cand.Fingerprint(),
+		Module:      cand.Module,
+		Kind:        cand.Kind,
+		Title:       cand.Title,
+		Reason:      reason,
+		Candidate:   string(b),
+	})
 }
 
 // disambiguateBlock explains what a bare 403/429 (no WAF product

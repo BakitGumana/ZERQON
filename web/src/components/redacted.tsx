@@ -1,8 +1,8 @@
 import { useState } from "react";
 
 // PII redaction, display side (Session 6, audit item 7): evidence shown
-// in the drawer is masked by default — emails, phones, national IDs and
-// card numbers — and each instance can be revealed individually with an
+// in the drawer is masked by default - emails, phones, national IDs and
+// card numbers - and each instance can be revealed individually with an
 // explicit click. The raw bytes live in the local SQLite store; masking
 // here is presentation-only so exports (which go through the backend's
 // report.Build redaction) never contain the raw values at all.

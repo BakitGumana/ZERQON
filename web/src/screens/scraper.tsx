@@ -63,6 +63,7 @@ export function ScraperScreen(props: {
   const [err, setErr] = useState("");
 
   const [rows, setRows] = useState<ScrapeRow[]>([]);
+  const [scrapeErr, setScrapeErr] = useState(false);
   const [openID, setOpenID] = useState<string>("");
   const [detail, setDetail] = useState<{ scrape: ScrapeRow; pages: ScrapePageMeta[]; bundles: ScrapeItem[]; apis: ScrapeItem[] } | null>(null);
   const [harvestRep, setHarvestRep] = useState<HarvestReport | null>(null);
@@ -70,7 +71,7 @@ export function ScraperScreen(props: {
   const pollRef = useRef<number | null>(null);
 
   const loadList = () => {
-    api.listScrapes(props.activeWs).then(setRows).catch(() => setRows([]));
+    api.listScrapes(props.activeWs).then(setRows).catch(() => { setRows([]); setScrapeErr(true); });
   };
 
   useEffect(() => { loadList(); }, [props.activeWs]);
@@ -98,7 +99,7 @@ export function ScraperScreen(props: {
     setBusy(true);
     setErr("");
     try {
-      // collections: one per non-empty spec — select name + view
+      // collections: one per non-empty spec - select name + view
       // templates, one per line as `kind=template` with {id}/{label}
       const collections = collSelect.trim() && collViews.trim()
         ? [{
@@ -183,7 +184,7 @@ export function ScraperScreen(props: {
     <>
       <h2 className="sect">Scraper</h2>
       <p className="muted small" style={{ margin: "-6px 0 14px" }}>
-        Standalone website dump — pages, raw HTML, JS bundles, same-host API surface. Read-only
+        Standalone website dump - pages, raw HTML, JS bundles, same-host API surface. Read-only
         (GET only): write tests are <b>planned</b> for the Repeater, never fired automatically.
         Full values visible here; exports are redacted.
       </p>
@@ -193,7 +194,7 @@ export function ScraperScreen(props: {
         <div className="scanbar" style={{ marginBottom: 10 }}>
           <input
             type="text"
-            placeholder="https://target.com — same-host crawl"
+            placeholder="https://target.com - same-host crawl"
             value={target}
             onChange={(e) => setTarget(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !running) void start(); }}
@@ -246,13 +247,15 @@ export function ScraperScreen(props: {
           </label>
           <label className="set-card-label">
             Bearer token (optional, memory-only)
-            <input type="password" placeholder="eyJ… for token APIs" value={bearer} disabled={running}
-              onChange={(e) => setBearer(e.target.value)} />
+            <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
+              <input type="password" placeholder="eyJ… for token APIs" value={bearer} disabled={running}
+                onChange={(e) => setBearer(e.target.value)} />
+            </form>
           </label>
         </div>
         {props.authCookie && (
           <p className="muted small" style={{ margin: "8px 0 0" }}>
-            Session cookie from Settings rides along — gated pages and the permission map use it.
+            Session cookie from Settings rides along - gated pages and the permission map use it.
           </p>
         )}
         {err && <p className="mono small wrap-anywhere" style={{ color: "var(--crit)", margin: "8px 0 0" }}>{err}</p>}
@@ -294,8 +297,14 @@ export function ScraperScreen(props: {
       {/* past runs */}
       <h3 className="sect">Scrape runs</h3>
       <div className="panel">
-        {rows.length === 0 ? (
-          <p className="muted small" style={{ margin: 0 }}>No scrapes yet — pick a target above.</p>
+        {scrapeErr && (
+          <p className="muted small" style={{ margin: 0, color: "var(--crit)" }}>
+            couldn't load scrape runs -
+            <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={loadList}>retry</button>
+          </p>
+        )}
+        {rows.length === 0 && !scrapeErr ? (
+          <p className="muted small" style={{ margin: 0 }}>No scrapes yet - pick a target above.</p>
         ) : (
           <table>
             <thead>
@@ -426,7 +435,7 @@ function ScrapeDetail(props: {
           setAnnBusy(false);
           const res = r.job.result;
           if (r.job.state === "cancelled") {
-            showToast(`annotation stopped — ${res?.annotated ?? 0} label${(res?.annotated ?? 0) === 1 ? "" : "s"} kept`, "info");
+            showToast(`annotation stopped - ${res?.annotated ?? 0} label${(res?.annotated ?? 0) === 1 ? "" : "s"} kept`, "info");
           } else if (r.job.state === "error") {
             showToast(`local AI: ${r.job.error ?? "annotation failed"}`, "err");
           } else if (res) {
@@ -466,11 +475,11 @@ function ScrapeDetail(props: {
         if (r.job && r.job.state !== "queued" && r.job.state !== "running") {
           const res = r.job.result;
           if (r.job.state === "cancelled") {
-            showToast(`crawl stopped after ${res?.steps ?? 0} pages — the transcript is kept`, "info");
+            showToast(`crawl stopped after ${res?.steps ?? 0} pages - the transcript is kept`, "info");
           } else if (r.job.state === "error") {
             showToast(`crawl agent: ${r.job.error ?? "run failed"}`, "err");
           } else if (res) {
-            showToast(`crawl finished: ${res.steps} pages fetched by the agent — the dump now covers them`, "ok");
+            showToast(`crawl finished: ${res.steps} pages fetched by the agent - the dump now covers them`, "ok");
           }
         }
       } catch { /* transient: keep polling */ }
@@ -484,7 +493,7 @@ function ScrapeDetail(props: {
       const j = await api.startScrapeAgent(props.openID, { max_steps: crawlSteps });
       setCrawlJob(j);
       setCrawlOpen(false);
-      showToast("crawl agent started — GET-only, every fetch is logged and the pages join the dump", "ok");
+      showToast("crawl agent started - GET-only, every fetch is logged and the pages join the dump", "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -493,7 +502,7 @@ function ScrapeDetail(props: {
   const stopCrawl = async () => {
     try {
       await api.stopScrapeAgent(props.openID);
-      showToast("stopping the crawl agent — the transcript and fetched pages are kept", "info");
+      showToast("stopping the crawl agent - the transcript and fetched pages are kept", "info");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -505,7 +514,7 @@ function ScrapeDetail(props: {
       setCrawlJob(null);
       setCrawlLog([]);
       setCrawlSummary("");
-      showToast("crawl transcript cleared — fetched pages stay in the dump", "ok");
+      showToast("crawl transcript cleared - fetched pages stay in the dump", "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -514,7 +523,7 @@ function ScrapeDetail(props: {
   const stopAnnotate = async () => {
     try {
       await api.stopScrapeAnnotate(props.openID);
-      showToast("stopping — labels made so far are kept", "info");
+      showToast("stopping - labels made so far are kept", "info");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -528,7 +537,7 @@ function ScrapeDetail(props: {
       setAnnBusy(false);
       setIndexed(0);
       setHits(null);
-      showToast(`cleared ${r.deleted} AI label${r.deleted === 1 ? "" : "s"} — the scrape is untouched`, "ok");
+      showToast(`cleared ${r.deleted} AI label${r.deleted === 1 ? "" : "s"} - the scrape is untouched`, "ok");
     } catch (e) {
       showToast(String(e), "err");
     }
@@ -551,7 +560,7 @@ function ScrapeDetail(props: {
   // badge for one object; empty when no annotation exists yet
   const AIBadge = ({ kind, ref }: { kind: string; ref: string }) => {
     const a = annFor(kind, ref);
-    if (!a) return <span className="muted small">—</span>;
+    if (!a) return <span className="muted small">-</span>;
     const chipCls = a.interest >= 4 ? "chip high" : a.interest >= 3 ? "chip warn" : "chip";
     return (
       <span className={chipCls} style={{ cursor: "help" }} title={`advisory (${a.model}): ${a.summary}`}>
@@ -594,7 +603,7 @@ function ScrapeDetail(props: {
               title="the AI picks which same-host pages to fetch next (GET-only, capped, logged)"
               onClick={() => setCrawlOpen((v) => !v)}>🤖 AI crawl</button>
             <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }} disabled={annBusy}
-              title="delete every AI label + the semantic index — the scrape itself is untouched"
+              title="delete every AI label + the semantic index - the scrape itself is untouched"
               onClick={() => void clearAnnotations()}>Clear AI</button>
             <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
               href={authedURL(`/api/scrapes/${props.openID}/export?format=md`)} download>MD</a>
@@ -615,7 +624,7 @@ function ScrapeDetail(props: {
             {annJob && (annJob.state === "queued" || annJob.state === "running") ? (
               <>✦ annotating with <span className="mono">{annJob.model}</span>…</>
             ) : annJob?.state === "cancelled" ? (
-              <>✦ annotation stopped — <b>{Object.keys(anns).length}</b> labels kept · <b>{indexed}</b> vectors indexed</>
+              <>✦ annotation stopped - <b>{Object.keys(anns).length}</b> labels kept · <b>{indexed}</b> vectors indexed</>
             ) : (
               <>✦ <b>{Object.keys(anns).length}</b> AI labels · <b>{indexed}</b> vectors indexed{annJob?.state === "error" ? <> · <span style={{ color: "var(--warn, #d29922)" }}>last run had errors</span></> : null}
             </>
@@ -624,7 +633,7 @@ function ScrapeDetail(props: {
           <span style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
             {annJob && (annJob.state === "queued" || annJob.state === "running") && (
               <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }}
-                title="cancel the annotation pass — labels made so far are kept"
+                title="cancel the annotation pass - labels made so far are kept"
                 onClick={() => void stopAnnotate()}>■ Stop</button>
             )}
             <input type="text" placeholder="search by meaning: auth, keys, dashboards…" value={query}
@@ -655,7 +664,7 @@ function ScrapeDetail(props: {
 
           {crawlActive ? (
             <p className="muted small" style={{ margin: "8px 0" }}>
-              ✦ {crawlJob?.state} — the model is picking the next pages…
+              ✦ {crawlJob?.state} - the model is picking the next pages…
               <button className="btn-back small" style={{ padding: "3px 10px", marginLeft: 8 }} onClick={() => void stopCrawl()}>■ Stop</button>
             </p>
           ) : crawlOpen ? (
@@ -673,7 +682,7 @@ function ScrapeDetail(props: {
             </div>
           ) : (
             <p className="muted small" style={{ margin: "8px 0 0" }}>
-              last run: {crawlJob?.result ? `${crawlJob.result.steps} pages` : "—"}
+              last run: {crawlJob?.result ? `${crawlJob.result.steps} pages` : "-"}
               {crawlJob?.state === "error" ? ` · failed: ${crawlJob.error}` : crawlJob?.state === "cancelled" ? " · stopped" : ""}
             </p>
           )}
@@ -693,7 +702,7 @@ function ScrapeDetail(props: {
                     <tr key={r.step}>
                       <td className="mono muted">{r.step}</td>
                       <td className="mono" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.url}</td>
-                      <td className="mono">{r.error ? <span className="chip err" title={r.error}>refused</span> : <span className={`chip ${r.status >= 200 && r.status < 400 ? "ok" : r.status >= 500 ? "err" : "info"}`}>{r.status || "—"}</span>}</td>
+                      <td className="mono">{r.error ? <span className="chip err" title={r.error}>refused</span> : <span className={`chip ${r.status >= 200 && r.status < 400 ? "ok" : r.status >= 500 ? "err" : "info"}`}>{r.status || "-"}</span>}</td>
                       <td className="muted small" style={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.why}</td>
                     </tr>
                   ))}
@@ -714,7 +723,7 @@ function ScrapeDetail(props: {
             <button className="btn-back small" style={{ padding: "2px 8px" }} onClick={() => setHits(null)}>close</button>
           </div>
           {hits.length === 0 ? (
-            <p className="muted small" style={{ padding: "0 14px 10px", margin: 0 }}>No matches — index more material or rephrase.</p>
+            <p className="muted small" style={{ padding: "0 14px 10px", margin: 0 }}>No matches - index more material or rephrase.</p>
           ) : (
             <table>
               <thead><tr><th>Score</th><th>Kind</th><th>Ref</th><th>AI label</th></tr></thead>
@@ -738,7 +747,7 @@ function ScrapeDetail(props: {
         <div className="panel panel-pad" style={{ marginBottom: 10, borderColor: "rgba(91,155,213,0.4)" }}>
           <p className="muted small" style={{ margin: 0 }}>
             <b>Single-page app detected.</b> The server returns one HTML shell for every URL and
-            renders content client-side — the crawl cannot follow JavaScript routes. The real
+            renders content client-side - the crawl cannot follow JavaScript routes. The real
             surface for this site is below: the mined bundles and the API walk.
           </p>
         </div>
@@ -960,7 +969,7 @@ function ScrapeDetail(props: {
               </div>
               {(harvest.rows?.length ?? 0) > 200 && (
                 <p className="muted small" style={{ margin: "6px 14px 8px" }}>
-                  showing 200 of {harvest.rows!.length} records — the JSON export carries them all
+                  showing 200 of {harvest.rows!.length} records - the JSON export carries them all
                 </p>
               )}
             </div>
@@ -971,7 +980,7 @@ function ScrapeDetail(props: {
       {/* probe plan: operator-executed only */}
       {withProbePlan.length > 0 && (
         <>
-          <h3 className="sect" style={{ color: "var(--med)" }}>Write-probe plan — operator-executed</h3>
+          <h3 className="sect" style={{ color: "var(--med)" }}>Write-probe plan - operator-executed</h3>
           <div className="panel panel-pad" style={{ borderColor: "rgba(214,166,79,0.4)" }}>
           <p className="muted small" style={{ margin: "0 0 10px" }}>
             The scraper never sends state-changing requests. Each plan below is the exact empty-POST
@@ -1026,13 +1035,13 @@ function BundleEvidence(props: { bundles: ScrapeItem[] }) {
               {(b!.secrets ?? []).map((s, i) => (
                 <p key={`s${i}`} style={{ margin: "0 0 6px" }}>
                   <span className="chip err">{s.kind}</span> <b>{s.value}</b>
-                  <span className="muted"> — …{s.context.slice(0, 120)}</span>
+                  <span className="muted"> - …{s.context.slice(0, 120)}</span>
                 </p>
               ))}
               {(b!.literals ?? []).map((l, i) => (
                 <p key={`l${i}`} style={{ margin: "0 0 6px" }}>
                   <span className="chip info">{l.kind}</span> <b>{l.value}</b>
-                  <span className="muted"> — …{l.context.slice(0, 100)}</span>
+                  <span className="muted"> - …{l.context.slice(0, 100)}</span>
                 </p>
               ))}
             </div>
@@ -1135,13 +1144,13 @@ function PageDrawer(props: { data: { meta: ScrapePageMeta; page: ScrapeDigest; h
               {(page.emails ?? []).map((e, i) => (
                 <p key={`e${i}`} className="mono small" style={{ margin: "0 0 6px" }}>
                   <span className="chip info">email</span> <b>{e.value}</b>
-                  {e.context && <span className="muted"> — …{e.context.slice(0, 90)}</span>}
+                  {e.context && <span className="muted"> - …{e.context.slice(0, 90)}</span>}
                 </p>
               ))}
               {(page.phones ?? []).map((p, i) => (
                 <p key={`p${i}`} className="mono small" style={{ margin: "0 0 6px" }}>
                   <span className="chip info">phone</span> <b>{p.value}</b>
-                  {p.context && <span className="muted"> — …{p.context.slice(0, 90)}</span>}
+                  {p.context && <span className="muted"> - …{p.context.slice(0, 90)}</span>}
                 </p>
               ))}
               {(page.socials ?? []).map((s, i) => (

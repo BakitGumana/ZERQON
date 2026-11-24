@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type TargetModel } from "../api";
 import { Skeleton } from "../components/skeleton";
 
-// Target screen (Session 6): the RECON half of the target model —
+// Target screen (Session 6): the RECON half of the target model -
 // technology stack with detection evidence and the authentication
 // picture. Parameter semantics, playbook, filter profiles and noise
 // live on the Brain screen; extracted loot (endpoints, secrets…) on
@@ -28,7 +28,7 @@ export function TargetScreen(props: { scanId: string | null; target: string }) {
       <>
         <h2 className="sect">Target</h2>
         <div className="panel soon"><p><b>No scan selected.</b></p>
-          <p className="muted">Run a scan — the brain builds the target model between discovery and attack phases.</p></div>
+          <p className="muted">Run a scan - the brain builds the target model between discovery and attack phases.</p></div>
       </>
     );
   }
@@ -74,12 +74,12 @@ export function TargetScreen(props: { scanId: string | null; target: string }) {
       <div className="panel authcard">
         <div className="arow"><b>Login page</b><span>{model.auth.has_login ? <span className="mono">{model.auth.login_url ?? "seen in crawl"}</span> : "not observed"}</span></div>
         <div className="arow"><b>Credentials tested</b><span>{model.auth.auth_tested ? <span className={model.auth.logged_in ? "chip ok" : "chip err"}>{model.auth.logged_in ? "logged in" : "not authenticated"}</span> : <span className="chip">no credentials configured</span>}</span></div>
-        <div className="arow"><b>Session cookies</b><span className="mono">{model.auth.cookie_names?.length ? model.auth.cookie_names.join(", ") : "—"}</span></div>
+        <div className="arow"><b>Session cookies</b><span className="mono">{model.auth.cookie_names?.length ? model.auth.cookie_names.join(", ") : "-"}</span></div>
         {model.auth.notes && <div className="arow"><b>Notes</b><span className="muted">{model.auth.notes}</span></div>}
       </div>
 
       <p className="muted small" style={{ marginTop: 18 }}>
-        What the engine <i>learned</i> from this — parameter semantics, filter profiles, playbook, noise — is on the <b>Brain</b> screen.
+        What the engine <i>learned</i> from this - parameter semantics, filter profiles, playbook, noise - is on the <b>Brain</b> screen.
       </p>
     </>
   );

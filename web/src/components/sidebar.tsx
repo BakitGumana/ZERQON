@@ -89,7 +89,7 @@ export function Sidebar(props: {
       {/* workspace switcher (Session 3a): scans + impact economics are
           per workspace; the manager is the Workspaces screen */}
       {props.workspaces && props.workspaces.length > 0 && props.onWorkspace && (
-        <div className="ws-switch" title="workspace — its asset-value context drives impact phrasing in chains and reports">
+        <div className="ws-switch" title="workspace - its asset-value context drives impact phrasing in chains and reports">
           <Select
             aria-label="active workspace"
             value={props.activeWorkspace ?? props.workspaces[0]?.id ?? ""}
