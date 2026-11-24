@@ -122,8 +122,8 @@ func (a *Agent) nextProbe(ctx context.Context, scanID string, recent []probeReco
 	return &raw, nil
 }
 
-// agentCaseFile renders the objective, findings, the queued frontier and
-// recent probes as the loop's user message.
+// agentCaseFile renders the objective, target memory (C10), findings,
+// the queued frontier and recent probes as the loop's user message.
 func (a *Agent) agentCaseFile(scanID string, recent []probeRecord, objective string, fr *Frontier) (string, error) {
 	findings, err := a.store.ListFindings(scanID)
 	if err != nil {
@@ -133,6 +133,18 @@ func (a *Agent) agentCaseFile(scanID string, recent []probeRecord, objective str
 	b.WriteString(`{`)
 	if o := strings.TrimSpace(objective); o != "" {
 		fmt.Fprintf(&b, `"objective":%s,`, jstr(truncate(o, 300)))
+	}
+	// target memory (C10): what previous runs learned about this target
+	if len(a.facts) > 0 {
+		b.WriteString(`"known_about_target":[`)
+		for i, f := range a.facts {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `{"kind":%s,"key":%s,"fact":%s}`,
+				jstr(f.Kind), jstr(truncate(f.Key, 120)), jstr(truncate(f.Value, 200)))
+		}
+		b.WriteString(`],`)
 	}
 	if a.oobCanary != "" {
 		// v3 C5: the run's OOB canary — the model may embed it in any
@@ -268,6 +280,7 @@ func (a *Agent) summarize(ctx context.Context, scanID string, res *Result, em Em
 		}
 		if err := a.store.AddFinding(f); err == nil {
 			res.Discoveries++
+			a.found = append(a.found, discoveryRec{url: d.URL, title: f.Title})
 		}
 	}
 }

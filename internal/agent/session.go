@@ -254,6 +254,7 @@ func (a *Agent) roleDiff(ctx context.Context, opts Options, step int, spec *prob
 		}
 		if err := a.store.AddFinding(f); err == nil {
 			res.Discoveries++
+			a.found = append(a.found, discoveryRec{url: spec.URL, title: f.Title})
 			line := f.Title + " — " + desc
 			_ = a.store.AddAgentLogKind(opts.ScanID, EventFind, step, "GET", spec.URL, line, probe.Status, "", "")
 			a.emit(opts.Emitter, "scan", opts.ScanID, EventFind, line, spec.URL, step, probe.Status)

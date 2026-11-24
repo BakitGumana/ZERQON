@@ -140,8 +140,20 @@ type Agent struct {
 	sessionActive bool
 	roleSeen      map[string]bool
 
+	// target memory (C10): the workspace's learned facts opened into the
+	// prompt, and the discoveries this run made (written back at end)
+	facts []storage.Fact
+	wsID  string
+	found []discoveryRec
+
 	// response clustering (C6): body-hash → times seen this run
 	hashCounts map[string]int
+}
+
+// discoveryRec is one immediate finding this run stored (C10 write-back).
+type discoveryRec struct {
+	url   string
+	title string
 }
 
 // New wires an agent for one scan: the model client, a scoped HTTP client
@@ -267,6 +279,13 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 	// session (C8): the operator's own credentials, memory-only
 	a.session = opts.Session
 	a.sessionActive = !a.session.empty()
+	// target memory (C10): open with what previous runs learned
+	if scan.WorkspaceID != "" {
+		a.wsID = scan.WorkspaceID
+		if facts, ferr := a.store.ListFacts(scan.WorkspaceID); ferr == nil {
+			a.facts = facts
+		}
+	}
 
 	for step := 1; step <= maxSteps; step++ {
 		if ctx.Err() != nil {
@@ -380,9 +399,26 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 	if ctx.Err() == nil && res.Steps > 0 {
 		a.summarize(ctx, opts.ScanID, res, opts.Emitter)
 	}
+	// target memory (C10): leave what this run learned for the next one
+	a.storeFacts()
 	_ = a.store.AddAgentLogKind(opts.ScanID, EventDone, res.Steps, "", "", doneText(res), 0, "", "")
 	a.emit(opts.Emitter, "scan", opts.ScanID, EventDone, doneText(res), "", res.Steps, 0)
 	return res, nil
+}
+
+// storeFacts writes this run's learned facts into the workspace memory
+// (C10): every discovery becomes a note keyed by its URL — the next run
+// opens calibrated.
+func (a *Agent) storeFacts() {
+	if a.wsID == "" {
+		return
+	}
+	for _, d := range a.found {
+		_ = a.store.UpsertFact(&storage.Fact{
+			WorkspaceID: a.wsID, Kind: storage.FactNote,
+			Key: truncate(d.url, 120), Value: truncate(d.title, 200),
+		})
+	}
 }
 
 // doneText renders the terminal's final line for one run.
@@ -500,10 +536,22 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 // handleSignals runs the baseline diff on one dispatched probe: every
 // raised signal becomes an immediate suspected finding (evidence attached),
 // a transcript + terminal line, and depth+1 follow-up candidates in the
-// frontier. Advisory only — suspected grade, never verdicts.
+// frontier. Advisory only — suspected grade, never verdicts. Triage
+// priors (C10) scale the confidence: a signal kind the operator keeps
+// marking FP on this workspace is demoted automatically.
 func (a *Agent) handleSignals(opts Options, step int, spec *probeSpec, pr *probeResult, res *Result, fr *Frontier, tracker *signalTracker) {
 	if pr == nil {
 		return
+	}
+	// triage prior (C10): FP-heavy history for the agent module on this
+	// workspace demotes confidence — "the scanner remembers". Computed
+	// ONCE for the whole batch: signals landed earlier in this step must
+	// not dilute the history the later signals are judged against.
+	demote := false
+	if a.wsID != "" {
+		if fpRate, n, err := a.store.WorkspaceTriagePrior(a.wsID, "ai_agent"); err == nil && n >= 2 && fpRate > 0.7 {
+			demote = true
+		}
 	}
 	for _, sig := range tracker.observe(spec.Method, spec.URL, *pr) {
 		line := sig.Kind + ": " + sig.Detail
@@ -511,10 +559,15 @@ func (a *Agent) handleSignals(opts Options, step int, spec *probeSpec, pr *probe
 		a.emit(opts.Emitter, "scan", opts.ScanID, EventSignal, line, spec.URL, step, pr.Status)
 
 		f := a.signalFinding(opts.ScanID, spec, sig, *pr, step)
+		if demote {
+			f.Confidence = 0.3 * 0.4 // 0.12: this target's history says distrust
+			f.Tags = append(f.Tags, "prior-demoted")
+		}
 		if err := a.store.AddFinding(f); err != nil {
 			continue
 		}
 		res.Discoveries++
+		a.found = append(a.found, discoveryRec{url: spec.URL, title: f.Title})
 		findLine := f.Title + " — " + sig.Detail
 		_ = a.store.AddAgentLogKind(opts.ScanID, EventFind, step, spec.Method, spec.URL, findLine, pr.Status, "", "")
 		a.emit(opts.Emitter, "scan", opts.ScanID, EventFind, findLine, spec.URL, step, pr.Status)

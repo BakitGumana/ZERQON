@@ -381,6 +381,19 @@ CREATE INDEX IF NOT EXISTS idx_repeater_history ON repeater_history(tab_id, id);
 			return fmt.Errorf("storage: migrate parent column: %w", err)
 		}
 	}
+	// agent target memory (v3 C10): kind+key unique per workspace
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS workspace_facts (
+	id           TEXT PRIMARY KEY,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	kind         TEXT NOT NULL,
+	key          TEXT NOT NULL,
+	value        TEXT NOT NULL,
+	updated_at   DATETIME,
+	UNIQUE(workspace_id, kind, key)
+)`); err != nil {
+		return fmt.Errorf("storage: workspace_facts: %w", err)
+	}
+
 	// default workspace exists once, forever
 	if _, err := s.db.Exec(
 		`INSERT OR IGNORE INTO workspaces (id, name, scope_doc, asset_context, created_at)

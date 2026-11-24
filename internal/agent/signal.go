@@ -414,6 +414,7 @@ func (a *Agent) handleOOB(opts Options, step int, spec *probeSpec, res *Result) 
 	a.emit(opts.Emitter, "scan", opts.ScanID, EventSignal, line, spec.URL, step, 0)
 	if err := a.store.AddFinding(f); err == nil {
 		res.Discoveries++
+		a.found = append(a.found, discoveryRec{url: spec.URL, title: f.Title})
 		findLine := f.Title + " — " + detail
 		_ = a.store.AddAgentLogKind(opts.ScanID, EventFind, step, spec.Method, spec.URL, findLine, 0, "", "")
 		a.emit(opts.Emitter, "scan", opts.ScanID, EventFind, findLine, spec.URL, step, 0)

@@ -19,10 +19,11 @@ import (
 
 // fakeModel scripts the loop: a queue of probe replies, then a summary.
 type fakeModel struct {
-	probes  []string // raw JSON per nextProbe call
-	summary string
-	calls   int32
-	model   string
+	probes    []string // raw JSON per nextProbe call
+	summary   string
+	calls     int32
+	model     string
+	caseFiles []string // every user message seen (memory/steering tests)
 }
 
 func (f *fakeModel) Model() string { return f.model }
@@ -40,6 +41,7 @@ func (f *fakeModel) Embed(_ context.Context, texts []string) ([][]float32, error
 }
 
 func (f *fakeModel) ChatJSON(_ context.Context, _ string, user string, out any) (llm.Usage, error) {
+	f.caseFiles = append(f.caseFiles, user)
 	n := atomic.AddInt32(&f.calls, 1)
 	if strings.Contains(user, `"task":"summary"`) {
 		if err := json.Unmarshal([]byte(f.summary), out); err != nil {
