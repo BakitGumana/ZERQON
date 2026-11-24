@@ -12,6 +12,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -285,6 +286,26 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		if facts, ferr := a.store.ListFacts(scan.WorkspaceID); ferr == nil {
 			a.facts = facts
 		}
+		// spec + template seeds (C11): the workspace's imported spec and
+		// saved Repeater templates join the frontier before anything runs.
+		// The stored spec is the redacted parse — credentials never persist.
+		if wrapper, gerr := a.store.WorkspaceSpec(scan.WorkspaceID); gerr == nil && wrapper != "" {
+			var parsed ParsedSpec
+			if json.Unmarshal([]byte(wrapper), &parsed) == nil {
+				for _, c := range parsed.Candidates {
+					// relative spec paths join onto the run's target
+					if !strings.Contains(c.URL, "://") {
+						c.URL = strings.TrimRight(a.target, "/") + c.URL
+					}
+					fr.Push(c)
+				}
+			}
+		}
+		if tmpls, terr := a.store.ListTemplates(scan.WorkspaceID); terr == nil {
+			for _, c := range TemplateCandidates(tmpls) {
+				fr.Push(c)
+			}
+		}
 	}
 
 	for step := 1; step <= maxSteps; step++ {
@@ -305,6 +326,11 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		if c, ok := fr.Pop(); ok {
 			spec, verr := validateProbe(&rawProbe{URL: c.URL, Method: c.Method, Why: candidateWhy(c)}, a.scope, a.AllowWrites)
 			if verr == nil {
+				// spec/template candidates carry their own (credential-
+				// stripped) headers (C11)
+				for k, v := range c.Headers {
+					spec.Headers = append(spec.Headers, [2]string{k, v})
+				}
 				verr = a.dispatchChecks(spec)
 			}
 			if verr != nil {

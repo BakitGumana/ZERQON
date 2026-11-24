@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/IloveSinigang666/zerqon/internal/agent"
 	"github.com/IloveSinigang666/zerqon/internal/report"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
@@ -99,6 +100,92 @@ func (s *Server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, ws)
+}
+
+// importSpec imports an OpenAPI/Postman/HAR document into the workspace
+// (v3 C11): parsed and validated up front, stored as the workspace's spec
+// — the agent's seeds regenerate from it on every start.
+// POST /api/workspaces/{id}/import.
+func (s *Server) importSpec(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.workspaceOr404(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Format  string `json:"format"` // openapi | postman | har
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	parsed, err := agent.ParseSpec(body.Format, body.Content)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// store the REDACTED parse (credential headers already stripped into
+	// auth hints) — the raw document never persists, so a pasted HAR cookie
+	// cannot leak back out of spec_json
+	wrapper, _ := json.Marshal(parsed)
+	if err := s.Store.SetWorkspaceSpec(ws.ID, string(wrapper)); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"imported":   len(parsed.Candidates),
+		"auth_notes": parsed.AuthNotes,
+	})
+}
+
+// listRequestTemplates returns a workspace's saved request templates.
+func (s *Server) listRequestTemplates(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.workspaceOr404(w, r)
+	if !ok {
+		return
+	}
+	tmpls, err := s.Store.ListTemplates(ws.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, tmpls)
+}
+
+// saveRequestTemplate stores one Repeater request as a reusable agent seed.
+// POST /api/repeater/templates.
+func (s *Server) saveRequestTemplate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		WorkspaceID string            `json:"workspace_id"`
+		Name        string            `json:"name"`
+		Method      string            `json:"method"`
+		URL         string            `json:"url"`
+		Headers     map[string]string `json:"headers"`
+		Body        string            `json:"body"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil || strings.TrimSpace(body.URL) == "" {
+		writeErr(w, http.StatusBadRequest, "need url")
+		return
+	}
+	if strings.TrimSpace(body.WorkspaceID) == "" {
+		writeErr(w, http.StatusBadRequest, "need workspace_id")
+		return
+	}
+	if _, err := s.Store.GetWorkspace(body.WorkspaceID); err != nil {
+		writeErr(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	hdrs, _ := json.Marshal(body.Headers)
+	t := &storage.RequestTemplate{
+		WorkspaceID: body.WorkspaceID, Name: strings.TrimSpace(body.Name),
+		Method: strings.ToUpper(strings.TrimSpace(body.Method)), URL: strings.TrimSpace(body.URL),
+		HeadersJSON: string(hdrs), Body: body.Body,
+	}
+	if err := s.Store.SaveTemplate(t); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, t)
 }
 
 func (s *Server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {

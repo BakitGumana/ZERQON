@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Scan, type Workspace } from "../api";
+import { showToast } from "../components/toast";
 
 // Workspaces screen (Session 6): promoted from a Settings tab to a
 // first-class screen. A workspace groups one program's scans; its
@@ -118,6 +119,75 @@ export function WorkspacesScreen(props: {
     }
   };
 
+// ImportSection (v3 C11): paste an OpenAPI/Postman/HAR document — parsed,
+// validated and stored; the agent's seeds regenerate from it every run.
+function ImportSection(props: { wsID: string }) {
+  const [format, setFormat] = useState<"openapi" | "postman" | "har">("openapi");
+  const [content, setContent] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState("");
+  const [tmpls, setTmpls] = useState<Array<{ id: string; name: string; method: string; url: string }>>([]);
+
+  useEffect(() => {
+    api.listTemplates(props.wsID).then(setTmpls).catch(() => {});
+  }, [props.wsID]);
+
+  const doImport = async () => {
+    if (!content.trim()) return;
+    setBusy(true);
+    try {
+      const r = await api.importSpec(props.wsID, format, content);
+      setResult(`imported ${r.imported} path(s)` + (r.auth_notes.length > 0 ? ` · auth headers found: ${r.auth_notes.join(", ")}` : ""));
+      setContent("");
+      showToast(`spec imported — ${r.imported} seed(s)`, "ok");
+    } catch (e) {
+      setResult(String(e));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <details>
+      <summary className="muted small" style={{ cursor: "pointer" }}>Import spec (OpenAPI / Postman / HAR — seeds every agent run)</summary>
+      <label className="set-card-label">
+        Format
+        <select value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
+          <option value="openapi">OpenAPI (JSON)</option>
+          <option value="postman">Postman collection (v2.1 JSON)</option>
+          <option value="har">HAR capture</option>
+        </select>
+      </label>
+      <label className="set-card-label">
+        Document
+        <textarea value={content} onChange={(e) => setContent(e.target.value)} rows={4}
+          placeholder="paste the spec JSON here…" spellCheck={false} />
+      </label>
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <button className="btn-primary" style={{ padding: "4px 12px", fontSize: 12 }} disabled={busy || !content.trim()} onClick={() => void doImport()}>
+          Import
+        </button>
+        {result && <span className="muted small mono">{result}</span>}
+      </div>
+      {tmpls.length > 0 && (
+        <details>
+          <summary className="muted small" style={{ cursor: "pointer" }}>
+            Saved templates ({tmpls.length}) — seeded into every agent run
+          </summary>
+          <div className="ws-tmpl-list">
+            {tmpls.map((t) => (
+              <div key={t.id} className="ws-tmpl mono">
+                <span className="ws-tmpl-method">{t.method}</span>
+                <span className="ws-tmpl-name">{t.name || "capture"}</span>
+                <span className="muted small">{t.url}</span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </details>
+  );
+}
+
   const wsEditForm = (id: string) => (
     <div className="ws-edit">
       <label className="set-card-label">
@@ -159,6 +229,7 @@ export function WorkspacesScreen(props: {
           confine runs to this scope (prefills enforce_scope; DNS-pinned; default OFF)
         </label>
       </details>
+      {id !== "new" && <ImportSection wsID={id} />}
       <div style={{ display: "flex", gap: 8 }}>
         <button className="btn-primary" onClick={() => void save(id)}>{id === "new" ? "Create" : "Save"}</button>
         <button className="btn-back" onClick={() => { setEditing(""); setCreating(false); }}>Cancel</button>

@@ -23,13 +23,14 @@ import (
 // depth grows with each hop away from a parent (frontier-popped probes
 // spawn their follow-ups at depth+1).
 type Candidate struct {
-	URL    string `json:"url"`
-	Method string `json:"method,omitempty"` // "" = GET
-	Depth  int    `json:"depth"`
-	Parent string `json:"parent,omitempty"` // probe URL that produced this candidate
-	Source string `json:"source"`           // finding | model | delta | template | spec
-	Reason string `json:"reason,omitempty"`
-	Pinned bool   `json:"pinned,omitempty"`
+	URL     string            `json:"url"`
+	Method  string            `json:"method,omitempty"` // "" = GET
+	Depth   int               `json:"depth"`
+	Parent  string            `json:"parent,omitempty"` // probe URL that produced this candidate
+	Source  string            `json:"source"`           // finding | model | delta | template | spec | signal | form
+	Reason  string            `json:"reason,omitempty"`
+	Pinned  bool              `json:"pinned,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"` // spec/template headers (credential-stripped)
 }
 
 // Push statuses — all non-errors: the caller logs and moves on.

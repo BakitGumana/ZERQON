@@ -119,6 +119,11 @@ func (s *Server) Handler() http.Handler {
 	// live steering (v3 C6): pin frontier candidates + edit the objective
 	mux.HandleFunc("POST /api/scans/{id}/agent/pin", s.pinAgent)
 	mux.HandleFunc("POST /api/scans/{id}/agent/objective", s.agentObjective)
+	// spec import + templates (v3 C11): the workspace's captured shapes
+	// and imported specs seed every agent run
+	mux.HandleFunc("POST /api/workspaces/{id}/import", s.importSpec)
+	mux.HandleFunc("GET /api/workspaces/{id}/templates", s.listRequestTemplates)
+	mux.HandleFunc("POST /api/repeater/templates", s.saveRequestTemplate)
 	mux.HandleFunc("POST /api/scans/{id}/agent/stop", s.postScanAgentStop)
 	mux.HandleFunc("POST /api/scans/{id}/agent/approve", s.postScanAgentApprove)
 	mux.HandleFunc("DELETE /api/scans/{id}/agent", s.deleteScanAgent)

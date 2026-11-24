@@ -64,6 +64,18 @@ func (h *agentHub) subscribe() chan agent.AgentEvent {
 	return ch
 }
 
+// attach registers a live feed and snapshots the ring under the SAME lock,
+// so no event can slip between replay and subscription (exactly-once).
+func (h *agentHub) attach() (chan agent.AgentEvent, []agent.AgentEvent) {
+	ch := make(chan agent.AgentEvent, 256)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.subs[ch] = struct{}{}
+	out := make([]agent.AgentEvent, len(h.ring))
+	copy(out, h.ring)
+	return ch, out
+}
+
 func (h *agentHub) unsubscribe(ch chan agent.AgentEvent) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -158,14 +170,16 @@ func (s *Server) agentStream(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		return conn.Write(ctx, websocket.MessageText, b) == nil
 	}
-	for _, ev := range s.agentHub.replay() {
+	// attach before writing the replay: the subscription and the ring
+	// snapshot are one atomic step, so a publish cannot fall in between
+	ch, replay := s.agentHub.attach()
+	defer s.agentHub.unsubscribe(ch)
+	for _, ev := range replay {
 		if !write(ev) {
 			return
 		}
 	}
 
-	ch := s.agentHub.subscribe()
-	defer s.agentHub.unsubscribe(ch)
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	for {

@@ -394,6 +394,27 @@ CREATE INDEX IF NOT EXISTS idx_repeater_history ON repeater_history(tab_id, id);
 		return fmt.Errorf("storage: workspace_facts: %w", err)
 	}
 
+	// repeater templates (v3 C11): operator-captured request seeds
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS repeater_templates (
+	id           TEXT PRIMARY KEY,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	name         TEXT NOT NULL,
+	method       TEXT,
+	url          TEXT NOT NULL,
+	headers_json TEXT,
+	body         TEXT,
+	created_at   DATETIME
+)`); err != nil {
+		return fmt.Errorf("storage: repeater_templates: %w", err)
+	}
+	// imported spec (v3 C11): redacted parse of the operator's document
+	// (candidates + auth hints — the raw upload never persists)
+	if _, err := s.db.Exec(`ALTER TABLE workspaces ADD COLUMN spec_json TEXT NOT NULL DEFAULT ''`); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return fmt.Errorf("storage: migrate spec_json: %w", err)
+		}
+	}
+
 	// default workspace exists once, forever
 	if _, err := s.db.Exec(
 		`INSERT OR IGNORE INTO workspaces (id, name, scope_doc, asset_context, created_at)

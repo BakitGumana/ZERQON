@@ -851,6 +851,20 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(w),
     }),
+  importSpec: (id: string, format: string, content: string) =>
+    req<{ imported: number; auth_notes: string[] }>(`/api/workspaces/${id}/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ format, content }),
+    }),
+  listTemplates: (wsID: string) =>
+    req<Array<{ id: string; name: string; method: string; url: string; body?: string }>>(`/api/workspaces/${wsID}/templates`),
+  saveTemplate: (body: { workspace_id: string; name: string; method: string; url: string; headers?: Record<string, string>; body?: string }) =>
+    req<{ id: string }>("/api/repeater/templates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   updateWorkspace: (id: string, w: { name?: string; scope_doc?: string; asset_context?: string; scope_allow?: string; scope_deny?: string; scope_subdomains?: boolean; scope_enforce?: boolean; headers_json?: string }) =>
     req<Workspace>(`/api/workspaces/${id}`, {
       method: "PUT",

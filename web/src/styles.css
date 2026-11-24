@@ -1455,6 +1455,18 @@ th.sortable:hover { color: var(--accent); }
 .ws-row { border: 1px solid rgba(161, 161, 161, 0.12); border-radius: 10px; padding: 12px; }
 .ws-view { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .ws-edit { display: flex; flex-direction: column; gap: 8px; }
+/* C11: imported spec templates (seeded into every agent run) */
+.ws-tmpl-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.ws-tmpl {
+  display: flex; gap: 8px; align-items: baseline;
+  padding: 4px 8px; border-radius: 6px;
+  background: rgba(161, 161, 161, 0.06);
+  border: 1px solid rgba(51, 51, 51, 0.6);
+  font-size: 11px; overflow: hidden;
+}
+.ws-tmpl-method { color: var(--accent, #7aa2f7); font-weight: 600; min-width: 38px; }
+.ws-tmpl-name { color: inherit; white-space: nowrap; }
+.ws-tmpl .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notebox { margin: 10px 0; }
 .notes-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
 .note-row { color: var(--muted, #a1a1a1); }

@@ -176,6 +176,21 @@ export function RepeaterScreen(props: {
     }
   };
 
+  // save-as-template (v3 C11): the operator's captured request becomes a
+  // reusable agent seed — the model clones it and mutates one param at a time
+  const saveAsTemplate = async () => {
+    try {
+      const p = parseRaw(raw, active?.url || "");
+      await api.saveTemplate({
+        workspace_id: props.activeWs, name: active?.name || hostOf(p.url) || "capture",
+        method: p.method, url: p.url, headers: p.headers, body: p.body,
+      });
+      showToast("saved as a template — every scan agent seeds from it", "ok");
+    } catch (e) {
+      showToast(String((e as Error).message || e));
+    }
+  };
+
   const loadFromHistory = (h: RepeaterHistoryEntry) => {
     setRaw(`${h.method} ${h.url} HTTP/1.1\n` +
       Object.entries(safeObj(h.req_headers)).map(([k, v]) => `${k}: ${v}`).join("\n") +
@@ -218,7 +233,12 @@ export function RepeaterScreen(props: {
           <section className="rep-pane">
             <div className="rep-toolbar">
               <span className="rep-viewtab on">Raw</span>
-              <button className="btn-go" style={{ padding: "5px 22px", fontSize: 12, marginLeft: "auto" }}
+              <button className="btn-curl" style={{ padding: "4px 10px", fontSize: 11, marginLeft: "auto" }}
+                title="save this request as a template — the scan agent seeds from it"
+                disabled={!raw.trim()} onClick={() => void saveAsTemplate()}>
+                💾 Save as template
+              </button>
+              <button className="btn-go" style={{ padding: "5px 22px", fontSize: 12 }}
                 disabled={sending || !raw.trim()} onClick={() => void send()}>
                 {sending ? "sending…" : "Send"}
               </button>
