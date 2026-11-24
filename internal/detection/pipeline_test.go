@@ -438,3 +438,72 @@ func TestCrossModuleDedupe(t *testing.T) {
 		t.Fatalf("different class must stay separate: findings = %d, want 2", len(fs))
 	}
 }
+
+// TestDifferentialProbe (v4 B2): the probe enforces the single-mutation
+// invariant, evaluates the reflection oracle, and tags re-derived baselines.
+func TestDifferentialProbe(t *testing.T) {
+	var sends int
+	base := &core.SurfaceRequest{
+		Method: "GET", URL: "http://x.test/search?q=hello",
+	}
+	p := &DifferentialProbe{
+		Base: base,
+		Send: func(_ context.Context, req *core.SurfaceRequest) (*core.Probe, error) {
+			sends++
+			if strings.Contains(req.URL, "zqmarker") {
+				return &core.Probe{Status: 200, Body: "<html>search results zqmarker here</html>"}, nil
+			}
+			return &core.Probe{Status: 200, Body: "<html>search results for hello</html>"}, nil
+		},
+		RefetchBase: func(_ context.Context) (*core.Probe, error) {
+			// independent control: DISAGREES with the module's first fetch
+			return &core.Probe{Status: 200, Body: "<html>fresh baseline page</html>"}, nil
+		},
+		Mutations: []core.Mutation{
+			{Surface: core.SurfaceQuery, Key: "q", Value: "zqmarker"},
+			// invariant violation on purpose: mutating a header AND carrying
+			// a different query would be two surfaces; instead use a valid one
+			{Surface: core.SurfaceQuery, Key: "sort", Value: "desc"}, // no such param: Inject still sets it (single surface, valid)
+		},
+		Oracle: OracleReflection,
+		Marker: "zqmarker",
+	}
+	results, baseline, err := p.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("results = %d, want 2", len(results))
+	}
+	if !results[0].Hit || !strings.Contains(results[0].Signal, "reflected") {
+		t.Fatalf("marker mutation must hit: %+v", results[0])
+	}
+	if results[1].Hit {
+		t.Fatalf("non-reflected mutation must not hit: %+v", results[1])
+	}
+	if !results[0].Rederived {
+		t.Fatal("disagreeing baseline must be re-derived and tagged")
+	}
+	// sends via Send: 1 baseline + 2 mutations (RefetchBase is a separate hook)
+	if sends != 3 {
+		t.Fatalf("sends = %d, want 3", sends)
+	}
+	if baseline == nil || !strings.Contains(baseline.Body, "fresh baseline") {
+		t.Fatalf("Run must return the re-derived baseline, got %+v", baseline)
+	}
+
+	cand := p.CandidateFor(results[0], baseline, "Reflected XSS", core.SevHigh, "desc", "fix")
+	if cand.Baseline != baseline || cand.Payload != results[0].Payload {
+		t.Fatal("candidate must carry the probe's proof material")
+	}
+	found := map[string]bool{}
+	for _, tag := range cand.Tags {
+		found[tag] = true
+	}
+	if !found["oracle:reflection"] || !found["surface:query"] || !found["baseline-rederived"] {
+		t.Fatalf("oracle/surface/rederived tags missing: %v", cand.Tags)
+	}
+	if !strings.Contains(strings.Join(cand.Reasoning, "\n"), "single query mutation") {
+		t.Fatalf("reasoning must record the differential trace: %v", cand.Reasoning)
+	}
+}
