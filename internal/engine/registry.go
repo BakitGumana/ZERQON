@@ -43,6 +43,7 @@ func DefaultRegistry() []core.Module {
 		vuln.LFIWrappers{},
 		vuln.SRICheck{},
 		vuln.DirectoryBruteforce{},
+		vuln.WebSocketProbe{},
 		vuln.AuthMatrix{},
 		vuln.Browser{},
 		vuln.DOMXSS{},

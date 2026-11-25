@@ -289,6 +289,15 @@ var moduleMeta = map[string]ModuleInfo{
 		Probes:   []string{"GET /backup", "GET /backup/config.php"},
 		FPGuards: []string{"Soft-404 baseline: 200-identical-to-404 responses are 'nothing', not findings", "403 reported as structure leak (low), never as content exposure", "bounded request cap"},
 	},
+	"websocket": {
+		Name: "websocket", Category: "vuln", MinMode: "active",
+		Summary:  "WebSocket handshake probes: unauthenticated connect, foreign-Origin acceptance (CSWSH), message reflection.",
+		Checks:   []string{"Unauthenticated upgrade on common WS paths", "Foreign Origin accepted (cross-site WebSocket hijack)", "Marker frame echoed unvalidated"},
+		How:      "Dials ws(s):// endpoints on common paths with and without a foreign Origin header; a successful foreign-Origin handshake is the CSWSH surface; a marker text frame echoed back is absent input validation.",
+		Where:    "Common WebSocket paths on the target host.",
+		Probes:   []string{"WS dial /ws (anonymous)", "WS dial /ws with Origin: https://evil", "text frame: zqwsprobe-<id>"},
+		FPGuards: []string{"Handshake failures are 'not a WS endpoint', never findings", "each probe class reported once per run"},
+	},
 	"open_redirect": {
 		Name: "open_redirect", Category: "vuln",
 		Summary:  "Open redirect probes.",
