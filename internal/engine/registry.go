@@ -46,6 +46,7 @@ func DefaultRegistry() []core.Module {
 		vuln.WebSocketProbe{},
 		vuln.OAuthTester{},
 		vuln.SAMLTester{},
+		vuln.RequestSmuggling{},
 		vuln.AuthMatrix{},
 		vuln.Browser{},
 		vuln.DOMXSS{},

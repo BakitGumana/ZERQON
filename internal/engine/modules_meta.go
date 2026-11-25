@@ -316,6 +316,15 @@ var moduleMeta = map[string]ModuleInfo{
 		Probes:   []string{"POST /saml/acs SAMLResponse=<unsigned assertion>"},
 		FPGuards: []string{"Differential required: malformed REJECTED and unsigned ACCEPTED - either alone proves nothing", "full XSW needs IdP metadata and is not claimed"},
 	},
+	"smuggling": {
+		Name: "smuggling", Category: "vuln", MinMode: "active",
+		Summary:  "HTTP request smuggling (CL.TE / TE.CL) via the raw-socket transport, timing-differential verified.",
+		Checks:   []string{"CL.TE desync (front-end CL, back-end TE)", "TE.CL desync (mirror)", "Consistent-framing control pair"},
+		How:      "Sends the framing-ambiguous pair on ONE raw connection and the consistent pair as the control: a desync shows as a back-end timeout or an anomalous second response; the control answers normally.",
+		Where:    "The target root (POST pair on one connection).",
+		Probes:   []string{"POST / CL:4 + TE:chunked, then POST / CL:6", "control: consistent CL only"},
+		FPGuards: []string{"The consistent-framing CONTROL must answer cleanly or the signal is suppressed (target instability)", "suspected on timing alone; vulnerable only with a wrong-body second response"},
+	},
 	"open_redirect": {
 		Name: "open_redirect", Category: "vuln",
 		Summary:  "Open redirect probes.",
