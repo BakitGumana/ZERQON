@@ -51,6 +51,82 @@ func isHTMLResponse(ct string) bool {
 	return strings.Contains(low, "text/html") || strings.Contains(low, "application/xhtml")
 }
 
+// cspGap describes one weakness in a present Content-Security-Policy.
+type cspGap struct {
+	id       string
+	title    string
+	severity core.Severity
+	desc     string
+	rem      string
+}
+
+// cspGaps parses the policy and returns its concrete weaknesses. Directive
+// matching follows the CSP spec: script-src overrides default-src for
+// scripts, so unsafe-inline in EITHER governs. xfoPresent suppresses the
+// framing gap (X-Frame-Options already covers it).
+func cspGaps(policy string, xfoPresent bool) []cspGap {
+	directives := map[string][]string{}
+	for _, raw := range strings.Split(policy, ";") {
+		fields := strings.Fields(strings.ToLower(strings.TrimSpace(raw)))
+		if len(fields) == 0 {
+			continue
+		}
+		directives[fields[0]] = fields[1:]
+	}
+	scriptSrc := func() []string {
+		if v, ok := directives["script-src"]; ok {
+			return v
+		}
+		return directives["default-src"]
+	}
+	var out []cspGap
+	scriptValues := scriptSrc()
+
+	hasUnsafeInline := false
+	hasUnsafeEval := false
+	for _, v := range scriptValues {
+		if strings.Contains(v, "unsafe-inline") {
+			hasUnsafeInline = true
+		}
+		if strings.Contains(v, "unsafe-eval") {
+			hasUnsafeEval = true
+		}
+	}
+	if hasUnsafeInline {
+		out = append(out, cspGap{
+			id: "unsafe-inline", title: "CSP allows inline scripts (unsafe-inline)",
+			severity: core.SevMedium,
+			desc:     "The content security policy permits inline <script> execution (unsafe-inline in script-src or default-src). Injected script tags run - the policy provides no protection against the XSS classes it exists to blunt.",
+			rem:      "Replace unsafe-inline with nonce- or hash-based script sources.",
+		})
+	}
+	if hasUnsafeEval {
+		out = append(out, cspGap{
+			id: "unsafe-eval", title: "CSP allows eval (unsafe-eval)",
+			severity: core.SevMedium,
+			desc:     "The policy permits eval()/new Function(). Template and framework sinks that build code from strings become exploitable where the policy would otherwise stop them.",
+			rem:      "Remove unsafe-eval; refactor code paths that require dynamic evaluation.",
+		})
+	}
+	if len(scriptValues) == 0 {
+		out = append(out, cspGap{
+			id: "no-script-src", title: "CSP has no script-src or default-src",
+			severity: core.SevLow,
+			desc:     "The policy regulates other resources but says nothing about scripts - injected script tags load from any origin, so the CSP does not restrict the highest-impact injection surface.",
+			rem:      "Add a default-src or script-src directive with a restrictive source list.",
+		})
+	}
+	if _, hasFrameAncestors := directives["frame-ancestors"]; !hasFrameAncestors && !xfoPresent {
+		out = append(out, cspGap{
+			id: "no-frame-ancestors", title: "CSP without frame-ancestors (framing protection gap)",
+			severity: core.SevLow,
+			desc:     "The policy does not restrict who may frame this page and no X-Frame-Options fallback exists elsewhere in the response - clickjacking protection depends on nothing. (Only reported when X-Frame-Options is also absent.)",
+			rem:      "Add frame-ancestors 'none' or a strict allowlist; keep X-Frame-Options for legacy clients.",
+		})
+	}
+	return out
+}
+
 func (Headers) Run(ctx context.Context, mc *core.ModuleContext) error {
 	base, err := core.BaseURL(mc.Settings.Target)
 	if err != nil {
@@ -88,6 +164,37 @@ func (Headers) Run(ctx context.Context, mc *core.ModuleContext) error {
 			Payload:       &core.Probe{Status: probe.Status, Headers: probe.Headers, Body: ""},
 		}); err != nil {
 			return err
+		}
+	}
+
+	// CSP gap analysis (v4 E1, register partial-7 "cors_csp"): a present CSP
+	// is not automatically a working CSP. unsafe-inline/unsafe-eval gut the
+	// script protections; a policy with no default-src/script-src leaves the
+	// injection surface open; framing needs frame-ancestors once XFO is gone.
+	if isHTML {
+		if csp := probe.Headers.Get("Content-Security-Policy"); csp != "" {
+			xfoPresent := probe.Headers.Get("X-Frame-Options") != ""
+			for _, gap := range cspGaps(csp, xfoPresent) {
+				if err := mc.AddFinding(ctx, &core.Candidate{
+					Title:         gap.title,
+					Severity:      gap.severity,
+					Asset:         "/",
+					URL:           base,
+					Kind:          "csp-gap:" + gap.id,
+					Description:   gap.desc,
+					Remediation:   gap.rem,
+					Deterministic: true,
+					Prior:         0.7,
+					Baseline:      &core.Probe{Status: 200, Body: ""},
+					Payload:       &core.Probe{Status: probe.Status, Headers: probe.Headers, Body: ""},
+					Reasoning: []string{
+						"observation: CSP present - parsing directives",
+						"conclusion: " + gap.id + " weakens the policy",
+					},
+				}); err != nil {
+					return err
+				}
+			}
 		}
 	}
 
