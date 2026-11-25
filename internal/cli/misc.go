@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -26,6 +27,12 @@ var reportCmd = &cobra.Command{
 		output, _ := cmd.Flags().GetString("output")
 		if scanID == "" {
 			return fmt.Errorf("pass --scan-id (use `zerqon web` or check the database for IDs)")
+		}
+		// self-security (v4 G5, H-99): --output is operator input - refuse
+		// traversal to arbitrary filesystem writes before anything else
+		if strings.Contains(output, "..") || (len(output) > 1 && output[1] == ':') ||
+			strings.HasPrefix(output, "/") || strings.HasPrefix(output, "\\") {
+			return fmt.Errorf("report --output must be a relative path in the working directory (traversal refused)")
 		}
 		st, err := openStore()
 		if err != nil {
