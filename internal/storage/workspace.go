@@ -249,7 +249,10 @@ func nullIfEmpty(s string) any {
 }
 
 func mustNoteID() string {
-	return "note-" + time.Now().UTC().Format("20060102150405.000000000")
+	// uuid, not a timestamp: two notes created within one clock tick
+	// (observed on Windows where the timer resolution is coarse) collided
+	// on the old nanosecond format and tripped the UNIQUE constraint
+	return "note-" + uuid.NewString()
 }
 
 // ---- Recon persistence (Session 3g) ----
