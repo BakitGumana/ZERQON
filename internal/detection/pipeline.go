@@ -504,7 +504,11 @@ func (s *Sink) disambiguateBlock(cand *core.Candidate) string {
 // bodies are synthetic markers, not comparable pages. Unnamed returns:
 // named ones would shadow the wRepro package constant inside this body.
 func weightsFor(kind string) (float64, float64, float64) {
-	if strings.Contains(kind, "dom-xss") || strings.Contains(kind, "oob-") {
+	// execution-style checks: the effect is acceptance/callback, not a body
+	// diff - reproducibility carries the proof (dom-xss canaries, OOB
+	// callbacks, auth-bypass acceptance probes)
+	if strings.Contains(kind, "dom-xss") || strings.Contains(kind, "oob-") ||
+		strings.Contains(kind, "none-accepted") {
 		return 0.20, 0.60, 0.20
 	}
 	return wSimDelta, wRepro, wStatusDelta

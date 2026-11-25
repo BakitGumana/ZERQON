@@ -32,6 +32,8 @@ func DefaultRegistry() []core.Module {
 		vuln.SSRF{},
 		vuln.IDOR{},
 		vuln.Auth{},
+		vuln.JWTDeep{},
+		vuln.Log4Shell{},
 		vuln.AuthMatrix{},
 		vuln.Browser{},
 		vuln.DOMXSS{},
