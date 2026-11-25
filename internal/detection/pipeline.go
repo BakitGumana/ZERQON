@@ -48,12 +48,73 @@ type Sink struct {
 	VerifyRounds int
 	Triage       TriageLookup
 	OnFinding    func(*core.Finding) // optional observer (tests, API)
+	// RecallMode (v4 C, "paranoid" profile, H-07/H-17): recall over
+	// precision - soft-404 suppressions surface as filtered findings with
+	// their reason instead of being dropped. Triage-memory suppressions
+	// stay dropped in every mode: the operator decided those explicitly.
+	RecallMode bool
 
 	// cross-module dedupe (v4 A5, H-76): dedupeKey -> first finding's
 	// fingerprint. Same class + asset from two modules = one row, two
 	// evidence sources.
 	dedupeMu sync.Mutex
 	seen     map[string]string
+
+	// kill counters (v4 C, H-16): how many candidates each stage declined.
+	// The FN attribution question "why didn't I see X" is answered by these
+	// numbers, not by guesswork.
+	killMu    sync.Mutex
+	kills     map[string]int64
+}
+
+// recordKill counts one candidate declined at a named stage.
+func (s *Sink) recordKill(stage string) {
+	s.killMu.Lock()
+	if s.kills == nil {
+		s.kills = map[string]int64{}
+	}
+	s.kills[stage]++
+	s.killMu.Unlock()
+}
+
+// KillCounters snapshots the per-stage decline counts (safe copy).
+func (s *Sink) KillCounters() map[string]int64 {
+	s.killMu.Lock()
+	defer s.killMu.Unlock()
+	out := make(map[string]int64, len(s.kills))
+	for k, v := range s.kills {
+		out[k] = v
+	}
+	return out
+}
+
+// KillCountersBus publishes the counters as a scan event (runners call this
+// at scan end so the console can render the waterfall).
+func (s *Sink) PublishKillCounters() {
+	if s.Bus == nil {
+		return
+	}
+	kills := s.KillCounters()
+	if len(kills) == 0 {
+		return
+	}
+	if s.Bus != nil {
+		s.Bus.Publish(core.Event{
+			Kind: core.EventCandidate, Module: "pipeline",
+			Message: fmt.Sprintf("stage waterfall: %d candidates declined (soft-404 %d, waf %d, triage %d, repro %d, threshold %d, dedup %d, refetch %d)",
+				totalKills(kills), kills["soft-404"], kills["waf-blocked"], kills["triage"],
+				kills["repro-unstable"], kills["threshold"], kills["deduped"], kills["refetch-failed"]),
+			Data: map[string]any{"kills": kills},
+		})
+	}
+}
+
+func totalKills(m map[string]int64) int64 {
+	var t int64
+	for _, v := range m {
+		t += v
+	}
+	return t
 }
 
 // AddFinding verifies a candidate and, when warranted, returns the finding
@@ -105,6 +166,7 @@ func (s *Sink) AddFinding(ctx context.Context, mc *core.ModuleContext, cand *cor
 		}
 		s.dedupeMu.Unlock()
 		if dup {
+			s.recordKill("deduped")
 			if _, err := s.Store.MergeFinding(f, target); err != nil {
 				return fmt.Errorf("detection: merge finding: %w", err)
 			}
@@ -140,8 +202,12 @@ func (s *Sink) AddFinding(ctx context.Context, mc *core.ModuleContext, cand *cor
 // verify runs the full pipeline. Returns (finding, suppressed, err).
 func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Candidate) (*core.Finding, bool, string, error) {
 	// 1. Triage memory: an FP the user marked previously stays suppressed.
+	// In recall mode it STILL suppresses: the operator decided explicitly
+	// (and TTL'd FPs re-arm themselves); the persisted suppressed row from
+	// A2 keeps it visible.
 	if s.Triage != nil {
 		if status, err := s.Triage.TriageStatus(cand.Fingerprint()); err == nil && status == "false_positive" {
+			s.recordKill("triage")
 			return nil, true, "triage memory (marked false positive)", nil
 		}
 	}
@@ -173,6 +239,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	if cand.Baseline != nil && cand.RefetchBaseline != nil {
 		fresh, ferr := cand.RefetchBaseline(ctx)
 		if ferr != nil {
+			s.recordKill("refetch-failed")
 			if s.Bus != nil {
 				s.Bus.Publish(core.Event{Kind: core.EventCandidate, Module: cand.Module,
 					Message: "baseline re-fetch failed: " + cand.Title,
@@ -218,6 +285,14 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 			// Payload indistinguishable from baseline: soft-404 / custom 404
 			// served for a missing path, regardless of status code.
 			// SimilarOK opts out: for cache deception the identical body IS the signal.
+			s.recordKill("soft-404")
+			if s.RecallMode {
+				// paranoid profile (H-17): recall over precision - surface
+				// the candidate as filtered with the honest reason instead
+				// of dropping it
+				return s.build(cand, core.VerdictFiltered, 0.30, nil, nil,
+					"filtered: soft-404 (payload indistinguishable from baseline) - surfaced by recall mode"), false, "", nil
+			}
 			return nil, true, "soft-404: payload indistinguishable from baseline", nil
 		}
 	} else {
@@ -231,6 +306,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 		if !waf.Signature {
 			reason = s.disambiguateBlock(cand)
 		}
+		s.recordKill("waf-blocked")
 		return s.build(cand, core.VerdictFiltered, 0.30, waf, nil, ""), false, reason, nil
 	}
 
@@ -255,6 +331,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 			if err != nil {
 				timeline = append(timeline, fmt.Sprintf("[%s] resend %d/%d -> error: %v",
 					time.Now().Format("15:04:05.000"), i+1, rounds, err))
+				s.recordKill("repro-unstable")
 				return s.build(cand, core.VerdictInconclusive, 0.25, nil, timeline, ""), false, "", nil
 			}
 			ok := resp.Status == cand.Payload.Status &&
@@ -302,6 +379,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	case confidence >= verdictSuspected:
 		verdict = core.VerdictSuspected
 	default:
+		s.recordKill("threshold")
 		verdict = core.VerdictInconclusive
 	}
 	f := s.build(cand, verdict, confidence, waf, timeline, breakdown)

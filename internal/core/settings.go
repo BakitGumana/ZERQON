@@ -78,6 +78,12 @@ type ScanSettings struct {
 	// Verification (Phase 1)
 	VerifyRounds int `json:"verify_rounds"` // re-send count required for reproducibility
 
+	// RecallMode ("paranoid" profile, v4 C): recall over precision.
+	// Soft-404 candidates surface as filtered findings with their reason
+	// instead of being dropped; every stage decline is still counted and
+	// published. H-07's missing recall mode.
+	RecallMode bool `json:"recall_mode"`
+
 	// Authenticated testing: either a raw cookie (simplest, works when the
 	// user copies their session) or login credentials (form login is
 	// attempted once at scan start). Credentials stay local to this

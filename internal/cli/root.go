@@ -83,7 +83,9 @@ func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().StringVar(&opts.notifyWebhook, "notify-webhook", "", "POST a completion summary to this webhook URL (Discord/Slack/generic)")
 	cmd.Flags().StringVar(&opts.notifyKind, "notify-kind", "generic", "webhook payload style: generic|discord|slack")
 	cmd.Flags().StringVar(&opts.workspace, "workspace", "", "assign the scan to a workspace (id or name) — its asset-value context drives impact phrasing in chains/reports")
-	cmd.Flags().StringVar(&opts.kevFeed, "kev-feed", "", "opt-in CISA KEV catalog URL (JSON) — annotates CVE findings with known-exploitation facts")
+	cmd.Flags().StringVar(&opts.kevFeed, "kev-feed", "", "opt-in CISA KEV catalog URL (JSON) - annotates CVE findings with known-exploitation facts")
+	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "print the full scan plan (modules, ladder, budget) and send ZERO requests (v4)")
+	cmd.Flags().BoolVar(&opts.recallMode, "paranoid", false, "recall mode: surface soft-404/declined candidates as filtered findings instead of dropping them (v4)")
 
 	// advisory local AI (phase 1): post-scan review of stored evidence only
 	cmd.Flags().BoolVar(&opts.llm, "llm", false, "run the advisory local-AI triage after the scan (needs a local model server)")

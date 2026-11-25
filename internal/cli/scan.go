@@ -66,6 +66,8 @@ type scanOptions struct {
 	authPass         string
 	workspace        string // workspace id or name (Session 3a)
 	kevFeed          string // opt-in CISA KEV catalog URL
+	dryRun           bool   // v4: plan only, zero requests (H-106)
+	recallMode       bool   // v4: paranoid profile, recall over precision (H-17)
 
 	// advisory local AI (phase 1): post-scan review of stored evidence
 	llm         bool
@@ -163,8 +165,22 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.EnforceScope = opts.enforceScope
 	settings.Runner = "cli"
 	settings.KEVFeed = strings.TrimSpace(opts.kevFeed)
+	settings.RecallMode = opts.recallMode
 	if err := settings.Valid(); err != nil {
 		return err
+	}
+
+	// v4 --dry-run (H-106): the full plan, ZERO requests. The answer to
+	// "what will this scan do" before a single packet leaves the machine.
+	// Sits after settings validation so the plan reflects the real flags.
+	if opts.dryRun {
+		registry := engine.DefaultRegistry()
+		if tmpls, _ := templates.Load(templates.DefaultDirs()...); len(tmpls) > 0 {
+			for _, t := range tmpls {
+				registry = append(registry, templates.TemplateModule{T: t})
+			}
+		}
+		return printDryRun(&settings, registry)
 	}
 
 	httpClient, err := httpclient.New(&settings)
@@ -260,6 +276,7 @@ func executeScan(target string, opts *scanOptions) error {
 			ScanID:       pre.ID,
 			Bus:          bus,
 			VerifyRounds: settings.VerifyRounds,
+			RecallMode:   settings.RecallMode,
 			Triage:       st,
 			OnFinding: func(f *core.Finding) {
 				chainMu.Lock()
@@ -312,6 +329,11 @@ func executeScan(target string, opts *scanOptions) error {
 		}
 	}
 	_ = st.UpdateScanRequests(pre.ID, result.Requests)
+	// v4 C (H-16): the stage waterfall - why candidates were declined,
+	// published as an event and printed with the summary
+	if sink, ok := eng.Finder.(*detection.Sink); ok {
+		sink.PublishKillCounters()
+	}
 	if err := st.FinishScan(result.ID, result.Status); err != nil {
 		return err
 	}
@@ -460,4 +482,51 @@ func resolveWorkspace(st *storage.Store, ref string) (*storage.Workspace, error)
 		}
 	}
 	return nil, fmt.Errorf("workspace %q not found (create one in the console Settings)", ref)
+}
+
+// printDryRun (v4, H-106): the scan plan without a single request. Same
+// module selection the engine will apply, the verification posture, and
+// the budget - so "what will this scan do" is answerable in advance.
+func printDryRun(settings *core.ScanSettings, registry []core.Module) error {
+	planned := engine.Plan(settings, registry)
+	fmt.Printf("ZERQON scan plan (dry-run, ZERO requests will be sent)\n")
+	fmt.Printf("  target:        %s\n", settings.Target)
+	fmt.Printf("  mode:          %s", settings.Mode)
+	if settings.Mission != "" {
+		fmt.Printf(" (mission: %s)", settings.Mission)
+	}
+	fmt.Println()
+	fmt.Printf("  budget:        %d requests max, rate %.1f/s, concurrency %d, max pages %d\n",
+		settings.MaxRequests, settings.Rate, settings.Concurrency, settings.MaxPages)
+	fmt.Printf("  verification:  %d reproducibility round(s)", settings.VerifyRounds)
+	if settings.RecallMode {
+		fmt.Printf(" | RECALL MODE (paranoid): declined candidates surface as filtered")
+	}
+	fmt.Println()
+	if settings.EnforceScope {
+		fmt.Printf("  scope:         ENFORCED (allow %v, deny %v)\n", settings.ScopeAllow, settings.ScopeDeny)
+	} else {
+		fmt.Printf("  scope:         opt-in confinement OFF (operator owns the target list)\n")
+	}
+	fmt.Printf("  modules:       %d\n\n", len(planned))
+	phase := -1
+	for _, pm := range planned {
+		if pm.Phase != phase {
+			phase = pm.Phase
+			fmt.Printf("  phase %d:\n", phase)
+		}
+		checks := ""
+		if pm.Checks > 0 {
+			checks = fmt.Sprintf(" (%d checks)", pm.Checks)
+		}
+		fmt.Printf("    %-16s %-8s min=%-10s%s\n", pm.Name, pm.Category, pm.MinMode, checks)
+		if pm.Summary != "" {
+			fmt.Printf("      %s\n", pm.Summary)
+		}
+	}
+	if len(settings.Modules) > 0 {
+		fmt.Printf("\n  module filter: %v\n", settings.Modules)
+	}
+	fmt.Println("\nno requests were sent (dry-run)")
+	return nil
 }

@@ -75,13 +75,16 @@ type Phased interface {
 	Phase() int
 }
 
-// modulePhase returns the module's phase (default 1).
-func modulePhase(m Module) int {
+// modulePhase returns the module's phase (default 1). ModulePhase is the
+// exported form (engine.Plan uses it for --dry-run output).
+func ModulePhase(m Module) int {
 	if p, ok := m.(Phased); ok {
 		return p.Phase()
 	}
 	return 1
 }
+
+func modulePhase(m Module) int { return ModulePhase(m) }
 
 // ModuleContext is the per-module handle: settings, scope, budget, client.
 type ModuleContext struct {

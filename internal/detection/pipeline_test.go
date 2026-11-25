@@ -507,3 +507,70 @@ func TestDifferentialProbe(t *testing.T) {
 		t.Fatalf("reasoning must record the differential trace: %v", cand.Reasoning)
 	}
 }
+
+// TestRecallModeSurfacesSoft404 (v4 C, H-07/H-17): in paranoid recall mode
+// a soft-404 candidate surfaces as a filtered finding with its reason
+// instead of being dropped, and the kill counters record every decline.
+func TestRecallModeSurfacesSoft404(t *testing.T) {
+	page := "<html><body><h1>Not Found</h1><p>Sorry, that page does not exist</p></body></html>"
+	cand := &core.Candidate{
+		Title: "Maybe exposed file", Kind: "exposed-file", Asset: "/backup.sql",
+		Baseline: &core.Probe{Status: 200, Body: page},
+		Payload:  &core.Probe{Status: 200, Body: page},
+	}
+	mc := mcFor()
+
+	// default mode: suppressed, counted
+	sinkDefault := &Sink{}
+	_, sup, _, err := sinkDefault.verify(context.Background(), mc, func() *core.Candidate { c := *cand; return &c }())
+	if err != nil || !sup {
+		t.Fatalf("default mode must suppress, sup=%v err=%v", sup, err)
+	}
+	if k := sinkDefault.KillCounters()["soft-404"]; k != 1 {
+		t.Fatalf("soft-404 kill counter = %d, want 1", k)
+	}
+
+	// recall mode: surfaced as filtered with the honest reason
+	sinkRecall := &Sink{RecallMode: true}
+	f, sup2, _, err := sinkRecall.verify(context.Background(), mc, func() *core.Candidate { c := *cand; return &c }())
+	if err != nil || sup2 {
+		t.Fatalf("recall mode must surface, sup=%v err=%v", sup2, err)
+	}
+	if f == nil || f.Verdict != core.VerdictFiltered {
+		t.Fatalf("recall verdict = %v, want filtered", verdictOf(f))
+	}
+	if k := sinkRecall.KillCounters()["soft-404"]; k != 1 {
+		t.Fatalf("recall mode still counts the decline: %d", k)
+	}
+	foundReason := false
+	for _, ev := range f.Evidence {
+		if ev.Kind == "confidence" && strings.Contains(ev.Content, "recall mode") {
+			foundReason = true
+		}
+	}
+	if !foundReason {
+		t.Fatalf("filtered finding must carry the recall-mode reason")
+	}
+}
+
+// TestKillCountersWaterfall (v4 C, H-16): every stage records; the snapshot
+// is a copy (mutating it cannot corrupt the sink).
+func TestKillCountersWaterfall(t *testing.T) {
+	sink := &Sink{}
+	page := "<html>Not Found page</html>"
+	cand := &core.Candidate{
+		Title: "t", Kind: "exposed-file", Asset: "/x",
+		Baseline: &core.Probe{Status: 200, Body: page},
+		Payload:  &core.Probe{Status: 200, Body: page},
+	}
+	_, _, _, _ = sink.verify(context.Background(), mcFor(), cand)
+	_, _, _, _ = sink.verify(context.Background(), mcFor(), cand)
+	kills := sink.KillCounters()
+	if kills["soft-404"] != 2 {
+		t.Fatalf("soft-404 = %d, want 2", kills["soft-404"])
+	}
+	kills["soft-404"] = 99 // mutate the copy
+	if again := sink.KillCounters()["soft-404"]; again != 2 {
+		t.Fatalf("snapshot must be a copy, got %d", again)
+	}
+}
