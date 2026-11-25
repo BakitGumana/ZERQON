@@ -65,6 +65,11 @@ type Sink struct {
 	// numbers, not by guesswork.
 	killMu    sync.Mutex
 	kills     map[string]int64
+
+	// reachability (v4 C3, H-09): every candidate's (url, kind) - the
+	// exercised surface the reachability metric is computed from.
+	reachMu sync.Mutex
+	reach   map[string]core.ReachEntry
 }
 
 // recordKill counts one candidate declined at a named stage.
@@ -84,6 +89,32 @@ func (s *Sink) KillCounters() map[string]int64 {
 	out := make(map[string]int64, len(s.kills))
 	for k, v := range s.kills {
 		out[k] = v
+	}
+	return out
+}
+
+// reach tracks every candidate that went through verify (hits, filtered,
+// suppressed alike - they all exercised the endpoint). Entries are
+// core.ReachEntry (defined in core to avoid an import cycle with engine).
+func (s *Sink) recordReach(url, kind string) {
+	if url == "" {
+		return
+	}
+	s.reachMu.Lock()
+	if s.reach == nil {
+		s.reach = map[string]core.ReachEntry{}
+	}
+	s.reach[url+"|"+kind] = core.ReachEntry{URL: url, Kind: kind}
+	s.reachMu.Unlock()
+}
+
+// ReachabilityEntries snapshots the probed surface.
+func (s *Sink) ReachabilityEntries() []core.ReachEntry {
+	s.reachMu.Lock()
+	defer s.reachMu.Unlock()
+	out := make([]core.ReachEntry, 0, len(s.reach))
+	for _, e := range s.reach {
+		out = append(out, e)
 	}
 	return out
 }
@@ -201,6 +232,11 @@ func (s *Sink) AddFinding(ctx context.Context, mc *core.ModuleContext, cand *cor
 
 // verify runs the full pipeline. Returns (finding, suppressed, err).
 func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Candidate) (*core.Finding, bool, string, error) {
+	// 0. reachability (v4 C3, H-09): every candidate presented to the
+	// pipeline exercised its endpoint (the module fetched baseline+payload
+	// before getting here) - this is the exercised surface.
+	s.recordReach(cand.URL, cand.Kind)
+
 	// 1. Triage memory: an FP the user marked previously stays suppressed.
 	// In recall mode it STILL suppresses: the operator decided explicitly
 	// (and TTL'd FPs re-arm themselves); the persisted suppressed row from

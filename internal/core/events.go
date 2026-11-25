@@ -28,6 +28,10 @@ const (
 	// EventProfile announces the target model was (re)built; data carries
 	// the full TargetModel JSON.
 	EventProfile EventKind = "profile"
+	// EventReachability (v4 C3, H-09/H-15): crawl reachability - discovered
+	// parameters vs parameters the scan actually exercised. "No params means
+	// no findings, and nothing tells you" is exactly what this event ends.
+	EventReachability EventKind = "reachability"
 
 	// EventModulesSnapshot carries the full module-state map. Published
 	// periodically so the live rail can self-heal dropped events.

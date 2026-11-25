@@ -84,6 +84,15 @@ type Finding struct {
 	CreatedAt   time.Time  `json:"created_at"`
 }
 
+// ReachEntry is one candidate's (url, kind) for reachability accounting
+// (v4 C3, H-09): which endpoints and parameter classes the scan actually
+// probed. Defined in core so the engine (this package) can consume the
+// sink's entries without an import cycle.
+type ReachEntry struct {
+	URL  string
+	Kind string
+}
+
 // ScanResult is the top-level result of one scan.
 type ScanResult struct {
 	ID           string            `json:"id"`

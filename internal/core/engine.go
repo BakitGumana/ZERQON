@@ -614,6 +614,58 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 		}
 	}
 
+	// Crawl reachability (v4 C3, H-09/H-15): discovered parameters vs
+	// parameters the scan actually exercised. "No params reachable" is a
+	// first-class scan outcome, published as an event and attached to the
+	// result - silence about an unprobed surface is how scans lie.
+	if b := shared.Brain(); b != nil && len(b.Params) > 0 {
+		var reach struct {
+			Discovered int      `json:"discovered"`
+			Exercised  int      `json:"exercised"`
+			Unprobed   []string `json:"unprobed,omitempty"`
+		}
+		reach.Discovered = len(b.Params)
+		exercised := map[string]bool{}
+		// exercised set: candidates carry (url, kind); a param is exercised
+		// when a candidate's URL carries it as a query key or its Kind names it
+		type reachSink interface{ ReachabilityEntries() []ReachEntry }
+		if rs, ok := e.Finder.(reachSink); ok {
+			cands := rs.ReachabilityEntries()
+			for _, p := range b.Params {
+				for _, c := range cands {
+					if c.URL == "" {
+						continue
+					}
+					sameEndpoint := strings.HasPrefix(c.URL, p.URL) || strings.HasPrefix(p.URL, c.URL)
+					if sameEndpoint && (strings.Contains(c.Kind, p.Name) || queryHas(c.URL, p.Name)) {
+						exercised[p.URL+"|"+p.Name] = true
+						break
+					}
+				}
+			}
+		}
+		reach.Exercised = len(exercised)
+		for _, p := range b.Params {
+			if !exercised[p.URL+"|"+p.Name] {
+				reach.Unprobed = append(reach.Unprobed, p.URL+" ["+p.In+"] "+p.Name+" ("+string(p.Role)+")")
+			}
+		}
+		if b, jerr := json.Marshal(reach); jerr == nil {
+			if result.Settings == nil {
+				result.Settings = map[string]string{}
+			}
+			result.Settings["reachability"] = string(b)
+		}
+		msg := fmt.Sprintf("reachability: %d/%d discovered parameters exercised by probes", reach.Exercised, reach.Discovered)
+		if reach.Exercised == 0 && reach.Discovered > 0 {
+			msg += " - NO parameters were probed: findings from param-driven modules are NOT expected this scan"
+		} else if len(reach.Unprobed) > 0 {
+			msg += fmt.Sprintf(" (%d unprobed)", len(reach.Unprobed))
+		}
+		e.Bus.Publish(Event{Kind: EventReachability, ScanID: id, Module: "engine", Message: msg,
+			Data: map[string]any{"discovered": reach.Discovered, "exercised": reach.Exercised, "unprobed": reach.Unprobed}})
+	}
+
 	// A cancelled context means the user stopped the scan; keep partial
 	// results but report the honest status.
 	if ctx.Err() != nil {
@@ -624,6 +676,16 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	result.FinishedAt = now()
 	e.Bus.Publish(Event{Kind: EventScanFinish, ScanID: id, Message: result.Status})
 	return result, nil
+}
+
+// queryHas reports whether the URL's query string carries the param name.
+func queryHas(rawURL, name string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	_, ok := u.Query()[name]
+	return ok
 }
 
 // buildTargetModel runs the brain between the discovery and attack waves
