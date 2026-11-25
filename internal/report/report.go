@@ -478,6 +478,130 @@ func notesFor(d *Data, fingerprint string) []storage.Note {
 }
 
 // SARIF 2.1.0 mapping: each finding becomes a result, severity → level.
+// ProofTier classifies HOW a finding was established (v4 G4, H-31):
+// reproducible (re-send rounds all matched), structural (deterministic
+// single observation), single-shot (one request, no resend proof), or
+// model-sourced (AI agent discovery - always the weakest tier).
+type ProofTier string
+
+const (
+	ProofReproducible ProofTier = "reproducible"
+	ProofStructural   ProofTier = "structural"
+	ProofSingleShot   ProofTier = "single-shot"
+	ProofModelSourced ProofTier = "model-sourced"
+)
+
+// ProofTierFor derives the tier from the finding's tags, verdict and module:
+// the pipeline tags AI discoveries distinctly; structural modules are
+// single-observation by construction.
+func ProofTierFor(f storage.Finding) ProofTier {
+	for _, tag := range f.Tags {
+		if tag == "ai-agent" || tag == "unverified" {
+			return ProofModelSourced
+		}
+	}
+	if f.Module == "ai_agent" {
+		return ProofModelSourced
+	}
+	switch {
+	case f.Verdict == core.VerdictVulnerable && !isStructuralModule(f.Module):
+		return ProofReproducible
+	case isStructuralModule(f.Module) || f.Verdict == core.VerdictFiltered:
+		return ProofStructural
+	default:
+		return ProofSingleShot
+	}
+}
+
+// isStructuralModule: modules whose checks are single-observation by
+// construction (missing header, exposed file, DNS-only).
+func isStructuralModule(module string) bool {
+	switch module {
+	case "headers", "exposed_files", "email_security", "dns", "tech", "takeover", "tls":
+		return true
+	}
+	return false
+}
+
+// ReproductionBundle renders one finding's replay script: the request
+// evidence as a runnable shell snippet plus the expected signature. A
+// finding is reproducible when a third party can re-run this and observe
+// the same response (v4 G4, H-71).
+func ReproductionBundle(f storage.Finding) (string, bool) {
+	var req string
+	for _, ev := range f.EvidenceRows {
+		if ev.Kind == "request" {
+			req = ev.Content
+			break
+		}
+	}
+	if req == "" {
+		for _, ev := range f.Evidence {
+			if ev.Kind == "request" {
+				req = ev.Content
+				break
+			}
+		}
+	}
+	if strings.TrimSpace(req) == "" {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString("#!/bin/sh" + "\n")
+	b.WriteString("# ZERQON reproduction bundle (v4 G4)" + "\n")
+	b.WriteString(fmt.Sprintf("# finding: %s" + "\n", f.Title))
+	b.WriteString(fmt.Sprintf("# severity: %s | verdict: %s | confidence: %.2f" + "\n", f.Severity, f.Verdict, f.Confidence))
+	b.WriteString(fmt.Sprintf("# module: %s | proof tier: %s" + "\n", f.Module, ProofTierFor(f)))
+	b.WriteString("# expected: the response signature recorded below" + "`n`n")
+	for _, line := range strings.Split(req, "`n") {
+		if strings.HasPrefix(line, "GET ") || strings.HasPrefix(line, "POST ") {
+			parts := strings.Fields(line)
+			if len(parts) >= 2 {
+				b.WriteString(fmt.Sprintf("curl -sS -i '%s'" + "\n", parts[1]))
+			}
+		}
+	}
+	b.WriteString("`n# full request evidence:`n# ")
+	b.WriteString(strings.ReplaceAll(req, "\n", "\n# "))
+	b.WriteString("`n")
+	return b.String(), true
+}
+
+// StableRuleID maps a finding to a stable SARIF rule ID:
+// ZQ/<MODULE>/<KIND-FAMILY> with the kind read from the request-evidence
+// metadata (hydrated into EvidenceRows by the store). Deterministic across
+// scans so CI baselines don't churn (H-75).
+func StableRuleID(f storage.Finding) string {
+	kind := kindFromEvidence(f)
+	if i := strings.Index(kind, ":"); i > 0 {
+		kind = kind[:i] // family part only: sqli-error:id -> sqli-error
+	}
+	if kind == "" {
+		return "ZQ/" + strings.ToUpper(f.Module)
+	}
+	return "ZQ/" + strings.ToUpper(f.Module) + "/" + strings.ToUpper(kind)
+}
+
+// kindFromEvidence reads the candidate Kind from either the hydrated
+// EvidenceRows (storage.Finding) or the inline Evidence (core.Finding).
+func kindFromEvidence(f storage.Finding) string {
+	for _, ev := range f.EvidenceRows {
+		if ev.Kind == "request" && ev.Metadata != nil {
+			if k := ev.Metadata["kind"]; k != "" {
+				return k
+			}
+		}
+	}
+	for _, ev := range f.Evidence {
+		if ev.Kind == "request" && ev.Metadata != nil {
+			if k := ev.Metadata["kind"]; k != "" {
+				return k
+			}
+		}
+	}
+	return ""
+}
+
 func renderSARIF(d *Data) ([]byte, error) {
 	levels := map[string]string{
 		"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note",
@@ -506,12 +630,13 @@ func renderSARIF(d *Data) ([]byte, error) {
 	seen := map[string]bool{}
 	var results []sarifResult
 	for _, f := range d.Findings {
-		if !seen[f.Module] {
-			seen[f.Module] = true
-			rules = append(rules, sarifRule{ID: "RMW/" + f.Module})
+		ruleID := StableRuleID(f)
+		if !seen[ruleID] {
+			seen[ruleID] = true
+			rules = append(rules, sarifRule{ID: ruleID})
 		}
 		var r sarifResult
-		r.RuleID = "RMW/" + f.Module
+		r.RuleID = ruleID
 		r.Level = levels[string(f.Severity)]
 		r.Message.Text = f.Title + " — " + f.Description
 		if f.Asset != "" && strings.HasPrefix(f.Asset, "http") {
@@ -533,6 +658,11 @@ func renderSARIF(d *Data) ([]byte, error) {
 				"zerqon/aiPromptVersion": a.PromptVer,
 			}
 		}
+		if r.Properties == nil {
+			r.Properties = map[string]any{}
+		}
+		r.Properties["zerqon/proofTier"] = string(ProofTierFor(f))
+		r.Properties["zerqon/fingerprint"] = f.Fingerprint
 		results = append(results, r)
 	}
 	doc := map[string]any{
