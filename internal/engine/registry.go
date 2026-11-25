@@ -44,6 +44,8 @@ func DefaultRegistry() []core.Module {
 		vuln.SRICheck{},
 		vuln.DirectoryBruteforce{},
 		vuln.WebSocketProbe{},
+		vuln.OAuthTester{},
+		vuln.SAMLTester{},
 		vuln.AuthMatrix{},
 		vuln.Browser{},
 		vuln.DOMXSS{},
