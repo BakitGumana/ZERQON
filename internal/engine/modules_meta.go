@@ -253,6 +253,15 @@ var moduleMeta = map[string]ModuleInfo{
 		Probes:   []string{"GET /api/v1/orders/<id> as anonymous"},
 		FPGuards: []string{"Role-A item fetch must succeed first (baseline)", "weaker-identity body must match role A's shape (>=85% normalized similarity)", "skips without --auth"},
 	},
+	"api_security": {
+		Name: "api_security", Category: "vuln", MinMode: "active",
+		Summary:  "OWASP API Top 10: excessive data exposure, BFLA, rate-limit absence.",
+		Checks:   []string{"Sensitive fields in API responses (passwords/secrets/tokens/PII)", "Anonymous access to function-privileged (admin) endpoints", "Unthrottled request burst (no 429/503)"},
+		How:      "Fetches discovered API endpoints and inspects response shapes for never-client-business fields, probes admin-shaped routes anonymously for function-level authorization gaps, and measures whether a request burst draws any throttle answers.",
+		Where:    "API-shaped endpoints discovered by the crawl.",
+		Probes:   []string{"GET <api endpoint> (sensitive-field scan)", "GET <admin endpoint> as anonymous", "30-request burst (throttle probe)"},
+		FPGuards: []string{"Data exposure is field-name-based and deduped per class", "BFLA requires a non-empty successful anonymous response", "rate-limit probe sends a bounded burst only"},
+	},
 	"open_redirect": {
 		Name: "open_redirect", Category: "vuln",
 		Summary:  "Open redirect probes.",

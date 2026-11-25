@@ -25,6 +25,7 @@ func DefaultRegistry() []core.Module {
 		vuln.CVE{},
 		vuln.TLS{},
 		vuln.APIDiscovery{},
+		vuln.APISecurity{},
 		vuln.Cloud{},
 		vuln.EmailSecurity{},
 		vuln.Injection{},
