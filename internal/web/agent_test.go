@@ -179,6 +179,17 @@ func TestAgentWriteRunApprovalFlow(t *testing.T) {
 	}
 	scanID := "scan-write-test"
 
+	// production grounding: the scan's findings seed the agent's frontier
+	// (v4 D) - the model's proposed /api/item is one segment deeper than
+	// this known surface, so the write reaches the approval gate
+	if err := st.AddFinding(&core.Finding{
+		ID: "f-ground", ScanID: scanID, Title: "API surface", Severity: core.SevInfo,
+		Verdict: core.VerdictInconclusive, Module: "api_discovery", Asset: target.URL + "/api",
+		Fingerprint: "ground-api",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	srv := New(st, "")
 	api := httptest.NewServer(srv.Handler())
 	defer api.Close()
@@ -188,7 +199,10 @@ func TestAgentWriteRunApprovalFlow(t *testing.T) {
 	}
 
 	// allow_writes + approve-each → the run pauses on the pending POST
-	body, _ := json.Marshal(map[string]any{"max_steps": 1, "allow_writes": true, "approve_each": true})
+	// step 1 dispatches the finding-seeded frontier candidate (v4 D: the
+	// finding's asset seeds the grounding surface), step 2 is the model's
+	// write proposal
+	body, _ := json.Marshal(map[string]any{"max_steps": 3, "allow_writes": true, "approve_each": true})
 	resp, err := http.Post(api.URL+"/api/scans/"+scanID+"/agent", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +270,9 @@ func TestAgentWriteRunApprovalFlow(t *testing.T) {
 					probes = append(probes, row)
 				}
 			}
-			if len(probes) != 1 || probes[0].Method != "POST" || probes[0].Status != 201 {
+			// v4 D: the finding-seeded candidate (GET, step 1) and the
+			// approved write (POST, step 2) both dispatch
+			if len(probes) != 2 || probes[0].Method != "GET" || probes[1].Method != "POST" || probes[1].Status != 201 {
 				t.Fatalf("approved write must be sent and logged: %+v", parsed.Log)
 			}
 			break

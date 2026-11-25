@@ -12,6 +12,7 @@ package agent
 
 import (
 	"encoding/json"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -60,7 +61,8 @@ type Frontier struct {
 	mu           sync.Mutex
 	queue        []Candidate
 	tried        map[string]bool
-	branch       map[string]int // parent probe URL → follow-ups spawned
+	born         map[string]bool // every URL ever pushed (queued or tried) - the grounding surface (v4 D)
+	branch       map[string]int  // parent probe URL → follow-ups spawned
 	depthCap     int
 	branchBudget int
 }
@@ -75,6 +77,7 @@ func NewFrontier(depthCap, branchBudget int) *Frontier {
 	}
 	return &Frontier{
 		tried:        map[string]bool{},
+		born:         map[string]bool{},
 		branch:       map[string]int{},
 		depthCap:     depthCap,
 		branchBudget: branchBudget,
@@ -104,11 +107,43 @@ func (f *Frontier) Push(c Candidate) string {
 		return SkipCapped
 	}
 	f.tried[key] = true
+	if f.born == nil {
+		f.born = map[string]bool{}
+	}
+	if pu, perr := url.Parse(c.URL); perr == nil {
+		f.born[strings.TrimRight(pu.Scheme+"://"+pu.Host+pu.Path, "/")] = true
+	}
 	if c.Parent != "" {
 		f.branch[c.Parent]++
 	}
 	f.queue = append(f.queue, c)
 	return Queued
+}
+
+// KnownPaths returns every path the frontier has seen pushed (queued or
+// tried) - the grounding surface for model proposals (v4 D).
+func (f *Frontier) KnownPaths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, 0, len(f.born))
+	for k := range f.born {
+		out = append(out, k)
+	}
+	return out
+}
+
+// SeedKnown records a URL as OBSERVED (crawl-discovered) without queueing
+// or trying it: the grounding surface grows, the model can still propose
+// the path fresh (v4 D).
+func (f *Frontier) SeedKnown(rawURL string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.born == nil {
+		f.born = map[string]bool{}
+	}
+	if pu, perr := url.Parse(rawURL); perr == nil {
+		f.born[strings.TrimRight(pu.Scheme+"://"+pu.Host+pu.Path, "/")] = true
+	}
 }
 
 // Pop yields the next probe: pinned candidates first (operator-steered),

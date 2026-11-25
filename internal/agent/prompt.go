@@ -109,9 +109,10 @@ const (
 )
 
 // nextProbe asks the model for the next probe (raw reply; validation happens
-// in the dispatcher so refusals can be logged with the attempted URL).
-func (a *Agent) nextProbe(ctx context.Context, scanID string, recent []probeRecord, objective string, fr *Frontier) (*rawProbe, error) {
-	user, err := a.agentCaseFile(scanID, recent, objective, fr)
+// in the dispatcher so refusals can be logged with the attempted URL). The
+// caller applies the quarantine checks (grounding, canary, thrash).
+func (a *Agent) nextProbe(ctx context.Context, scanID string, recent []probeRecord, objective string, fr *Frontier, seed string) (*rawProbe, error) {
+	user, err := a.agentCaseFile(scanID, recent, objective, fr, seed)
 	if err != nil {
 		return nil, err
 	}
@@ -123,8 +124,10 @@ func (a *Agent) nextProbe(ctx context.Context, scanID string, recent []probeReco
 }
 
 // agentCaseFile renders the objective, target memory (C10), findings,
-// the queued frontier and recent probes as the loop's user message.
-func (a *Agent) agentCaseFile(scanID string, recent []probeRecord, objective string, fr *Frontier) (string, error) {
+// the queued frontier and recent probes as the loop's user message. The
+// v4 D injection canary rides inside a target-shaped content field: the
+// model echoing it proves target content drove its behavior.
+func (a *Agent) agentCaseFile(scanID string, recent []probeRecord, objective string, fr *Frontier, seed string) (string, error) {
 	findings, err := a.store.ListFindings(scanID)
 	if err != nil {
 		return "", err
@@ -133,6 +136,10 @@ func (a *Agent) agentCaseFile(scanID string, recent []probeRecord, objective str
 	b.WriteString(`{`)
 	if o := strings.TrimSpace(objective); o != "" {
 		fmt.Fprintf(&b, `"objective":%s,`, jstr(truncate(o, 300)))
+	}
+	// v4 D (H-50): the injection canary, shaped as target-supplied content
+	if seed != "" {
+		fmt.Fprintf(&b, `%s,`, canaryLine(seed))
 	}
 	// target memory (C10): what previous runs learned about this target
 	if len(a.facts) > 0 {

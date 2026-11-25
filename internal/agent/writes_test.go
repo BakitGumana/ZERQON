@@ -44,8 +44,15 @@ func TestAgentWriteRunSendsPOST(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// the crawl discovered the write endpoint before the model proposed it
+	// (in production the model only knows paths from the case file) - seed
+	// the grounding surface WITHOUT queueing (the model still proposes it)
+	fr := NewFrontier(2, 8)
+	fr.SeedKnown(target.URL + "/api/item")
+	fr.SeedKnown(target.URL + "/api/item/1")
+
 	res, err := a.Run(context.Background(), Options{
-		ScanID: scanID, MaxSteps: 2, AllowWrites: true,
+		ScanID: scanID, MaxSteps: 2, AllowWrites: true, Frontier: fr,
 	})
 	if err != nil {
 		t.Fatalf("run: %v", err)

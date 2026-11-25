@@ -64,7 +64,7 @@ func TestOOBCanaryInCaseFile(t *testing.T) {
 	a.oobCanary = "ca7f00d"
 	a.oobDomain = "tunnel.example"
 
-	user, err := a.agentCaseFile("scan-agent", nil, "", NewFrontier(0, 0))
+	user, err := a.agentCaseFile("scan-agent", nil, "", NewFrontier(0, 0), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestOOBSilenceRaisesNothing(t *testing.T) {
 	// the case file still carries the canary (the model needs it to craft probes)
 	a2, _ := New(st, fm, llm.DefaultConfig(), target.URL)
 	a2.oobCanary = "zzz"
-	user, _ := a2.agentCaseFile(scanID, nil, "", NewFrontier(0, 0))
+	user, _ := a2.agentCaseFile(scanID, nil, "", NewFrontier(0, 0), "")
 	if !strings.Contains(user, `"oob_canary"`) {
 		t.Fatal("canary missing from the case file")
 	}

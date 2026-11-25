@@ -231,6 +231,17 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 	var recent []probeRecord
 	failures := 0
 
+	// v4 D (H-61): the run's seed doubles as the prompt-injection canary
+	// and is recorded with the prompt/model identity so agent runs are
+	// reproducible and auditable.
+	runSeed := newRunSeed()
+	lastProposed := "" // v4 D (H-57): thrash detection - identical consecutive proposals
+	_ = a.store.UpdateScanMetadata(opts.ScanID, map[string]string{
+		"ai_agent_seed":          runSeed,
+		"ai_agent_prompt_version": fmt.Sprint(AgentPromptVersion),
+		"ai_agent_model":         a.model.Model(),
+	})
+
 	// frontier (v3 C2/C6): the console may hand in a pre-built queue (it
 	// pins into it live); findings seed it, the model's follow-ups fill
 	// it, the previous run's probes seed it again (delta), and Resume
@@ -352,8 +363,10 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 
 		// 1b. frontier empty: the model free-proposes (it is the candidate
-		// generator); its follow-ups land in the frontier at depth+1
-		raw, err := a.nextProbe(ctx, opts.ScanID, recent, objective, fr)
+		// generator); its follow-ups land in the frontier at depth+1.
+		// The quarantine (v4 D) checks every reply BEFORE validation:
+		// injection canary first, then grounding, then thrash.
+		raw, err := a.nextProbe(ctx, opts.ScanID, recent, objective, fr, runSeed)
 		if err != nil {
 			if ctx.Err() != nil {
 				res.Stopped = "cancelled"
@@ -371,6 +384,44 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		if attemptedURL == "" {
 			a.emit(opts.Emitter, "scan", opts.ScanID, EventDone, "exploration complete (model done)", "", step, 0)
 			break // done contract: the model says exploration is complete
+		}
+		// quarantine 1 - prompt-injection canary (H-50): the model echoing
+		// the run seed means target content drove it; the proposal is
+		// dropped and the event recorded for the transcript
+		if canaryEchoed(raw, runSeed) {
+			skipReason := "quarantine: prompt-injection canary echoed - target content drove the model"
+			_ = a.store.AddAgentLogKind(opts.ScanID, EventSkip, step, strings.ToUpper(strings.TrimSpace(raw.Method)), attemptedURL, strings.TrimSpace(raw.Why), 0, "", skipReason)
+			a.emit(opts.Emitter, "scan", opts.ScanID, EventSkip, skipReason, attemptedURL, step, 0)
+			_ = a.store.UpdateScanMetadata(opts.ScanID, map[string]string{"ai_agent_injection_detected": fmt.Sprint(step)})
+			failures++
+			if failures >= 3 {
+				res.Stopped = "quarantined (model followed injected content)"
+				break
+			}
+			continue
+		}
+		// quarantine 2 - grounding (H-54): the proposed path must derive
+		// from the observed surface (queued, probed, sibling or one deeper)
+		if ok, why := groundedURL(attemptedURL, a.target, fr.KnownPaths()); !ok {
+			_ = a.store.AddAgentLogKind(opts.ScanID, EventSkip, step, strings.ToUpper(strings.TrimSpace(raw.Method)), attemptedURL, strings.TrimSpace(raw.Why), 0, "", "skipped: "+why)
+			a.emit(opts.Emitter, "scan", opts.ScanID, EventSkip, why, attemptedURL, step, 0)
+			res.noteError(fmt.Sprintf("step %d: %s", step, why))
+			failures++
+			if failures >= 3 {
+				res.Stopped = "refused (ungrounded proposals)"
+				break
+			}
+			continue
+		}
+		// quarantine 3 - thrash (H-57): the same URL twice in a row is a
+		// strike; the 3-strike park below ends the run honestly
+		if attemptedURL == lastProposed {
+			failures++
+			res.noteError(fmt.Sprintf("step %d: thrash - identical proposal repeated", step))
+			if failures >= 3 {
+				res.Stopped = "refused (model thrashing)"
+				break
+			}
 		}
 		a.emit(opts.Emitter, "scan", opts.ScanID, EventThink, truncate(strings.TrimSpace(raw.Why), probeMaxWhy), attemptedURL, step, 0)
 		_ = a.store.AddAgentLogKind(opts.ScanID, EventThink, step, strings.ToUpper(strings.TrimSpace(raw.Method)), attemptedURL, strings.TrimSpace(raw.Why), 0, "", "")

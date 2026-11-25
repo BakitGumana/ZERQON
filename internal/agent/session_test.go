@@ -238,8 +238,13 @@ func TestRoleDiffFindsAuthzGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the crawl discovered /api/record/1 before the model proposed it (in
+	// production the model only knows paths from the case file) - seed the
+	// grounding surface WITHOUT queueing (the model still proposes it)
+	fr := NewFrontier(2, 8)
+	fr.SeedKnown(target.URL + "/api/record/1")
 	res, err := a.Run(context.Background(), Options{
-		ScanID: scanID, MaxSteps: 3,
+		ScanID: scanID, MaxSteps: 3, Frontier: fr,
 		Session: &SessionCredentials{CookieA: "admin=1", CookieB: "user=1"},
 		Roles:   []string{RoleA, RoleB},
 	})
