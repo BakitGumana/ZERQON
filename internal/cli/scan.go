@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -357,9 +358,15 @@ func executeScan(target string, opts *scanOptions) error {
 	}
 	_ = st.UpdateScanRequests(pre.ID, result.Requests)
 	// v4 C (H-16): the stage waterfall - why candidates were declined,
-	// published as an event and printed with the summary
+	// published as an event, stored in scan metadata (History rendering),
+	// and printed with the summary
 	if sink, ok := eng.Finder.(*detection.Sink); ok {
 		sink.PublishKillCounters()
+		if kills := sink.KillCounters(); len(kills) > 0 {
+			if b, jerr := json.Marshal(kills); jerr == nil {
+				_ = st.UpdateScanMetadata(pre.ID, map[string]string{"stage_waterfall": string(b)})
+			}
+		}
 	}
 	if err := st.FinishScan(result.ID, result.Status); err != nil {
 		return err

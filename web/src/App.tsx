@@ -22,6 +22,7 @@ import { Toasts, showToast } from "./components/toast";
 import { Palette } from "./components/palette";
 import { Redacted } from "./components/redacted";
 import { Select } from "./components/select";
+import { ScanTrust } from "./components/scantrust";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -1334,6 +1335,9 @@ export default function App() {
                   </div>
                 ))}
               </div>
+              {/* v4 H: trust & transparency - waterfall, reachability, agent seeds */}
+              <ScanTrust scan={openScan} />
+
               {suppressed.length > 0 && (
                 <details className="panel" style={{ marginBottom: 12, padding: "10px 14px" }}
                   open={suppressedOpen} onToggle={(e) => setSuppressedOpen((e.target as HTMLDetailsElement).open)}>

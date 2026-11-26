@@ -10,6 +10,7 @@ export type Scan = {
   requests: number;
   workspace_id?: string;
   counts?: Record<string, number>;
+  metadata?: Record<string, string>; // v4 trust: stage waterfall, reachability, agent seeds
 };
 
 // SuppressedCandidate (v4 A2, H-06): one candidate the verify pipeline
