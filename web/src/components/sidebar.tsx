@@ -31,14 +31,12 @@ const GROUPS: Array<{ label: string; items: NavItem[] }> = [
     ],
   },
   {
+    // v4 H (option A): primary results visible, secondary screens under More ▾
     label: "Results",
     items: [
       { key: "findings", label: "Findings", icon: "⚑" },
       { key: "ai", label: "AI analyst", icon: "✦" },
       { key: "agents", label: "Agents", icon: "🤖" },
-      { key: "compare", label: "Compare", icon: "⇄" },
-      { key: "repeater", label: "Repeater", icon: "⇥" },
-      { key: "export", label: "Export", icon: "⬒" },
       { key: "history", label: "History", icon: "≡" },
     ],
   },
@@ -51,6 +49,13 @@ const GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { key: "settings", label: "Settings", icon: "✳" },
     ],
   },
+];
+
+// secondary results screens (option A): reachable from "More results ▾"
+const MORE_RESULTS: NavItem[] = [
+  { key: "compare", label: "Compare", icon: "⇄" },
+  { key: "repeater", label: "Repeater", icon: "⇥" },
+  { key: "export", label: "Export", icon: "⬒" },
 ];
 
 export function Sidebar(props: {
@@ -136,6 +141,24 @@ export function Sidebar(props: {
                   )}
                 </div>
               ))}
+              {/* v4 H (option A): secondary results screens fold under More ▾ */}
+              {g.label === "Results" && (
+                <details className="more-nav" open={MORE_RESULTS.some((n) => n.key === props.screen)}>
+                  <summary>More results</summary>
+                  <div className="nav-items" style={{ paddingLeft: 6 }}>
+                    {MORE_RESULTS.map((n) => (
+                      <div
+                        key={n.key}
+                        className={`nav-item ${props.screen === n.key ? "active" : ""}`}
+                        onClick={() => props.onGo(n.key)}
+                      >
+                        <span className="ic">{n.icon}</span>
+                        {n.label}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
             </div>
           );
         })}

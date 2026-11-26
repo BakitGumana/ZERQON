@@ -23,6 +23,7 @@ import { Palette } from "./components/palette";
 import { Redacted } from "./components/redacted";
 import { Select } from "./components/select";
 import { ScanTrust } from "./components/scantrust";
+import { ExportDropdown } from "./components/exportdropdown";
 
 const SEV_CHIP: Record<string, string> = {
   critical: "crit", high: "high", medium: "med", low: "low", info: "info",
@@ -1120,6 +1121,8 @@ export default function App() {
               )}
             </div>
 
+            {error && <div className="panel err mono">{error}</div>}
+
             <p className="msec">What should the brain do?</p>
             <div className="mission-grid">
               {MISSIONS.map((m) => (
@@ -1139,56 +1142,59 @@ export default function App() {
               ))}
             </div>
 
-            <div className="panel" style={{ marginTop: 14 }}>
-              <label className="perm mono" style={{ padding: 0 }}>
-                <input type="checkbox" checked={opts.llm_analysis} onChange={(e) => setOpt("llm_analysis", e.target.checked)} />
+            <div className="panel" style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px" }}>
+              <label className="perm mono" style={{ padding: 0, display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, color: "var(--muted)", cursor: "pointer" }}>
+                <input type="checkbox" checked={opts.llm_analysis} onChange={(e) => setOpt("llm_analysis", e.target.checked)} style={{ accentColor: "var(--primary)" }} />
                 ✦ Analyze findings with local AI after the scan
               </label>
-              <p className="muted small" style={{ margin: "6px 0 0" }}>
-                Advisory only: a local model reviews the stored evidence and suggests priority and manual
-                checks. It never sends a request and never changes a verdict. Configure the model in Settings → Local AI.
-              </p>
+              <details className="disc" style={{ margin: "0 0 0 auto", border: "none", background: "none" }}>
+                <summary style={{ padding: "2px 4px", fontSize: 12, color: "var(--muted)" }}>Advanced ▾</summary>
+                <div className="disc-body">
+                  <p className="muted small" style={{ margin: "4px 0 0" }}>
+                    Advisory only: a local model reviews the stored evidence and suggests priority and manual
+                    checks. It never sends a request and never changes a verdict. Configure the model in Settings - Local AI.
+                  </p>
+                  {mission === "pentester" && (
+                    <p className="muted small" style={{ margin: "6px 0 0", color: "var(--high)" }}>
+                      Pentester mode goes for proof of impact: chains, breach paths and read-only extraction evidence.
+                      It never writes, deletes or floods - evidence is captured request/response proof.
+                    </p>
+                  )}
+                </div>
+              </details>
             </div>
 
-            {mission === "pentester" && (
-              <div className="panel pentest-gate">
-                <p className="muted small" style={{ margin: 0 }}>
-                  Pentester mode goes for proof of impact: chains, breach paths and read-only extraction evidence.
-                  It never writes, deletes or floods - evidence is captured request/response proof.
-                </p>
+            <details className="panel" style={{ marginBottom: 12, padding: "10px 14px" }}>
+              <summary className="muted small" style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
+                <b style={{ color: "var(--text)" }}>Overview & recent scans</b>
+                <span className="count">{stats?.requests ?? 0} req · {stats?.assets ?? 0} assets · {stats?.findings ?? 0} findings · risk {stats?.risk_score ?? 0}/100</span>
+              </summary>
+              <div className="stats" style={{ marginTop: 10 }}>
+                <div className="panel stat">
+                  <div className="label">Assets discovered</div>
+                  <div className="num">{stats?.assets ?? 0}</div>
+                  <div className="bar"><i style={{ width: `${Math.min(100, (stats?.assets ?? 0))}%` }} /></div>
+                </div>
+                <div className="panel stat">
+                  <div className="label">Requests sent</div>
+                  <div className="num">{(stats?.requests ?? 0).toLocaleString()}</div>
+                  <div className="bar"><i style={{ width: "38%" }} /></div>
+                </div>
+                <div className="panel stat">
+                  <div className="label">Findings</div>
+                  <div className="num"><em>{stats?.findings ?? 0}</em></div>
+                  <div className="bar warn"><i style={{ width: `${Math.min(100, (stats?.findings ?? 0) * 5)}%` }} /></div>
+                </div>
+                <div className="panel stat">
+                  <div className="label">Risk score</div>
+                  <div className="num">{stats?.risk_score ?? 0}<span className="of">/100</span></div>
+                  <div className={`bar ${(stats?.risk_score ?? 0) >= 50 ? "warn" : ""}`}><i style={{ width: `${stats?.risk_score ?? 0}%` }} /></div>
+                </div>
               </div>
-            )}
-            {error && <div className="panel err mono">{error}</div>}
-
-            <h2 className="sect">Overview</h2>
-            <div className="stats">
-              <div className="panel stat">
-                <div className="label">Assets discovered</div>
-                <div className="num">{stats?.assets ?? 0}</div>
-                <div className="bar"><i style={{ width: `${Math.min(100, (stats?.assets ?? 0))}%` }} /></div>
-              </div>
-              <div className="panel stat">
-                <div className="label">Requests sent</div>
-                <div className="num">{(stats?.requests ?? 0).toLocaleString()}</div>
-                <div className="bar"><i style={{ width: "38%" }} /></div>
-              </div>
-              <div className="panel stat">
-                <div className="label">Findings</div>
-                <div className="num"><em>{stats?.findings ?? 0}</em></div>
-                <div className="bar warn"><i style={{ width: `${Math.min(100, (stats?.findings ?? 0) * 5)}%` }} /></div>
-              </div>
-              <div className="panel stat">
-                <div className="label">Risk score</div>
-                <div className="num">{stats?.risk_score ?? 0}<span className="of">/100</span></div>
-                <div className={`bar ${(stats?.risk_score ?? 0) >= 50 ? "warn" : ""}`}><i style={{ width: `${stats?.risk_score ?? 0}%` }} /></div>
-              </div>
-            </div>
-            {stats?.target && (
-              <p className="muted small stats-for">latest scan: <span className="mono">{stats.target}</span> · {stats.mode}</p>
-            )}
-
-            <h2 className="sect">Recent scans</h2>
-            <div className="panel">
+              {stats?.target && (
+                <p className="muted small stats-for">latest scan: <span className="mono">{stats.target}</span> - {stats.mode}</p>
+              )}
+              <h2 className="sect">Recent scans</h2>
               <table>
                 <thead>
                   <tr><th>Target</th><th>Mode</th><th>Date</th><th>Duration</th><th>Status</th><th>Severity</th></tr>
@@ -1206,7 +1212,7 @@ export default function App() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </details>
           </>
         )}
 
@@ -1296,27 +1302,13 @@ export default function App() {
                     {openScan.mode} · {openScan.requests.toLocaleString()} req · {fmtDuration(openScan.duration_seconds)}
                   </span>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center" }}>
-                    {/* AI actions live on their own screen now */}
-                    <button className="btn-primary" style={{ padding: "5px 12px", fontSize: 12 }}
-                      title="triage, deep review, planner and clear - on the AI analyst screen"
-                      onClick={() => setScreen("ai")}>✦ AI analyst</button>
-                    <span style={{ width: 1, height: 18, background: "var(--glass-border, #273449)", margin: "0 4px" }} />
-                    {/* exports */}
-                    <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/bounty`)} download
-                      title="bounty submission export (impact-first)"
-                      onClick={() => { setFlag("exported"); showToast("bounty submission export started (impact-first)", "ok"); }}>↓ Bounty</a>
-                    <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/report?format=md`)} download
-                      title="export report as Markdown"
-                      onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ MD</a>
-                    <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/report?format=html`)} download
-                      title="export report as HTML"
-                      onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ HTML</a>
-                    <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/report?format=pdf`)} download
-                      title="export report as PDF (uses headless Chrome)"
-                      onClick={() => { setFlag("exported"); showToast("PDF export started (uses headless Chrome)", "ok"); }}>↓ PDF</a>
-                    <a className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} href={authedURL(`/api/scans/${openScan.id}/report?format=json`)} download
-                      title="export report as JSON"
-                      onClick={() => { setFlag("exported"); showToast("report export started", "ok"); }}>↓ JSON</a>
+                    {/* v4 H: one Export dropdown replaces five links + the AI link */}
+                    <ExportDropdown
+                      scanID={openScan.id}
+                      findingCount={findings.length}
+                      onExported={() => { setFlag("exported"); }}
+                      onOpenAnalyst={() => setScreen("ai")}
+                    />
                     <span style={{ width: 1, height: 18, background: "var(--glass-border, #273449)", margin: "0 4px" }} />
                     <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }}
                       title="select every vulnerable + suspected finding for the pentester handoff" onClick={() => {
@@ -1363,13 +1355,14 @@ export default function App() {
                 </details>
               )}
               {plan && (
-                <div className="panel" style={{ marginBottom: 12, borderColor: "rgba(91,155,213,0.4)" }}>
-                  <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <b>✦ Next-step plan</b>
-                    <span style={{ display: "flex", gap: 8 }}>
-                      {plan && <button className="btn-back small" style={{ padding: "2px 8px" }} onClick={() => void removePlan()}>Clear plan</button>}
+                <details className="panel" style={{ marginBottom: 12, padding: "10px 14px", borderColor: "rgba(91,155,213,0.4)" }}>
+                  <summary className="muted small" style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
+                    <b style={{ color: "var(--text)" }}>✦ AI next-step plan</b>
+                    <span className="count">{plan.steps.length} steps</span>
+                    <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+                      <button className="btn-back small" style={{ padding: "2px 8px" }} onClick={(e) => { e.stopPropagation(); void removePlan(); }}>Clear plan</button>
                     </span>
-                  </div>
+                  </summary>
                   <p className="muted small" style={{ margin: "4px 0 8px" }}>
                     Advisory suggestions from a local model ({plan?.model}, prompt v{plan?.prompt_version}) - the planner
                     cannot run anything; every step is a manual check you choose to do.
@@ -1389,7 +1382,7 @@ export default function App() {
                       </ol>
                     </>
                   )}
-                </div>
+                </details>
               )}
               <h2 className="sect">Findings ({(() => {
                 const n = findings.filter((f) =>

@@ -121,28 +121,34 @@ export function DashboardScreen(props: {
         </div>
       </div>
 
-      <div className="dist-grid" style={{ marginTop: 14 }}>
-        <div className="panel dist">
-          <h3>Findings by severity</h3>
-          {sevOrder.map((s) => (
-            <div className="dist-row" key={s}>
-              <span className="dl">{s}</span>
-              <span className="db"><i style={{ width: `${((counts[s] ?? 0) / maxSev) * 100}%`, background: sevColors[s] }} /></span>
-              <span className="dn">{counts[s] ?? 0}</span>
-            </div>
-          ))}
+      <details className="panel" style={{ marginTop: 14, padding: "10px 14px" }}>
+        <summary className="muted small" style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
+          <b style={{ color: "var(--text)" }}>Findings breakdown</b>
+          <span className="count">{stats?.findings ?? 0} findings</span>
+        </summary>
+        <div className="dist-grid" style={{ marginTop: 10 }}>
+          <div className="panel dist">
+            <h3>Findings by severity</h3>
+            {sevOrder.map((s) => (
+              <div className="dist-row" key={s}>
+                <span className="dl">{s}</span>
+                <span className="db"><i style={{ width: `${((counts[s] ?? 0) / maxSev) * 100}%`, background: sevColors[s] }} /></span>
+                <span className="dn">{counts[s] ?? 0}</span>
+              </div>
+            ))}
+          </div>
+          <div className="panel dist">
+            <h3>Findings by verdict</h3>
+            {verdictOrder.map((v) => (
+              <div className="dist-row" key={v}>
+                <span className="dl">{v}</span>
+                <span className="db"><i style={{ width: `${((counts["verdict:" + v] ?? 0) / maxVerdict) * 100}%`, background: verdictColors[v] }} /></span>
+                <span className="dn">{counts["verdict:" + v] ?? 0}</span>
+              </div>
+            ))}
+          </div>
         </div>
-        <div className="panel dist">
-          <h3>Findings by verdict</h3>
-          {verdictOrder.map((v) => (
-            <div className="dist-row" key={v}>
-              <span className="dl">{v}</span>
-              <span className="db"><i style={{ width: `${((counts["verdict:" + v] ?? 0) / maxVerdict) * 100}%`, background: verdictColors[v] }} /></span>
-              <span className="dn">{counts["verdict:" + v] ?? 0}</span>
-            </div>
-          ))}
-        </div>
-      </div>
+      </details>
 
       <h2 className="sect">Recent scans</h2>
       <div className="panel">

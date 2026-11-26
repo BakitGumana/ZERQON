@@ -1488,6 +1488,37 @@ th.sortable:hover { color: var(--accent); }
 /* ---- interactive affordances (greyscale): nothing is a dead box ----
    transitions + hover + focus rings + placeholders on every control the
    console renders; the greyscale theme lives or dies on these. ---- */
+/* v4 H (option A): sidebar "More ▾" collapsible sections */
+details.more-nav > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; color: var(--muted); font-size: 12px; border-radius: var(--radius-sm);
+  user-select: none;
+}
+details.more-nav > summary::-webkit-details-marker { display: none; }
+details.more-nav > summary::before { content: "▸"; color: var(--primary); font-size: 10px; transition: transform .15s; }
+details.more-nav[open] > summary::before { transform: rotate(90deg); }
+details.more-nav[open] > summary { color: var(--text); }
+details.more-nav > .nav-items { padding-left: 6px; }
+
+/* v4 H: Export dropdown (one button replaces five export links + AI link) */
+.dropdown { position: relative; display: inline-block; }
+.dropdown > .menu {
+  display: none; position: absolute; right: 0; top: calc(100% + 4px);
+  background: var(--glass-rail, rgba(31,31,31,0.85)); backdrop-filter: var(--blur, blur(6px));
+  border: 1px solid var(--glass-border); border-radius: var(--radius-sm);
+  min-width: 230px; z-index: 30; padding: 4px;
+  box-shadow: 0 10px 24px rgba(0,0,0,0.45);
+}
+.dropdown.open > .menu { display: block; }
+.dropdown .menu button {
+  display: flex; width: 100%; text-align: left; justify-content: space-between; align-items: center;
+  background: none; border: none; color: var(--text);
+  padding: 7px 10px; font-size: 12.5px; cursor: pointer; border-radius: 6px; gap: 10px;
+}
+.dropdown .menu button:hover { background: rgba(123,123,123,0.15); }
+.dropdown .menu .menu-sep { border-top: 1px solid var(--glass-border); margin: 4px 0; }
+.dropdown .menu .menu-foot { padding: 4px 10px 2px; border-top: 1px solid var(--glass-border); margin-top: 4px; }
+
 .btn-go, .btn-primary, .btn-secondary, .btn-back, .btn-curl, .btn-stop, .pchip,
 .nav-item, .tab, .mission-card {
   transition: transform .12s ease, box-shadow .12s ease, background .12s ease,
