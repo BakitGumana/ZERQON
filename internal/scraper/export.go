@@ -250,7 +250,16 @@ func exportZip(st *storage.Store, scrapeID string, row *storage.ScrapeRow, pages
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
 
-	if f, err := w.Create(jsonPart.Filename); err == nil {
+	// self-security (v4 G5, H-98): every entry name must stay inside the
+	// archive root. slug() already strips directories via path.Base, but the
+	// ".." element survives it (".." + ".html" would extract as a traversal
+	// on Windows where dots are a valid name component).
+	safeEntry := func(name string) string {
+		name = strings.ReplaceAll(name, "..", "_")
+		return strings.TrimLeft(name, "/\\")
+	}
+
+	if f, err := w.Create(safeEntry(jsonPart.Filename)); err == nil {
 		_, _ = f.Write(jsonPart.Body)
 	}
 	if csv := harvestCSV(harvest); len(csv) > 0 {
@@ -266,7 +275,7 @@ func exportZip(st *storage.Store, scrapeID string, row *storage.ScrapeRow, pages
 		var p Page
 		_ = json.Unmarshal([]byte(digest), &p)
 		name := fmt.Sprintf("pages/%04d-%s", i+1, slug(p.URL))
-		if f, err := w.Create(name + ".html"); err == nil {
+		if f, err := w.Create(safeEntry(name + ".html")); err == nil {
 			_, _ = f.Write(Gunzip(htmlGz))
 		}
 	}

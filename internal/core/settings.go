@@ -62,6 +62,13 @@ type ScanSettings struct {
 	OOBDomain string `json:"oob_domain,omitempty"` // wildcard domain resolving to this machine
 	OOBListen string `json:"oob_listen,omitempty"` // listener address (default 127.0.0.1:8943)
 
+	// NoEgress (v4 G5, register H-48): transport-level hard switch - when
+	// true, every egress-capable layer (LLM client, OOB listener dial-out,
+	// notification webhooks, KEV feed fetch) refuses to dial. The scan
+	// itself still talks to the target: this is about the machine's other
+	// network activity, not the scan.
+	NoEgress bool `json:"no_egress"`
+
 	// Transport techniques (Stage: transport level)
 	RotateProtocol bool `json:"rotate_protocol"` // alternate HTTP/1.1 and HTTP/2 per request
 	Chunked        bool `json:"chunked"`         // chunked transfer encoding for request bodies

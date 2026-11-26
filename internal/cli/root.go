@@ -86,6 +86,7 @@ func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().StringVar(&opts.kevFeed, "kev-feed", "", "opt-in CISA KEV catalog URL (JSON) - annotates CVE findings with known-exploitation facts")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "print the full scan plan (modules, ladder, budget) and send ZERO requests (v4)")
 	cmd.Flags().BoolVar(&opts.recallMode, "paranoid", false, "recall mode: surface soft-404/declined candidates as filtered findings instead of dropping them (v4)")
+	cmd.Flags().BoolVar(&opts.noEgress, "no-egress", false, "transport-level hard switch: LLM, OOB, webhook and feed traffic refused - scan traffic only (v4)")
 
 	// advisory local AI (phase 1): post-scan review of stored evidence only
 	cmd.Flags().BoolVar(&opts.llm, "llm", false, "run the advisory local-AI triage after the scan (needs a local model server)")

@@ -68,6 +68,7 @@ type scanOptions struct {
 	kevFeed          string // opt-in CISA KEV catalog URL
 	dryRun           bool   // v4: plan only, zero requests (H-106)
 	recallMode       bool   // v4: paranoid profile, recall over precision (H-17)
+	noEgress         bool   // v4: transport-level egress hard switch (H-48)
 
 	// advisory local AI (phase 1): post-scan review of stored evidence
 	llm         bool
@@ -166,6 +167,32 @@ func executeScan(target string, opts *scanOptions) error {
 	settings.Runner = "cli"
 	settings.KEVFeed = strings.TrimSpace(opts.kevFeed)
 	settings.RecallMode = opts.recallMode
+	// v4 G5 (H-48): --no-egress is the transport-level hard switch. Every
+	// egress-capable layer refuses to dial when it is set.
+	if opts.noEgress {
+		settings.NoEgress = true
+		if opts.llm || !opts.noLLM {
+			opts.llm = false
+			opts.noLLM = true
+		}
+		if opts.notifyWebhook != "" {
+			fmt.Println("--no-egress: notification webhook suppressed")
+			opts.notifyWebhook = ""
+		}
+		if opts.kevFeed != "" {
+			fmt.Println("--no-egress: KEV feed fetch suppressed")
+			opts.kevFeed = ""
+		}
+		if opts.oobDomain != "" {
+			fmt.Println("--no-egress: OOB listener suppressed (dial-out refused)")
+			opts.oobDomain = ""
+		}
+		if opts.llmFeatures != "" {
+			fmt.Println("--no-egress: LLM feature passes suppressed")
+			opts.llmFeatures = ""
+		}
+		fmt.Println("--no-egress: transport-level egress disabled (scan traffic only)")
+	}
 	if err := settings.Valid(); err != nil {
 		return err
 	}
