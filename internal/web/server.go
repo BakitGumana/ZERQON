@@ -738,6 +738,11 @@ type startScanBody struct {
 	// inert; true = probes/redirects/crawls confine to the declared target.
 	EnforceScope bool `json:"enforce_scope"`
 
+	// v4 W1.3: recall mode (paranoid profile) + transport-level egress
+	// switch — console parity with the CLI flags
+	RecallMode bool `json:"recall_mode"`
+	NoEgress   bool `json:"no_egress"`
+
 	// Analyst→pentester handoff (Session 7): a child run inherits the
 	// parent's target model and carries the focus manifest.
 	ParentScanID  string          `json:"parent_scan_id,omitempty"`
@@ -914,6 +919,11 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 	settings.Target = body.Target
 	settings.Mode = core.Mode(body.Mode)
 	settings.EnforceScope = body.EnforceScope
+	settings.RecallMode = body.RecallMode // v4 W1.3: paranoid profile from the console
+	settings.NoEgress = body.NoEgress     // v4 W1.3 (H-48): egress switch honored console-side
+	if settings.NoEgress {
+		settings.OOBDomain = "" // dial-out refused
+	}
 	if body.Mission != "" {
 		m, _ := core.ParseMission(body.Mission)
 		if err := settings.ApplyMission(m); err != nil {
@@ -1134,6 +1144,7 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		ScanID:       scanID,
 		Bus:          bus,
 		VerifyRounds: settings.VerifyRounds,
+		RecallMode:   settings.RecallMode, // v4 W1.3: console-launched scans honor the paranoid profile
 		Triage:       s.Store,
 		OnFinding: func(f *core.Finding) {
 			chainMu.Lock()
@@ -1199,6 +1210,15 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	// lands in the scan metadata for the report's coverage section
 	if _, hasCoverage := result.Settings["coverage"]; hasCoverage {
 		_ = s.Store.UpdateScanMetadata(scanID, result.Settings)
+	}
+	// v4 W1.3 (H-16): the stage waterfall - why candidates were declined,
+	// stored in the scan metadata so the console renders it for web scans
+	// too (parity with the CLI runner)
+	finder.PublishKillCounters()
+	if kills := finder.KillCounters(); len(kills) > 0 {
+		if b, jerr := json.Marshal(kills); jerr == nil {
+			_ = s.Store.UpdateScanMetadata(scanID, map[string]string{"stage_waterfall": string(b)})
+		}
 	}
 	_ = s.Store.FinishScan(result.ID, result.Status)
 	bus.Publish(core.Event{Kind: core.EventScanFinish, ScanID: scanID, Message: result.Status})

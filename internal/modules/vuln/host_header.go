@@ -51,6 +51,10 @@ func (HostHeader) Run(ctx context.Context, mc *core.ModuleContext) error {
 				Remediation: "Build absolute URLs from server configuration, not client-supplied headers.",
 				Prior:       0.7,
 				Baseline:    baseline, Payload: resp,
+				// v4 W1.2 (H-02): independent baseline re-fetch
+				RefetchBaseline: func(rctx context.Context) (*core.Probe, error) {
+					return mc.FetchScoped(rctx, base)
+				},
 			}); err != nil {
 				return err
 			}

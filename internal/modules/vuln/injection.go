@@ -389,6 +389,9 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 				Remediation: "Use parameterized queries; never interpolate user input into SQL.",
 				Prior:       0.85,
 				Baseline:    baseline, Payload: resp,
+				// v4 W1.2 (H-02): independent baseline re-fetch — a stale or
+				// tampered cached baseline gets discarded by the pipeline
+				RefetchBaseline: func(rctx context.Context) (*core.Probe, error) { return get("1") },
 				Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, payloadURL) },
 				Reasoning: []string{
 					fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped", p.name, p.u, role),
@@ -436,6 +439,8 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 					Description: "The server returns different content for a true vs false SQL condition (confirmed twice, beyond this target's own response noise), and the true response matches the normal page.",
 					Remediation: "Use parameterized queries; never interpolate user input into SQL.",
 					Baseline:    baseline, Payload: trueResp,
+					// v4 W1.2 (H-02): independent baseline re-fetch
+					RefetchBaseline: func(rctx context.Context) (*core.Probe, error) { return get("1") },
 					Deterministic: true, Prior: 0.85,
 					Reasoning: []string{
 						fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped", p.name, p.u, role),

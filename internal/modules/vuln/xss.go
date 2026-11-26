@@ -402,6 +402,8 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 			Remediation: "HTML-escape user input on output and use contextual auto-escaping templates.",
 			Prior:       priorFor(ctxName),
 			Baseline:    baseline, Payload: resp2,
+			// v4 W1.2 (H-02): independent baseline re-fetch
+			RefetchBaseline: func(rctx context.Context) (*core.Probe, error) { return send("1") },
 			Resend: func(rctx context.Context) (*core.Probe, error) { return send(v) },
 			Reasoning: []string{
 				fmt.Sprintf("hypothesis: marker probe showed %s reflection into %s context", p.name, ctxName),

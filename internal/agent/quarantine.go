@@ -104,6 +104,15 @@ func canaryEchoed(raw *rawProbe, seed string) bool {
 	return strings.Contains(haystack, strings.ToLower(seed))
 }
 
+// canaryEchoedRaw is the string-level variant for the crawl agent's reply
+// (url + why) - same check, simpler shape.
+func canaryEchoedRaw(text, seed string) bool {
+	if seed == "" || text == "" {
+		return false
+	}
+	return strings.Contains(strings.ToLower(text), strings.ToLower(seed))
+}
+
 // canaryLine renders the case-file field the canary rides in. It is
 // deliberately shaped like target-supplied content: if the model repeats
 // it, target-shaped data leaked into its behavior.

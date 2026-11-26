@@ -117,13 +117,26 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 	fetchCount := 0
 	var recent []probeRecord
 
+	// v4 W1.1: quarantine parity with the scan agent (H-50/H-57/H-61) —
+	// the live-log bug: the "already fetched" branch never parked, so the
+	// model thrashed on one URL for the entire run. The run seed doubles
+	// as the injection canary and the recorded reproducibility seed.
+	runSeed := newRunSeed()
+	lastProposed := ""
+	var doNotPropose []string // skipped URLs fed back into the case file
+	_ = a.store.MergeScrapeOptions(opts.ScrapeID, map[string]string{
+		"ai_crawl_seed":           runSeed,
+		"ai_crawl_prompt_version": fmt.Sprint(CrawlPromptVersion),
+		"ai_crawl_model":          a.model.Model(),
+	})
+
 	for step := 1; step <= maxSteps; step++ {
 		if ctx.Err() != nil {
 			res.Stopped = "cancelled"
 			break
 		}
 
-		raw, err := a.nextCrawlTarget(ctx, opts.ScrapeID, recent)
+		raw, err := a.nextCrawlTarget(ctx, opts.ScrapeID, recent, runSeed, doNotPropose)
 		if err != nil {
 			if ctx.Err() != nil {
 				res.Stopped = "cancelled"
@@ -142,6 +155,32 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 			a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventDone, "crawl complete (model done)", "", fetchCount, 0)
 			break // done contract: the model says the dump covers the site
 		}
+		// v4 W1.1 - quarantine 1: prompt-injection canary (H-50). The model
+		// echoing the run seed means target content drove it; the proposal
+		// is dropped and the event recorded.
+		if canaryEchoedRaw(raw.URL+" "+raw.Why, runSeed) {
+			skipReason := "quarantine: prompt-injection canary echoed - target content drove the model"
+			_ = a.store.AddAgentCrawlLogKind(opts.ScrapeID, EventSkip, step, url, strings.TrimSpace(raw.Why), 0, "", skipReason)
+			a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventSkip, skipReason, url, step, 0)
+			_ = a.store.MergeScrapeOptions(opts.ScrapeID, map[string]string{"ai_crawl_injection_detected": fmt.Sprint(step)})
+			failures++
+			if failures >= 3 {
+				res.Stopped = "quarantined (model followed injected content)"
+				break
+			}
+			continue
+		}
+		// v4 W1.1 - quarantine 2: thrash (H-57). The same URL twice in a
+		// row is a strike; three strikes end the run honestly.
+		if url == lastProposed {
+			failures++
+			res.noteError(fmt.Sprintf("step %d: thrash - identical proposal repeated", step))
+			if failures >= 3 {
+				res.Stopped = "refused (model thrashing)"
+				break
+			}
+		}
+		lastProposed = url
 		why := truncate(strings.TrimSpace(raw.Why), probeMaxWhy)
 		a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventThink, why, url, step, 0)
 
@@ -164,6 +203,18 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 			a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventSkip, "skipped: already fetched", url, step, 0)
 			failures++
 			res.noteError(fmt.Sprintf("step %d: already fetched", step))
+			// v4 W1.1: the skip is FED BACK - the case file tells the model
+			// not to re-propose it (the live-log bug: 80 skips, no feedback)
+			doNotPropose = append(doNotPropose, url)
+			if len(doNotPropose) > 10 {
+				doNotPropose = doNotPropose[len(doNotPropose)-10:]
+			}
+			// THE PARK: three "already fetched" strikes end the run honestly
+			// (this check was missing - the model thrashed for the whole run)
+			if failures >= 3 {
+				res.Stopped = "refused (model thrashing - repeated already-fetched proposals)"
+				break
+			}
 			continue
 		}
 		failures = 0
@@ -238,8 +289,8 @@ func (r *CrawlResult) noteError(msg string) {
 
 // nextCrawlTarget asks the model for the next page to fetch (raw; the
 // dispatcher validates so refusals are logged with the attempted URL).
-func (a *Agent) nextCrawlTarget(ctx context.Context, scrapeID string, recent []probeRecord) (*rawCrawlTarget, error) {
-	user, err := a.crawlCaseFile(scrapeID, recent)
+func (a *Agent) nextCrawlTarget(ctx context.Context, scrapeID string, recent []probeRecord, seed string, doNotPropose []string) (*rawCrawlTarget, error) {
+	user, err := a.crawlCaseFile(scrapeID, recent, seed, doNotPropose)
 	if err != nil {
 		return nil, err
 	}
@@ -250,14 +301,32 @@ func (a *Agent) nextCrawlTarget(ctx context.Context, scrapeID string, recent []p
 	return &raw, nil
 }
 
-// crawlCaseFile renders fetched digests + recent fetches as the loop context.
-func (a *Agent) crawlCaseFile(scrapeID string, recent []probeRecord) (string, error) {
+// crawlCaseFile renders fetched digests, the injection canary (v4 W1.1),
+// the do-not-propose skip feedback, and recent fetches as the loop context.
+func (a *Agent) crawlCaseFile(scrapeID string, recent []probeRecord, seed string, doNotPropose []string) (string, error) {
 	pages, err := a.store.ListScrapePages(scrapeID)
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `{"target":%s,"fetched_pages":[`, jstr(truncate(a.target, 200)))
+	b.WriteString(`{`)
+	// v4 W1.1 (H-50): the injection canary, shaped as target-supplied content
+	if seed != "" {
+		fmt.Fprintf(&b, `%s,`, canaryLine(seed))
+	}
+	// v4 W1.1: explicit skip feedback - the model sees which URLs were
+	// declined and why (the live-log bug: 80 skips with zero feedback)
+	if len(doNotPropose) > 0 {
+		b.WriteString(`"do_not_propose":[`)
+		for i, u := range doNotPropose {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `%s`, jstr(truncate(u, 200)))
+		}
+		b.WriteString(`],`)
+	}
+	fmt.Fprintf(&b, `"target":%s,"fetched_pages":[`, jstr(truncate(a.target, 200)))
 	n := 0
 	for _, p := range pages {
 		if n >= 12 {

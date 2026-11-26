@@ -131,6 +131,10 @@ func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) erro
 			Remediation: "Validate outbound URLs server-side against an allowlist; block link-local and file schemes.",
 			Prior:       0.85,
 			Baseline:    baseline, Payload: resp,
+			// v4 W1.2 (H-02): independent baseline re-fetch
+			RefetchBaseline: func(rctx context.Context) (*core.Probe, error) {
+				return mc.FetchScoped(rctx, removeParam(u, name))
+			},
 			Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, probeURL) },
 			Reasoning: []string{
 				fmt.Sprintf("hypothesis: %s %q is a server-side fetch candidate (role-based targeting)", name, u),

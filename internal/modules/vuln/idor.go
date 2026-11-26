@@ -91,7 +91,7 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 	}
 
 	var first, second *core.Probe
-	var secondVal string
+	var firstVal, secondVal string
 	for _, v := range vals {
 		if !mc.CanRequest(ctx) {
 			break
@@ -106,6 +106,7 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 		}
 		if first == nil {
 			first = resp
+			firstVal = v
 		} else if second == nil {
 			second = resp
 			secondVal = v
@@ -157,6 +158,11 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 		Remediation: "Enforce object-level authorization: check the requester owns the object before returning it.",
 		Prior:       prior,
 		Baseline:    first, Payload: second,
+		// v4 W1.2 (H-02): independent baseline re-fetch (re-fetch the first
+		// observed object id through the same param)
+		RefetchBaseline: func(rctx context.Context) (*core.Probe, error) {
+			return mc.FetchScoped(rctx, setParam(u, name, firstVal))
+		},
 		Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, probeURL) },
 		Reasoning: []string{
 			fmt.Sprintf("hypothesis: %s %q (role %s) identifies objects; probed %v", name, u, role, vals),

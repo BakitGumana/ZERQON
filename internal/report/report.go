@@ -514,10 +514,11 @@ func ProofTierFor(f storage.Finding) ProofTier {
 }
 
 // isStructuralModule: modules whose checks are single-observation by
-// construction (missing header, exposed file, DNS-only).
+// construction (missing header, exposed file, DNS-only, verb tampering).
 func isStructuralModule(module string) bool {
 	switch module {
-	case "headers", "exposed_files", "email_security", "dns", "tech", "takeover", "tls":
+	case "headers", "exposed_files", "email_security", "dns", "tech",
+		"takeover", "tls", "method_override", "websocket", "api_discovery":
 		return true
 	}
 	return false
