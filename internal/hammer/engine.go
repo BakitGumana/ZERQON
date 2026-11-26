@@ -75,9 +75,9 @@ const (
 
 // Rule is one matcher/filter. All rules are ANDed. Scopes alias ffuf's
 // flags: status (-mc), size (-fs), words (-fw), lines (-fl), regex (-mr),
-// time (-mt). size/words/lines accept "n" or a "min-max" range (ranges are
-// what auto-calibration emits). status_class ("2xx".."5xx") and the ranges
-// are internal-but-harmless extensions used by -ac.
+// time (-mt). size/words/lines accept "n" or a "min-max" range.
+// status_class ("2xx".."5xx") and "calib" (the compound class+size-band
+// auto-calibration filter -ac emits) are internal extensions.
 type Rule struct {
 	Scope  string `json:"scope"`
 	Value  string `json:"value"`
@@ -176,6 +176,17 @@ func (e *Engine) Progress() (total, done, matched, errors int64) {
 
 // Stopped reports whether a stop condition (-sa/-sf/-se) fired during Run.
 func (e *Engine) Stopped() bool { return e.state.stopped.Load() }
+
+// Plan validates the job's inputs (wordlists, mode, caps) and returns the
+// planned request count without running — launch-time validation for the
+// API and CLI.
+func (j *Job) Plan() (int, error) {
+	combos, err := j.planCombos()
+	if err != nil {
+		return 0, err
+	}
+	return len(combos), nil
+}
 
 // planCombos materializes the input combinations for the job's mode, with
 // the extension matrix (ffuf -e) expanded in: every combo is re-issued with
@@ -671,6 +682,20 @@ func ruleApplies(rule Rule, r Result, body []byte) bool {
 		return false
 	case "status_class":
 		return classOf(r.Status) == strings.ToLower(strings.TrimSpace(rule.Value))
+	case "calib":
+		// auto-calibration compound filter: "class=4xx,size=21-28" —
+		// the response is noise when BOTH the status class and the body
+		// size band match the calibration shape
+		class, band := "", "0-0"
+		for _, part := range strings.Split(rule.Value, ",") {
+			if strings.HasPrefix(part, "class=") {
+				class = strings.TrimPrefix(part, "class=")
+			}
+			if strings.HasPrefix(part, "size=") {
+				band = strings.TrimPrefix(part, "size=")
+			}
+		}
+		return classOf(r.Status) == class && inRange(r.Size, band)
 	case "size":
 		return inRange(r.Size, rule.Value)
 	case "words":
@@ -755,14 +780,20 @@ func (e *Engine) calibrate(ctx context.Context, client *http.Client) ([]Rule, er
 	sort.Ints(sizes)
 	median := sizes[len(sizes)/2]
 	class := classOf(shapes[len(shapes)/2].status)
-	var out []Rule
-	out = append(out, Rule{Scope: "status_class", Value: class, Action: "filter"})
+	// ONE compound rule: a response is noise only when it matches the
+	// calibration shape on BOTH dimensions (same status class AND body
+	// size within ±15% of the median). Two independent rules would let
+	// the size band swallow real hits of a different status class.
+	floor, ceil := 0, 0
 	if median > 0 {
-		floor := median * 85 / 100
-		ceil := median * 115 / 100
-		out = append(out, Rule{Scope: "size", Value: fmt.Sprintf("%d-%d", floor, ceil), Action: "filter"})
+		floor = median * 85 / 100
+		ceil = median * 115 / 100
 	}
-	return out, nil
+	return []Rule{{
+		Scope:  "calib",
+		Value:  fmt.Sprintf("class=%s,size=%d-%d", class, floor, ceil),
+		Action: "filter",
+	}}, nil
 }
 
 // readBody drains a response body with the 2 MiB analysis cap.
