@@ -20,7 +20,6 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -811,24 +810,6 @@ func excerpt(b []byte) string {
 		s = s[:200]
 	}
 	return s
-}
-
-// ReadWordlistFile loads one word-per-line wordlist (ffuf -w format,
-// including "path:KEYWORD" bindings resolved by the caller).
-func ReadWordlistFile(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var words []string
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimRight(line, "\r")
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		words = append(words, line)
-	}
-	return words, nil
 }
 
 // rateLimiter paces request starts when -rate > 0: each taker reserves the

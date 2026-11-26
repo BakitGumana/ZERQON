@@ -78,6 +78,20 @@ func (s *Server) postHammerJob(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = hammer.ModeClusterbomb // ffuf default
 	}
+	// file-backed wordlists: the console sends the drop-folder NAME (never
+	// a path); the server reads the words itself, so lists dropped into the
+	// folder are launchable without pasting
+	for i := range body.Wordlists {
+		wl := &body.Wordlists[i]
+		if len(wl.Words) == 0 && wl.Path != "" {
+			words, rerr := hammer.ReadWordlistFile(filepath.Base(wl.Path))
+			if rerr != nil {
+				writeErr(w, http.StatusBadRequest, rerr.Error())
+				return
+			}
+			wl.Words = words
+		}
+	}
 	threads := body.Threads
 	if threads <= 0 {
 		threads = 40
@@ -442,25 +456,10 @@ func (s *Server) promoteHammerResult(w http.ResponseWriter, r *http.Request) {
 
 // ---- wordlists ----
 
-// WordlistDir is the operator wordlist folder (uploads + CLI -w reads).
-// ZERQON_WORDLIST_DIR overrides the location (tests, portable installs).
-func WordlistDir() string {
-	if p := os.Getenv("ZERQON_WORDLIST_DIR"); p != "" {
-		_ = os.MkdirAll(p, 0o755)
-		return p
-	}
-	if dir, err := os.UserConfigDir(); err == nil {
-		p := filepath.Join(dir, "zerqon", "wordlists")
-		_ = os.MkdirAll(p, 0o755)
-		return p
-	}
-	_ = os.MkdirAll("wordlists", 0o755)
-	return "wordlists"
-}
-
-// listHammerWordlists returns the wordlist folder's files (name, bytes, lines).
+// listHammerWordlists returns the wordlist drop folder's files (name,
+// bytes, usable word count) plus the built-in starter lists.
 func (s *Server) listHammerWordlists(w http.ResponseWriter, r *http.Request) {
-	dir := WordlistDir()
+	dir := hammer.WordlistDir()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"wordlists": []any{}})
@@ -482,12 +481,16 @@ func (s *Server) listHammerWordlists(w http.ResponseWriter, r *http.Request) {
 		}
 		lines := 0
 		if data, rerr := os.ReadFile(filepath.Join(dir, e.Name())); rerr == nil {
-			lines = strings.Count(strings.TrimRight(string(data), "\n"), "\n") + 1
+			lines = hammer.CountWords(string(data))
 		}
 		out = append(out, wl{Name: e.Name(), Bytes: info.Size(), Lines: lines})
 	}
 	sort.Slice(out, func(i, k int) bool { return out[i].Name < out[k].Name })
-	writeJSON(w, http.StatusOK, map[string]any{"wordlists": out, "dir": dir})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"wordlists": out,
+		"dir":       dir,
+		"defaults":  hammer.DefaultWordlists(),
+	})
 }
 
 // uploadHammerWordlist stores an uploaded wordlist (one word per line,
@@ -518,7 +521,7 @@ func (s *Server) uploadHammerWordlist(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "empty wordlist")
 		return
 	}
-	if err := os.WriteFile(filepath.Join(WordlistDir(), name), data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(hammer.WordlistDir(), name), data, 0o600); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

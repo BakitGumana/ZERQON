@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -62,6 +63,37 @@ var hammerOpts struct {
 	out               string
 	outFormat         string
 	scanID            string // zerqon extension: linked scan for console promotion
+	lists             bool   // list available wordlists and exit
+}
+
+// runHammerLists seeds the starter wordlists and prints everything
+// available in the drop folder (--lists discovery).
+func runHammerLists() error {
+	seeded := hammer.SeedDefaults()
+	dir := hammer.WordlistDir()
+	fmt.Printf("wordlist drop folder: %s\n", dir)
+	fmt.Println("drop any .txt file here (one word per line, # comments) —")
+	fmt.Println("it appears in the console and works with: zerqon hammer -w name.txt")
+	if len(seeded) > 0 {
+		fmt.Printf("\nseeded %d starter list(s) on this run:\n", len(seeded))
+		for _, s := range seeded {
+			fmt.Printf("  + %s\n", s)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err == nil {
+		fmt.Println("\navailable:")
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".txt") {
+				continue
+			}
+			data, rerr := os.ReadFile(filepath.Join(dir, e.Name()))
+			if rerr != nil {
+				continue
+			}
+			fmt.Printf("  %-28s %5d words\n", e.Name(), hammer.CountWords(string(data)))
+		}
+	}
+	return nil
 }
 
 var hammerCmd = &cobra.Command{
@@ -79,6 +111,13 @@ here are persisted and visible there).`,
 }
 
 func runHammer(cmd *cobra.Command, _ []string) error {
+	// --lists: discovery — seed starters, print the drop folder, exit
+	if hammerOpts.lists {
+		return runHammerLists()
+	}
+	// seed the starter lists so `-w admin-panels.txt` works out of the box
+	_ = hammer.SeedDefaults()
+
 	job := hammer.Job{
 		Name:              "cli",
 		Template:          hammer.Template{Method: hammerOpts.method, Body: hammerOpts.data},
@@ -411,5 +450,6 @@ func init() {
 	f.StringVarP(&hammerOpts.out, "out", "o", "", "write matched results to this file")
 	f.StringVar(&hammerOpts.outFormat, "of", "json", "export format: json | csv | md")
 	f.StringVar(&hammerOpts.scanID, "scan", "", "link to a scan id so console promotion works")
+	f.BoolVar(&hammerOpts.lists, "lists", false, "list available wordlists (seeds the built-in starters) and exit")
 	rootCmd.AddCommand(hammerCmd)
 }

@@ -1204,7 +1204,7 @@ export const api = {
     name?: string;
     target: string;
     template: { method: string; url: string; body?: string; raw?: string; use_raw?: boolean };
-    wordlists: Array<{ keyword: string; name?: string; words: string[] }>;
+    wordlists: Array<{ keyword: string; name?: string; path?: string; words: string[] }>;
     mode: string;
     rules?: Array<{ scope: string; value: string; action: string }>;
     extensions?: string[];
@@ -1227,7 +1227,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ job_id: jobID, result_id: resultID }),
     }),
-  hammerWordlists: () => req<{ wordlists: HammerWordlistFile[] | null; dir: string }>("/api/hammer/wordlists"),
+  hammerWordlists: () => req<{ wordlists: HammerWordlistFile[] | null; dir: string; defaults?: Array<{ name: string; words: number }> }>("/api/hammer/wordlists"),
   uploadHammerWordlist: (name: string, text: string) =>
     req<{ name: string }>(`/api/hammer/wordlists?name=${encodeURIComponent(name)}`, {
       method: "POST",

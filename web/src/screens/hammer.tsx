@@ -14,6 +14,10 @@ const MODES = [
   { value: "sniper", label: "Sniper — one word, every position" },
 ];
 
+// the shipped extension preset (also on disk as extensions-common.txt):
+// web/script/archive/config extensions worth fuzzing beyond the original word
+const COMMON_EXTENSIONS = ".php,.php3,.php4,.php5,.php7,.phtml,.phps,.inc,.bak,.old,.orig,.save,.swp,.txt,.md,.json,.xml,.yml,.yaml,.ini,.conf,.config,.env,.sql,.db,.sqlite,.zip,.tar,.tar.gz,.tgz,.rar,.7z,.gz,.bz2,.js,.jsx,.ts,.map,.css,.html,.htm,.aspx,.asp,.jsp,.do,.action,.cgi,.pl,.py,.rb,.sh,.log,.csv,.xls,.xlsx,.pdf,.doc,.docx,.rtf";
+
 const STATUS_CHIP: Record<string, string> = {
   "running": "chip info",
   "done": "chip ok",
@@ -87,7 +91,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
   const [matchedOnly, setMatchedOnly] = useState(false);
   const [counts, setCounts] = useState<{ matched: number; total: number }>({ matched: 0, total: 0 });
   const [wordlists, setWordlists] = useState<HammerWordlistFile[]>([]);
-  const [fileWords, setFileWords] = useState<string[]>([]);
+  const [wordlistDir, setWordlistDir] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const sinceRef = useRef(0);
@@ -102,7 +106,17 @@ export function HammerScreen(props: { scans: Scan[] }) {
 
   const refreshWordlists = useCallback(async () => {
     const out = await api.hammerWordlists().catch(() => null);
-    if (out?.wordlists) setWordlists(out.wordlists);
+    if (out?.wordlists) {
+      setWordlists(out.wordlists);
+      setWordlistDir(out.dir);
+      // default the picker to a sensible starter once the list lands
+      setForm((f) => {
+        if (f.source === "file" && !f.file && out.wordlists!.length > 0) {
+          return { ...f, file: out.wordlists![0].name };
+        }
+        return f;
+      });
+    }
   }, []);
 
   useEffect(() => { void refreshJobs(); void refreshWordlists(); }, [refreshJobs, refreshWordlists]);
@@ -132,19 +146,18 @@ export function HammerScreen(props: { scans: Scan[] }) {
   const launch = async () => {
     setErr("");
     if (!form.url.trim()) { setErr("a URL template is required (FUZZ marks the position)"); return; }
-    // inline words come from the textarea; file mode uses the words kept
-    // in memory from the upload (the file is also stored server-side for
-    // CLI -w reuse)
-    const words = form.source === "inline" ? parseWords(form.words) : fileWords;
-    if (words.length === 0) {
-      setErr(form.source === "inline" ? "the wordlist is empty" : "upload a wordlist first");
+    // inline words come from the textarea; file mode names a list from the
+    // drop folder — the server reads the words itself (lists dropped into
+    // the folder are launchable without pasting)
+    const wordlists = form.source === "inline"
+      ? [{ keyword: "FUZZ", name: "inline", words: parseWords(form.words) }]
+      : [{ keyword: "FUZZ", name: form.file, path: form.file, words: [] }];
+    if (form.source === "inline" && wordlists[0].words.length === 0) {
+      setErr("the wordlist is empty");
       return;
     }
-    // file-backed lists: the server reads the words server-side when the
-    // API carries a path — v4.5 keeps uploads + CLI on the same folder, so
-    // the console sends inline words only; file mode asks for a paste.
-    if (form.source === "file") {
-      setErr("file mode stores lists for the CLI; the console runs inline words — switch to Inline to launch");
+    if (form.source === "file" && !form.file) {
+      setErr("pick a wordlist from the drop folder (or upload one)");
       return;
     }
     setBusy(true);
@@ -153,7 +166,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
         name: form.name.trim() || "hammer",
         target: form.url.trim(),
         template: { method: form.method, url: form.url.trim() },
-        wordlists: [{ keyword: "FUZZ", name: form.source === "inline" ? "inline" : form.file, words }],
+        wordlists,
         mode: form.mode,
         rules: rulesOf(form.matchStatus),
         extensions: parseExtensions(form.extensions),
@@ -206,14 +219,14 @@ export function HammerScreen(props: { scans: Scan[] }) {
 
   const uploadFile = async (file: globalThis.File) => {
     const text = await file.text();
-    const words = parseWords(text);
-    if (words.length === 0) { showToast("the file has no usable words"); return; }
-    setFileWords(words);
+    const count = text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).length;
+    if (count === 0) { showToast("the file has no usable words"); return; }
     try {
       await api.uploadHammerWordlist(file.name, text);
       await refreshWordlists();
       set("file", file.name);
-      showToast(`wordlist ${file.name} stored (${words.length} words)`);
+      set("source", "file");
+      showToast(`wordlist ${file.name} stored (${count} words)`);
     } catch (e) { showToast(String(e instanceof Error ? e.message : e)); }
   };
 
@@ -276,7 +289,13 @@ export function HammerScreen(props: { scans: Scan[] }) {
               onChange={(e) => set("rate", Math.max(0, Number(e.target.value) || 0))} style={{ width: "100%" }} />
           </div>
           <div>
-            <label className="set-card-label">Extensions (-e, comma separated)</label>
+            <label className="set-card-label">
+              Extensions (-e, comma separated)
+              <button type="button" className="btn-ghost small" style={{ marginLeft: 8 }}
+                onClick={() => set("extensions", COMMON_EXTENSIONS)} title="fill the shipped extension preset">
+                common preset
+              </button>
+            </label>
             <input className="mono" value={form.extensions} onChange={(e) => set("extensions", e.target.value)}
               placeholder=".php,.bak" style={{ width: "100%" }} />
           </div>
@@ -295,12 +314,20 @@ export function HammerScreen(props: { scans: Scan[] }) {
           </div>
         ) : (
           <div style={{ marginTop: 12 }}>
-            <label className="set-card-label">Upload a wordlist (≤ 10 MB, one word per line — stored for CLI -w too)</label>
-            <input type="file" accept=".txt" className="mono" style={{ fontSize: 12 }}
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadFile(f); }} />
-            {wordlists.length > 0 && (
+            <label className="set-card-label">Wordlist from the drop folder</label>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <div style={{ minWidth: 260 }}>
+                <Select value={form.file} onChange={(v) => set("file", v)}
+                  options={wordlists.map((w) => ({ value: w.name, label: `${w.name} (${w.lines} words)` }))}
+                  placeholder={wordlists.length === 0 ? "drop folder is empty" : "- pick a list -"} />
+              </div>
+              <input type="file" accept=".txt" className="mono" style={{ fontSize: 12 }}
+                title="add a new list to the drop folder"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadFile(f); }} />
+            </div>
+            {wordlistDir && (
               <p className="mono muted small" style={{ margin: "6px 0 0" }}>
-                stored: {wordlists.map((w) => `${w.name} (${w.lines})`).join(" · ")}
+                drop folder: {wordlistDir} — drop any .txt there (one word per line) and it appears here
               </p>
             )}
           </div>

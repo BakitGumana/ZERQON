@@ -26,6 +26,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/detection"
 	"github.com/IloveSinigang666/zerqon/internal/engine"
+	"github.com/IloveSinigang666/zerqon/internal/hammer"
 	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 	"github.com/IloveSinigang666/zerqon/internal/notify"
 	"github.com/IloveSinigang666/zerqon/internal/oob"
@@ -1433,6 +1434,9 @@ func (s *Server) ListenAndServe(addr string) error {
 	_ = s.Store.FailStaleWebRunningScans()
 	// HAMMER jobs run in-process too: stale running rows are stopped rows
 	_ = s.Store.FailStaleHammerJobs()
+	// HAMMER starter wordlists: seeded once into the drop folder, never
+	// overwriting an operator's edited copy
+	_ = hammer.SeedDefaults()
 	fmt.Printf("console: http://%s\n", addr)
 	return http.ListenAndServe(addr, s.Handler())
 }

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -330,6 +332,70 @@ func TestHammerWordlistUploadAndList(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&listed)
 	if len(listed.Wordlists) != 1 || listed.Wordlists[0].Name != "custom.txt" || listed.Wordlists[0].Lines != 3 {
 		t.Fatalf("wordlist list: %+v", listed.Wordlists)
+	}
+}
+
+func TestHammerLaunchWithDropFolderList(t *testing.T) {
+	target := hammerTarget(t)
+	defer target.Close()
+	api, _ := hammerAPI(t)
+	t.Setenv("ZERQON_WORDLIST_DIR", t.TempDir())
+
+	// a list dropped into the folder launches by NAME only — the server
+	// reads the words itself (the placeholder promise: drop a file, use it)
+	drop := os.Getenv("ZERQON_WORDLIST_DIR")
+	if err := os.WriteFile(filepath.Join(drop, "mylist.txt"), []byte("admin\nmiss1\nmiss2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{
+		"name":   "drop-folder job",
+		"target": target.URL,
+		"template": map[string]any{
+			"method": "GET",
+			"url":    target.URL + "/FUZZ",
+		},
+		"wordlists": []map[string]any{
+			{"keyword": "FUZZ", "name": "mylist.txt", "path": "mylist.txt", "words": []string{}},
+		},
+		"mode":    "sniper",
+		"threads": 4,
+		"rules": []map[string]any{
+			{"scope": "status", "value": "200", "action": "match"},
+		},
+	}
+	b, _ := json.Marshal(body)
+	resp, err := api.Client().Post(api.URL+"/api/hammer/jobs", "application/json", strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("path-only launch refused: %d", resp.StatusCode)
+	}
+	var launched struct {
+		ID string `json:"id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&launched)
+	final := waitHammerDone(t, api, launched.ID)
+	if final.Job.Status != "done" || final.Job.Total != 3 {
+		t.Fatalf("drop-folder job: status=%s total=%d (want done/3)", final.Job.Status, final.Job.Total)
+	}
+	if final.MatchedCount != 1 {
+		t.Fatalf("drop-folder job matched %d (want 1)", final.MatchedCount)
+	}
+
+	// a path that escapes the drop folder is refused
+	body["wordlists"] = []map[string]any{
+		{"keyword": "FUZZ", "name": "evil", "path": "..\\..\\secrets.txt", "words": []string{}},
+	}
+	b, _ = json.Marshal(body)
+	resp2, err := api.Client().Post(api.URL+"/api/hammer/jobs", "application/json", strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode == 201 {
+		t.Fatal("traversal path accepted for a wordlist")
 	}
 }
 
