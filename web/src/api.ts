@@ -588,6 +588,43 @@ export function authedURL(path: string): string {
   return path + sep + tokenQS();
 }
 
+// ---- HAMMER (v4.5): operator-driven fuzzing ----
+
+export type HammerJob = {
+  id: string;
+  name: string;
+  target: string;
+  mode: string;
+  threads: number;
+  rate: number;
+  scan_id?: string;
+  status: "running" | "done" | "stopped" | "failed";
+  total: number;
+  done: number;
+  errors: number;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+export type HammerResultRow = {
+  id: number;
+  job_id: string;
+  position: number;
+  url: string;
+  keyword_values: string;
+  status: number;
+  size: number;
+  words: number;
+  lines: number;
+  time_ms: number;
+  matched: boolean;
+  excerpt?: string;
+  location?: string;
+  created_at?: string | null;
+};
+
+export type HammerWordlistFile = { name: string; bytes: number; lines: number };
+
 // ---- standalone website scraper (docs/scraper-plan.md) ----
 
 export type PrefixCoverage = {
@@ -1155,4 +1192,46 @@ export const api = {
     }),
   clearScrapeAgent: (id: string) =>
     req<{ scrape_id: string; deleted: number }>(`/api/scrapes/${id}/agent`, { method: "DELETE" }),
+
+  // ---- HAMMER (v4.5): operator-driven fuzzing; results are records ----
+
+  hammerJobs: () => req<{ jobs: HammerJob[] | null }>("/api/hammer/jobs"),
+  hammerJob: (id: string, qs: string) =>
+    req<{ job: HammerJob; results: HammerResultRow[] | null; matched_count: number; total_count: number }>(
+      `/api/hammer/jobs/${id}${qs}`,
+    ),
+  launchHammer: (body: {
+    name?: string;
+    target: string;
+    template: { method: string; url: string; body?: string; raw?: string; use_raw?: boolean };
+    wordlists: Array<{ keyword: string; name?: string; words: string[] }>;
+    mode: string;
+    rules?: Array<{ scope: string; value: string; action: string }>;
+    extensions?: string[];
+    autocalibrate?: boolean;
+    recursion?: boolean;
+    recursion_depth?: number;
+    recursion_strategy?: string;
+    threads: number;
+    rate: number;
+    follow_redirects?: boolean;
+    insecure?: boolean;
+    scan_id?: string;
+  }) => req<HammerJob>("/api/hammer/jobs", { method: "POST", body: JSON.stringify(body) }),
+  stopHammer: (id: string) =>
+    req<HammerJob>(`/api/hammer/jobs/${id}/stop`, { method: "POST", body: JSON.stringify({}) }),
+  deleteHammer: (id: string) => req<{ deleted: string }>(`/api/hammer/jobs/${id}`, { method: "DELETE" }),
+  // export/promote/wordlists: promote is JSON; export uses authedURL (download)
+  promoteHammer: (jobID: string, resultID: number) =>
+    req<{ finding_id: string }>("/api/hammer/promote", {
+      method: "POST",
+      body: JSON.stringify({ job_id: jobID, result_id: resultID }),
+    }),
+  hammerWordlists: () => req<{ wordlists: HammerWordlistFile[] | null; dir: string }>("/api/hammer/wordlists"),
+  uploadHammerWordlist: (name: string, text: string) =>
+    req<{ name: string }>(`/api/hammer/wordlists?name=${encodeURIComponent(name)}`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: text,
+    }),
 };

@@ -12,6 +12,7 @@ import { ReasoningScreen } from "./screens/reasoning";
 import { CompareScreen } from "./screens/compare";
 import { SettingsScreen } from "./screens/settings";
 import { ScraperScreen } from "./screens/scraper";
+import { HammerScreen } from "./screens/hammer";
 import { RepeaterScreen } from "./screens/repeater";
 import { HistoryScreen } from "./screens/history";
 import { AIScreen } from "./screens/ai";
@@ -1247,6 +1248,8 @@ export default function App() {
             onOpenAgents={() => setScreen("agents")}
           />
         )}
+
+        {screen === "hammer" && <HammerScreen scans={scans} />}
 
         {screen === "ai" && (
           <AIScreen
