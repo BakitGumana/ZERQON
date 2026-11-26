@@ -360,6 +360,50 @@ CREATE TABLE IF NOT EXISTS repeater_history (
 	created_at  DATETIME
 );
 CREATE INDEX IF NOT EXISTS idx_repeater_history ON repeater_history(tab_id, id);
+
+-- HAMMER (v4.5): operator-driven fuzz runs. Results are records, not
+-- findings — promotion is an explicit per-result operator action.
+CREATE TABLE IF NOT EXISTS hammer_jobs (
+	id          TEXT PRIMARY KEY,
+	name        TEXT,
+	target      TEXT NOT NULL,
+	template    TEXT,               -- JSON: parsed request template
+	wordlists   TEXT,               -- JSON: [{keyword,name,path,words}]
+	mode        TEXT,
+	rules       TEXT,               -- JSON: [{scope,value,action}]
+	extensions  TEXT,               -- JSON: [".php", ...]
+	autocalibrate INTEGER NOT NULL DEFAULT 0,
+	recursion_depth    INTEGER NOT NULL DEFAULT 0,
+	recursion_strategy TEXT,
+	threads     INTEGER NOT NULL DEFAULT 40,
+	rate        REAL NOT NULL DEFAULT 0,
+	scan_id     TEXT REFERENCES scans(id) ON DELETE SET NULL,
+	status      TEXT NOT NULL DEFAULT 'running', -- running | done | stopped | failed
+	total       INTEGER NOT NULL DEFAULT 0,
+	done        INTEGER NOT NULL DEFAULT 0,
+	errors      INTEGER NOT NULL DEFAULT 0,
+	started_at  DATETIME,
+	finished_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_hammer_jobs ON hammer_jobs(started_at);
+
+CREATE TABLE IF NOT EXISTS hammer_results (
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	job_id    TEXT NOT NULL REFERENCES hammer_jobs(id) ON DELETE CASCADE,
+	position  INTEGER,
+	url       TEXT,
+	keyword_values TEXT,            -- JSON map[Keyword]string
+	status    INTEGER,
+	size      INTEGER,
+	words     INTEGER,
+	lines     INTEGER,
+	time_ms   INTEGER,
+	matched   INTEGER NOT NULL DEFAULT 0,
+	excerpt   TEXT,
+	location  TEXT,
+	created_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_hammer_results_job ON hammer_results(job_id, matched);
 `
 	_, err := s.db.Exec(schema)
 	if err != nil {

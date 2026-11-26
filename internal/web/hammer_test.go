@@ -1,0 +1,383 @@
+package web
+
+// W3 API tests: job lifecycle (launch → progress → stop → re-launch),
+// results windowing, promotion to a suspected finding on the linked scan,
+// and wordlist upload/listing.
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
+)
+
+func hammerAPI(t *testing.T) (api *httptest.Server, st *storage.Store) {
+	t.Helper()
+	st, err := storage.OpenFile(t.TempDir() + "\\hammer.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := New(st, "")
+	api = httptest.NewServer(srv.Handler())
+	t.Cleanup(api.Close)
+	return api, st
+}
+
+func hammerTarget(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/admin") {
+			_, _ = w.Write([]byte("ADMIN PANEL SECRET CONTENT"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("nothing here, move along"))
+	}))
+}
+
+type hammerJobResp struct {
+	Job struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+		Total  int    `json:"total"`
+		Done   int    `json:"done"`
+		Errors int    `json:"errors"`
+		ScanID string `json:"scan_id"`
+	} `json:"job"`
+	Results []struct {
+		ID      int64  `json:"id"`
+		URL     string `json:"url"`
+		Status  int    `json:"status"`
+		Matched bool   `json:"matched"`
+	} `json:"results"`
+	MatchedCount int `json:"matched_count"`
+	TotalCount   int `json:"total_count"`
+}
+
+func waitHammerDone(t *testing.T, api *httptest.Server, id string) hammerJobResp {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(150 * time.Millisecond)
+		resp, err := api.Client().Get(api.URL + "/api/hammer/jobs/" + id)
+		if err != nil {
+			continue
+		}
+		var parsed hammerJobResp
+		_ = json.NewDecoder(resp.Body).Decode(&parsed)
+		resp.Body.Close()
+		switch parsed.Job.Status {
+		case "done", "stopped", "failed":
+			return parsed
+		}
+	}
+	t.Fatal("hammer job did not settle in 30s")
+	return hammerJobResp{}
+}
+
+func launchHammer(t *testing.T, api *httptest.Server, targetURL, scanID string, words []string) string {
+	t.Helper()
+	body := map[string]any{
+		"name":   "test job",
+		"target": targetURL,
+		"template": map[string]any{
+			"method": "GET",
+			"url":    targetURL + "/FUZZ",
+		},
+		"wordlists": []map[string]any{
+			{"keyword": "FUZZ", "name": "test", "words": words},
+		},
+		"mode":    "sniper",
+		"threads": 4,
+		"rules": []map[string]any{
+			{"scope": "status", "value": "200", "action": "match"},
+		},
+		"scan_id": scanID,
+	}
+	b, _ := json.Marshal(body)
+	resp, err := api.Client().Post(api.URL+"/api/hammer/jobs", "application/json", strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("launch: %d", resp.StatusCode)
+	}
+	var launched struct {
+		ID string `json:"id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&launched)
+	if launched.ID == "" {
+		t.Fatal("no job id returned")
+	}
+	return launched.ID
+}
+
+func TestHammerJobLifecycleAndWindowing(t *testing.T) {
+	target := hammerTarget(t)
+	defer target.Close()
+	api, _ := hammerAPI(t)
+
+	words := []string{"admin", "miss1", "miss2", "miss3"}
+	id := launchHammer(t, api, target.URL, "", words)
+	final := waitHammerDone(t, api, id)
+
+	if final.Job.Status != "done" {
+		t.Fatalf("status: %s", final.Job.Status)
+	}
+	if final.Job.Total != len(words) || final.Job.Done != len(words) {
+		t.Fatalf("counters: total=%d done=%d (want %d)", final.Job.Total, final.Job.Done, len(words))
+	}
+	if final.MatchedCount != 1 {
+		t.Fatalf("matched %d (want 1: only /admin answers 200)", final.MatchedCount)
+	}
+
+	// windowing: ?matched=1 narrows to the hit; ?since=<max id> is empty
+	resp, err := api.Client().Get(api.URL + "/api/hammer/jobs/" + id + "?matched=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matchedOnly hammerJobResp
+	_ = json.NewDecoder(resp.Body).Decode(&matchedOnly)
+	resp.Body.Close()
+	if len(matchedOnly.Results) != 1 || !strings.HasSuffix(matchedOnly.Results[0].URL, "/admin") {
+		t.Fatalf("matched window: %+v", matchedOnly.Results)
+	}
+	// cursor past the last row → empty window
+	resp, err = api.Client().Get(fmt.Sprintf("%s/api/hammer/jobs/%s?since=%d", api.URL, id, final.TotalCount))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after hammerJobResp
+	_ = json.NewDecoder(resp.Body).Decode(&after)
+	resp.Body.Close()
+	if len(after.Results) != 0 {
+		t.Fatalf("since-window not empty: %+v", after.Results)
+	}
+	// limit windows the front of the stream
+	resp, err = api.Client().Get(fmt.Sprintf("%s/api/hammer/jobs/%s?limit=2", api.URL, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var limited hammerJobResp
+	_ = json.NewDecoder(resp.Body).Decode(&limited)
+	resp.Body.Close()
+	if len(limited.Results) != 2 {
+		t.Fatalf("limit window: %d results (want 2)", len(limited.Results))
+	}
+
+	// stop path: a slow target, stopped mid-run → status "stopped", partial
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer slow.Close()
+	slowWords := make([]string, 20)
+	for i := range slowWords {
+		slowWords[i] = fmt.Sprintf("w%02d", i)
+	}
+	slowID := launchHammer(t, api, slow.URL, "", slowWords)
+	time.Sleep(700 * time.Millisecond)
+	stopResp, err := api.Client().Post(api.URL+"/api/hammer/jobs/"+slowID+"/stop", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopResp.Body.Close()
+	finalSlow := waitHammerDone(t, api, slowID)
+	if finalSlow.Job.Status != "stopped" {
+		t.Fatalf("stop: status %s", finalSlow.Job.Status)
+	}
+	if finalSlow.Job.Done >= 20 {
+		t.Fatalf("stop did not cut the run short (done=%d/20)", finalSlow.Job.Done)
+	}
+
+	// delete wipes the row (results cascade)
+	delReq, err := http.NewRequest(http.MethodDelete, api.URL+"/api/hammer/jobs/"+slowID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delResp, err := api.Client().Do(delReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delResp.Body.Close()
+	gone, err := api.Client().Get(api.URL + "/api/hammer/jobs/" + slowID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gone.Body.Close()
+	if gone.StatusCode != http.StatusNotFound {
+		t.Fatalf("deleted job still visible: %d", gone.StatusCode)
+	}
+}
+
+func TestHammerPromotionCreatesSuspectedFinding(t *testing.T) {
+	target := hammerTarget(t)
+	defer target.Close()
+	api, st := hammerAPI(t)
+
+	// a real scan row must exist — the FK enforces it
+	scanID := "scan-hammer-1"
+	if err := st.CreateScan(&core.ScanResult{
+		ID: scanID, Target: target.URL, Mode: "quick", Status: "completed",
+		StartedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	id := launchHammer(t, api, target.URL, scanID, []string{"admin", "miss1"})
+	final := waitHammerDone(t, api, id)
+	if len(final.Results) == 0 {
+		t.Fatal("no results recorded")
+	}
+	var hitID int64
+	for _, res := range final.Results {
+		if res.Matched {
+			hitID = res.ID
+		}
+	}
+	if hitID == 0 {
+		t.Fatal("no matched result to promote")
+	}
+
+	body := fmt.Sprintf(`{"job_id":%q,"result_id":%d}`, id, hitID)
+	resp, err := api.Client().Post(api.URL+"/api/hammer/promote", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("promote: %d", resp.StatusCode)
+	}
+	var promoted struct {
+		FindingID string `json:"finding_id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&promoted)
+	if promoted.FindingID == "" {
+		t.Fatal("no finding id")
+	}
+
+	// the finding lands on the linked scan as suspected / module hammer
+	fFindings, err := st.ListFindings(scanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range fFindings {
+		if f.ID == promoted.FindingID {
+			found = true
+			if f.Verdict != core.VerdictSuspected {
+				t.Fatalf("verdict: %s (want suspected)", f.Verdict)
+			}
+			if f.Module != "hammer" {
+				t.Fatalf("module: %s", f.Module)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("promoted finding not on the linked scan")
+	}
+
+	// promotion without a linked scan refuses
+	noScanID := launchHammer(t, api, target.URL, "", []string{"admin"})
+	finalNS := waitHammerDone(t, api, noScanID)
+	if len(finalNS.Results) == 0 {
+		t.Fatal("no results on scanless job")
+	}
+	body = fmt.Sprintf(`{"job_id":%q,"result_id":%d}`, noScanID, finalNS.Results[0].ID)
+	resp2, err := api.Client().Post(api.URL+"/api/hammer/promote", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusBadRequest {
+		t.Fatalf("scanless promotion accepted: %d", resp2.StatusCode)
+	}
+}
+
+func TestHammerWordlistUploadAndList(t *testing.T) {
+	t.Setenv("ZERQON_WORDLIST_DIR", t.TempDir())
+	api, _ := hammerAPI(t)
+
+	resp, err := api.Client().Post(api.URL+"/api/hammer/wordlists?name=custom.txt",
+		"text/plain", strings.NewReader("admin\nbackup\n.git\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 201 {
+		t.Fatalf("upload: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	resp, err = api.Client().Get(api.URL + "/api/hammer/wordlists")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var listed struct {
+		Wordlists []struct {
+			Name  string `json:"name"`
+			Lines int    `json:"lines"`
+		} `json:"wordlists"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&listed)
+	if len(listed.Wordlists) != 1 || listed.Wordlists[0].Name != "custom.txt" || listed.Wordlists[0].Lines != 3 {
+		t.Fatalf("wordlist list: %+v", listed.Wordlists)
+	}
+}
+
+func TestHammerLaunchValidation(t *testing.T) {
+	target := hammerTarget(t)
+	defer target.Close()
+	api, _ := hammerAPI(t)
+
+	// no template URL → 400
+	resp, err := api.Client().Post(api.URL+"/api/hammer/jobs", "application/json",
+		strings.NewReader(`{"wordlists":[{"keyword":"FUZZ","words":["a"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("missing template accepted: %d", resp.StatusCode)
+	}
+	// no wordlist → 400
+	resp, err = api.Client().Post(api.URL+"/api/hammer/jobs", "application/json",
+		strings.NewReader(fmt.Sprintf(`{"template":{"url":%q}}`, target.URL+"/FUZZ")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("missing wordlist accepted: %d", resp.StatusCode)
+	}
+	// absurd clusterbomb → 400 from the plan cap
+	big := make([]string, 1500)
+	for i := range big {
+		big[i] = fmt.Sprintf("w%d", i)
+	}
+	body := map[string]any{
+		"template": map[string]any{"url": target.URL + "/FUZZ"},
+		"wordlists": []map[string]any{
+			{"keyword": "FUZZ", "words": big},
+			{"keyword": "K2", "words": big},
+		},
+		"mode": "clusterbomb",
+	}
+	b, _ := json.Marshal(body)
+	resp, err = api.Client().Post(api.URL+"/api/hammer/jobs", "application/json", strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("2.25M-combo launch accepted: %d", resp.StatusCode)
+	}
+}

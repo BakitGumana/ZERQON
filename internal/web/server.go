@@ -48,6 +48,10 @@ type Server struct {
 	live    map[string]*core.EventBus     // running scans by id
 	cancels map[string]context.CancelFunc // cancel funcs for running scans
 
+	// HAMMER (v4.5): in-process fuzz jobs — cancel handles per job id
+	hammerMu      sync.Mutex
+	hammerCancels map[string]context.CancelFunc
+
 	// advisory analysis jobs (phase 1): one worker across the server —
 	// the local GPU is a shared resource
 	analysisMu  sync.Mutex
@@ -77,6 +81,7 @@ func NewWithToken(st *storage.Store, staticDir, token string) *Server {
 		live: map[string]*core.EventBus{}, cancels: map[string]context.CancelFunc{},
 		analyses: map[string]*analysisJob{}, scrapeJobs: map[string]*annotateJob{},
 		agentRuns: map[string]*agentRunJob{}, crawlJobs: map[string]*crawlJob{},
+		hammerCancels: map[string]context.CancelFunc{},
 		analysisSem: make(chan struct{}, 1),
 		agentHub:    newAgentHub(),
 	}
@@ -191,6 +196,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/scrapes/{id}/agent/stop", s.postScrapeAgentStop)
 	mux.HandleFunc("DELETE /api/scrapes/{id}/agent", s.deleteScrapeAgent)
 
+	// HAMMER (v4.5): operator-driven fuzzing — results are records,
+	// promotion to findings is an explicit per-result action
+	mux.HandleFunc("POST /api/hammer/jobs", s.postHammerJob)
+	mux.HandleFunc("GET /api/hammer/jobs", s.listHammerJobs)
+	mux.HandleFunc("GET /api/hammer/jobs/{id}", s.getHammerJob)
+	mux.HandleFunc("POST /api/hammer/jobs/{id}/stop", s.stopHammerJob)
+	mux.HandleFunc("DELETE /api/hammer/jobs/{id}", s.deleteHammerJob)
+	mux.HandleFunc("GET /api/hammer/jobs/{id}/export", s.exportHammerJob)
+	mux.HandleFunc("POST /api/hammer/promote", s.promoteHammerResult)
+	mux.HandleFunc("GET /api/hammer/wordlists", s.listHammerWordlists)
+	mux.HandleFunc("POST /api/hammer/wordlists", s.uploadHammerWordlist)
+
 	// local AI (phase 0): config + endpoint probe only — analysis is off
 	// unless explicitly enabled, and never changes an engine verdict
 	mux.HandleFunc("GET /api/llm", s.getLLMConfig)
@@ -225,7 +242,8 @@ func (s *Server) harden(next http.Handler) http.Handler {
 				writeErr(w, http.StatusForbidden, err.Error())
 				return
 			}
-			if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") &&
+				r.URL.Path != "/api/hammer/wordlists" { // raw word-per-line upload; CSRF still covered by checkOrigin
 				writeErr(w, http.StatusUnsupportedMediaType, "POST bodies must be application/json")
 				return
 			}
@@ -1413,6 +1431,8 @@ func (s *Server) ListenAndServe(addr string) error {
 	// cancel registration) - but only fail scans THIS server started;
 	// CLI scans may still be running in another process.
 	_ = s.Store.FailStaleWebRunningScans()
+	// HAMMER jobs run in-process too: stale running rows are stopped rows
+	_ = s.Store.FailStaleHammerJobs()
 	fmt.Printf("console: http://%s\n", addr)
 	return http.ListenAndServe(addr, s.Handler())
 }
