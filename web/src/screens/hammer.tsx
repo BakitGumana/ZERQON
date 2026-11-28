@@ -146,6 +146,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
   const [err, setErr] = useState("");
   const [termFilter, setTermFilter] = useState<TermFilter>("all");
   const [autoScroll, setAutoScroll] = useState(true);
+  const [loadingAll, setLoadingAll] = useState(false);
   const [clock, setClock] = useState(() => Date.now());
   const sinceRef = useRef(0);
   const termRef = useRef<HTMLDivElement>(null);
@@ -347,6 +348,37 @@ export function HammerScreen(props: { scans: Scan[] }) {
       await api.promoteHammer(selectedJob.id, r.id);
       showToast("promoted to a suspected finding");
     } catch (e) { showToast(String(e instanceof Error ? e.message : e)); }
+  };
+
+  // loadAll fetches the complete result set from the API (bypassing the
+  // live terminal's 800-row window) so the "matched only" checkbox works
+  // on the full dataset, not just what streamed while you watched.
+  const loadAll = async () => {
+    if (!selectedJob || loadingAll) return;
+    setLoadingAll(true);
+    try {
+      let cursor = 0;
+      const all: HammerResultRow[] = [];
+      // Loop until no more pages (API caps at 1000/page; large jobs need many pages)
+      for (let page = 0; page < 1000; page++) {
+        const out = await api.hammerJob(selectedJob.id, `?since=${cursor}&limit=1000`);
+        if (!out?.results?.length) break;
+        all.push(...out.results);
+        cursor = out.next_since ?? cursor;
+        if (!out.more) break;
+      }
+      if (all.length) {
+        // merge with existing, dedupe by id
+        const seen = new Set(results.map((r) => r.id));
+        const add = all.filter((r) => !seen.has(r.id));
+        setResults((cur) => [...cur, ...add]);
+        showToast(`loaded ${all.length} total records (${add.length} new)`);
+      }
+    } catch (e) {
+      showToast(String(e instanceof Error ? e.message : e));
+    } finally {
+      setLoadingAll(false);
+    }
   };
 
   const uploadFile = async (file: globalThis.File) => {
@@ -669,6 +701,14 @@ export function HammerScreen(props: { scans: Scan[] }) {
               <input type="checkbox" checked={matchedOnly} onChange={(e) => setMatchedOnly(e.target.checked)} />
               matched only
             </label>
+            <button
+              className="btn-ghost small"
+              onClick={loadAll}
+              disabled={loadingAll || !selectedJob || selectedJob.status === "running"}
+              title="Fetch all records from the API (bypasses the live terminal's 800-row window)"
+            >
+              {loadingAll ? "Loading…" : "Load all"}
+            </button>
             <span className="small">
               <a className="btn-ghost small" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=json`)} download>JSON</a>{" "}
               <a className="btn-ghost small" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=csv`)} download>CSV</a>{" "}
