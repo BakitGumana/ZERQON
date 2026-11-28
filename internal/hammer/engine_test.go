@@ -16,6 +16,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -420,8 +421,17 @@ func TestRunStopConditions(t *testing.T) {
 	})
 
 	t.Run("se stops on spurious errors", func(t *testing.T) {
+		// The error must land AFTER ≥5 successes (-se's sample precondition),
+		// and request order is not controllable from word order (semaphore
+		// wakeup order is unspecified) — so the SERVER counts: the first 6
+		// requests succeed, everything after is dropped. Dropping EVERY
+		// later request (not just one) matters: the client transport
+		// silently retries a replayable GET whose kept-alive connection
+		// died, and a single-shot trigger would let the retry succeed and
+		// the error never surface.
+		var served atomic.Int64
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/boom") {
+			if served.Add(1) > 6 {
 				// drop the connection without a response → transport error
 				hj, ok := w.(http.Hijacker)
 				if ok {
@@ -433,9 +443,7 @@ func TestRunStopConditions(t *testing.T) {
 			_, _ = w.Write([]byte("ok"))
 		}))
 		defer srv.Close()
-		words := thirtyWords()
-		words[2] = "boom" // early spurious error among successes
-		eng := &Engine{Job: newTestJob(srv.URL, words...)}
+		eng := &Engine{Job: newTestJob(srv.URL, thirtyWords()...)}
 		eng.Job.Threads = 1
 		eng.Job.Stop = StopRules{Spurious: true}
 		res, err := eng.Run(context.Background())
@@ -676,5 +684,94 @@ func TestReadWordlistFile(t *testing.T) {
 	}
 	if len(words) != 2 || words[0] != "admin" || words[1] != "backup" {
 		t.Fatalf("wordlist parse: %q", words)
+	}
+}
+
+func TestPlanMergesSameKeywordLists(t *testing.T) {
+	// "run all lists at once": same-keyword bindings become one deduped list
+	job := Job{
+		Template: Template{URL: "http://example.test/FUZZ"},
+		Wordlists: []Wordlist{
+			{Keyword: "FUZZ", Name: "a", Words: []string{"admin", "backup"}},
+			{Keyword: "FUZZ", Name: "b", Words: []string{"backup", "config", "admin"}},
+		},
+		Mode:    ModeClusterbomb,
+		Threads: 4,
+	}
+	planned, err := job.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if planned != 3 {
+		t.Fatalf("merged plan: %d requests (want 3 unique words)", planned)
+	}
+	if len(job.Wordlists) != 1 {
+		t.Fatalf("same-keyword lists not merged: %d entries", len(job.Wordlists))
+	}
+	got := job.Wordlists[0].Words
+	want := []string{"admin", "backup", "config"}
+	if len(got) != len(want) {
+		t.Fatalf("merged words: %q", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("merged words order: %q", got)
+		}
+	}
+
+	// distinct keywords stay separate (pitchfork/clusterbomb semantics)
+	two := Job{
+		Template: Template{URL: "http://example.test/FUZZ/BAK"},
+		Wordlists: []Wordlist{
+			{Keyword: "FUZZ", Name: "a", Words: []string{"x", "y"}},
+			{Keyword: "BAK", Name: "b", Words: []string{"1", "2"}},
+		},
+		Mode:    ModeClusterbomb,
+		Threads: 4,
+	}
+	if n, err := two.Plan(); err != nil || n != 4 {
+		t.Fatalf("distinct keywords: plan=%d err=%v (want 4)", n, err)
+	}
+}
+
+func TestRunEmitsTransportErrors(t *testing.T) {
+	// bind a port, close it, and fuzz it: the attempt must surface through
+	// OnError (the live console shows ffuf-style ERR lines)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+
+	job := Job{
+		Template:  Template{URL: "http://" + addr + "/FUZZ"},
+		Wordlists: wordlist("FUZZ", "one", "two"),
+		Mode:      ModeSniper,
+		Threads:   2,
+		Timeout:   2 * time.Second,
+	}
+	var mu sync.Mutex
+	var errs []Result
+	eng := &Engine{Job: job}
+	eng.OnError = func(r Result) {
+		mu.Lock()
+		errs = append(errs, r)
+		mu.Unlock()
+	}
+	if _, err := eng.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(errs) != 2 {
+		t.Fatalf("OnError fired %d times (want 2)", len(errs))
+	}
+	for _, r := range errs {
+		if r.Error == "" || r.Status != 0 || r.URL == "" {
+			t.Fatalf("bad error result: %+v", r)
+		}
+	}
+	_, done, _, progressErrs := eng.Progress()
+	if done != 2 || progressErrs != 2 {
+		t.Fatalf("progress after errors: done=%d errors=%d", done, progressErrs)
 	}
 }

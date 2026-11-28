@@ -5,8 +5,10 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // Version is overridden at build time via -ldflags.
@@ -37,10 +39,67 @@ func init() {
 
 // Execute runs the CLI tree.
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+}
+
+// run normalizes ffuf-style flag spelling and executes the tree. Split
+// from Execute so tests exercise the exact production path.
+func run(args []string) error {
+	if fixed := normalizeFfufFlags(rootCmd, args); fixed != nil {
+		rootCmd.SetArgs(fixed)
+	}
+	return rootCmd.Execute()
+}
+
+// normalizeFfufFlags rewrites ffuf-style single-dash long flags to the
+// double-dash form pflag actually parses. ffuf spells every flag with one
+// dash (`ffuf -mc 200 -ac -of csv`) and muscle memory carries over — but
+// cobra reads `-mc` as the shorthand cluster `-m -c` and fails with
+// "unknown shorthand flag", or silently misparses (`-of csv` becomes
+// `-o f` with "csv" dropped as a positional). A token is rewritten only
+// when the name after the dash exactly matches a long flag registered on
+// the invoked command, so real shorthands (-u, -w, -t) and shorthand
+// value clusters (-ofilename for -o filename) pass through untouched.
+// Returns nil when nothing changed (the caller keeps os.Args as-is).
+func normalizeFfufFlags(root *cobra.Command, args []string) []string {
+	cmd, _, err := root.Find(args)
+	if err != nil {
+		return nil // unknown command: let Execute report it normally
+	}
+	registered := map[string]bool{}
+	collect := func(fs *pflag.FlagSet) {
+		fs.VisitAll(func(f *pflag.Flag) { registered[f.Name] = true })
+	}
+	collect(cmd.Flags())
+	collect(cmd.PersistentFlags())
+	collect(cmd.InheritedFlags())
+	changed := false
+	out := make([]string, len(args))
+	copy(out, args)
+	for i, arg := range out {
+		if arg == "--" {
+			break // everything after the terminator is positional
+		}
+		if len(arg) < 3 || arg[0] != '-' || arg[1] == '-' {
+			continue // "", "-", real shorthands and long flags: untouched
+		}
+		name, val, hasVal := strings.Cut(arg[1:], "=")
+		if len(name) < 2 || !registered[name] {
+			continue // single chars are shorthand territory; unknown names reach pflag's error
+		}
+		out[i] = "--" + name
+		if hasVal {
+			out[i] += "=" + val
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return out
 }
 
 // addCommonScanFlags registers the flags shared by scan/recon/roast.

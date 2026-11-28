@@ -64,6 +64,7 @@ var hammerOpts struct {
 	outFormat         string
 	scanID            string // zerqon extension: linked scan for console promotion
 	lists             bool   // list available wordlists and exit
+	allLists          bool   // merge every drop-folder .txt into one run
 }
 
 // runHammerLists seeds the starter wordlists and prints everything
@@ -106,7 +107,10 @@ the URL, headers, body, or a raw -request file.
 Defaults match ffuf: 40 threads, unlimited rate, redirects off, all
 responses matched. Matched results stream to the terminal as records;
 promotion to a finding happens per result in the console (jobs run from
-here are persisted and visible there).`,
+here are persisted and visible there).
+
+Flags accept ffuf's single-dash spelling (-mc 200 -ac -of csv) as well
+as the double-dash form (--mc, --ac, --of).`,
 	RunE: runHammer,
 }
 
@@ -117,6 +121,30 @@ func runHammer(cmd *cobra.Command, _ []string) error {
 	}
 	// seed the starter lists so `-w admin-panels.txt` works out of the box
 	_ = hammer.SeedDefaults()
+
+	// --all-lists: one run over every drop-folder list, merged and deduped
+	// by the engine (same keyword FUZZ). Not N parallel jobs — that would
+	// silently multiply the operator's thread count.
+	specs := hammerOpts.wordlists
+	if hammerOpts.allLists {
+		dir := hammer.WordlistDir()
+		entries, rerr := os.ReadDir(dir)
+		if rerr != nil {
+			return fmt.Errorf("hammer: --all-lists: %w", rerr)
+		}
+		specs = nil
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".txt") {
+				continue
+			}
+			specs = append(specs, e.Name())
+		}
+		sort.Strings(specs)
+		if len(specs) == 0 {
+			return fmt.Errorf("hammer: --all-lists: no .txt lists in %s", dir)
+		}
+		fmt.Printf("hammer: --all-lists merging %d list(s) from %s\n", len(specs), dir)
+	}
 
 	job := hammer.Job{
 		Name:              "cli",
@@ -170,12 +198,13 @@ func runHammer(cmd *cobra.Command, _ []string) error {
 		job.Template.Headers = append(job.Template.Headers,
 			hammer.KV{Name: strings.TrimSpace(h[:i]), Value: strings.TrimSpace(h[i+1:])})
 	}
-	// mode: multiple wordlists default to clusterbomb (ffuf's default);
-	// a single list is sniper
-	if len(hammerOpts.wordlists) > 1 {
+	// mode: multiple distinct keywords default to clusterbomb (ffuf's
+	// default); a single list is sniper. Same-keyword lists merge in Plan,
+	// so "all lists" is one FUZZ list regardless of the mode label.
+	if len(specs) > 1 {
 		job.Mode = hammer.ModeClusterbomb
 	}
-	for _, spec := range hammerOpts.wordlists {
+	for _, spec := range specs {
 		path, kw := parseWordlistSpec(spec)
 		words, err := hammer.ReadWordlistFile(path)
 		if err != nil {
@@ -213,6 +242,7 @@ func runHammer(cmd *cobra.Command, _ []string) error {
 		defer st.Close()
 		row := &storage.HammerJob{
 			Name:              "cli",
+			Total:             planned,
 			Target:            firstWordlistURL(job),
 			Template:          mustJSON(job.Template),
 			Wordlists:         mustJSON(job.Wordlists),
@@ -234,6 +264,10 @@ func runHammer(cmd *cobra.Command, _ []string) error {
 	eng := &hammer.Engine{Job: job}
 	var mu sync.Mutex
 	var matched []hammer.Result
+	// ffuf-style inline error lines: the attempt is visible, not silent
+	eng.OnError = func(r hammer.Result) {
+		fmt.Fprintf(os.Stderr, "[ERR] [%s] %s\n", r.Error, r.URL)
+	}
 	eng.OnResult = func(r hammer.Result) {
 		if !r.Matched {
 			return
@@ -451,5 +485,6 @@ func init() {
 	f.StringVar(&hammerOpts.outFormat, "of", "json", "export format: json | csv | md")
 	f.StringVar(&hammerOpts.scanID, "scan", "", "link to a scan id so console promotion works")
 	f.BoolVar(&hammerOpts.lists, "lists", false, "list available wordlists (seeds the built-in starters) and exit")
+	f.BoolVar(&hammerOpts.allLists, "all-lists", false, "merge every .txt in the wordlist drop folder into one run")
 	rootCmd.AddCommand(hammerCmd)
 }

@@ -7,6 +7,10 @@ import { Select } from "../components/select";
 // owns the throttle (threads default 40, rate 0 = unlimited); results are
 // RECORDS — promotion to a finding is an explicit per-result action, the
 // engine never reports on its own.
+//
+// Layout: launch form + live terminal side by side (ffuf's streaming view),
+// results table full width below for promotion/export. "All lists" merges
+// the drop folder into one deduped FUZZ wordlist — one job, one throttle.
 
 const MODES = [
   { value: "clusterbomb", label: "Clusterbomb — every combination" },
@@ -25,6 +29,12 @@ const STATUS_CHIP: Record<string, string> = {
   "failed": "chip err",
 };
 
+const TERM_FILTERS = ["all", "hits", "errors"] as const;
+type TermFilter = (typeof TERM_FILTERS)[number];
+
+const RESULT_BUFFER = 5000; // rows kept in memory (exports cover the rest)
+const TERM_WINDOW = 800; // rows rendered in the terminal (matches AgentTerminal)
+
 type FormState = {
   name: string;
   url: string;
@@ -36,7 +46,7 @@ type FormState = {
   matchStatus: string;
   words: string;
   source: "inline" | "file";
-  file: string;
+  files: string[];
   autocalibrate: boolean;
   recursion: boolean;
   recursionDepth: number;
@@ -57,7 +67,7 @@ const INITIAL: FormState = {
   matchStatus: "",
   words: "",
   source: "inline",
-  file: "",
+  files: [],
   autocalibrate: true,
   recursion: false,
   recursionDepth: 2,
@@ -83,10 +93,50 @@ function rulesOf(matchStatus: string) {
   return rules;
 }
 
+function fmtBytes(n: number): string {
+  if (n < 1024) return `${n}B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)}K`;
+  return `${(n / 1024 / 1024).toFixed(1)}M`;
+}
+
+function fmtElapsed(start?: string | null, end?: string | null, now?: number): string {
+  if (!start) return "—";
+  const a = new Date(start).getTime();
+  const b = end ? new Date(end).getTime() : (now ?? Date.now());
+  if (isNaN(a) || isNaN(b) || b < a) return "—";
+  const s = Math.round((b - a) / 1000);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+// The live feed is narrow: show the path (the part that changes) and keep
+// the full URL in the title. ffuf prints the whole URL, but it has the width.
+function displayURL(url: string, origin: string): string {
+  if (origin && url.startsWith(origin)) {
+    const rest = url.slice(origin.length);
+    return rest || "/";
+  }
+  return url;
+}
+
+function statusClass(r: HammerResultRow): string {
+  if (r.status === 0) return "ln-err";
+  if (r.status >= 500) return "ln-5xx";
+  if (r.status >= 400) return "ln-4xx";
+  if (r.status >= 300) return "ln-3xx";
+  return "ln-2xx";
+}
+
+function lineText(r: HammerResultRow): string {
+  const code = r.status === 0 ? "ERR" : String(r.status);
+  const meta = r.status === 0 ? "transport" : `${fmtBytes(r.size)} ${r.words}w ${r.lines}l ${r.time_ms}ms`;
+  return `${String(r.position).padStart(5, "0")}  ${code.padStart(3)}  ${meta}  ${r.url}`;
+}
+
 export function HammerScreen(props: { scans: Scan[] }) {
   const [form, setForm] = useState<FormState>(INITIAL);
   const [jobs, setJobs] = useState<HammerJob[]>([]);
   const [selected, setSelected] = useState<string>("");
+  const [liveJob, setLiveJob] = useState<HammerJob | null>(null);
   const [results, setResults] = useState<HammerResultRow[]>([]);
   const [matchedOnly, setMatchedOnly] = useState(false);
   const [counts, setCounts] = useState<{ matched: number; total: number }>({ matched: 0, total: 0 });
@@ -94,14 +144,27 @@ export function HammerScreen(props: { scans: Scan[] }) {
   const [wordlistDir, setWordlistDir] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [termFilter, setTermFilter] = useState<TermFilter>("all");
+  const [autoScroll, setAutoScroll] = useState(true);
+  const [clock, setClock] = useState(() => Date.now());
   const sinceRef = useRef(0);
+  const termRef = useRef<HTMLDivElement>(null);
 
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setForm((f) => ({ ...f, [k]: v }));
   const selectedJob = jobs.find((j) => j.id === selected) ?? null;
+  const jobView = liveJob?.id === selected ? liveJob : selectedJob;
+  const origin = useMemo(() => {
+    const raw = jobView?.target ?? "";
+    try { return raw ? new URL(raw).origin : ""; } catch { return ""; }
+  }, [jobView?.target]);
 
   const refreshJobs = useCallback(async () => {
     const out = await api.hammerJobs().catch(() => null);
-    if (out?.jobs) setJobs(out.jobs);
+    if (out?.jobs) {
+      setJobs(out.jobs);
+      // land on the newest job so the live terminal is never a dead panel
+      setSelected((cur) => cur || out.jobs![0]?.id || "");
+    }
   }, []);
 
   const refreshWordlists = useCallback(async () => {
@@ -109,55 +172,129 @@ export function HammerScreen(props: { scans: Scan[] }) {
     if (out?.wordlists) {
       setWordlists(out.wordlists);
       setWordlistDir(out.dir);
-      // default the picker to a sensible starter once the list lands
-      setForm((f) => {
-        if (f.source === "file" && !f.file && out.wordlists!.length > 0) {
-          return { ...f, file: out.wordlists![0].name };
-        }
-        return f;
-      });
     }
   }, []);
 
   useEffect(() => { void refreshJobs(); void refreshWordlists(); }, [refreshJobs, refreshWordlists]);
 
-  // poll the selected job while it runs: append new results via the
-  // since-cursor so the table grows live; stop when the job settles
+  // live feed: drain the result cursor in pages (limit 1000) so a fast run
+  // never skips rows; poll fast while running, stop once the job settles
   useEffect(() => {
-    if (!selected) { setResults([]); setCounts({ matched: 0, total: 0 }); return; }
+    if (!selected) {
+      setResults([]);
+      setCounts({ matched: 0, total: 0 });
+      setLiveJob(null);
+      return;
+    }
     let alive = true;
+    let iv = 0;
     sinceRef.current = 0;
     setResults([]);
+    setCounts({ matched: 0, total: 0 });
+    setLiveJob(null);
+
     const tick = async () => {
-      const out = await api.hammerJob(selected, `?since=${sinceRef.current}`).catch(() => null);
-      if (!alive || !out) return;
-      if (out.results?.length) {
-        sinceRef.current = Math.max(sinceRef.current, ...out.results.map((r) => r.id));
-        setResults((cur) => [...cur, ...out.results!]);
+      let cursor = sinceRef.current;
+      let last: Awaited<ReturnType<typeof api.hammerJob>> | null = null;
+      for (let page = 0; page < 20; page++) {
+        const out = await api.hammerJob(selected, `?since=${cursor}&limit=1000`).catch(() => null);
+        if (!alive || !out) return;
+        last = out;
+        if (out.results?.length) {
+          setResults((cur) => {
+            const seen = new Set(cur.map((r) => r.id));
+            const add = out.results!.filter((r) => !seen.has(r.id));
+            if (add.length === 0) return cur;
+            const next = cur.concat(add);
+            return next.length > RESULT_BUFFER ? next.slice(next.length - RESULT_BUFFER) : next;
+          });
+          cursor = out.next_since ?? cursor;
+        }
+        if (!out.more) break;
       }
-      setCounts({ matched: out.matched_count, total: out.total_count });
-      if (out.job.status !== "running") void refreshJobs();
+      if (!last) return;
+      sinceRef.current = cursor;
+      setCounts({ matched: last.matched_count, total: last.total_count });
+      setLiveJob(last.job);
+      if (last.job.status !== "running") {
+        if (iv) { window.clearInterval(iv); iv = 0; }
+        void refreshJobs();
+      }
     };
+
+    iv = window.setInterval(() => { void tick(); }, 500);
     void tick();
-    const iv = window.setInterval(() => { void tick(); }, 1000);
-    return () => { alive = false; window.clearInterval(iv); };
+    return () => { alive = false; if (iv) window.clearInterval(iv); };
   }, [selected, refreshJobs]);
+
+  // elapsed clock while a job runs (the poll updates counters, not time)
+  useEffect(() => {
+    if (jobView?.status !== "running") return;
+    const iv = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [jobView?.status]);
+
+  const termRows = useMemo(() => {
+    const rows = results.filter((r) => {
+      if (termFilter === "hits") return r.matched;
+      if (termFilter === "errors") return r.status === 0;
+      return true;
+    });
+    return rows.slice(-TERM_WINDOW);
+  }, [results, termFilter]);
+
+  useEffect(() => {
+    if (autoScroll && termRef.current) {
+      termRef.current.scrollTop = termRef.current.scrollHeight;
+    }
+  }, [termRows.length, autoScroll]);
+
+  const onTermScroll = () => {
+    const el = termRef.current;
+    if (!el) return;
+    setAutoScroll(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
+  };
+
+  const visible = useMemo(
+    () => (matchedOnly ? results.filter((r) => r.matched) : results),
+    [results, matchedOnly],
+  );
+
+  const selectedWords = useMemo(() => {
+    const setNames = new Set(form.files);
+    return wordlists.filter((w) => setNames.has(w.name)).reduce((n, w) => n + w.lines, 0);
+  }, [wordlists, form.files]);
+
+  const inlineWords = useMemo(() => parseWords(form.words), [form.words]);
+
+  const scanOptions = useMemo(() => [
+    { value: "", label: "— none (records only) —" },
+    ...props.scans.slice(0, 20).map((s) => ({
+      value: s.id,
+      label: `${s.target.slice(0, 40)} · ${s.mission || s.mode} · ${s.id.slice(0, 8)}`,
+    })),
+  ], [props.scans]);
+
+  const jobOptions = useMemo(() => jobs.map((j) => ({
+    value: j.id,
+    label: `${j.name || j.id.slice(0, 8)} · ${j.status} · ${j.done}/${j.total}`,
+  })), [jobs]);
 
   const launch = async () => {
     setErr("");
     if (!form.url.trim()) { setErr("a URL template is required (FUZZ marks the position)"); return; }
-    // inline words come from the textarea; file mode names a list from the
-    // drop folder — the server reads the words itself (lists dropped into
-    // the folder are launchable without pasting)
-    const wordlists = form.source === "inline"
-      ? [{ keyword: "FUZZ", name: "inline", words: parseWords(form.words) }]
-      : [{ keyword: "FUZZ", name: form.file, path: form.file, words: [] }];
-    if (form.source === "inline" && wordlists[0].words.length === 0) {
+    // inline words come from the textarea; file mode names lists from the
+    // drop folder — the server reads them and the engine merges same-keyword
+    // lists into one deduped FUZZ wordlist ("all at once")
+    const wordlistsBody = form.source === "inline"
+      ? [{ keyword: "FUZZ", name: "inline", words: inlineWords }]
+      : form.files.map((name) => ({ keyword: "FUZZ", name, path: name, words: [] }));
+    if (form.source === "inline" && wordlistsBody[0].words.length === 0) {
       setErr("the wordlist is empty");
       return;
     }
-    if (form.source === "file" && !form.file) {
-      setErr("pick a wordlist from the drop folder (or upload one)");
+    if (form.source === "file" && form.files.length === 0) {
+      setErr("pick at least one list from the drop folder (or upload one)");
       return;
     }
     setBusy(true);
@@ -166,7 +303,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
         name: form.name.trim() || "hammer",
         target: form.url.trim(),
         template: { method: form.method, url: form.url.trim() },
-        wordlists,
+        wordlists: wordlistsBody,
         mode: form.mode,
         rules: rulesOf(form.matchStatus),
         extensions: parseExtensions(form.extensions),
@@ -212,11 +349,6 @@ export function HammerScreen(props: { scans: Scan[] }) {
     } catch (e) { showToast(String(e instanceof Error ? e.message : e)); }
   };
 
-  const visible = useMemo(
-    () => (matchedOnly ? results.filter((r) => r.matched) : results),
-    [results, matchedOnly],
-  );
-
   const uploadFile = async (file: globalThis.File) => {
     const text = await file.text();
     const count = text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).length;
@@ -224,246 +356,356 @@ export function HammerScreen(props: { scans: Scan[] }) {
     try {
       await api.uploadHammerWordlist(file.name, text);
       await refreshWordlists();
-      set("file", file.name);
-      set("source", "file");
+      setForm((f) => ({
+        ...f,
+        source: "file",
+        files: f.files.includes(file.name) ? f.files : [...f.files, file.name],
+      }));
       showToast(`wordlist ${file.name} stored (${count} words)`);
     } catch (e) { showToast(String(e instanceof Error ? e.message : e)); }
   };
 
-  const scanOptions = useMemo(() => [
-    { value: "", label: "— none (records only) —" },
-    ...props.scans.slice(0, 20).map((s) => ({
-      value: s.id,
-      label: `${s.target.slice(0, 40)} · ${s.mission || s.mode} · ${s.id.slice(0, 8)}`,
-    })),
-  ], [props.scans]);
+  const toggleFile = (name: string) => {
+    setForm((f) => ({
+      ...f,
+      files: f.files.includes(name) ? f.files.filter((n) => n !== name) : [...f.files, name],
+    }));
+  };
+
+  const pickFileMode = () => {
+    set("source", "file");
+    if (form.files.length === 0 && wordlists.length > 0) {
+      const preferred = wordlists.find((w) => w.name === "admin-panels.txt") ?? wordlists[0];
+      set("files", [preferred.name]);
+    }
+  };
+
+  const downloadLog = () => {
+    const text = results.map((r) => `${lineText(r)}${r.excerpt ? "  — " + r.excerpt : ""}`).join("\n");
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `hammer-${(selectedJob?.name || "job").replace(/\s+/g, "-")}.log`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const pct = jobView ? Math.min(100, Math.round((jobView.done / Math.max(1, jobView.total)) * 100)) : 0;
+  const running = jobView?.status === "running";
 
   return (
     <>
       <h2 className="sect">Hammer</h2>
-      <p className="muted small" style={{ margin: "-6px 0 14px" }}>
+      <p className="muted small hammer-intro">
         ffuf-style content discovery, the operator owns the throttle.
         Results are records — promote a hit to make it a finding.{" "}
         <span className="mono muted">FUZZ</span> marks the injection point;
         it can appear anywhere in the URL.
       </p>
 
-      {/* launch panel */}
-      <div className="panel panel-pad" style={{ marginBottom: 16 }}>
-        <div className="set-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", alignItems: "end" }}>
-          <div>
-            <label className="set-card-label">Name</label>
-            <input className="mono" value={form.name} onChange={(e) => set("name", e.target.value)}
-              placeholder="admin dirs" style={{ width: "100%" }} />
-          </div>
-          <div style={{ gridColumn: "span 2" }}>
-            <label className="set-card-label">URL template</label>
-            <input className="mono" value={form.url} onChange={(e) => set("url", e.target.value)}
-              placeholder="https://target.example/FUZZ" style={{ width: "100%" }} />
-          </div>
-          <div>
-            <label className="set-card-label">Method</label>
-            <Select value={form.method} onChange={(v) => set("method", v)}
-              options={["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map((m) => ({ value: m, label: m }))} />
-          </div>
-          <div>
-            <label className="set-card-label">Mode</label>
-            <Select value={form.mode} onChange={(v) => set("mode", v)} options={MODES} />
-          </div>
-        </div>
-
-        <div className="set-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", alignItems: "end", marginTop: 12 }}>
-          <div>
-            <label className="set-card-label">Wordlist source</label>
-            <Select value={form.source} onChange={(v) => set("source", v as FormState["source"])}
-              options={[{ value: "inline", label: "Inline words" }, { value: "file", label: "Uploaded file (CLI use)" }]} />
-          </div>
-          <div>
-            <label className="set-card-label">Threads (-t, default 40)</label>
-            <input className="mono" type="number" min={1} max={200} value={form.threads}
-              onChange={(e) => set("threads", Math.max(1, Number(e.target.value) || 1))} style={{ width: "100%" }} />
-          </div>
-          <div>
-            <label className="set-card-label">Rate/sec (-rate, 0 = unlimited)</label>
-            <input className="mono" type="number" min={0} step="0.5" value={form.rate}
-              onChange={(e) => set("rate", Math.max(0, Number(e.target.value) || 0))} style={{ width: "100%" }} />
-          </div>
-          <div>
-            <label className="set-card-label">
-              Extensions (-e, comma separated)
-              <button type="button" className="btn-ghost small" style={{ marginLeft: 8 }}
-                onClick={() => set("extensions", COMMON_EXTENSIONS)} title="fill the shipped extension preset">
-                common preset
-              </button>
-            </label>
-            <input className="mono" value={form.extensions} onChange={(e) => set("extensions", e.target.value)}
-              placeholder=".php,.bak" style={{ width: "100%" }} />
-          </div>
-          <div>
-            <label className="set-card-label">Match status (-mc)</label>
-            <input className="mono" value={form.matchStatus} onChange={(e) => set("matchStatus", e.target.value)}
-              placeholder="200,301 (empty = everything)" style={{ width: "100%" }} />
-          </div>
-        </div>
-
-        {form.source === "inline" ? (
-          <div style={{ marginTop: 12 }}>
-            <label className="set-card-label">Words (one per line)</label>
-            <textarea className="mono" rows={6} value={form.words} onChange={(e) => set("words", e.target.value)}
-              placeholder={"admin\nbackup\n.git\nconfig"} style={{ fontSize: 12, width: "100%", resize: "vertical" }} />
-          </div>
-        ) : (
-          <div style={{ marginTop: 12 }}>
-            <label className="set-card-label">Wordlist from the drop folder</label>
-            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-              <div style={{ minWidth: 260 }}>
-                <Select value={form.file} onChange={(v) => set("file", v)}
-                  options={wordlists.map((w) => ({ value: w.name, label: `${w.name} (${w.lines} words)` }))}
-                  placeholder={wordlists.length === 0 ? "drop folder is empty" : "- pick a list -"} />
-              </div>
-              <input type="file" accept=".txt" className="mono" style={{ fontSize: 12 }}
-                title="add a new list to the drop folder"
-                onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadFile(f); }} />
-            </div>
-            {wordlistDir && (
-              <p className="mono muted small" style={{ margin: "6px 0 0" }}>
-                drop folder: {wordlistDir} — drop any .txt there (one word per line) and it appears here
-              </p>
+      <div className="hammer-split">
+        {/* ---- launch form ---- */}
+        <div className="panel panel-pad hammer-form">
+          <div className="scanbar hammer-launch">
+            <input
+              type="text"
+              value={form.url}
+              onChange={(e) => set("url", e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !busy) void launch(); }}
+              placeholder="https://target.example/FUZZ"
+            />
+            <button className="btn-go" disabled={busy} onClick={() => void launch()}>
+              {busy ? "Launching…" : "Launch"}
+            </button>
+            {running && (
+              <button className="btn-stop" onClick={() => void stop(jobView!.id)}>Stop</button>
             )}
           </div>
-        )}
+          {err && <p className="mono small hammer-err">{err}</p>}
 
-        <div className="set-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", alignItems: "end", marginTop: 12 }}>
-          <div>
-            <label className="set-card-label">Linked scan (promotion target)</label>
-            <Select value={form.scanID} onChange={(v) => set("scanID", v)} options={scanOptions} />
+          <div className="form-group">
+            <div className="form-group-title"><span>Target</span><span className="rule" /></div>
+            <div className="form-2">
+              <label className="set-card-label">
+                Name
+                <input className="mono" value={form.name} onChange={(e) => set("name", e.target.value)}
+                  placeholder="admin dirs" />
+              </label>
+              <label className="set-card-label">
+                Method
+                <Select value={form.method} onChange={(v) => set("method", v)}
+                  options={["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map((m) => ({ value: m, label: m }))}
+                  style={{ width: "100%" }} />
+              </label>
+              <label className="set-card-label">
+                Mode
+                <Select value={form.mode} onChange={(v) => set("mode", v)} options={MODES} style={{ width: "100%" }} />
+              </label>
+              <label className="set-card-label">
+                Linked scan (promotion target)
+                <Select value={form.scanID} onChange={(v) => set("scanID", v)} options={scanOptions} style={{ width: "100%" }} />
+              </label>
+            </div>
           </div>
-          <div>
-            <label className="set-card-label">Recursion depth (0 = off)</label>
-            <input className="mono" type="number" min={0} max={5} value={form.recursion ? form.recursionDepth : 0}
-              onChange={(e) => { const d = Math.max(0, Number(e.target.value) || 0); setForm((f) => ({ ...f, recursion: d > 0, recursionDepth: d || 2 })); }}
-              style={{ width: "100%" }} />
+
+          <div className="form-group">
+            <div className="form-group-title">
+              <span>Wordlist</span>
+              <span className="form-group-meta">
+                {form.source === "file"
+                  ? `${form.files.length} selected · ~${selectedWords} words`
+                  : `${inlineWords.length} words`}
+              </span>
+              <span className="rule" />
+              {form.source === "file" && (
+                <span className="form-group-actions">
+                  <button type="button" className="btn-go compact"
+                    onClick={() => set("files", wordlists.map((w) => w.name))}>All</button>
+                  <button type="button" className="btn-secondary compact"
+                    onClick={() => set("files", [])}>None</button>
+                </span>
+              )}
+            </div>
+            <div className="seg">
+              <button type="button" className={form.source === "inline" ? "on" : ""}
+                onClick={() => set("source", "inline")}>Inline words</button>
+              <button type="button" className={form.source === "file" ? "on" : ""}
+                onClick={pickFileMode}>Drop folder</button>
+            </div>
+
+            {form.source === "inline" ? (
+              <label className="set-card-label">
+                One word per line (# comments ignored)
+                <textarea className="mono" rows={6} value={form.words}
+                  onChange={(e) => set("words", e.target.value)}
+                  placeholder={"admin\nbackup\n.git\nconfig"}
+                  style={{ fontSize: 12, width: "100%", resize: "vertical" }} />
+              </label>
+            ) : (
+              <>
+                <div className="wl-picker">
+                  {wordlists.length === 0 && (
+                    <p className="empty-note">the drop folder is empty — upload a .txt below</p>
+                  )}
+                  {wordlists.map((w) => {
+                    const on = form.files.includes(w.name);
+                    return (
+                      <label key={w.name} className={`wl-row ${on ? "on" : ""}`}>
+                        <input type="checkbox" checked={on} onChange={() => toggleFile(w.name)} />
+                        <span className="wl-name mono">{w.name}</span>
+                        <span className="wl-count mono">{w.lines}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="wl-actions">
+                  <input type="file" accept=".txt" className="mono"
+                    title="add a new list to the drop folder"
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadFile(f); }} />
+                  {wordlistDir && (
+                    <span className="mono muted small">drop folder: {wordlistDir}</span>
+                  )}
+                </div>
+              </>
+            )}
+
+            <label className="set-card-label" style={{ marginTop: 12 }}>
+              <span className="field-head">
+                <span>Extensions (-e, comma separated)</span>
+                <button type="button" className="btn-ghost small"
+                  onClick={(e) => { e.preventDefault(); set("extensions", COMMON_EXTENSIONS); }}
+                  title="fill the shipped extension preset">common preset</button>
+              </span>
+              <input className="mono" value={form.extensions} onChange={(e) => set("extensions", e.target.value)}
+                placeholder=".php,.bak" />
+            </label>
           </div>
-          <div>
-            <label className="set-card-label">Recursion strategy</label>
-            <Select value={form.recursionStrategy} onChange={(v) => set("recursionStrategy", v)}
-              options={[
-                { value: "default", label: "Directories (path ends in /)" },
-                { value: "redirect", label: "Follow redirects" },
-              ]} />
+
+          <div className="form-group">
+            <div className="form-group-title"><span>Throughput &amp; matching</span><span className="rule" /></div>
+            <div className="form-3">
+              <label className="set-card-label">
+                Threads (-t)
+                <input className="mono" type="number" min={1} max={200} value={form.threads}
+                  onChange={(e) => set("threads", Math.max(1, Number(e.target.value) || 1))} />
+              </label>
+              <label className="set-card-label">
+                Rate/sec (-rate, 0 = unlimited)
+                <input className="mono" type="number" min={0} step="0.5" value={form.rate}
+                  onChange={(e) => set("rate", Math.max(0, Number(e.target.value) || 0))} />
+              </label>
+              <label className="set-card-label">
+                Match status (-mc)
+                <input className="mono" value={form.matchStatus} onChange={(e) => set("matchStatus", e.target.value)}
+                  placeholder="200,301 (empty = everything)" />
+              </label>
+            </div>
+
+            <div className="toggle-row">
+              <label className="set-toggle">
+                <input type="checkbox" checked={form.autocalibrate} onChange={(e) => set("autocalibrate", e.target.checked)} />
+                Auto-calibrate (-ac)
+              </label>
+              <label className="set-toggle">
+                <input type="checkbox" checked={form.followRedirects} onChange={(e) => set("followRedirects", e.target.checked)} />
+                Follow redirects (-r)
+              </label>
+              <label className="set-toggle">
+                <input type="checkbox" checked={form.insecure} onChange={(e) => set("insecure", e.target.checked)} />
+                Skip TLS verify (-k)
+              </label>
+            </div>
+
+            <details className="advanced">
+              <summary>Advanced — recursion</summary>
+              <div className="form-2" style={{ marginTop: 12 }}>
+                <label className="set-card-label">
+                  Recursion depth (0 = off)
+                  <input className="mono" type="number" min={0} max={5}
+                    value={form.recursion ? form.recursionDepth : 0}
+                    onChange={(e) => {
+                      const d = Math.max(0, Number(e.target.value) || 0);
+                      setForm((f) => ({ ...f, recursion: d > 0, recursionDepth: d || 2 }));
+                    }} />
+                </label>
+                <label className="set-card-label">
+                  Recursion strategy
+                  <Select value={form.recursionStrategy} onChange={(v) => set("recursionStrategy", v)}
+                    options={[
+                      { value: "default", label: "Directories (path ends in /)" },
+                      { value: "redirect", label: "Follow redirects" },
+                    ]} style={{ width: "100%" }} />
+                </label>
+              </div>
+            </details>
           </div>
         </div>
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginTop: 12 }}>
-          <label className="set-toggle">
-            <input type="checkbox" checked={form.autocalibrate} onChange={(e) => set("autocalibrate", e.target.checked)} />
-            Auto-calibrate filters (-ac)
-          </label>
-          <label className="set-toggle">
-            <input type="checkbox" checked={form.followRedirects} onChange={(e) => set("followRedirects", e.target.checked)} />
-            Follow redirects (-r)
-          </label>
-          <label className="set-toggle">
-            <input type="checkbox" checked={form.insecure} onChange={(e) => set("insecure", e.target.checked)} />
-            Skip TLS verify (-k)
-          </label>
-        </div>
+        {/* ---- live terminal ---- */}
+        <div className="hammer-live">
+          <div className="term-wrap">
+            <div className="term-bar hammer-term-bar">
+              <div className="hammer-job-select">
+                <Select value={selected} onChange={setSelected} options={jobOptions}
+                  placeholder={jobs.length === 0 ? "no jobs yet" : "- pick a job -"} style={{ width: "100%" }} />
+              </div>
+              {jobView && <span className={STATUS_CHIP[jobView.status] || "chip"}>{jobView.status}</span>}
+              <span className="hammer-term-actions">
+                {running && <button className="btn-stop small" onClick={() => void stop(jobView!.id)}>Stop</button>}
+                {jobView && (
+                  <button className="btn-ghost small" onClick={() => void remove(jobView.id)}>Delete</button>
+                )}
+              </span>
+            </div>
+            <div className="hammer-term-stats-row mono muted small">
+              {jobView
+                ? `${jobView.done}/${jobView.total} · ${counts.matched} matched · ${jobView.errors} err · ${fmtElapsed(jobView.started_at, jobView.finished_at, clock)} · ${jobView.threads}t · ${jobView.rate > 0 ? jobView.rate + "/s" : "unlimited"}`
+                : "idle — launch a job to start the stream"}
+            </div>
 
-        <div className="scanbar" style={{ marginTop: 14 }}>
-          <button className="btn-go" disabled={busy} onClick={() => void launch()}>
-            {busy ? "Launching…" : "Launch"}
-          </button>
-          {selectedJob?.status === "running" && (
-            <button className="btn-stop" onClick={() => void stop(selectedJob.id)}>Stop</button>
-          )}
-          {err && <span className="mono small" style={{ color: "var(--crit)" }}>{err}</span>}
-        </div>
-      </div>
+            <div className="hammer-progress">
+              <div className="bar"><i style={{ width: `${pct}%` }} /></div>
+            </div>
 
-      {/* job history */}
-      <div className="panel" style={{ padding: "8px 12px", marginBottom: 12 }}>
-        <b className="small">Jobs</b>
-        {jobs.length === 0 ? (
-          <p className="muted small" style={{ margin: "6px 0 0" }}>No HAMMER jobs yet.</p>
-        ) : (
-          <table style={{ width: "100%", marginTop: 6, borderCollapse: "collapse" }}>
-            <thead>
-              <tr className="muted small">
-                <th style={{ textAlign: "left", padding: "4px 8px" }}>Name</th>
-                <th style={{ textAlign: "left", padding: "4px 8px" }}>Target</th>
-                <th style={{ textAlign: "left", padding: "4px 8px" }}>Status</th>
-                <th style={{ textAlign: "right", padding: "4px 8px" }}>Progress</th>
-                <th style={{ textAlign: "right", padding: "4px 8px" }}>Errors</th>
-                <th style={{ textAlign: "right", padding: "4px 8px" }}></th>
-              </tr>
-            </thead>
-            <tbody>
-              {jobs.map((j) => (
-                <tr key={j.id} onClick={() => setSelected(j.id)}
-                  style={{ cursor: "pointer", background: j.id === selected ? "var(--glass-soft)" : "transparent" }}>
-                  <td className="mono" style={{ padding: "4px 8px" }}>{j.name || j.id.slice(0, 8)}</td>
-                  <td className="mono muted" style={{ padding: "4px 8px", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{j.target}</td>
-                  <td style={{ padding: "4px 8px" }}><span className={STATUS_CHIP[j.status] || "chip"}>{j.status}</span></td>
-                  <td className="mono" style={{ padding: "4px 8px", textAlign: "right" }}>{j.done}/{j.total}</td>
-                  <td className="mono" style={{ padding: "4px 8px", textAlign: "right", color: j.errors > 0 ? "var(--warn)" : undefined }}>{j.errors}</td>
-                  <td style={{ padding: "4px 8px", textAlign: "right", whiteSpace: "nowrap" }}>
-                    {j.status === "running" && (
-                      <button className="btn-stop" style={{ marginRight: 6 }} onClick={(e) => { e.stopPropagation(); void stop(j.id); }}>Stop</button>
-                    )}
-                    <button className="btn-ghost small" onClick={(e) => { e.stopPropagation(); void remove(j.id); }}>Delete</button>
-                  </td>
-                </tr>
+            <div className="term-bar hammer-term-tools">
+              <div className="pill-row">
+                {TERM_FILTERS.map((f) => (
+                  <button key={f} className={`pill ${termFilter === f ? "on" : ""}`}
+                    onClick={() => setTermFilter(f)}>{f}</button>
+                ))}
+              </div>
+              <span style={{ flex: 1 }} />
+              <span className="muted small hammer-term-count">
+                {termRows.length} line{termRows.length === 1 ? "" : "s"}
+                {!autoScroll && <span className="chip warn" style={{ marginLeft: 8 }}>paused</span>}
+              </span>
+              <span className="hammer-term-tools-actions">
+                <button className="btn-ghost small" onClick={() => setAutoScroll((v) => !v)}>
+                  {autoScroll ? "⏸ autoscroll" : "▶ resume"}
+                </button>
+                <button className="btn-ghost small" onClick={() => setResults([])}>clear</button>
+                <button className="btn-ghost small" onClick={downloadLog} disabled={results.length === 0}>download .log</button>
+              </span>
+            </div>
+
+            <div className={`term term-live hammer-term ${jobView ? "" : "is-idle"}`} ref={termRef} onScroll={onTermScroll}>
+              {!jobView && (
+                <div className="term-row ln-muted">
+                  <span className="term-text">select a job above or launch one — every request streams here</span>
+                </div>
+              )}
+              {jobView && termRows.length === 0 && (
+                <div className="term-row ln-muted">
+                  <span className="term-text">
+                    {running ? "waiting for the first response…" : "no lines in this view"}
+                  </span>
+                </div>
+              )}
+              {termRows.map((r) => (
+                <div key={r.id} className={`term-row ${statusClass(r)} ${r.matched ? "ln-hit" : ""}`}
+                  title={r.url + (r.excerpt ? "\n" + r.excerpt : "")}>
+                  <span className="ln-pos">{String(r.position).padStart(5, "0")}</span>
+                  <span className="ln-code">{r.status === 0 ? "ERR" : r.status}</span>
+                  <span className="ln-url">{displayURL(r.url, origin)}</span>
+                  <span className="ln-meta">
+                    {r.status === 0 ? "transport" : `${fmtBytes(r.size)} ${r.words}w ${r.lines}l ${r.time_ms}ms`}
+                  </span>
+                  {r.matched && <span className="ln-hit-tag">HIT</span>}
+                  {r.status === 0 && r.excerpt && <span className="ln-errmsg">{r.excerpt}</span>}
+                </div>
               ))}
-            </tbody>
-          </table>
-        )}
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* results for the selected job */}
+      {/* ---- results (promotion + export) ---- */}
       {selectedJob && (
-        <div className="panel" style={{ padding: "8px 12px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <b className="small">Results — {selectedJob.name || selectedJob.id.slice(0, 8)}</b>
-            <span className="mono muted small">{counts.matched} matched / {counts.total} total</span>
+        <div className="panel hammer-results">
+          <div className="hammer-results-head">
+            <h3 className="sect">Results — {selectedJob.name || selectedJob.id.slice(0, 8)}</h3>
+            <span className="mono muted small">{counts.matched} matched / {counts.total} records</span>
             <label className="set-toggle" style={{ marginLeft: "auto" }}>
               <input type="checkbox" checked={matchedOnly} onChange={(e) => setMatchedOnly(e.target.checked)} />
               matched only
             </label>
             <span className="small">
               <a className="btn-ghost small" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=json`)} download>JSON</a>{" "}
-              <a className="btn-ghost small" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=csv`)} download style={{ marginLeft: 6 }}>CSV</a>{" "}
-              <a className="btn-ghost small" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=md`)} download style={{ marginLeft: 6 }}>MD</a>
+              <a className="btn-ghost small" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=csv`)} download>CSV</a>{" "}
+              <a className="btn-ghost small" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=md`)} download>MD</a>
             </span>
           </div>
           {visible.length === 0 ? (
-            <p className="muted small" style={{ margin: "8px 0 0" }}>
-              {selectedJob.status === "running" ? "firing…" : "no rows in this window"}
+            <p className="empty-note">
+              {selectedJob.status === "running" ? "firing — lines appear here as records land" : "no rows in this window"}
             </p>
           ) : (
-            <div style={{ maxHeight: 420, overflow: "auto", marginTop: 8 }}>
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <div className="hammer-results-scroll">
+              <table>
                 <thead>
-                  <tr className="muted small">
-                    <th style={{ textAlign: "right", padding: "4px 8px" }}>#</th>
-                    <th style={{ textAlign: "left", padding: "4px 8px" }}>URL</th>
-                    <th style={{ textAlign: "right", padding: "4px 8px" }}>Status</th>
-                    <th style={{ textAlign: "right", padding: "4px 8px" }}>Size</th>
-                    <th style={{ textAlign: "right", padding: "4px 8px" }}>Words</th>
-                    <th style={{ textAlign: "right", padding: "4px 8px" }}>ms</th>
-                    <th style={{ textAlign: "right", padding: "4px 8px" }}></th>
+                  <tr>
+                    <th style={{ textAlign: "right" }}>#</th>
+                    <th>URL</th>
+                    <th style={{ textAlign: "right" }}>Status</th>
+                    <th style={{ textAlign: "right" }}>Size</th>
+                    <th style={{ textAlign: "right" }}>Words</th>
+                    <th style={{ textAlign: "right" }}>ms</th>
+                    <th style={{ textAlign: "right" }} />
                   </tr>
                 </thead>
                 <tbody>
                   {visible.map((r) => (
-                    <tr key={r.id} title={r.excerpt || r.location || ""}
-                      style={{ background: r.matched ? "var(--glass-soft)" : "transparent", opacity: r.matched ? 1 : 0.72 }}>
-                      <td className="mono muted" style={{ padding: "4px 8px", textAlign: "right" }}>{r.position}</td>
-                      <td className="mono" style={{ padding: "4px 8px", maxWidth: 420, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.url}</td>
-                      <td className="mono" style={{ padding: "4px 8px", textAlign: "right" }}>{r.status}</td>
-                      <td className="mono" style={{ padding: "4px 8px", textAlign: "right" }}>{r.size}</td>
-                      <td className="mono" style={{ padding: "4px 8px", textAlign: "right" }}>{r.words}</td>
-                      <td className="mono muted" style={{ padding: "4px 8px", textAlign: "right" }}>{r.time_ms}</td>
-                      <td style={{ padding: "4px 8px", textAlign: "right" }}>
+                    <tr key={r.id} className={r.matched ? "row-hit" : ""}
+                      title={r.excerpt || r.location || ""}>
+                      <td className="mono muted" style={{ textAlign: "right" }}>{r.position}</td>
+                      <td className="mono hammer-url">{r.url}</td>
+                      <td className="mono" style={{ textAlign: "right" }}>
+                        {r.status === 0 ? <span className="chip err">ERR</span> : r.status}
+                      </td>
+                      <td className="mono" style={{ textAlign: "right" }}>{r.size}</td>
+                      <td className="mono" style={{ textAlign: "right" }}>{r.words}</td>
+                      <td className="mono muted" style={{ textAlign: "right" }}>{r.time_ms}</td>
+                      <td style={{ textAlign: "right" }}>
                         {r.matched && selectedJob.scan_id && (
                           <button className="btn-ghost small" onClick={() => void promote(r)}>Promote</button>
                         )}
@@ -475,7 +717,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
             </div>
           )}
           {selectedJob && !selectedJob.scan_id && counts.matched > 0 && (
-            <p className="muted small" style={{ margin: "8px 0 0" }}>
+            <p className="empty-note">
               launched without a linked scan — promotion needs one; relaunch with a scan selected.
             </p>
           )}

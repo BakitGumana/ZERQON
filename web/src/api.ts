@@ -1197,7 +1197,14 @@ export const api = {
 
   hammerJobs: () => req<{ jobs: HammerJob[] | null }>("/api/hammer/jobs"),
   hammerJob: (id: string, qs: string) =>
-    req<{ job: HammerJob; results: HammerResultRow[] | null; matched_count: number; total_count: number }>(
+    req<{
+      job: HammerJob;
+      results: HammerResultRow[] | null;
+      matched_count: number;
+      total_count: number;
+      next_since: number;
+      more: boolean;
+    }>(
       `/api/hammer/jobs/${id}${qs}`,
     ),
   launchHammer: (body: {

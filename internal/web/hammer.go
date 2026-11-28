@@ -120,13 +120,15 @@ func (s *Server) postHammerJob(w http.ResponseWriter, r *http.Request) {
 		Proxy:             body.Proxy,
 		ScanID:            body.ScanID,
 	}
-	if _, err := job.Plan(); err != nil {
+	planned, err := job.Plan()
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	row := &storage.HammerJob{
 		Name:              job.Name,
+		Total:             planned,
 		Target:            job.Target,
 		Template:          mustJSONString(job.Template),
 		Wordlists:         mustJSONString(job.Wordlists),
@@ -220,6 +222,24 @@ func (s *Server) runHammerJob(jobID string, job hammer.Job) {
 		default: // never block the fuzz pool on storage
 		}
 	}
+	// transport failures stream to the live console as status-0 rows (ffuf's
+	// inline error lines); exports skip them, promotion never sees them
+	eng.OnError = func(r hammer.Result) {
+		kv, _ := json.Marshal(r.Input)
+		rrow := storage.HammerResult{
+			JobID:         jobID,
+			Position:      r.Position,
+			URL:           r.URL,
+			KeywordValues: string(kv),
+			Status:        0,
+			TimeMS:        r.TimeMS,
+			Excerpt:       "error: " + r.Error,
+		}
+		select {
+		case results <- rrow:
+		default:
+		}
+	}
 
 	// live progress for the console poll
 	progressDone := make(chan struct{})
@@ -279,11 +299,26 @@ func (s *Server) getHammerJob(w http.ResponseWriter, r *http.Request) {
 	}
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = 1000 // live terminal window: large enough to drain fast runs
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
 	matchedOnly := r.URL.Query().Get("matched") == "1"
 	results, err := s.Store.ListHammerResults(id, since, matchedOnly, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// next_since is the cursor for the next poll; more says another page is
+	// waiting. The console drains until more is false, so a fast run never
+	// skips rows (the old fixed-window cursor did).
+	nextSince := since
+	for _, res := range results {
+		if res.ID > nextSince {
+			nextSince = res.ID
+		}
 	}
 	matchedCount, totalCount, _ := s.Store.CountHammerResults(id)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -291,6 +326,8 @@ func (s *Server) getHammerJob(w http.ResponseWriter, r *http.Request) {
 		"results":        results,
 		"matched_count":  matchedCount,
 		"total_count":    totalCount,
+		"next_since":     nextSince,
+		"more":           len(results) >= limit,
 	})
 }
 
@@ -342,7 +379,7 @@ func (s *Server) exportHammerJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no such job")
 		return
 	}
-	results, err := s.Store.ListHammerResults(id, 0, false, 1000)
+	results, err := s.hammerExportRows(id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -372,6 +409,34 @@ func (s *Server) exportHammerJob(w http.ResponseWriter, r *http.Request) {
 	default: // json: full records including keyword inputs
 		_ = json.NewEncoder(w).Encode(map[string]any{"job": job, "results": results})
 	}
+}
+
+// hammerExportRows walks every result page so exports cover the whole run
+// (the live window caps at 1000). Transport-error rows (status 0) are
+// live-feed only and never appear in an export.
+func (s *Server) hammerExportRows(jobID string) ([]storage.HammerResult, error) {
+	var all []storage.HammerResult
+	since := int64(0)
+	for {
+		batch, err := s.Store.ListHammerResults(jobID, since, false, 1000)
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, res := range batch {
+			if res.Status == 0 {
+				continue
+			}
+			all = append(all, res)
+		}
+		since = batch[len(batch)-1].ID
+		if len(batch) < 1000 {
+			break
+		}
+	}
+	return all, nil
 }
 
 func csvCell(s string) string {

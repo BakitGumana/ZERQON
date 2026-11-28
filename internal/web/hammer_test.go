@@ -7,6 +7,8 @@ package web
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -59,8 +61,10 @@ type hammerJobResp struct {
 		Status  int    `json:"status"`
 		Matched bool   `json:"matched"`
 	} `json:"results"`
-	MatchedCount int `json:"matched_count"`
-	TotalCount   int `json:"total_count"`
+	MatchedCount int   `json:"matched_count"`
+	TotalCount   int   `json:"total_count"`
+	NextSince    int64 `json:"next_since"`
+	More         bool  `json:"more"`
 }
 
 func waitHammerDone(t *testing.T, api *httptest.Server, id string) hammerJobResp {
@@ -396,6 +400,141 @@ func TestHammerLaunchWithDropFolderList(t *testing.T) {
 	resp2.Body.Close()
 	if resp2.StatusCode == 201 {
 		t.Fatal("traversal path accepted for a wordlist")
+	}
+}
+
+func TestHammerLaunchMergesAllLists(t *testing.T) {
+	target := hammerTarget(t)
+	defer target.Close()
+	api, _ := hammerAPI(t)
+
+	// two lists bound to one FUZZ position: the engine merges + dedupes, so
+	// "run all lists at once" is one honest plan of 3 unique words
+	body := map[string]any{
+		"name":   "merged lists",
+		"target": target.URL,
+		"template": map[string]any{
+			"method": "GET",
+			"url":    target.URL + "/FUZZ",
+		},
+		"wordlists": []map[string]any{
+			{"keyword": "FUZZ", "name": "one.txt", "words": []string{"admin", "miss1"}},
+			{"keyword": "FUZZ", "name": "two.txt", "words": []string{"miss1", "miss2"}},
+		},
+		"mode":    "clusterbomb",
+		"threads": 4,
+		"rules": []map[string]any{
+			{"scope": "status", "value": "200", "action": "match"},
+		},
+	}
+	b, _ := json.Marshal(body)
+	resp, err := api.Client().Post(api.URL+"/api/hammer/jobs", "application/json", strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("merged launch: %d", resp.StatusCode)
+	}
+	var launched struct {
+		ID    string `json:"id"`
+		Total int    `json:"total"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&launched)
+	if launched.Total != 3 {
+		t.Fatalf("merged job total=%d (want 3 unique words)", launched.Total)
+	}
+	final := waitHammerDone(t, api, launched.ID)
+	if final.Job.Status != "done" || final.Job.Total != 3 {
+		t.Fatalf("merged job: status=%s total=%d", final.Job.Status, final.Job.Total)
+	}
+	if final.MatchedCount != 1 {
+		t.Fatalf("merged job matched=%d (want 1)", final.MatchedCount)
+	}
+}
+
+func TestHammerResultCursorDrainsWithoutSkipping(t *testing.T) {
+	target := hammerTarget(t)
+	defer target.Close()
+	api, _ := hammerAPI(t)
+
+	id := launchHammer(t, api, target.URL, "", []string{"admin", "miss1", "miss2"})
+	final := waitHammerDone(t, api, id)
+	if final.TotalCount != 3 {
+		t.Fatalf("stored results=%d (want 3)", final.TotalCount)
+	}
+
+	// small windows must advertise more + a resumable cursor: the console
+	// drains until more=false, so fast runs never lose rows
+	resp, err := api.Client().Get(api.URL + "/api/hammer/jobs/" + id + "?limit=2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page hammerJobResp
+	_ = json.NewDecoder(resp.Body).Decode(&page)
+	resp.Body.Close()
+	if len(page.Results) != 2 || !page.More || page.NextSince == 0 {
+		t.Fatalf("page 1: rows=%d more=%v next=%d", len(page.Results), page.More, page.NextSince)
+	}
+	resp, err = api.Client().Get(fmt.Sprintf("%s/api/hammer/jobs/%s?limit=2&since=%d", api.URL, id, page.NextSince))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rest hammerJobResp
+	_ = json.NewDecoder(resp.Body).Decode(&rest)
+	resp.Body.Close()
+	if len(rest.Results) != 1 || rest.More {
+		t.Fatalf("page 2: rows=%d more=%v (want 1/false)", len(rest.Results), rest.More)
+	}
+}
+
+func TestHammerExportSkipsErrorRows(t *testing.T) {
+	// a closed port makes every attempt a transport error: the live feed
+	// shows them, the export must not
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := "http://" + l.Addr().String()
+	l.Close()
+
+	api, _ := hammerAPI(t)
+	body := map[string]any{
+		"name":   "dead target",
+		"target": dead,
+		"template": map[string]any{
+			"method": "GET",
+			"url":    dead + "/FUZZ",
+		},
+		"wordlists": []map[string]any{
+			{"keyword": "FUZZ", "name": "t", "words": []string{"a", "b"}},
+		},
+		"mode":    "sniper",
+		"threads": 2,
+	}
+	b, _ := json.Marshal(body)
+	resp, err := api.Client().Post(api.URL+"/api/hammer/jobs", "application/json", strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var launched struct {
+		ID string `json:"id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&launched)
+	resp.Body.Close()
+	final := waitHammerDone(t, api, launched.ID)
+	if final.TotalCount != 2 {
+		t.Fatalf("error rows stored=%d (want 2)", final.TotalCount)
+	}
+	exp, err := api.Client().Get(api.URL + "/api/hammer/jobs/" + launched.ID + "/export?format=csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyBytes, _ := io.ReadAll(exp.Body)
+	exp.Body.Close()
+	lines := strings.Split(strings.TrimSpace(string(bodyBytes)), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("csv has %d lines (want header only): %q", len(lines), string(bodyBytes))
 	}
 }
 
