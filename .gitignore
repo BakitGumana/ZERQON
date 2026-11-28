@@ -46,7 +46,6 @@ web/dist/
 # These are ignored so a fresh clone only contains what is required to run.
 # Re-add any of them with `git add -f <path>` if you want them back.
 .github/
-docs/
 examples/
 scripts/
 wordlists/
@@ -240,3 +239,7 @@ $RECYCLE.BIN/
 !.github/**
 !mockups/
 !mockups/**
+# docs/ is tracked: untracked documentation rotted until it described the
+# wrong language entirely. The README already links into docs/screenshots.
+!docs/
+!docs/**
