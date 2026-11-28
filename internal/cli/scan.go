@@ -94,9 +94,9 @@ var reconCmd = &cobra.Command{
 	Short: "Passive reconnaissance only (no active probing)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		opts := scanOptions{mode: "passive"}
-		bindFlagDefaults(cmd, &opts)
-		return executeScan(args[0], &opts)
+		// recon is passive by definition (the shared flag default is "safe")
+		reconOpts.mode = "passive"
+		return executeScan(args[0], &reconOpts)
 	},
 }
 
@@ -113,18 +113,15 @@ var roastCmd = &cobra.Command{
 func init() {
 	addCommonScanFlags(scanCmd, &scanOpts)
 	addCommonScanFlags(roastCmd, &roastOpts)
+	// recon shares the scan flags and their tuning defaults — without this
+	// its options struct stayed zero-valued and every run failed validation
+	addCommonScanFlags(reconCmd, &reconOpts)
 	rootCmd.AddCommand(scanCmd, reconCmd, roastCmd)
 }
 
 var scanOpts scanOptions
 var roastOpts scanOptions
-
-// bindFlagDefaults lets recon/roast reuse scan flags when present.
-func bindFlagDefaults(cmd *cobra.Command, opts *scanOptions) {
-	if f := cmd.Flags().Lookup("rate"); f != nil && f.Changed {
-		fmt.Sscanf(f.Value.String(), "%f", &opts.rate)
-	}
-}
+var reconOpts scanOptions
 
 func runScan(cmd *cobra.Command, args []string) error {
 	return executeScan(args[0], &scanOpts)
@@ -357,6 +354,12 @@ func executeScan(target string, opts *scanOptions) error {
 		}
 	}
 	_ = st.UpdateScanRequests(pre.ID, result.Requests)
+	// module coverage (Session 8): persist the engine's per-module outcome
+	// map for CLI scans too — parity with the web runner, so the report's
+	// coverage section works no matter which runner started the scan
+	if _, hasCoverage := result.Settings["coverage"]; hasCoverage {
+		_ = st.UpdateScanMetadata(pre.ID, result.Settings)
+	}
 	// v4 C (H-16): the stage waterfall - why candidates were declined,
 	// published as an event, stored in scan metadata (History rendering),
 	// and printed with the summary

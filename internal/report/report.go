@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"sort"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ type Data struct {
 	ParentScanID string                `json:"parent_scan_id,omitempty"` // set when this run is a pentester verification of an analyst scan (Session 7)
 	Mission      string                `json:"mission,omitempty"`        // brain mission (Session 7)
 	Coverage     []core.ModuleCoverage `json:"coverage,omitempty"`       // per-module outcome map (Session 8)
+	Assets       []storage.AssetRow    `json:"assets,omitempty"`         // recon assets: the attack-surface map (subdomains, tech, endpoints…)
 
 	// Analyses (phase 3) are the advisory local-model annotations, keyed by
 	// finding ID. Renderers must always label them as a second opinion;
@@ -53,6 +55,40 @@ func (d *Data) AssetContext() string {
 	return ""
 }
 
+// assetTypeOrder is the presentation order for the attack-surface section:
+// identity and stack facts first, bulk endpoint lists last.
+var assetTypeOrder = []string{"subdomain", "certificate", "tech", "port", "ip",
+	"mx", "ns", "txt-spf", "txt-dmarc", "url", "endpoint"}
+
+// maxAssetList caps how many values of one type the report lists inline —
+// a crawl of a large site can produce hundreds of endpoints.
+const maxAssetList = 50
+
+// assetsByType groups the scan's recon assets by type. The returned order
+// follows assetTypeOrder, then any other type alphabetically (stable for
+// report snapshots).
+func (d *Data) assetsByType() ([]string, map[string][]string) {
+	byType := map[string][]string{}
+	extra := map[string]bool{}
+	for _, a := range d.Assets {
+		byType[a.AssetType] = append(byType[a.AssetType], a.Value)
+		extra[a.AssetType] = true
+	}
+	var order []string
+	for _, t := range assetTypeOrder {
+		if len(byType[t]) > 0 {
+			order = append(order, t)
+		}
+		delete(extra, t)
+	}
+	var rest []string
+	for t := range extra {
+		rest = append(rest, t)
+	}
+	sort.Strings(rest)
+	return append(order, rest...), byType
+}
+
 // Build assembles report data from the store.
 func Build(st *storage.Store, scanID string) (*Data, error) {
 	scan, err := st.GetScan(scanID)
@@ -77,6 +113,7 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 	}
 	notes, _ := st.ListNotes(scanID)
 	analyses, _ := st.ListFindingAnalysis(scanID) // advisory annotations; absence is normal
+	assets, _ := st.ListAssets(scanID)            // the recon map; absence is normal (mode gates can skip every recon module)
 	data := &Data{
 		Scan:         scan,
 		Findings:     findings,
@@ -85,6 +122,7 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 		Workspace:    ws,
 		Notes:        notes,
 		Analyses:     analyses,
+		Assets:       assets,
 		Now:          time.Now().Format("2006-01-02 15:04"),
 		Risk:         storage.RiskScore(counts),
 		ParentScanID: scan.ParentScanID,
@@ -243,6 +281,34 @@ func renderMarkdown(d *Data) string {
 		fmt.Fprintf(&b, "- **Noise profile:** p50 %.0fms, body variance %.0f%%, soft-404 status %d — thresholds auto-calibrated from this\n",
 			p.Noise.TimingP50*1000, p.Noise.BodyVariance*100, p.Noise.Soft404Status)
 		fmt.Fprintf(&b, "- **Parameters classified:** %d\n", len(p.Params))
+	}
+
+	// ---- attack surface (recon assets): the map the recon modules drew.
+	// These were always stored but never appeared in any report before.
+	// Wrapped in a <details> block (renders collapsed on GitHub and most
+	// markdown viewers) so a large recon map does not bury the findings. ----
+	if len(d.Assets) > 0 {
+		order, byType := d.assetsByType()
+		fmt.Fprintf(&b, "\n## Attack surface\n\n")
+		var parts []string
+		for _, t := range order {
+			parts = append(parts, fmt.Sprintf("%d %s", len(byType[t]), t))
+		}
+		fmt.Fprintf(&b, "<details>\n<summary>%d recon assets mapped (%s) — click to expand</summary>\n\n",
+			len(d.Assets), strings.Join(parts, ", "))
+		for _, t := range order {
+			vals := byType[t]
+			fmt.Fprintf(&b, "**%s** (%d)\n\n", t, len(vals))
+			for i, v := range vals {
+				if i == maxAssetList {
+					fmt.Fprintf(&b, "- … and %d more (full list: `zerqon report --format json`)\n", len(vals)-maxAssetList)
+					break
+				}
+				fmt.Fprintf(&b, "- %s\n", mdEscape(v))
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("</details>\n")
 	}
 
 	// ---- findings summary table ----
@@ -477,6 +543,14 @@ func notesFor(d *Data, fingerprint string) []storage.Note {
 	return out
 }
 
+// truncateList caps a value list at n entries (attack-surface rendering).
+func truncateList(vals []string, n int) []string {
+	if len(vals) > n {
+		return vals[:n]
+	}
+	return vals
+}
+
 // SARIF 2.1.0 mapping: each finding becomes a result, severity → level.
 // ProofTier classifies HOW a finding was established (v4 G4, H-31):
 // reproducible (re-send rounds all matched), structural (deterministic
@@ -703,6 +777,13 @@ const htmlTmpl = `<!DOCTYPE html>
  .ribbon { font-size: 11px; color:#E58A45; border:1px solid rgba(229,138,69,.35); border-radius:6px; padding:6px 10px; margin: 8px 0; }
  .ai-box { border:1px dashed rgba(91,155,213,.5); border-radius:8px; padding:10px 14px; margin:10px 0; font-size:12.5px; background:rgba(91,155,213,.06); }
  .ai-box b.tag { color:#5B9BD5; }
+ details.assets { margin-top: 30px; }
+ details.assets > summary { cursor: pointer; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color:#94A3B8; }
+ details.assets > summary .meta { text-transform: none; letter-spacing: 0; font-weight: 400; }
+ details.assets > summary:hover { color:#E2E8F0; }
+ details.asset-type { margin: 10px 0 0 0; border-left: 2px solid #273449; padding-left: 12px; }
+ details.asset-type > summary { cursor: pointer; padding: 2px 0; }
+ details.asset-type[open] > summary { margin-bottom: 6px; }
 </style></head><body>
 <h1>Scan report - {{.Scan.Target}}</h1>
 <p class="meta">ID {{.Scan.ID}} · mode {{.Scan.Mode}}{{if .Mission}} · mission {{.Mission}}{{end}} · status {{.Scan.Status}} · {{len .Findings}} findings · generated {{.Now}}</p>
@@ -735,6 +816,21 @@ const htmlTmpl = `<!DOCTYPE html>
   </p>
   {{if $skip}}<p class="meta"><b>Skipped:</b> {{range .Coverage}}{{if not (or .Ran .Error)}}{{.Name}} ({{.Skipped}}) · {{end}}{{end}}</p>{{end}}
 </div>
+{{end}}
+
+{{if .Assets}}
+<details class="assets">
+<summary>Attack surface <span class="meta">— {{len .Assets}} recon assets mapped · collapsed, click to expand</span></summary>
+<div class="card">
+  <p class="meta">The full recon map: subdomains, stack, ports, DNS records, historical URLs. Kept collapsed so the findings above stay front and center.</p>
+  {{range assetTypes}}<details class="asset-type">
+    <summary><b>{{.}}</b> <span class="meta">({{assetTotal .}})</span></summary>
+    <ul>{{range assetsOfType .}}<li>{{.}}</li>{{end}}</ul>
+    {{if assetExtra .}}<p class="meta">… and {{assetExtra .}} more (full list: <code>zerqon report --format json</code>).</p>{{end}}
+  </details>
+  {{end}}
+</div>
+</details>
 {{end}}
 
 <h2>Kill chain — breach paths</h2>
@@ -799,6 +895,7 @@ const htmlTmpl = `<!DOCTYPE html>
 </body></html>`
 
 func renderHTML(d *Data) ([]byte, error) {
+	assetOrder, assetVals := d.assetsByType() // computed once, captured by the funcs below
 	funcs := template.FuncMap{
 		"mul":        func(a, b float64) float64 { return a * b },
 		"add":        func(a, b int) int { return a + b },
@@ -808,6 +905,10 @@ func renderHTML(d *Data) ([]byte, error) {
 		"aiFor":      func(f storage.Finding) *core.FindingAnalysis { return d.AnalysisFor(f) },
 		"aiModels":   func(_ any) string { return aiModelsSentence(d) }, // closure: template root wraps *Data
 		"assessment": func(a core.Assessment) string { return strings.ReplaceAll(string(a), "_", " ") },
+		"assetTypes":   func() []string { return assetOrder },
+		"assetsOfType": func(t string) []string { return truncateList(assetVals[t], maxAssetList) },
+		"assetTotal":   func(t string) int { return len(assetVals[t]) },
+		"assetExtra":   func(t string) int { n := len(assetVals[t]); if n > maxAssetList { return n - maxAssetList }; return 0 },
 	}
 	t, err := template.New("r").Funcs(funcs).Parse(htmlTmpl)
 	if err != nil {

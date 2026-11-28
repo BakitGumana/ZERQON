@@ -6,6 +6,7 @@ import { Sidebar, type ScreenKey } from "./components/sidebar";
 import { ShortcutsModal } from "./components/shortcuts";
 import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
+import { ReconScreen } from "./screens/recon";
 import { BrainScreen } from "./screens/brain";
 import { ExtractedScreen } from "./screens/extracted";
 import { ReasoningScreen } from "./screens/reasoning";
@@ -1044,6 +1045,8 @@ export default function App() {
         )}
 
         {screen === "target" && <TargetScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
+
+        {screen === "recon" && <ReconScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} />}
 
         {screen === "brain" && <BrainScreen scanId={openScan?.id ?? runningId} target={openScan?.target ?? liveTarget} mission={openScan?.mission} />}
 

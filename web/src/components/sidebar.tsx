@@ -7,7 +7,7 @@ import { type Workspace } from "../api";
 import { Select } from "./select";
 
 export type ScreenKey =
-  | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "brain" | "extracted" | "scraper" | "compare"
+  | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "recon" | "brain" | "extracted" | "scraper" | "compare"
   | "repeater" | "export" | "reasoning" | "history" | "modules" | "templates" | "settings" | "landing" | "ai" | "agents" | "hammer";
 
 type NavItem = { key: ScreenKey; label: string; icon: string };
@@ -25,6 +25,7 @@ const GROUPS: Array<{ label: string; items: NavItem[] }> = [
     label: "Surface",
     items: [
       { key: "target", label: "Target", icon: "◈" },
+      { key: "recon", label: "Recon", icon: "◈" },
       { key: "brain", label: "Brain", icon: "◐" },
       { key: "extracted", label: "Extracted", icon: "⌗" },
       { key: "scraper", label: "Scraper", icon: "⧉" },

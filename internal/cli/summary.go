@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
@@ -30,12 +31,22 @@ func printSummary(result *core.ScanResult, st *storage.Store) {
 	fmt.Printf("Scan %s · %s · mode %s · %s\n", shortID(result.ID), result.Target, result.Mode, result.Status)
 	if len(counts) == 0 {
 		fmt.Println("No findings recorded.")
-		return
-	}
-	for _, sev := range []core.Severity{core.SevCritical, core.SevHigh, core.SevMedium, core.SevLow, core.SevInfo} {
-		if n := counts[string(sev)]; n > 0 {
-			fmt.Printf("  %-8s %d\n", sev, n)
+	} else {
+		for _, sev := range []core.Severity{core.SevCritical, core.SevHigh, core.SevMedium, core.SevLow, core.SevInfo} {
+			if n := counts[string(sev)]; n > 0 {
+				fmt.Printf("  %-8s %d\n", sev, n)
+			}
 		}
+	}
+	// recon assets: the modules map the attack surface into the assets
+	// table, but that picture was previously invisible in the CLI —
+	// subdomains/tech/wayback results went straight to the database
+	if assetTypes, err := st.CountAssetsByType(result.ID); err == nil && len(assetTypes) > 0 {
+		parts := make([]string, 0, len(assetTypes))
+		for _, c := range assetTypes {
+			parts = append(parts, fmt.Sprintf("%d %s", c.Count, c.Type))
+		}
+		fmt.Printf("\nRecon assets: %s\n", strings.Join(parts, ", "))
 	}
 	fmt.Printf("\nUse `zerqon report --scan-id %s --format html` to generate a report.\n", shortID(result.ID))
 }

@@ -251,3 +251,31 @@ func (s *Store) ListAssets(scanID string) ([]AssetRow, error) {
 	}
 	return out, rows.Err()
 }
+
+// CountAssetsByType returns one scan's recon assets grouped by type,
+// largest group first. The CLI summary uses it so recon results
+// (subdomains, tech, endpoints, ports…) are visible without opening the
+// database — before this they were stored but never shown anywhere.
+func (s *Store) CountAssetsByType(scanID string) ([]AssetTypeCount, error) {
+	rows, err := s.db.Query(
+		`SELECT asset_type, COUNT(*) FROM assets WHERE scan_id = ? GROUP BY asset_type ORDER BY COUNT(*) DESC, asset_type`, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AssetTypeCount
+	for rows.Next() {
+		var c AssetTypeCount
+		if err := rows.Scan(&c.Type, &c.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// AssetTypeCount is one entry of CountAssetsByType.
+type AssetTypeCount struct {
+	Type  string `json:"type"`
+	Count int    `json:"count"`
+}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -71,7 +70,9 @@ func (Subdomains) Run(ctx context.Context, mc *core.ModuleContext) error {
 	// 3. Verify and record
 	n := 0
 	for name := range found {
-		if name == host || !strings.HasSuffix(name, host) {
+		// dot-boundary match (same rule as crtshSubs): "testexample.com"
+		// is not a subdomain of "example.com"
+		if name == host || !strings.HasSuffix(name, "."+host) {
 			continue
 		}
 		if _, err := net.DefaultResolver.LookupHost(ctx, name); err != nil {
@@ -88,12 +89,9 @@ func crtshSubs(ctx context.Context, mc *core.ModuleContext, host string) ([]stri
 	if !mc.CanRequest(ctx) {
 		return nil, fmt.Errorf("budget")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		"https://crt.sh/?q=%25."+host+"&output=json", nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := thirdPartyClient.Do(req)
+	// osintGet retries 5xx/429/timeouts once — crt.sh wildcard queries
+	// routinely take 15s+ and shed load with 502/503
+	resp, err := osintGet(ctx, "https://crt.sh/?q=%25."+host+"&output=json")
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +109,9 @@ func crtshSubs(ctx context.Context, mc *core.ModuleContext, host string) ([]stri
 	for _, e := range entries {
 		for _, n := range strings.Split(e.NameValue, "\n") {
 			n = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(n, "*.")))
-			if strings.HasSuffix(n, host) {
+			// dot-boundary match: HasSuffix alone would count
+			// "m.testexample.com" as a subdomain of "example.com"
+			if n == host || strings.HasSuffix(n, "."+host) {
 				out[n] = true
 			}
 		}
