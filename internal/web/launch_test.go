@@ -34,6 +34,10 @@ func (w *lockWriter) String() string {
 }
 
 func TestRunLauncherServeAndStop(t *testing.T) {
+	// The launcher opens the system of record; keep the test hermetic by
+	// using the legacy SQLite file instead of requiring a live PostgreSQL.
+	t.Setenv("ZERQON_DB", "sqlite")
+
 	// "n": do not open a browser during the test
 	in := strings.NewReader("n\n")
 	out := &lockWriter{}

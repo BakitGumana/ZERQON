@@ -1,0 +1,171 @@
+package core
+
+// Shared v2 engine types: the task/intent lifecycle and the dual-graph
+// vocabulary. Phase 0 defines them so the storage schema, orchestrator and
+// parity tests have one canonical shape; Phase 1 fills in behaviour.
+
+import "time"
+
+// TaskStatus is the lifecycle state of one autonomous task.
+type TaskStatus string
+
+const (
+	TaskQueued    TaskStatus = "queued"
+	TaskRunning   TaskStatus = "running"
+	TaskPaused    TaskStatus = "paused"
+	TaskDraining  TaskStatus = "draining"
+	TaskDone      TaskStatus = "done"
+	TaskFailed    TaskStatus = "failed"
+	TaskCancelled TaskStatus = "cancelled"
+)
+
+// TerminalReason explains why a task stopped.
+type TerminalReason string
+
+const (
+	ReasonGoalProved   TerminalReason = "goal_proved"
+	ReasonBudget       TerminalReason = "budget_exhausted"
+	ReasonTimeout      TerminalReason = "timeout"
+	ReasonOperator     TerminalReason = "operator_stopped"
+	ReasonError        TerminalReason = "error"
+	ReasonNoIntents    TerminalReason = "no_intents"
+	ReasonInterception TerminalReason = "interception_denied"
+)
+
+// Task is one autonomous engagement against one target.
+type Task struct {
+	ID             string
+	Target         string
+	Goal           string
+	Mode           string
+	Status         TaskStatus
+	CompanyID      string
+	CreatedBy      string
+	BudgetTokens   int64
+	BudgetTurns    int
+	TokensUsed     int64
+	TurnsUsed      int
+	WrapUpReserve  int64
+	CreatedAt      time.Time
+	StartedAt      time.Time
+	FinishedAt     time.Time
+	TerminalReason TerminalReason
+	Metadata       map[string]string
+}
+
+// IntentState is the queue state of one unit of work.
+type IntentState string
+
+const (
+	IntentPending IntentState = "pending"
+	IntentClaimed IntentState = "claimed"
+	IntentDone    IntentState = "done"
+	IntentFailed  IntentState = "failed"
+	IntentDead    IntentState = "dead"
+)
+
+// Intent is the only thing a worker may execute. The planner creates it.
+type Intent struct {
+	ID            string
+	TaskID        string
+	GoalID        string
+	Objective     string
+	AssetIDs      []string
+	Priority      int
+	State         IntentState
+	LeaseOwner    string
+	LeaseUntil    time.Time
+	MaxTurns      int
+	BudgetTokens  int64
+	TokensUsed    int64
+	TurnsUsed     int
+	ResultSummary string
+	CreatedAt     time.Time
+	StartedAt     time.Time
+	FinishedAt    time.Time
+}
+
+// NodeKind is the kind of an exploration-graph node.
+type NodeKind string
+
+const (
+	NodeGoal    NodeKind = "goal"
+	NodeIntent  NodeKind = "intent"
+	NodeFact    NodeKind = "fact"
+	NodeFinding NodeKind = "finding"
+	NodeHint    NodeKind = "hint"
+)
+
+// ExplorationNode is one node in the task-local exploration graph.
+type ExplorationNode struct {
+	ID        string
+	TaskID    string
+	Kind      NodeKind
+	Title     string
+	Body      string
+	Status    string
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+// EdgeKind is the typed relationship between exploration nodes.
+type EdgeKind string
+
+const (
+	EdgeSpawns      EdgeKind = "spawns"
+	EdgeDerivedFrom EdgeKind = "derived_from"
+	EdgeYields      EdgeKind = "yields"
+	EdgeProves      EdgeKind = "proves"
+)
+
+// ExplorationEdge links two exploration nodes.
+type ExplorationEdge struct {
+	TaskID string
+	Src    string
+	Dst    string
+	Edge   EdgeKind
+}
+
+// AssetKind is the kind of a shared-graph asset.
+type AssetKind string
+
+const (
+	AssetRootDomain AssetKind = "root_domain"
+	AssetSubdomain  AssetKind = "subdomain"
+	AssetIP         AssetKind = "ip"
+	AssetService    AssetKind = "service"
+	AssetApp        AssetKind = "app"
+	AssetEndpoint   AssetKind = "endpoint"
+)
+
+// GraphAsset is a program-computed node in the shared asset graph. Parent and
+// DedupKey are derived by the program, never submitted by a model.
+type GraphAsset struct {
+	ID        string
+	CompanyID string
+	Kind      AssetKind
+	Key       string
+	Value     string
+	ParentID  string
+	DedupKey  string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// CoverageState is the per-task tested/untested state of an asset.
+type CoverageState string
+
+const (
+	CoverageUntested   CoverageState = "untested"
+	CoverageTested     CoverageState = "tested"
+	CoverageOutOfScope CoverageState = "out_of_scope"
+)
+
+// CoverageEntry is one row of the coverage ledger.
+type CoverageEntry struct {
+	TaskID       string
+	AssetID      string
+	State        CoverageState
+	LastIntentID string
+	UpdatedAt    time.Time
+}

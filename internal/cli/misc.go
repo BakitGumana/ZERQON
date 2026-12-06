@@ -144,7 +144,11 @@ var doctorCmd = &cobra.Command{
 		// scan database
 		if st, err := openStore(); err == nil {
 			st.Close()
-			fmt.Println("  database ........ ok (%APPDATA%\\zerqon\\zerqon.db)")
+			where := "postgresql"
+			if strings.EqualFold(strings.TrimSpace(os.Getenv("ZERQON_DB")), "sqlite") {
+				where = "%APPDATA%\\zerqon\\zerqon.db"
+			}
+			fmt.Printf("  database ........ ok (%s)\n", where)
 		} else {
 			fmt.Printf("  database ........ ERROR (%v)\n", err)
 		}

@@ -105,6 +105,7 @@ func normalizeFfufFlags(root *cobra.Command, args []string) []string {
 // addCommonScanFlags registers the flags shared by scan/recon/roast.
 func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().StringVarP(&opts.mode, "mode", "m", "safe", "scan mode: passive|safe|active|aggressive|roast")
+	cmd.Flags().StringVar(&opts.engine, "engine", "v1", "execution engine: v1 (classic scanner) | v2 (autonomous; stubbed in Phase 0)")
 	cmd.Flags().Float64Var(&opts.rate, "rate", 2, "requests per second")
 	cmd.Flags().IntVar(&opts.concurrency, "concurrency", 5, "per-module concurrency limit")
 	cmd.Flags().Float64Var(&opts.timeout, "timeout", 10, "per-request timeout (seconds)")

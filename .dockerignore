@@ -1,0 +1,12 @@
+.git
+.github
+.opencode
+dist
+audit-out*
+benchdata
+web/node_modules
+web/dist
+*.exe
+*.db
+*.db-wal
+*.db-shm

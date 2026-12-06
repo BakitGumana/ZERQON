@@ -1,0 +1,41 @@
+# Phase 0 stack: PostgreSQL is the system of record; the console is an
+# optional service. Run `docker compose up -d postgres` for local development
+# and start the binary on the host, or `docker compose up --build` for both.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${ZERQON_PG_USER:-zerqon}
+      POSTGRES_PASSWORD: ${ZERQON_PG_PASSWORD:-zerqon}
+      POSTGRES_DB: ${ZERQON_PG_DBNAME:-zerqon}
+    ports:
+      - "${ZERQON_PG_PORT:-5432}:5432"
+    volumes:
+      - zerqon-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  zerqon:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ZERQON_DB: postgres
+      ZERQON_PG_HOST: postgres
+      ZERQON_PG_PORT: "5432"
+      ZERQON_PG_USER: ${ZERQON_PG_USER:-zerqon}
+      ZERQON_PG_PASSWORD: ${ZERQON_PG_PASSWORD:-zerqon}
+      ZERQON_PG_DBNAME: ${ZERQON_PG_DBNAME:-zerqon}
+      ZERQON_PG_SSLMODE: disable
+    ports:
+      - "${ZERQON_WEB_PORT:-8787}:8787"
+    command: ["web", "--addr", "0.0.0.0:8787"]
+
+volumes:
+  zerqon-pgdata:

@@ -6,6 +6,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -17,16 +18,30 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver: keeps the build CGo-free
 )
 
-// Store wraps the SQLite handle.
+// Store wraps the database handle. In production it is PostgreSQL; the
+// OpenFile test opener still uses SQLite.
 type Store struct {
-	db *sql.DB
+	db *conn
 }
 
-// Open creates (or opens) the scan database inside
-// os.UserConfigDir()/zerqon/zerqon.db and applies the schema. On first
-// run after the rename it migrates the pre-zerqon database
-// (roastmywebsite/rmw.db) so every scan, finding and workspace survives.
+// Open opens the system of record. PostgreSQL is the default (the locked
+// Phase 0 decision); set ZERQON_DB=sqlite to use the legacy SQLite file
+// path for local development or tests.
 func Open() (*Store, error) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZERQON_DB"))) {
+	case "sqlite", "file":
+		return openSQLite()
+	case "", "postgres", "postgresql", "pg":
+		return OpenPostgres(context.Background(), PostgresDSN())
+	default:
+		return nil, fmt.Errorf("storage: unknown ZERQON_DB %q (want postgres or sqlite)", os.Getenv("ZERQON_DB"))
+	}
+}
+
+// openSQLite creates (or opens) the legacy scan database inside
+// os.UserConfigDir()/zerqon/zerqon.db and applies the schema. It exists for
+// the explicit ZERQON_DB=sqlite escape hatch and for the one-time importer.
+func openSQLite() (*Store, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		dir = "."
@@ -37,6 +52,16 @@ func Open() (*Store, error) {
 	}
 	migrateLegacyDB(dir, "zerqon.db")
 	return OpenFile(filepath.Join(dir, "zerqon.db"))
+}
+
+// DefaultSQLitePath returns the legacy on-disk database location used by the
+// one-time PostgreSQL importer.
+func DefaultSQLitePath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "zerqon", "zerqon.db"), nil
 }
 
 // migrateLegacyDB copies the pre-rename database (and its WAL sidecars)
@@ -74,7 +99,7 @@ func OpenFile(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("storage: open: %w", err)
 	}
-	s := &Store{db: db}
+	s := &Store{db: newConn(db, dialectSQLite)}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, err

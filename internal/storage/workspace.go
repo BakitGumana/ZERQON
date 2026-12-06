@@ -114,7 +114,7 @@ func (s *Store) CreateWorkspace(w *Workspace) error {
 		 scope_allow, scope_deny, scope_subdomains, scope_enforce, headers_json)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		w.ID, w.Name, w.ScopeDoc, w.AssetContext, w.CreatedAt,
-		w.ScopeAllow, w.ScopeDeny, w.ScopeSubdomains, w.ScopeEnforce, w.HeadersJSON)
+		w.ScopeAllow, w.ScopeDeny, boolInt(w.ScopeSubdomains), boolInt(w.ScopeEnforce), w.HeadersJSON)
 	return err
 }
 
@@ -139,7 +139,7 @@ func (s *Store) UpdateWorkspace(w *Workspace) error {
 		`UPDATE workspaces SET name = ?, scope_doc = ?, asset_context = ?,
 		 scope_allow = ?, scope_deny = ?, scope_subdomains = ?, scope_enforce = ? WHERE id = ?`,
 		w.Name, w.ScopeDoc, w.AssetContext,
-		w.ScopeAllow, w.ScopeDeny, w.ScopeSubdomains, w.ScopeEnforce, w.ID)
+		w.ScopeAllow, w.ScopeDeny, boolInt(w.ScopeSubdomains), boolInt(w.ScopeEnforce), w.ID)
 	if err != nil {
 		return err
 	}

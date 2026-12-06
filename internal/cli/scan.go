@@ -29,6 +29,7 @@ import (
 
 type scanOptions struct {
 	mode             string
+	engine           string // v1 (classic scanner) | v2 (autonomous; stubbed in Phase 0)
 	rate             float64
 	concurrency      int
 	timeout          float64
@@ -128,6 +129,9 @@ func runScan(cmd *cobra.Command, args []string) error {
 }
 
 func executeScan(target string, opts *scanOptions) error {
+	if err := checkEngine(opts.engine); err != nil {
+		return err
+	}
 	settings := core.DefaultSettings()
 	settings.Target = target
 	settings.Mode = core.Mode(opts.mode)

@@ -243,3 +243,12 @@ $RECYCLE.BIN/
 # wrong language entirely. The README already links into docs/screenshots.
 !docs/
 !docs/**
+
+# --- Phase 0 stack: embedded schema, migrations and the docker runtime -------
+# A fresh clone must be able to `go build` (the schema is embedded), migrate
+# and bring up the Postgres stack, so these leave the ignore list.
+!db/
+!db/**
+!docker-compose.yml
+!.dockerignore
+!Dockerfile
