@@ -569,6 +569,14 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 		default:
 			e.noteStagnation()
 		}
+
+		// Re-check budgets after every decision: a Noop produces no graph
+		// write, so without this the planner could idle past its own
+		// turns/token budget waiting for a wake that never comes.
+		if reason, done := e.budgetExhausted(); done {
+			e.finish(reason, core.TaskDone)
+			return
+		}
 	}
 }
 

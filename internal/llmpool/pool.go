@@ -1,0 +1,415 @@
+// Package llmpool is the model layer: multiple provider profiles in a
+// priority chain with failover, A/B worker rotation, and health probes
+// (plan section 8). Providers speak plain HTTP — no SDKs.
+package llmpool
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Format is the provider wire protocol.
+type Format string
+
+const (
+	FormatAnthropic      Format = "anthropic"
+	FormatOpenAI         Format = "openai"           // chat completions; covers compatible relays
+	FormatOpenAIResponse Format = "openai-responses" // the Responses API
+	FormatOllama         Format = "ollama"
+)
+
+// Profile is one configured provider endpoint.
+type Profile struct {
+	Name     string
+	Format   Format
+	BaseURL  string // e.g. https://api.anthropic.com (no trailing slash)
+	Model    string
+	APIKey   string // empty for keyless Ollama
+	Priority int    // lower runs first
+}
+
+// Request is one completion call.
+type Request struct {
+	System      string
+	Prompt      string
+	MaxTokens   int
+	Temperature float64
+}
+
+// Response is one completion with its token accounting.
+type Response struct {
+	Text             string
+	PromptTokens     int64
+	CompletionTokens int64
+	Profile          string
+	Model            string
+}
+
+// Total is the usage sum for budget gates.
+func (r *Response) Total() int64 { return r.PromptTokens + r.CompletionTokens }
+
+// ErrNoProvider is returned when the chain is empty.
+var ErrNoProvider = errors.New("llmpool: no provider configured")
+
+// ErrAllFailed is returned when every profile in the chain failed.
+var ErrAllFailed = errors.New("llmpool: all providers failed")
+
+// Health is one profile's probe result.
+type Health struct {
+	Profile string
+	OK      bool
+	Error   string
+}
+
+// Pool is the ordered provider chain.
+type Pool struct {
+	mu       sync.Mutex
+	profiles []Profile
+	client   *http.Client
+	start    int // rotation offset for A/B worker spread
+}
+
+// New builds the chain, ordered by priority (stable for equal priorities).
+func New(profiles []Profile) *Pool {
+	ordered := append([]Profile(nil), profiles...)
+	for i := 1; i < len(ordered); i++ {
+		for j := i; j > 0 && ordered[j].Priority < ordered[j-1].Priority; j-- {
+			ordered[j], ordered[j-1] = ordered[j-1], ordered[j]
+		}
+	}
+	return &Pool{profiles: ordered, client: &http.Client{Timeout: 120 * time.Second}}
+}
+
+// Profiles returns the ordered chain.
+func (p *Pool) Profiles() []Profile {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]Profile(nil), p.profiles...)
+}
+
+// Rotate advances the A/B start offset so successive workers spread across
+// profiles of equal priority.
+func (p *Pool) Rotate() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.profiles) > 0 {
+		p.start = (p.start + 1) % len(p.profiles)
+	}
+}
+
+// Complete runs one call with failover: profiles are tried in rotation
+// order; the first success wins and its identity is stamped on the response.
+func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
+	p.mu.Lock()
+	chain := p.profiles
+	start := p.start
+	p.mu.Unlock()
+	if len(chain) == 0 {
+		return nil, ErrNoProvider
+	}
+
+	var lastErr error
+	for i := 0; i < len(chain); i++ {
+		prof := chain[(start+i)%len(chain)]
+		resp, err := complete(ctx, p.client, prof, req)
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+	}
+	return nil, fmt.Errorf("%w: last error: %v", ErrAllFailed, lastErr)
+}
+
+// Health probes every profile concurrently.
+func (p *Pool) Health(ctx context.Context) []Health {
+	chain := p.Profiles()
+	out := make([]Health, len(chain))
+	var wg sync.WaitGroup
+	for i, prof := range chain {
+		wg.Add(1)
+		go func(i int, prof Profile) {
+			defer wg.Done()
+			hctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			err := probe(hctx, p.client, prof)
+			out[i] = Health{Profile: prof.Name, OK: err == nil}
+			if err != nil {
+				out[i].Error = err.Error()
+			}
+		}(i, prof)
+	}
+	wg.Wait()
+	return out
+}
+
+// ---- wire formats --------------------------------------------------------
+
+func complete(ctx context.Context, client *http.Client, prof Profile, req *Request) (*Response, error) {
+	maxTokens := req.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 4096
+	}
+	var httpReq *http.Request
+	var err error
+	switch prof.Format {
+	case FormatAnthropic:
+		httpReq, err = anthropicRequest(ctx, prof, req, maxTokens)
+	case FormatOpenAI:
+		httpReq, err = openAIRequest(ctx, prof, req, maxTokens)
+	case FormatOpenAIResponse:
+		httpReq, err = openAIResponsesRequest(ctx, prof, req, maxTokens)
+	case FormatOllama:
+		httpReq, err = ollamaRequest(ctx, prof, req, maxTokens)
+	default:
+		return nil, fmt.Errorf("llmpool: unknown format %q", prof.Format)
+	}
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", prof.Name, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, fmt.Errorf("%s: read: %w", prof.Name, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("%s: HTTP %d: %s", prof.Name, resp.StatusCode, truncate(string(body), 300))
+	}
+	switch prof.Format {
+	case FormatAnthropic:
+		return decodeAnthropic(prof, body)
+	case FormatOpenAI:
+		return decodeOpenAI(prof, body)
+	case FormatOpenAIResponse:
+		return decodeOpenAIResponses(prof, body)
+	default:
+		return decodeOllama(prof, body)
+	}
+}
+
+func probe(ctx context.Context, client *http.Client, prof Profile) error {
+	url := strings.TrimSuffix(prof.BaseURL, "/")
+	switch prof.Format {
+	case FormatAnthropic:
+		url += "/v1/models"
+	case FormatOpenAI, FormatOpenAIResponse:
+		url += "/v1/models"
+	case FormatOllama:
+		url += "/api/tags"
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	applyAuth(httpReq, prof)
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func applyAuth(req *http.Request, prof Profile) {
+	switch prof.Format {
+	case FormatAnthropic:
+		req.Header.Set("x-api-key", prof.APIKey)
+		req.Header.Set("anthropic-version", "2023-06-01")
+	default:
+		if prof.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+prof.APIKey)
+		}
+	}
+	req.Header.Set("Content-Type", "application/json")
+}
+
+func post(ctx context.Context, prof Profile, url string, payload any) (*http.Request, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	applyAuth(httpReq, prof)
+	return httpReq, nil
+}
+
+// ---- anthropic -----------------------------------------------------------
+
+type anthropicResp struct {
+	Content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	Usage struct {
+		InputTokens  int64 `json:"input_tokens"`
+		OutputTokens int64 `json:"output_tokens"`
+	} `json:"usage"`
+}
+
+func anthropicRequest(ctx context.Context, prof Profile, req *Request, maxTokens int) (*http.Request, error) {
+	payload := map[string]any{
+		"model":      prof.Model,
+		"max_tokens": maxTokens,
+		"messages":   []map[string]any{{"role": "user", "content": req.Prompt}},
+	}
+	if req.System != "" {
+		payload["system"] = req.System
+	}
+	return post(ctx, prof, strings.TrimSuffix(prof.BaseURL, "/")+"/v1/messages", payload)
+}
+
+func decodeAnthropic(prof Profile, body []byte) (*Response, error) {
+	var r anthropicResp
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, fmt.Errorf("%s: decode: %w", prof.Name, err)
+	}
+	var text strings.Builder
+	for _, c := range r.Content {
+		if c.Type == "text" {
+			text.WriteString(c.Text)
+		}
+	}
+	return &Response{Text: text.String(), PromptTokens: r.Usage.InputTokens,
+		CompletionTokens: r.Usage.OutputTokens, Profile: prof.Name, Model: prof.Model}, nil
+}
+
+// ---- openai chat completions --------------------------------------------
+
+type openAIResp struct {
+	Choices []struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	} `json:"choices"`
+	Usage struct {
+		PromptTokens     int64 `json:"prompt_tokens"`
+		CompletionTokens int64 `json:"completion_tokens"`
+	} `json:"usage"`
+}
+
+func openAIRequest(ctx context.Context, prof Profile, req *Request, maxTokens int) (*http.Request, error) {
+	_ = maxTokens
+	messages := []map[string]any{}
+	if req.System != "" {
+		messages = append(messages, map[string]any{"role": "system", "content": req.System})
+	}
+	messages = append(messages, map[string]any{"role": "user", "content": req.Prompt})
+	payload := map[string]any{"model": prof.Model, "messages": messages}
+	if req.Temperature > 0 {
+		payload["temperature"] = req.Temperature
+	}
+	return post(ctx, prof, strings.TrimSuffix(prof.BaseURL, "/")+"/v1/chat/completions", payload)
+}
+
+func decodeOpenAI(prof Profile, body []byte) (*Response, error) {
+	var r openAIResp
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, fmt.Errorf("%s: decode: %w", prof.Name, err)
+	}
+	text := ""
+	if len(r.Choices) > 0 {
+		text = r.Choices[0].Message.Content
+	}
+	return &Response{Text: text, PromptTokens: r.Usage.PromptTokens,
+		CompletionTokens: r.Usage.CompletionTokens, Profile: prof.Name, Model: prof.Model}, nil
+}
+
+// ---- openai responses ----------------------------------------------------
+
+type responsesResp struct {
+	Output []struct {
+		Type    string `json:"type"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"output"`
+	Usage struct {
+		InputTokens  int64 `json:"input_tokens"`
+		OutputTokens int64 `json:"output_tokens"`
+	} `json:"usage"`
+}
+
+func openAIResponsesRequest(ctx context.Context, prof Profile, req *Request, maxTokens int) (*http.Request, error) {
+	payload := map[string]any{
+		"model":             prof.Model,
+		"max_output_tokens": maxTokens,
+		"input":             []map[string]any{{"role": "user", "content": req.Prompt}},
+	}
+	if req.System != "" {
+		payload["instructions"] = req.System
+	}
+	return post(ctx, prof, strings.TrimSuffix(prof.BaseURL, "/")+"/v1/responses", payload)
+}
+
+func decodeOpenAIResponses(prof Profile, body []byte) (*Response, error) {
+	var r responsesResp
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, fmt.Errorf("%s: decode: %w", prof.Name, err)
+	}
+	var text strings.Builder
+	for _, o := range r.Output {
+		for _, c := range o.Content {
+			if c.Type == "output_text" {
+				text.WriteString(c.Text)
+			}
+		}
+	}
+	return &Response{Text: text.String(), PromptTokens: r.Usage.InputTokens,
+		CompletionTokens: r.Usage.OutputTokens, Profile: prof.Name, Model: prof.Model}, nil
+}
+
+// ---- ollama ---------------------------------------------------------------
+
+type ollamaResp struct {
+	Message struct {
+		Content string `json:"content"`
+	} `json:"message"`
+	PromptEvalCount int64 `json:"prompt_eval_count"`
+	EvalCount       int64 `json:"eval_count"`
+}
+
+func ollamaRequest(ctx context.Context, prof Profile, req *Request, maxTokens int) (*http.Request, error) {
+	_ = maxTokens
+	messages := []map[string]any{}
+	if req.System != "" {
+		messages = append(messages, map[string]any{"role": "system", "content": req.System})
+	}
+	messages = append(messages, map[string]any{"role": "user", "content": req.Prompt})
+	payload := map[string]any{"model": prof.Model, "messages": messages, "stream": false}
+	return post(ctx, prof, strings.TrimSuffix(prof.BaseURL, "/")+"/api/chat", payload)
+}
+
+func decodeOllama(prof Profile, body []byte) (*Response, error) {
+	var r ollamaResp
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, fmt.Errorf("%s: decode: %w", prof.Name, err)
+	}
+	return &Response{Text: r.Message.Content, PromptTokens: r.PromptEvalCount,
+		CompletionTokens: r.EvalCount, Profile: prof.Name, Model: prof.Model}, nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
+}
