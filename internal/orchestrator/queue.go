@@ -1,0 +1,262 @@
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
+)
+
+// ErrNoIntent is returned by a non-blocking claim when the queue is empty.
+var ErrNoIntent = errors.New("orchestrator: no claimable intent")
+
+// Queue is the intent queue contract: one producer (the planner) and N
+// consumers (workers). A claim is a lease, not a pop: an expired lease is
+// reclaimed, so a crashed worker cannot strand work.
+type Queue interface {
+	Add(ctx context.Context, intent *core.Intent) error
+	Claim(ctx context.Context, taskID, owner string, lease time.Duration) (*core.Intent, error)
+	Complete(ctx context.Context, intentID string, state core.IntentState, summary string) error
+	// Progress persists an intent's spend mid-run so a reclaimed intent
+	// (expired lease) resumes with the budget it already consumed.
+	Progress(ctx context.Context, intentID string, tokens, turns int64) error
+	RequeueExpired(ctx context.Context, now time.Time) (int, error)
+	Pending(ctx context.Context, taskID string) ([]core.Intent, error)
+	Counts(ctx context.Context, taskID string) (pending, claimed int, err error)
+	Close()
+}
+
+type memQueue struct {
+	mu      sync.Mutex
+	byTask  map[string][]*core.Intent
+	byID    map[string]*core.Intent
+	notify  chan struct{}
+	closed  bool
+	claimAt map[string]time.Time
+}
+
+// NewMemoryQueue returns a concurrency-safe in-memory intent queue.
+func NewMemoryQueue() Queue {
+	return &memQueue{
+		byTask:  map[string][]*core.Intent{},
+		byID:    map[string]*core.Intent{},
+		notify:  make(chan struct{}, 1),
+		claimAt: map[string]time.Time{},
+	}
+}
+
+func (q *memQueue) signal() {
+	select {
+	case q.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (q *memQueue) Add(ctx context.Context, intent *core.Intent) error {
+	if intent == nil {
+		return errors.New("orchestrator: nil intent")
+	}
+	if intent.State == "" {
+		intent.State = core.IntentPending
+	}
+	if intent.ID == "" {
+		intent.ID = newIntentID()
+	}
+	if intent.CreatedAt.IsZero() {
+		intent.CreatedAt = time.Now().UTC()
+	}
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return errors.New("orchestrator: queue closed")
+	}
+	if _, exists := q.byID[intent.ID]; exists {
+		q.mu.Unlock()
+		return errors.New("orchestrator: duplicate intent id")
+	}
+	cp := *intent
+	q.byTask[intent.TaskID] = append(q.byTask[intent.TaskID], &cp)
+	q.byID[intent.ID] = &cp
+	q.mu.Unlock()
+	q.signal()
+	return nil
+}
+
+func (q *memQueue) Claim(ctx context.Context, taskID, owner string, lease time.Duration) (*core.Intent, error) {
+	if lease <= 0 {
+		lease = 2 * time.Minute
+	}
+	for {
+		q.mu.Lock()
+		if q.closed {
+			q.mu.Unlock()
+			return nil, errors.New("orchestrator: queue closed")
+		}
+		now := time.Now().UTC()
+		q.reapLocked(now)
+		if in := q.takeLocked(taskID, owner, now.Add(lease)); in != nil {
+			cp := *in
+			q.mu.Unlock()
+			return &cp, nil
+		}
+		q.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-q.notify:
+		}
+	}
+}
+
+// takeLocked picks the highest-priority, oldest pending intent for taskID.
+func (q *memQueue) takeLocked(taskID, owner string, until time.Time) *core.Intent {
+	list := q.byTask[taskID]
+	var best *core.Intent
+	bestIdx := -1
+	for i, in := range list {
+		if in.State != core.IntentPending {
+			continue
+		}
+		if best == nil || in.Priority > best.Priority ||
+			(in.Priority == best.Priority && in.CreatedAt.Before(best.CreatedAt)) {
+			best, bestIdx = in, i
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	best.State = core.IntentClaimed
+	best.LeaseOwner = owner
+	best.LeaseUntil = until
+	best.StartedAt = time.Now().UTC()
+	q.claimAt[best.ID] = best.StartedAt
+	_ = bestIdx
+	return best
+}
+
+func (q *memQueue) Complete(ctx context.Context, intentID string, state core.IntentState, summary string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	in, ok := q.byID[intentID]
+	if !ok {
+		return ErrNoIntent
+	}
+	if state == "" {
+		state = core.IntentDone
+	}
+	in.State = state
+	in.ResultSummary = summary
+	in.LeaseOwner = ""
+	in.LeaseUntil = time.Time{}
+	in.FinishedAt = time.Now().UTC()
+	delete(q.claimAt, intentID)
+	q.signal()
+	return nil
+}
+
+func (q *memQueue) Progress(ctx context.Context, intentID string, tokens, turns int64) error {
+	if tokens <= 0 && turns <= 0 {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	in, ok := q.byID[intentID]
+	if !ok {
+		return ErrNoIntent
+	}
+	in.TokensUsed += tokens
+	in.TurnsUsed += int(turns)
+	return nil
+}
+
+func (q *memQueue) RequeueExpired(ctx context.Context, now time.Time) (int, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	n := q.reapLocked(now)
+	if n > 0 {
+		q.signal()
+	}
+	return n, nil
+}
+
+func (q *memQueue) reapLocked(now time.Time) int {
+	n := 0
+	for _, list := range q.byTask {
+		for _, in := range list {
+			if in.State == core.IntentClaimed && !in.LeaseUntil.IsZero() && now.After(in.LeaseUntil) {
+				in.State = core.IntentPending
+				in.LeaseOwner = ""
+				in.LeaseUntil = time.Time{}
+				delete(q.claimAt, in.ID)
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func (q *memQueue) Pending(ctx context.Context, taskID string) ([]core.Intent, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.reapLocked(time.Now().UTC())
+	out := make([]core.Intent, 0, len(q.byTask[taskID]))
+	for _, in := range q.byTask[taskID] {
+		out = append(out, *in)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if rank := stateRank(out[i].State) - stateRank(out[j].State); rank != 0 {
+			return rank < 0
+		}
+		if out[i].Priority != out[j].Priority {
+			return out[i].Priority > out[j].Priority
+		}
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
+	return out, nil
+}
+
+// stateRank orders the queue read model: work first, then history.
+func stateRank(s core.IntentState) int {
+	switch s {
+	case core.IntentPending:
+		return 0
+	case core.IntentClaimed:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func (q *memQueue) Counts(ctx context.Context, taskID string) (pending, claimed int, err error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.reapLocked(time.Now().UTC())
+	for _, in := range q.byTask[taskID] {
+		switch in.State {
+		case core.IntentPending:
+			pending++
+		case core.IntentClaimed:
+			claimed++
+		}
+	}
+	return pending, claimed, nil
+}
+
+func (q *memQueue) Close() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return
+	}
+	q.closed = true
+	q.signal()
+}
+
+func newIntentID() string { return graph.NewID() }

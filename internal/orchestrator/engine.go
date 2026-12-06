@@ -1,0 +1,869 @@
+// Package orchestrator hosts the v2 autonomous engine: one planner loop plus
+// N worker loops per task, a leased intent queue, and write-back into the
+// dual graph.
+//
+// Phase 1 implements the mechanics: the planner is the only intent source, a
+// worker claims exactly one intent, every write wakes the planner, and the
+// engine is event-driven (no polling cron). LLM roles and tools attach to the
+// Planner/Worker interfaces in later phases.
+package orchestrator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
+)
+
+// ErrNotWired is returned when Run is called without dependencies.
+var ErrNotWired = errors.New("orchestrator: engine dependencies are not wired")
+
+// Config is the engine's per-task configuration.
+type Config struct {
+	Workers        int
+	TaskBudget     int64 // tokens
+	TaskTurns      int
+	IntentBudget   int64 // tokens
+	IntentTurns    int
+	WrapUpReserve  int64
+	MaxConcurrency int
+
+	Lease           time.Duration // intent lease; 0 = 2m
+	TaskDeadline    time.Duration // wall clock; 0 = no deadline
+	StagnationLimit int           // consecutive no-progress planner decisions
+}
+
+// DefaultConfig returns conservative Phase 1 defaults.
+func DefaultConfig() Config {
+	return Config{
+		Workers:         2,
+		TaskBudget:      500_000,
+		TaskTurns:       200,
+		IntentBudget:    100_000,
+		IntentTurns:     20,
+		WrapUpReserve:   20_000,
+		MaxConcurrency:  2,
+		Lease:           2 * time.Minute,
+		StagnationLimit: 3,
+	}
+}
+
+// DecisionKind is the only set of directions the planner may issue.
+type DecisionKind string
+
+const (
+	DecisionAddGoal     DecisionKind = "add_goal"
+	DecisionAddIntent   DecisionKind = "add_intent"
+	DecisionProveGoal   DecisionKind = "prove_goal"
+	DecisionFinish      DecisionKind = "finish"
+	DecisionNoop        DecisionKind = "noop"
+	DecisionRequestHint DecisionKind = "request_hint"
+)
+
+// Decision is one planner turn. Workers never construct one.
+type Decision struct {
+	Kind   DecisionKind
+	Goal   *core.Goal
+	Intent *core.Intent
+	GoalID string
+	Hint   string
+	Reason core.TerminalReason
+}
+
+// Planner is the sole intent generator. It receives a read model and returns
+// one decision per wake.
+type Planner interface {
+	Decide(ctx context.Context, view *PlanView) (Decision, error)
+}
+
+// PlannerFunc adapts a function to Planner.
+type PlannerFunc func(ctx context.Context, view *PlanView) (Decision, error)
+
+func (f PlannerFunc) Decide(ctx context.Context, view *PlanView) (Decision, error) {
+	return f(ctx, view)
+}
+
+// PlanView is the planner's read model: graph overview + queue state +
+// remaining budget. It is a value snapshot, not a live handle.
+type PlanView struct {
+	*graph.Overview
+	Intents       []core.Intent
+	Pending       int
+	Claimed       int
+	TokensLeft    int64
+	TurnsLeft     int
+	StagnantTurns int
+}
+
+// ActionKind is what a worker does with one turn.
+type ActionKind string
+
+const (
+	ActionTool   ActionKind = "tool"
+	ActionWrite  ActionKind = "write"
+	ActionFinish ActionKind = "finish"
+)
+
+// Action is one worker turn.
+type Action struct {
+	Kind    ActionKind
+	Name    string          // tool name for ActionTool
+	Args    json.RawMessage // tool arguments
+	Write   *Write          // ActionWrite
+	Summary string          // Charge result / finish reason
+	Tokens  int64           // tokens charged by this turn
+}
+
+// WriteKind is a graph write-back. Agents submit raw values; the graph
+// service computes canonical assets.
+type WriteKind string
+
+const (
+	WriteAsset      WriteKind = "asset"
+	WriteFact       WriteKind = "fact"
+	WriteHypothesis WriteKind = "hypothesis"
+	WriteCoverage   WriteKind = "coverage"
+)
+
+// Write is a worker's write-back instruction.
+type Write struct {
+	Kind       WriteKind
+	Title      string
+	Body       string
+	Raw        string // WriteAsset: the raw observation
+	AssetID    string // WriteCoverage
+	Hypothesis string // WriteHypothesis: statement
+	Status     core.HypothesisStatus
+	Evidence   string
+}
+
+// Worker executes exactly one claimed intent, one turn at a time, then
+// finishes or writes back. It has no queue and cannot create intents.
+type Worker interface {
+	Act(ctx context.Context, work *WorkContext) (Action, error)
+}
+
+// WorkerFunc adapts a function to Worker.
+type WorkerFunc func(ctx context.Context, work *WorkContext) (Action, error)
+
+func (f WorkerFunc) Act(ctx context.Context, work *WorkContext) (Action, error) {
+	return f(ctx, work)
+}
+
+// WorkContext is the worker's view of its single intent.
+type WorkContext struct {
+	Task     *core.Task
+	Intent   *core.Intent
+	Overview *graph.Overview
+	Traces   []core.Trace
+	Turn     int
+}
+
+// ToolCall is one invocation handed to the policy/sandbox pipeline in later
+// phases. Phase 1 only records it.
+type ToolCall struct {
+	Name string
+	Args json.RawMessage
+}
+
+// ToolResult is a tool's framed result.
+type ToolResult struct {
+	Summary string
+	Payload json.RawMessage
+	Tokens  int64
+}
+
+// ToolRunner is the policy/sandbox boundary. Phase 5 supplies the real
+// implementation; Phase 1 engines may leave it nil (tools then fail closed).
+type ToolRunner interface {
+	Execute(ctx context.Context, in *core.Intent, call *ToolCall) (*ToolResult, error)
+}
+
+// Deps are the engine's collaborators.
+type Deps struct {
+	Graph   *graph.Service
+	Queue   Queue
+	Planner Planner
+	Workers []Worker
+	Tools   ToolRunner
+}
+
+// Engine owns the planner/worker lifecycle for one task.
+type Engine struct {
+	cfg  Config
+	deps Deps
+
+	mu       sync.Mutex
+	task     *core.Task
+	status   core.TaskStatus
+	terminal core.TerminalReason
+	done     chan struct{}
+	doneOnce sync.Once
+	cancel   context.CancelFunc
+	wake     chan struct{}
+	running  bool
+	stagnant int
+
+	gate *discoveryGate
+}
+
+// New validates the config and returns an engine without dependencies. It is
+// kept for callers that only need the contract (CLI, health checks).
+func New(cfg Config) (*Engine, error) {
+	e := &Engine{cfg: normalizeConfig(cfg), status: core.TaskQueued}
+	e.wake = make(chan struct{}, 1)
+	e.done = make(chan struct{})
+	e.gate = newDiscoveryGate()
+	return e, nil
+}
+
+func normalizeConfig(cfg Config) Config {
+	if cfg.Workers <= 0 {
+		cfg.Workers = 1
+	}
+	if cfg.IntentTurns <= 0 {
+		cfg.IntentTurns = 20
+	}
+	if cfg.TaskTurns <= 0 {
+		cfg.TaskTurns = 200
+	}
+	if cfg.IntentBudget <= 0 {
+		cfg.IntentBudget = 100_000
+	}
+	if cfg.TaskBudget <= 0 {
+		cfg.TaskBudget = 500_000
+	}
+	if cfg.Lease <= 0 {
+		cfg.Lease = 2 * time.Minute
+	}
+	if cfg.StagnationLimit <= 0 {
+		cfg.StagnationLimit = 3
+	}
+	return cfg
+}
+
+// NewWithDeps builds a runnable engine.
+func NewWithDeps(cfg Config, deps Deps) (*Engine, error) {
+	e, err := New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if deps.Graph == nil || deps.Planner == nil || len(deps.Workers) == 0 {
+		return nil, ErrNotWired
+	}
+	if deps.Queue == nil {
+		deps.Queue = NewMemoryQueue()
+	}
+	e.deps = deps
+	e.deps.Graph.SetWake(func(string) { e.wakePlanner() })
+	return e, nil
+}
+
+// Configure wires dependencies into an engine created by New.
+func (e *Engine) Configure(deps Deps) error {
+	if deps.Graph == nil || deps.Planner == nil || len(deps.Workers) == 0 {
+		return ErrNotWired
+	}
+	if deps.Queue == nil {
+		deps.Queue = NewMemoryQueue()
+	}
+	e.deps = deps
+	e.deps.Graph.SetWake(func(string) { e.wakePlanner() })
+	return nil
+}
+
+// Available reports whether this build can run the v2 engine. CLI wiring is
+// still Phase 0/1 work, so it stays false; the mechanics are exercised by the
+// parity tests and by NewWithDeps callers.
+func Available() bool { return false }
+
+// wakePlanner coalesces all graph/queue writes into one pending wake.
+func (e *Engine) wakePlanner() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run starts the planner and worker loops for one task and blocks until the
+// planner finishes, the deadline expires, or ctx is cancelled.
+func (e *Engine) Run(ctx context.Context, task *core.Task) error {
+	if len(e.deps.Workers) == 0 || e.deps.Graph == nil || e.deps.Planner == nil {
+		return ErrNotWired
+	}
+	if task == nil {
+		return errors.New("orchestrator: nil task")
+	}
+	e.mu.Lock()
+	if e.running {
+		e.mu.Unlock()
+		return errors.New("orchestrator: engine already running")
+	}
+	e.task = task
+	if task.ID == "" {
+		task.ID = graph.NewID()
+	}
+	if task.BudgetTokens <= 0 {
+		task.BudgetTokens = e.cfg.TaskBudget
+	}
+	if task.BudgetTurns <= 0 {
+		task.BudgetTurns = e.cfg.TaskTurns
+	}
+	if task.WrapUpReserve <= 0 {
+		task.WrapUpReserve = e.cfg.WrapUpReserve
+	}
+	e.status = core.TaskRunning
+	e.running = true
+	e.mu.Unlock()
+
+	runCtx, cancel := context.WithCancel(ctx)
+	if e.cfg.TaskDeadline > 0 {
+		var stop context.CancelFunc
+		runCtx, stop = context.WithTimeout(runCtx, e.cfg.TaskDeadline)
+		defer stop()
+	}
+	e.mu.Lock()
+	e.cancel = cancel
+	e.mu.Unlock()
+
+	if err := e.deps.Graph.CreateTask(runCtx, task); err != nil {
+		e.running = false
+		cancel()
+		return err
+	}
+	if err := e.deps.Graph.SetStatus(runCtx, task.ID, core.TaskRunning, ""); err != nil {
+		e.running = false
+		cancel()
+		return err
+	}
+	if err := e.deps.Graph.AddNode(runCtx, &core.ExplorationNode{
+		TaskID: task.ID, Kind: core.NodeGoal, Title: "Task started",
+		Body: task.Goal, Status: "open", CreatedBy: "engine",
+	}); err != nil {
+		e.running = false
+		cancel()
+		return err
+	}
+
+	go e.plannerLoop(runCtx)
+	for i := 0; i < e.cfg.Workers; i++ {
+		go e.workerLoop(runCtx, fmt.Sprintf("worker-%d", i+1))
+	}
+	e.wakePlanner()
+
+	select {
+	case <-e.done:
+		e.mu.Lock()
+		e.running = false
+		e.mu.Unlock()
+		return nil
+	case <-runCtx.Done():
+		reason := core.ReasonOperator
+		status := core.TaskCancelled
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			reason = core.ReasonTimeout
+			status = core.TaskFailed
+		}
+		e.finish(reason, status)
+		e.mu.Lock()
+		e.running = false
+		e.mu.Unlock()
+		return nil
+	}
+}
+
+// Stop is the operator killswitch: it cancels both loops and fails closed on
+// any in-flight intent.
+func (e *Engine) Stop() {
+	e.mu.Lock()
+	cancel := e.cancel
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// Pause lets the current intent finish, then parks the workers.
+func (e *Engine) Pause() {
+	e.mu.Lock()
+	if e.status != core.TaskRunning {
+		e.mu.Unlock()
+		return
+	}
+	e.status = core.TaskPaused
+	taskID := e.task.ID
+	e.mu.Unlock()
+	_ = e.deps.Graph.SetStatus(context.Background(), taskID, core.TaskPaused, "")
+	e.wakePlanner()
+}
+
+// Drain stops the planner from creating new intents; the workers finish
+// everything already queued and the task then closes cleanly. This is the
+// graceful way to retire a task (lifecycle item A10).
+func (e *Engine) Drain() {
+	e.mu.Lock()
+	if e.status != core.TaskRunning {
+		e.mu.Unlock()
+		return
+	}
+	e.status = core.TaskDraining
+	taskID := e.task.ID
+	e.mu.Unlock()
+	_ = e.deps.Graph.SetStatus(context.Background(), taskID, core.TaskDraining, "")
+	e.wakePlanner()
+}
+
+// Resume wakes paused workers and the planner.
+func (e *Engine) Resume() {
+	e.mu.Lock()
+	if e.status != core.TaskPaused {
+		e.mu.Unlock()
+		return
+	}
+	e.status = core.TaskRunning
+	taskID := e.task.ID
+	e.mu.Unlock()
+	_ = e.deps.Graph.SetStatus(context.Background(), taskID, core.TaskRunning, "")
+	e.wakePlanner()
+}
+
+// Status returns the current lifecycle state.
+func (e *Engine) Status() core.TaskStatus {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.status
+}
+
+// TerminalReason returns why the task stopped (empty while running).
+func (e *Engine) TerminalReason() core.TerminalReason {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.terminal
+}
+
+// ---- planner loop --------------------------------------------------------
+
+func (e *Engine) plannerLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.wake:
+		}
+		if !e.waitIfPaused(ctx) {
+			return
+		}
+		if reason, done := e.budgetExhausted(); done {
+			e.finish(reason, core.TaskDone)
+			return
+		}
+		// Draining: no new direction, wait for the queue to empty. Worker
+		// completions wake this loop, so no polling is needed.
+		if e.currentStatus() == core.TaskDraining {
+			pending, claimed, _ := e.deps.Queue.Counts(ctx, e.task.ID)
+			if pending == 0 && claimed == 0 {
+				e.finish(core.ReasonOperator, core.TaskDone)
+				return
+			}
+			continue
+		}
+
+		view, err := e.planView(ctx)
+		if err != nil {
+			e.finish(core.ReasonError, core.TaskFailed)
+			return
+		}
+		decision, err := e.deps.Planner.Decide(ctx, view)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			_ = e.deps.Graph.SetStatus(ctx, view.Task.ID, core.TaskFailed, core.ReasonError)
+			e.finish(core.ReasonError, core.TaskFailed)
+			return
+		}
+		e.charge(0, 1)
+
+		switch decision.Kind {
+		case DecisionAddGoal:
+			if decision.Goal == nil || strings.TrimSpace(decision.Goal.Title) == "" {
+				e.noteStagnation()
+				continue
+			}
+			decision.Goal.TaskID = view.Task.ID
+			if err := e.addGoal(ctx, decision.Goal); err != nil {
+				e.finish(core.ReasonError, core.TaskFailed)
+				return
+			}
+			e.stagnant = 0
+
+		case DecisionAddIntent:
+			if decision.Intent == nil || strings.TrimSpace(decision.Intent.Objective) == "" {
+				e.noteStagnation()
+				continue
+			}
+			if !e.gate.allow(view.Task.ID, decision.Intent.Objective) {
+				e.noteStagnation()
+				continue
+			}
+			if err := e.addIntent(ctx, view, decision.Intent); err != nil {
+				e.finish(core.ReasonError, core.TaskFailed)
+				return
+			}
+			e.stagnant = 0
+
+		case DecisionProveGoal:
+			if decision.GoalID == "" {
+				e.noteStagnation()
+				continue
+			}
+			if err := e.deps.Graph.ProveGoal(ctx, view.Task.ID, decision.GoalID); err != nil {
+				e.finish(core.ReasonError, core.TaskFailed)
+				return
+			}
+			e.stagnant = 0
+
+		case DecisionRequestHint:
+			if strings.TrimSpace(decision.Hint) != "" {
+				_, _ = e.deps.Graph.RecordHint(ctx, view.Task.ID, "Planner hint", decision.Hint, "planner")
+			}
+			e.stagnant = 0
+
+		case DecisionFinish:
+			reason := decision.Reason
+			if reason == "" {
+				reason = core.ReasonGoalProved
+			}
+			e.finish(reason, core.TaskDone)
+			return
+
+		default:
+			e.noteStagnation()
+		}
+	}
+}
+
+func (e *Engine) addGoal(ctx context.Context, goal *core.Goal) error {
+	if goal.ID == "" {
+		goal.ID = graph.NewID()
+	}
+	if err := e.deps.Graph.AddGoal(ctx, goal); err != nil {
+		return err
+	}
+	// Mirror the goal into the exploration graph so intents can spawn from
+	// it and the console can render one connected story.
+	return e.deps.Graph.AddNode(ctx, &core.ExplorationNode{
+		ID: goal.ID, TaskID: goal.TaskID, Kind: core.NodeGoal,
+		Title: goal.Title, Body: goal.Body, Status: string(goal.Status), CreatedBy: "planner",
+	})
+}
+
+func (e *Engine) addIntent(ctx context.Context, view *PlanView, in *core.Intent) error {
+	in.TaskID = view.Task.ID
+	if in.ID == "" {
+		in.ID = graph.NewID()
+	}
+	if in.MaxTurns <= 0 {
+		in.MaxTurns = e.cfg.IntentTurns
+	}
+	if in.BudgetTokens <= 0 {
+		in.BudgetTokens = e.cfg.IntentBudget
+	}
+	if in.State == "" {
+		in.State = core.IntentPending
+	}
+	if err := e.deps.Graph.AddNode(ctx, &core.ExplorationNode{
+		ID: in.ID, TaskID: in.TaskID, Kind: core.NodeIntent,
+		Title: in.Objective, Status: string(core.IntentPending), CreatedBy: "planner",
+	}); err != nil {
+		return err
+	}
+	if in.GoalID != "" {
+		_ = e.deps.Graph.AddEdge(ctx, &core.ExplorationEdge{
+			TaskID: in.TaskID, Src: in.GoalID, Dst: in.ID, Edge: core.EdgeSpawns,
+		})
+	}
+	return e.deps.Queue.Add(ctx, in)
+}
+
+func (e *Engine) noteStagnation() {
+	e.stagnant++
+	if e.cfg.StagnationLimit > 0 && e.stagnant >= e.cfg.StagnationLimit {
+		e.finish(core.ReasonNoIntents, core.TaskDone)
+	}
+}
+
+// ---- worker loop ---------------------------------------------------------
+
+func (e *Engine) workerLoop(ctx context.Context, owner string) {
+	for {
+		if !e.waitIfPaused(ctx) {
+			return
+		}
+		in, err := e.deps.Queue.Claim(ctx, e.task.ID, owner, e.cfg.Lease)
+		if err != nil {
+			return
+		}
+		state, summary := e.runIntent(ctx, owner, in)
+		_ = e.deps.Queue.Complete(ctx, in.ID, state, summary)
+		if state == core.IntentDone {
+			_ = e.deps.Graph.SetStatus(ctx, e.task.ID, core.TaskRunning, "")
+		}
+		e.wakePlanner()
+	}
+}
+
+func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (core.IntentState, string) {
+	step := 0
+	for in.TurnsUsed < in.MaxTurns {
+		if ctx.Err() != nil {
+			return core.IntentPending, "cancelled"
+		}
+		if e.intentBudgetExhausted(in) {
+			return core.IntentDone, "intent budget exhausted"
+		}
+		work, err := e.workView(ctx, in, step)
+		if err != nil {
+			return core.IntentFailed, err.Error()
+		}
+		action, err := e.deps.Workers[step%len(e.deps.Workers)].Act(ctx, work)
+		if err != nil {
+			_ = e.appendTrace(ctx, in, step, owner, "error", "", map[string]any{"error": err.Error()})
+			if ctx.Err() != nil {
+				// Cancelled mid-turn: leave the intent reclaimable.
+				return core.IntentPending, "cancelled"
+			}
+			return core.IntentFailed, err.Error()
+		}
+		in.TurnsUsed++
+		step++
+		turnTokens := action.Tokens
+		e.charge(turnTokens, 0)
+
+		switch action.Kind {
+		case ActionFinish:
+			e.persistProgress(ctx, in, turnTokens)
+			summary := action.Summary
+			if summary == "" {
+				summary = "finished"
+			}
+			_ = e.appendTrace(ctx, in, step, owner, "finish", "", map[string]any{"summary": summary})
+			return core.IntentDone, summary
+
+		case ActionWrite:
+			if action.Write == nil {
+				e.persistProgress(ctx, in, turnTokens)
+				continue
+			}
+			if err := e.applyWrite(ctx, in, action.Write); err != nil {
+				_ = e.appendTrace(ctx, in, step, owner, "write_error", string(action.Write.Kind), map[string]any{"error": err.Error()})
+				return core.IntentFailed, err.Error()
+			}
+			_ = e.appendTrace(ctx, in, step, owner, "write", string(action.Write.Kind), map[string]any{"title": action.Write.Title})
+
+		case ActionTool:
+			if e.deps.Tools == nil {
+				_ = e.appendTrace(ctx, in, step, owner, "tool_denied", action.Name, map[string]any{"reason": "no tool runner wired"})
+				return core.IntentFailed, "tool runner is not wired"
+			}
+			res, err := e.deps.Tools.Execute(ctx, in, &ToolCall{Name: action.Name, Args: action.Args})
+			if err != nil {
+				_ = e.appendTrace(ctx, in, step, owner, "tool_error", action.Name, map[string]any{"error": err.Error()})
+				return core.IntentFailed, err.Error()
+			}
+			turnTokens += res.Tokens
+			e.charge(res.Tokens, 0)
+			_ = e.appendTrace(ctx, in, step, owner, "tool", action.Name, map[string]any{
+				"summary": res.Summary,
+				"payload": json.RawMessage(res.Payload),
+			})
+
+		default:
+			_ = e.appendTrace(ctx, in, step, owner, "noop", "", nil)
+		}
+		e.persistProgress(ctx, in, turnTokens)
+	}
+	return core.IntentDone, "max turns reached"
+}
+
+// persistProgress records the turn's spend on the durable intent so a
+// reclaimed lease (expired worker) resumes with the budget already burned.
+func (e *Engine) persistProgress(ctx context.Context, in *core.Intent, tokens int64) {
+	in.TokensUsed += tokens
+	_ = e.deps.Queue.Progress(ctx, in.ID, tokens, 1)
+}
+
+func (e *Engine) applyWrite(ctx context.Context, in *core.Intent, w *Write) error {
+	switch w.Kind {
+	case WriteAsset:
+		asset, _, err := e.deps.Graph.Observe(ctx, in.TaskID, e.task.CompanyID, w.Raw)
+		if err != nil {
+			return err
+		}
+		if asset != nil {
+			_ = e.deps.Graph.MarkCoverage(ctx, in.TaskID, asset.ID, in.ID, core.CoverageUntested)
+		}
+		return nil
+	case WriteFact:
+		_, err := e.deps.Graph.RecordFact(ctx, in.TaskID, in.ID, w.Title, w.Body, "worker", w.AssetID)
+		return err
+	case WriteHypothesis:
+		return e.deps.Graph.AddHypothesis(ctx, &core.Hypothesis{
+			TaskID: in.TaskID, IntentID: in.ID, Statement: w.Hypothesis,
+			Status: w.Status, Evidence: w.Evidence,
+		})
+	case WriteCoverage:
+		return e.deps.Graph.MarkCoverage(ctx, in.TaskID, w.AssetID, in.ID, core.CoverageTested)
+	default:
+		return fmt.Errorf("orchestrator: unknown write %q", w.Kind)
+	}
+}
+
+func (e *Engine) appendTrace(ctx context.Context, in *core.Intent, step int, owner, kind, tool string, payload map[string]any) error {
+	raw, _ := json.Marshal(payload)
+	return e.deps.Graph.AddTrace(ctx, &core.Trace{
+		TaskID: in.TaskID, IntentID: in.ID, Step: step,
+		Role: owner, Kind: kind, Tool: tool, Payload: raw,
+	})
+}
+
+func (e *Engine) workView(ctx context.Context, in *core.Intent, step int) (*WorkContext, error) {
+	task, err := e.deps.Graph.Task(ctx, in.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	ov, err := e.deps.Graph.Overview(ctx, in.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	traces, _ := e.deps.Graph.Traces(ctx, in.TaskID, 20)
+	return &WorkContext{Task: task, Intent: in, Overview: ov, Traces: traces, Turn: step}, nil
+}
+
+func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
+	ov, err := e.deps.Graph.Overview(ctx, e.task.ID)
+	if err != nil {
+		return nil, err
+	}
+	intents, err := e.deps.Queue.Pending(ctx, e.task.ID)
+	if err != nil {
+		return nil, err
+	}
+	pending, claimed, _ := e.deps.Queue.Counts(ctx, e.task.ID)
+	e.mu.Lock()
+	task := *e.task
+	stagnant := e.stagnant
+	e.mu.Unlock()
+	tokensLeft := task.BudgetTokens - task.TokensUsed - task.WrapUpReserve
+	if tokensLeft < 0 {
+		tokensLeft = 0
+	}
+	return &PlanView{
+		Overview: ov, Intents: intents, Pending: pending, Claimed: claimed,
+		TokensLeft: tokensLeft, TurnsLeft: task.BudgetTurns - task.TurnsUsed,
+		StagnantTurns: stagnant,
+	}, nil
+}
+
+// ---- lifecycle helpers ---------------------------------------------------
+
+func (e *Engine) currentStatus() core.TaskStatus {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.status
+}
+
+// waitIfPaused parks a loop until Resume wakes it. Pause, Resume and Drain
+// all send a wake, so there is no polling here.
+func (e *Engine) waitIfPaused(ctx context.Context) bool {
+	for e.currentStatus() == core.TaskPaused {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-e.wake:
+		}
+	}
+	return ctx.Err() == nil
+}
+
+func (e *Engine) budgetExhausted() (core.TerminalReason, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.task
+	if t.BudgetTokens > 0 && t.TokensUsed+t.WrapUpReserve >= t.BudgetTokens {
+		return core.ReasonBudget, true
+	}
+	if t.BudgetTurns > 0 && t.TurnsUsed >= t.BudgetTurns {
+		return core.ReasonBudget, true
+	}
+	return "", false
+}
+
+func (e *Engine) intentBudgetExhausted(in *core.Intent) bool {
+	if in.BudgetTokens > 0 && in.TokensUsed >= in.BudgetTokens {
+		return true
+	}
+	return in.MaxTurns > 0 && in.TurnsUsed >= in.MaxTurns
+}
+
+func (e *Engine) charge(tokens int64, turns int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.task == nil {
+		return
+	}
+	if tokens > 0 {
+		e.task.TokensUsed += tokens
+	}
+	if turns > 0 {
+		e.task.TurnsUsed += turns
+	}
+}
+
+func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
+	e.doneOnce.Do(func() {
+		e.mu.Lock()
+		e.status = status
+		e.terminal = reason
+		taskID := ""
+		if e.task != nil {
+			taskID = e.task.ID
+		}
+		cancel := e.cancel
+		e.mu.Unlock()
+		if taskID != "" {
+			_ = e.deps.Graph.SetStatus(context.Background(), taskID, status, reason)
+		}
+		if cancel != nil {
+			cancel()
+		}
+		close(e.done)
+	})
+}
+
+// discoveryGate prevents the planner from repeating an objective. It is the
+// Phase 1 anti-pollution layer; richer hypothesis-based gating arrives with
+// the discovery agent.
+type discoveryGate struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+func newDiscoveryGate() *discoveryGate { return &discoveryGate{seen: map[string]bool{}} }
+
+func (g *discoveryGate) allow(taskID, objective string) bool {
+	key := taskID + "|" + strings.ToLower(strings.Join(strings.Fields(objective), " "))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.seen[key] {
+		return false
+	}
+	g.seen[key] = true
+	return true
+}
