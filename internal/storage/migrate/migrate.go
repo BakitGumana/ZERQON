@@ -110,14 +110,12 @@ func execScript(ctx context.Context, tx *sql.Tx, src string) error {
 	return nil
 }
 
-// lockPostgres serializes concurrent migrators on PostgreSQL. SQLite (the
-// legacy test path) needs no lock: its file lock already serializes writers.
+// lockPostgres serializes concurrent migrators. The advisory lock only
+// exists on PostgreSQL; other dialects (the SQLite test path) fail the probe
+// and run unlocked, where their own file lock already serializes writers.
 // The returned func releases the lock; both run on one pinned connection so
 // the session lock and its unlock land on the same backend.
 func lockPostgres(ctx context.Context, db *sql.DB) (func(), error) {
-	if !strings.Contains(fmt.Sprintf("%T", db.Driver()), "pgx") {
-		return func() {}, nil
-	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("migrate: lock connection: %w", err)
@@ -125,8 +123,9 @@ func lockPostgres(ctx context.Context, db *sql.DB) (func(), error) {
 	// 0x5A4552414F4E = "ZERQON" — an arbitrary, stable lock key.
 	const lockKey = 0x5A4552414F4E
 	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, lockKey); err != nil {
+		// Not PostgreSQL (unknown function): run unlocked.
 		_ = conn.Close()
-		return nil, fmt.Errorf("migrate: advisory lock: %w", err)
+		return func() {}, nil
 	}
 	return func() {
 		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, lockKey)

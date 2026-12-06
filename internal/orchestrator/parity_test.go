@@ -5,14 +5,38 @@ package orchestrator
 // recorded here so the implementation cannot quietly drift.
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
+
+// toolRunnerFunc adapts a function to ToolRunner.
+type toolRunnerFunc func(ctx context.Context, in *core.Intent, call *ToolCall) (*ToolResult, error)
+
+func (f toolRunnerFunc) Execute(ctx context.Context, in *core.Intent, call *ToolCall) (*ToolResult, error) {
+	return f(ctx, in, call)
+}
+
+func gzipBytes(t *testing.T, s string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write([]byte(s)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
 
 type testEnv struct {
 	engine *Engine
@@ -223,8 +247,130 @@ func TestEngineIsEventDriven(t *testing.T) {
 	waitFor(t, func() bool { return calls.Load() > before })
 }
 
+// evidenceSink adapts the evidence verifier to the engine's FindingSink at
+// the wiring site (production uses the same shape in the web/CLI runner).
+type evidenceSink struct{ v *evidence.Verifier }
+
+func (s evidenceSink) Report(ctx context.Context, in *core.Intent, r *FindingReport) (string, bool, error) {
+	sev := evidence.Severity(r.Severity)
+	if sev == "" {
+		sev = evidence.SevMedium
+	}
+	f, verified, err := s.v.Report(ctx, &evidence.ReportSpec{
+		TaskID: in.TaskID, IntentID: in.ID, Module: "worker-" + in.ID[:8],
+		Title: r.Title, Severity: sev, Detail: r.Detail, URL: r.URL,
+		TrafficID: r.TrafficID, Quote: r.Quote, POE: evidence.POE(r.POE),
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return f.ID, verified, nil
+}
+
+// TestFindingRequiresBoundEvidenceAndQuote is invariant 5: a worker may
+// report a candidate with any quote it likes, but only a bound request/
+// response whose DECODED body carries that quote verbatim earns verdict
+// "verified". Gzipped on purpose: the quote check must decode first.
 func TestFindingRequiresBoundEvidenceAndQuote(t *testing.T) {
-	t.Skip("P2: verified requires a bound request/response and a verbatim quote")
+	ctx := context.Background()
+	ts := traffic.NewMemoryStore()
+	evStore := evidence.NewMemoryStore()
+	verifier := evidence.NewVerifier(evStore, ts, graph.New(graph.NewMemoryStore()))
+
+	// The worker and its tool runner execute on the same goroutine, so a
+	// plain variable carries the traffic id between turns without a race.
+	var secretTrafficID string
+	tools := toolRunnerFunc(func(ctx context.Context, in *core.Intent, call *ToolCall) (*ToolResult, error) {
+		rec := &traffic.Record{TaskID: in.TaskID, Method: "GET", URL: "https://example.com/admin", Status: 200}
+		rawResp := []byte("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n" + string(gzipBytes(t, "admin panel: ADMIN_TOKEN_LEAKED")))
+		if err := ts.Put(ctx, rec, []byte("GET /admin HTTP/1.1\r\nHost: example.com\r\n\r\n"), rawResp); err != nil {
+			t.Fatal(err)
+		}
+		secretTrafficID = rec.ID
+		return &ToolResult{Summary: "fetched /admin", TrafficID: rec.ID}, nil
+	})
+
+	var turns atomic.Int32
+	worker := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
+		switch turns.Add(1) {
+		case 1:
+			return Action{Kind: ActionTool, Name: "http"}, nil
+		case 2: // correct quote, bound to the tool's traffic -> verified
+			return Action{Kind: ActionWrite, Write: &Write{
+				Kind: WriteFinding,
+				Finding: &FindingReport{
+					Title: "Admin token disclosed", Severity: "high", URL: "https://example.com/admin",
+					TrafficID: secretTrafficID, Quote: "ADMIN_TOKEN_LEAKED", POE: "response_body_quote",
+				},
+			}}, nil
+		case 3: // wrong quote on the same traffic -> suspected
+			return Action{Kind: ActionWrite, Write: &Write{
+				Kind: WriteFinding,
+				Finding: &FindingReport{
+					Title: "Admin token disclosed (typo)", Severity: "high", URL: "https://example.com/admin",
+					TrafficID: secretTrafficID, Quote: "NOT_IN_BODY",
+				},
+			}}, nil
+		default:
+			return Action{Kind: ActionFinish, Summary: "reported"}, nil
+		}
+	})
+
+	store := graph.NewMemoryStore()
+	svc := graph.New(store)
+	q := NewMemoryQueue()
+	eng, err := NewWithDeps(Config{StagnationLimit: 20}, Deps{
+		Graph: svc, Queue: q, Tools: tools, Findings: evidenceSink{v: verifier},
+		Workers: []Worker{worker},
+		Planner: PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+			switch {
+			case len(view.Intents) == 0:
+				return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{Objective: "probe the admin panel"}}, nil
+			case view.Intents[0].State == core.IntentDone:
+				return Decision{Kind: DecisionFinish, Reason: core.ReasonGoalProved}, nil
+			}
+			return Decision{Kind: DecisionNoop}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &core.Task{ID: graph.NewID(), Target: "https://example.com", Goal: "prove", Mode: "safe", CompanyID: "co-e"}
+	runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); _ = eng.Run(runCtx, task) }()
+	select {
+	case <-done:
+	case <-runCtx.Done():
+		t.Fatal("engine did not finish")
+	}
+
+	findings, err := evStore.ListFindings(ctx, task.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 2 {
+		t.Fatalf("want 2 findings, got %d", len(findings))
+	}
+	verified, suspected := 0, 0
+	for _, f := range findings {
+		switch f.Verdict {
+		case evidence.VerdictVerified:
+			verified++
+			rows, _ := evStore.ListEvidence(ctx, f.ID)
+			if len(rows) == 0 || rows[0].VerifyStatus != evidence.VerifyVerified {
+				t.Fatalf("verified finding lacks verified evidence: %+v", rows)
+			}
+		case evidence.VerdictSuspected:
+			suspected++
+		default:
+			t.Fatalf("unexpected verdict %s", f.Verdict)
+		}
+	}
+	if verified != 1 || suspected != 1 {
+		t.Fatalf("verified=%d suspected=%d — the quote gate failed", verified, suspected)
+	}
 }
 
 func TestPolicyPipelineCannotBeBypassed(t *testing.T) {

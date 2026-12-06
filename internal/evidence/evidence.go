@@ -1,0 +1,146 @@
+// Package evidence owns v2 findings and their proof (invariant 5): a finding
+// is "verified" only with a bound request/response and a verbatim quote that
+// is present in the decoded response body. Agents may report candidates;
+// this package decides what they are worth.
+package evidence
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"time"
+)
+
+// Verdict is a finding's proof level. "verified" is program-granted only.
+type Verdict string
+
+const (
+	VerdictSuspected    Verdict = "suspected"
+	VerdictVerified     Verdict = "verified"
+	VerdictFiltered     Verdict = "filtered"
+	VerdictInconclusive Verdict = "inconclusive"
+)
+
+// Status is a finding's triage state.
+type Status string
+
+const (
+	StatusOpen          Status = "open"
+	StatusConfirmed     Status = "confirmed"
+	StatusFalsePositive Status = "false_positive"
+	StatusFixed         Status = "fixed"
+	StatusIgnored       Status = "ignored"
+)
+
+// VerifyStatus is one evidence row's proof outcome.
+type VerifyStatus string
+
+const (
+	VerifyUnverified VerifyStatus = "unverified"
+	VerifyVerified   VerifyStatus = "verified"
+	VerifyFailed     VerifyStatus = "failed"
+)
+
+// POE (proof of evidence) kinds, worst to best.
+type POE string
+
+const (
+	POEManual            POE = "manual"
+	POEResponseHeader    POE = "response_header"
+	POEResponseBodyQuote POE = "response_body_quote"
+	POERetest            POE = "retest"
+)
+
+// Severity levels shared with the v1 scanner's vocabulary.
+type Severity string
+
+const (
+	SevCritical Severity = "critical"
+	SevHigh     Severity = "high"
+	SevMedium   Severity = "medium"
+	SevLow      Severity = "low"
+	SevInfo     Severity = "info"
+)
+
+// Finding is one v2 finding row. Fingerprint is computed by the program from
+// the finding's identity, never accepted from a model.
+type Finding struct {
+	ID          string
+	TaskID      string
+	IntentID    string
+	Title       string
+	Severity    Severity
+	Verdict     Verdict
+	Confidence  float64
+	Description string
+	Remediation string
+	Module      string
+	URL         string
+	Fingerprint string
+	Status      Status
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// Evidence binds one proof to a finding. A bound TrafficID plus a Quote that
+// survives verbatim in the decoded response body is the only path to
+// verdict=verified (invariant 5).
+type Evidence struct {
+	ID           string
+	TaskID       string
+	FindingID    string
+	TrafficID    string
+	Quote        string
+	POE          POE
+	VerifyStatus VerifyStatus
+	Note         string
+	CreatedAt    time.Time
+}
+
+// RetestOutcome is the retest loop's verdict for one check.
+type RetestOutcome string
+
+const (
+	RetestStillReproducible RetestOutcome = "still_reproducible"
+	RetestFixed             RetestOutcome = "fixed"
+	RetestCannotConfirm     RetestOutcome = "cannot_confirm"
+)
+
+// ErrNotFound is returned for unknown findings or evidence rows.
+var ErrNotFound = errors.New("evidence: not found")
+
+// Store persists findings and evidence for the engine.
+type Store interface {
+	// AddFinding inserts or dedups by (task, fingerprint). It returns the
+	// finding id and whether it is new.
+	AddFinding(ctx context.Context, f *Finding) (string, bool, error)
+	GetFinding(ctx context.Context, id string) (*Finding, error)
+	ListFindings(ctx context.Context, taskID string, limit int) ([]Finding, error)
+	SetFindingVerdict(ctx context.Context, id string, verdict Verdict) error
+	SetFindingStatus(ctx context.Context, id string, status Status) error
+	LinkAsset(ctx context.Context, findingID, assetID string) error
+
+	AddEvidence(ctx context.Context, e *Evidence) error
+	GetEvidence(ctx context.Context, id string) (*Evidence, error)
+	ListEvidence(ctx context.Context, findingID string) ([]Evidence, error)
+	SetEvidenceStatus(ctx context.Context, id string, status VerifyStatus, note string) error
+}
+
+// Fingerprint is the program's dedup identity: module + normalized URL path
+// + lowercased title. Two agents reporting the same thing in different words
+// land on one row; the same words about a different URL stay distinct.
+func Fingerprint(module, rawURL, title string) string {
+	h := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(module)) + "|" +
+		normalizeURL(rawURL) + "|" + strings.ToLower(strings.TrimSpace(title))))
+	return hex.EncodeToString(h[:])
+}
+
+func normalizeURL(rawURL string) string {
+	u := strings.TrimSpace(rawURL)
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	return strings.TrimRight(u, "/")
+}

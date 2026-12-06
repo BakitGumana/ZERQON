@@ -1,0 +1,125 @@
+package traffic
+
+// PostgreSQL traffic store: the index row lives in engine.traffic_index and
+// the raw request/response live in blob files (data/traffic/_blobs). The
+// index is what the console lists; the blobs are what quote verification,
+// replay and HAR export read.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/graph"
+)
+
+// PostgresStore is the production traffic store.
+type PostgresStore struct {
+	db    *sql.DB
+	blobs *BlobStore
+}
+
+// NewPostgresStore wires the traffic store to PostgreSQL plus a blob
+// directory. The engine schema must already exist.
+func NewPostgresStore(db *sql.DB, blobs *BlobStore) *PostgresStore {
+	return &PostgresStore{db: db, blobs: blobs}
+}
+
+func (p *PostgresStore) Put(ctx context.Context, rec *Record, rawReq, rawResp []byte) error {
+	if rec == nil {
+		return errors.New("traffic: nil record")
+	}
+	if rec.ID == "" {
+		rec.ID = graph.NewID()
+	}
+	if rec.StartedAt.IsZero() {
+		rec.StartedAt = time.Now().UTC()
+	}
+	if rec.ReqBlob == "" {
+		rec.ReqBlob = rec.ID + "-req"
+	}
+	if rec.RespBlob == "" {
+		rec.RespBlob = rec.ID + "-resp"
+	}
+	if err := p.blobs.Put(rec.ReqBlob, rawReq); err != nil {
+		return err
+	}
+	if err := p.blobs.Put(rec.RespBlob, rawResp); err != nil {
+		return err
+	}
+	qry := `
+INSERT INTO engine.traffic_index (id, task_id, intent_id, method, url, status, req_blob, resp_blob, started_at, duration_ms)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+ON CONFLICT (id) DO NOTHING`
+	_, err := p.db.ExecContext(ctx, qry,
+		rec.ID, rec.TaskID, textOrNull(rec.IntentID), rec.Method, rec.URL,
+		rec.Status, rec.ReqBlob, rec.RespBlob, rec.StartedAt, rec.DurationMS)
+	if err != nil {
+		// The blobs are already on disk; surface the index error to the caller.
+		return fmt.Errorf("traffic: index: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) Get(ctx context.Context, id string) (*Record, []byte, []byte, error) {
+	const qry = `
+SELECT id, task_id, intent_id, method, url, status, req_blob, resp_blob, started_at, duration_ms
+FROM engine.traffic_index WHERE id = $1`
+	row := p.db.QueryRowContext(ctx, qry, id)
+	rec := &Record{}
+	var intent, reqBlob, respBlob sql.NullString
+	if err := row.Scan(&rec.ID, &rec.TaskID, &intent, &rec.Method, &rec.URL,
+		&rec.Status, &reqBlob, &respBlob, &rec.StartedAt, &rec.DurationMS); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, nil, ErrNotFound
+		}
+		return nil, nil, nil, err
+	}
+	rec.IntentID, rec.ReqBlob, rec.RespBlob = intent.String, reqBlob.String, respBlob.String
+	rawReq, err := p.blobs.Get(rec.ReqBlob)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	rawResp, err := p.blobs.Get(rec.RespBlob)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return rec, rawReq, rawResp, nil
+}
+
+func (p *PostgresStore) List(ctx context.Context, taskID string, limit int) ([]Record, error) {
+	qry := `
+SELECT id, task_id, intent_id, method, url, status, req_blob, resp_blob, started_at, duration_ms
+FROM engine.traffic_index WHERE task_id = $1
+ORDER BY started_at DESC, id DESC`
+	if limit > 0 {
+		qry += fmt.Sprintf(" LIMIT %d", limit)
+	}
+	rows, err := p.db.QueryContext(ctx, qry, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Record
+	for rows.Next() {
+		var rec Record
+		var intent, reqBlob, respBlob sql.NullString
+		if err := rows.Scan(&rec.ID, &rec.TaskID, &intent, &rec.Method, &rec.URL,
+			&rec.Status, &reqBlob, &respBlob, &rec.StartedAt, &rec.DurationMS); err != nil {
+			return nil, err
+		}
+		rec.IntentID, rec.ReqBlob, rec.RespBlob = intent.String, reqBlob.String, respBlob.String
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+func textOrNull(s string) any {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	return s
+}

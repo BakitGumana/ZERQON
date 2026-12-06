@@ -129,6 +129,7 @@ const (
 	WriteFact       WriteKind = "fact"
 	WriteHypothesis WriteKind = "hypothesis"
 	WriteCoverage   WriteKind = "coverage"
+	WriteFinding    WriteKind = "finding"
 )
 
 // Write is a worker's write-back instruction.
@@ -141,6 +142,7 @@ type Write struct {
 	Hypothesis string // WriteHypothesis: statement
 	Status     core.HypothesisStatus
 	Evidence   string
+	Finding    *FindingReport // WriteFinding: the candidate + proof pointers
 }
 
 // Worker executes exactly one claimed intent, one turn at a time, then
@@ -177,6 +179,9 @@ type ToolResult struct {
 	Summary string
 	Payload json.RawMessage
 	Tokens  int64
+	// TrafficID links the tool's HTTP exchange to the traffic store, so a
+	// WriteFinding can bind this exact response as proof (invariant 5).
+	TrafficID string
 }
 
 // ToolRunner is the policy/sandbox boundary. Phase 5 supplies the real
@@ -185,13 +190,31 @@ type ToolRunner interface {
 	Execute(ctx context.Context, in *core.Intent, call *ToolCall) (*ToolResult, error)
 }
 
+// FindingReport is an agent's finding candidate plus proof pointers. The
+// FindingSink decides what it is worth; the agent never sets a verdict.
+type FindingReport struct {
+	Title     string
+	Severity  string // critical|high|medium|low|info
+	Detail    string
+	URL       string
+	TrafficID string
+	Quote     string
+	POE       string
+}
+
+// FindingSink reports candidates and returns the program's verdict.
+type FindingSink interface {
+	Report(ctx context.Context, in *core.Intent, r *FindingReport) (findingID string, verified bool, err error)
+}
+
 // Deps are the engine's collaborators.
 type Deps struct {
-	Graph   *graph.Service
-	Queue   Queue
-	Planner Planner
-	Workers []Worker
-	Tools   ToolRunner
+	Graph    *graph.Service
+	Queue    Queue
+	Planner  Planner
+	Workers  []Worker
+	Tools    ToolRunner
+	Findings FindingSink
 }
 
 // Engine owns the planner/worker lifecycle for one task.
@@ -661,6 +684,11 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 				e.persistProgress(ctx, in, turnTokens)
 				continue
 			}
+			if action.Write.Kind == WriteFinding {
+				e.reportFinding(ctx, in, owner, step, action.Write)
+				e.persistProgress(ctx, in, turnTokens)
+				continue
+			}
 			if err := e.applyWrite(ctx, in, action.Write); err != nil {
 				_ = e.appendTrace(ctx, in, step, owner, "write_error", string(action.Write.Kind), map[string]any{"error": err.Error()})
 				return core.IntentFailed, err.Error()
@@ -680,8 +708,9 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 			turnTokens += res.Tokens
 			e.charge(res.Tokens, 0)
 			_ = e.appendTrace(ctx, in, step, owner, "tool", action.Name, map[string]any{
-				"summary": res.Summary,
-				"payload": json.RawMessage(res.Payload),
+				"summary":    res.Summary,
+				"payload":    json.RawMessage(res.Payload),
+				"traffic_id": res.TrafficID,
 			})
 
 		default:
@@ -723,6 +752,30 @@ func (e *Engine) applyWrite(ctx context.Context, in *core.Intent, w *Write) erro
 	default:
 		return fmt.Errorf("orchestrator: unknown write %q", w.Kind)
 	}
+}
+
+// reportFinding hands a candidate to the finding sink and traces the
+// program's verdict. Fail closed: without a sink the candidate is not
+// recorded at all — no unverified claim enters the graph (invariant 5).
+func (e *Engine) reportFinding(ctx context.Context, in *core.Intent, owner string, step int, w *Write) {
+	if e.deps.Findings == nil || w.Finding == nil {
+		_ = e.appendTrace(ctx, in, step, owner, "finding_denied", "", map[string]any{
+			"reason": "no finding sink wired",
+		})
+		return
+	}
+	id, verified, err := e.deps.Findings.Report(ctx, in, w.Finding)
+	if err != nil {
+		_ = e.appendTrace(ctx, in, step, owner, "finding_error", "", map[string]any{
+			"error": err.Error(),
+		})
+		return
+	}
+	_ = e.appendTrace(ctx, in, step, owner, "finding_reported", "", map[string]any{
+		"finding_id": id,
+		"verified":   verified,
+		"title":      w.Finding.Title,
+	})
 }
 
 func (e *Engine) appendTrace(ctx context.Context, in *core.Intent, step int, owner, kind, tool string, payload map[string]any) error {
