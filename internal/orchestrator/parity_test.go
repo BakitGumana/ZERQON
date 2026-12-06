@@ -496,8 +496,97 @@ func TestBudgetGatesLLMCall(t *testing.T) {
 	}
 }
 
+// TestCommandRunsOnlyInSandbox is invariant 8: the worker's bash tool runs
+// ONLY through the sandbox boundary. The command's output reaches the model
+// as the sandbox's result, the sandbox sees the exact argv, and nothing in
+// the panel process executes it. A pipeline without a backend cannot start.
 func TestCommandRunsOnlyInSandbox(t *testing.T) {
-	t.Skip("P4: arbitrary commands execute only inside the sandbox boundary")
+	var execs atomic.Int32
+	var seenArgv []string
+	sb := sandboxFunc(func(ctx context.Context, req *policy.Request) (*policy.ExecOutcome, error) {
+		execs.Add(1)
+		seenArgv = req.Call.Command
+		return &policy.ExecOutcome{
+			Output:   []byte("ran-in-container:" + strings.Join(req.Call.Command, " ")),
+			ExitCode: 0,
+		}, nil
+	})
+	pipe, err := policy.New(policy.Options{
+		TargetHost: "example.com",
+		Rules: policy.NewRules([]policy.Rule{
+			{ID: "allow-echo", Kind: policy.RuleArgv, Pattern: `["echo"]`, Action: policy.ActionAllow},
+		}, nil),
+		Sandbox: sb,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := &PolicyTools{Pipe: pipe}
+
+	worker := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
+		switch work.Turn {
+		case 0:
+			return Action{Kind: ActionTool, Name: "bash", Args: json.RawMessage(`{"command":["echo","probe-1234"]}`)}, nil
+		default:
+			return Action{Kind: ActionFinish}, nil
+		}
+	})
+	store := graph.NewMemoryStore()
+	eng, err := NewWithDeps(Config{StagnationLimit: 20}, Deps{
+		Graph: graph.New(store), Queue: NewMemoryQueue(), Tools: tools, Workers: []Worker{worker},
+		Planner: PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+			switch {
+			case len(view.Intents) == 0:
+				return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{Objective: "run one command"}}, nil
+			case view.Intents[0].State == core.IntentDone:
+				return Decision{Kind: DecisionFinish, Reason: core.ReasonGoalProved}, nil
+			}
+			return Decision{Kind: DecisionNoop}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &core.Task{ID: graph.NewID(), Target: "https://example.com", Goal: "g", Mode: "safe"}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); _ = eng.Run(ctx, task) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("engine did not finish")
+	}
+
+	// Exactly one execution, and it happened inside the sandbox boundary.
+	if got := execs.Load(); got != 1 {
+		t.Fatalf("command executed %d times, want exactly once via the sandbox", got)
+	}
+	if strings.Join(seenArgv, " ") != "echo probe-1234" {
+		t.Fatalf("sandbox saw argv %v, want the worker's command", seenArgv)
+	}
+	traces, err := store.ListTraces(context.Background(), task.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tr := range traces {
+		if tr.Kind == "tool" && strings.Contains(string(tr.Payload), "ran-in-container:echo probe-1234") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the model-facing tool result did not come from the sandbox")
+	}
+	// Structural guarantee: PolicyTools without a pipeline refuses outright.
+	if _, err := (&PolicyTools{}).Execute(ctx, &core.Intent{TaskID: task.ID},
+		&ToolCall{Name: "bash", Args: json.RawMessage(`{"command":["echo","x"]}`)}); err == nil {
+		t.Fatal("PolicyTools executed without a wired pipeline (invariant 8 broken)")
+	}
+	// And a pipeline cannot be constructed without a sandbox backend.
+	if _, err := policy.New(policy.Options{TargetHost: "example.com"}); err == nil {
+		t.Fatal("pipeline accepted a nil sandbox (invariant 8 broken)")
+	}
 }
 
 // TestToolOutputIsFramed is invariant 9 through the engine's tool path: what
