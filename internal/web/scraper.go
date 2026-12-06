@@ -32,7 +32,7 @@ func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 		ProbeOpts      bool   `json:"probe_options"`
 		Harvest        *bool  `json:"harvest"`
 		DownloadFiles  bool   `json:"download_files"`
-		Collections []struct {
+		Collections    []struct {
 			Select string            `json:"select"`
 			Views  map[string]string `json:"views"`
 		} `json:"collections"`

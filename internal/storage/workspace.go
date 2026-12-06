@@ -33,10 +33,10 @@ type Workspace struct {
 	// Scope definition (v3 C9): allow/deny patterns + subdomain toggle.
 	// ScopeEnforce defaults OFF — ticking it is what prefills
 	// enforce_scope on the workspace's runs (opt-in confinement).
-	ScopeAllow     string `json:"scope_allow,omitempty"`
-	ScopeDeny      string `json:"scope_deny,omitempty"`
-	ScopeSubdomains bool  `json:"scope_subdomains,omitempty"`
-	ScopeEnforce   bool   `json:"scope_enforce,omitempty"`
+	ScopeAllow      string `json:"scope_allow,omitempty"`
+	ScopeDeny       string `json:"scope_deny,omitempty"`
+	ScopeSubdomains bool   `json:"scope_subdomains,omitempty"`
+	ScopeEnforce    bool   `json:"scope_enforce,omitempty"`
 
 	// HeadersJSON is WRITE-ONLY (C9): the console may store shared auth
 	// headers here, but no read path ever returns the values — clients

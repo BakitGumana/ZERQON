@@ -24,8 +24,8 @@ var (
 type Scope struct {
 	Hosts       map[string]struct{} // allowed hosts (normalized, no port, no scheme)
 	MaxRequests int
-	subdomains  bool // whether subdomains of the seed host are in scope
-	enforced    bool // false = the allowlist is inert; every host is allowed
+	subdomains  bool           // whether subdomains of the seed host are in scope
+	enforced    bool           // false = the allowlist is inert; every host is allowed
 	patterns    []scopePattern // workspace allow/deny patterns (C9); nil = seed-host mode
 	hasAllows   bool
 	allowAll    bool // deny-only patterns: everything is allowed minus denies

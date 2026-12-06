@@ -68,6 +68,39 @@ FROM engine.tasks WHERE id = $1`
 	return t, nil
 }
 
+func (p *PostgresStore) ListTasks(ctx context.Context, limit int) ([]core.Task, error) {
+	qry := `
+SELECT id, target, goal, mode, status, company_id, created_by,
+	budget_tokens, budget_turns, tokens_used, turns_used, wrap_up_reserve,
+	created_at, started_at, finished_at, terminal_reason
+FROM engine.tasks ORDER BY created_at DESC`
+	if limit > 0 {
+		qry += fmt.Sprintf(" LIMIT %d", limit)
+	}
+	rows, err := p.db.QueryContext(ctx, qry)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []core.Task
+	for rows.Next() {
+		var t core.Task
+		var goal, mode, company, created sql.NullString
+		var started, finished sql.NullTime
+		var reason sql.NullString
+		if err := rows.Scan(&t.ID, &t.Target, &goal, &mode, &t.Status, &company, &created,
+			&t.BudgetTokens, &t.BudgetTurns, &t.TokensUsed, &t.TurnsUsed, &t.WrapUpReserve,
+			&t.CreatedAt, &started, &finished, &reason); err != nil {
+			return nil, err
+		}
+		t.Goal, t.Mode, t.CompanyID, t.CreatedBy = goal.String, mode.String, company.String, created.String
+		t.StartedAt, t.FinishedAt = started.Time, finished.Time
+		t.TerminalReason = core.TerminalReason(reason.String)
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 func (p *PostgresStore) SetTaskStatus(ctx context.Context, id string, status core.TaskStatus, reason core.TerminalReason) error {
 	var startedSet, finishedSet string
 	switch status {

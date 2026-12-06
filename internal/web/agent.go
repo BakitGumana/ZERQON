@@ -73,31 +73,31 @@ func (s *Server) postScanAgent(w http.ResponseWriter, r *http.Request) {
 // frontier from the scan metadata instead of a cold start. OOBDomain
 // starts the run's out-of-band callback listener (C5).
 type agentStartBody struct {
-	MaxSteps     int     `json:"max_steps"`
-	Mode         string  `json:"mode"` // survey (default) | deep
-	Rate         float64 `json:"rate"` // 0.5–10 req/s; 0 = default 1
-	Objective    string  `json:"objective"`
-	MaxDepth     int     `json:"max_depth"`
-	BranchBudget int     `json:"branch_budget"`
-	Resume       bool    `json:"resume"`
-	DeltaFrom    string  `json:"delta_from"` // previous run: its probed URLs seed the frontier
-	AllowWrites  bool    `json:"allow_writes"`
-	ApproveEach  bool    `json:"approve_each"`
-	OOBDomain    string  `json:"oob_domain"`
-	OOBListen    string  `json:"oob_listen"`
-	NotifyWebhook string `json:"notify_webhook"` // immediate fire on signal-grade findings (C6)
-	NotifyKind    string `json:"notify_kind"`    // generic | discord | slack
+	MaxSteps      int     `json:"max_steps"`
+	Mode          string  `json:"mode"` // survey (default) | deep
+	Rate          float64 `json:"rate"` // 0.5–10 req/s; 0 = default 1
+	Objective     string  `json:"objective"`
+	MaxDepth      int     `json:"max_depth"`
+	BranchBudget  int     `json:"branch_budget"`
+	Resume        bool    `json:"resume"`
+	DeltaFrom     string  `json:"delta_from"` // previous run: its probed URLs seed the frontier
+	AllowWrites   bool    `json:"allow_writes"`
+	ApproveEach   bool    `json:"approve_each"`
+	OOBDomain     string  `json:"oob_domain"`
+	OOBListen     string  `json:"oob_listen"`
+	NotifyWebhook string  `json:"notify_webhook"` // immediate fire on signal-grade findings (C6)
+	NotifyKind    string  `json:"notify_kind"`    // generic | discord | slack
 
 	// session (C8): the operator's own credentials, memory-only for the
 	// run — never stored, never in a prompt, redacted out of transcripts
-	SessionCookie   string            `json:"session_cookie"`
-	SessionCookieB  string            `json:"session_cookie_b"`
-	Bearer          string            `json:"bearer"`
-	SessionHeaders  map[string]string `json:"session_headers"`
-	LoginURL        string            `json:"login_url"`
-	LoginUsername   string            `json:"login_username"`
-	LoginPassword   string            `json:"login_password"`
-	Roles           []string          `json:"roles"` // a | a,b | a,b,anon (A/B diffing)
+	SessionCookie  string            `json:"session_cookie"`
+	SessionCookieB string            `json:"session_cookie_b"`
+	Bearer         string            `json:"bearer"`
+	SessionHeaders map[string]string `json:"session_headers"`
+	LoginURL       string            `json:"login_url"`
+	LoginUsername  string            `json:"login_username"`
+	LoginPassword  string            `json:"login_password"`
+	Roles          []string          `json:"roles"` // a | a,b | a,b,anon (A/B diffing)
 }
 
 // launchAgent validates, registers and starts one agent run.

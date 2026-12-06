@@ -67,36 +67,36 @@ const (
 // Finding is one v2 finding row. Fingerprint is computed by the program from
 // the finding's identity, never accepted from a model.
 type Finding struct {
-	ID          string
-	TaskID      string
-	IntentID    string
-	Title       string
-	Severity    Severity
-	Verdict     Verdict
-	Confidence  float64
-	Description string
-	Remediation string
-	Module      string
-	URL         string
-	Fingerprint string
-	Status      Status
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID          string    `json:"id"`
+	TaskID      string    `json:"task_id"`
+	IntentID    string    `json:"intent_id,omitempty"`
+	Title       string    `json:"title"`
+	Severity    Severity  `json:"severity"`
+	Verdict     Verdict   `json:"verdict"`
+	Confidence  float64   `json:"confidence"`
+	Description string    `json:"description,omitempty"`
+	Remediation string    `json:"remediation,omitempty"`
+	Module      string    `json:"module,omitempty"`
+	URL         string    `json:"url,omitempty"`
+	Fingerprint string    `json:"fingerprint"`
+	Status      Status    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // Evidence binds one proof to a finding. A bound TrafficID plus a Quote that
 // survives verbatim in the decoded response body is the only path to
 // verdict=verified (invariant 5).
 type Evidence struct {
-	ID           string
-	TaskID       string
-	FindingID    string
-	TrafficID    string
-	Quote        string
-	POE          POE
-	VerifyStatus VerifyStatus
-	Note         string
-	CreatedAt    time.Time
+	ID           string       `json:"id"`
+	TaskID       string       `json:"task_id"`
+	FindingID    string       `json:"finding_id"`
+	TrafficID    string       `json:"traffic_id,omitempty"`
+	Quote        string       `json:"quote,omitempty"`
+	POE          POE          `json:"poe,omitempty"`
+	VerifyStatus VerifyStatus `json:"verify_status"`
+	Note         string       `json:"note,omitempty"`
+	CreatedAt    time.Time    `json:"created_at"`
 }
 
 // RetestOutcome is the retest loop's verdict for one check.

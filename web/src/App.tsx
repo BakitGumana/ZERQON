@@ -20,6 +20,7 @@ import { HammerScreen } from "./screens/hammer";
 import { RepeaterScreen } from "./screens/repeater";
 import { HistoryScreen } from "./screens/history";
 import { AIScreen } from "./screens/ai";
+import { AutonomousScreen } from "./screens/autonomous";
 import { AgentsScreen } from "./screens/agents";
 import { WorkspacesScreen } from "./screens/workspaces";
 import { ExportScreen } from "./screens/export";
@@ -1257,6 +1258,7 @@ export default function App() {
         )}
 
         {screen === "hammer" && <HammerScreen scans={scans} />}
+        {screen === "autonomous" && <AutonomousScreen />}
 
         {screen === "ai" && (
           <AIScreen

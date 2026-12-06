@@ -64,6 +64,20 @@ func (m *MemoryStore) GetTask(ctx context.Context, id string) (*core.Task, error
 	return &cp, nil
 }
 
+func (m *MemoryStore) ListTasks(ctx context.Context, limit int) ([]core.Task, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]core.Task, 0, len(m.tasks))
+	for _, t := range m.tasks {
+		out = append(out, *t)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (m *MemoryStore) SetTaskStatus(ctx context.Context, id string, status core.TaskStatus, reason core.TerminalReason) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -52,11 +52,11 @@ func (s Surface) String() string {
 // SurfaceRequest is the neutral request shape modules hand to the surface
 // machinery (mirrors what the HTTP client needs to send).
 type SurfaceRequest struct {
-	Method      string
-	URL         string            // full URL (query included)
-	FormBody    string            // application/x-www-form-urlencoded body
-	JSONBody    string            // application/json body
-	Headers     map[string]string // request headers
+	Method   string
+	URL      string            // full URL (query included)
+	FormBody string            // application/x-www-form-urlencoded body
+	JSONBody string            // application/json body
+	Headers  map[string]string // request headers
 }
 
 // Mutation is one single-surface change: where, the key (when the surface

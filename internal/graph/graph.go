@@ -39,6 +39,7 @@ type AssetCandidate struct {
 type Store interface {
 	CreateTask(ctx context.Context, task *core.Task) error
 	GetTask(ctx context.Context, id string) (*core.Task, error)
+	ListTasks(ctx context.Context, limit int) ([]core.Task, error)
 	SetTaskStatus(ctx context.Context, id string, status core.TaskStatus, reason core.TerminalReason) error
 
 	AddGoal(ctx context.Context, goal *core.Goal) error
@@ -381,15 +382,15 @@ func (s *Service) Hypotheses(ctx context.Context, taskID string) ([]core.Hypothe
 // reading the whole database. The engine adds queue state before calling the
 // planner.
 type Overview struct {
-	Task       *core.Task
-	Goals      []core.Goal
-	Nodes      []core.ExplorationNode
-	Edges      []core.ExplorationEdge
-	Assets     []core.GraphAsset
-	Coverage   []core.CoverageEntry
-	Hypotheses []core.Hypothesis
-	Traces     []core.Trace
-	Counts     Counts
+	Task       *core.Task             `json:"task"`
+	Goals      []core.Goal            `json:"goals"`
+	Nodes      []core.ExplorationNode `json:"nodes"`
+	Edges      []core.ExplorationEdge `json:"edges"`
+	Assets     []core.GraphAsset      `json:"assets"`
+	Coverage   []core.CoverageEntry   `json:"coverage"`
+	Hypotheses []core.Hypothesis      `json:"hypotheses"`
+	Traces     []core.Trace           `json:"traces"`
+	Counts     Counts                 `json:"counts"`
 }
 
 // Counts is the cheap summary rendered on the console.

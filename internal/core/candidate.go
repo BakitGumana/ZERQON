@@ -37,9 +37,9 @@ type Candidate struct {
 	// probe for reproducibility checking. Deterministic marks checks whose
 	// result does not depend on server state (e.g. missing security
 	// header, exposed file with unique content) — they skip re-send rounds.
-	Baseline      *Probe
-	Payload       *Probe
-	Resend        func(ctx context.Context) (*Probe, error)
+	Baseline *Probe
+	Payload  *Probe
+	Resend   func(ctx context.Context) (*Probe, error)
 	// RefetchBaseline, when non-nil, lets the pipeline INDEPENDENTLY re-fetch
 	// the control observation before trusting the module-supplied Baseline
 	// (v4 A3, H-02/H-30): a wrong or stale module baseline can no longer be
@@ -91,7 +91,7 @@ var moduleFamily = map[string]string{
 	"cache_deception": "cache", "cache_poisoning": "cache",
 	"host_header": "header", "header_refl": "header", "crlf": "header",
 	"open_redirect": "redirect",
-	"graphql": "graphql", "api_discovery": "api",
+	"graphql":       "graphql", "api_discovery": "api",
 	"csrf": "session", "session": "session", "auth": "session",
 }
 

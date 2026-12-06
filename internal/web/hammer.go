@@ -322,12 +322,12 @@ func (s *Server) getHammerJob(w http.ResponseWriter, r *http.Request) {
 	}
 	matchedCount, totalCount, _ := s.Store.CountHammerResults(id)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"job":            job,
-		"results":        results,
-		"matched_count":  matchedCount,
-		"total_count":    totalCount,
-		"next_since":     nextSince,
-		"more":           len(results) >= limit,
+		"job":           job,
+		"results":       results,
+		"matched_count": matchedCount,
+		"total_count":   totalCount,
+		"next_since":    nextSince,
+		"more":          len(results) >= limit,
 	})
 }
 
@@ -489,14 +489,14 @@ func (s *Server) promoteHammerResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := &core.Finding{
-		ID:      uuid.NewString(),
-		ScanID:  job.ScanID,
-		Title:   fmt.Sprintf("HAMMER hit — %s answered %d", res.URL, res.Status),
-		Severity: core.SevLow,
-		Verdict: core.VerdictSuspected, // operator-promoted record, not an auto-verdict
+		ID:         uuid.NewString(),
+		ScanID:     job.ScanID,
+		Title:      fmt.Sprintf("HAMMER hit — %s answered %d", res.URL, res.Status),
+		Severity:   core.SevLow,
+		Verdict:    core.VerdictSuspected, // operator-promoted record, not an auto-verdict
 		Confidence: 0.5,
-		Asset:   res.URL,
-		Module:  "hammer",
+		Asset:      res.URL,
+		Module:     "hammer",
 		Description: fmt.Sprintf(
 			"Promoted from a HAMMER fuzz job (%s): the URL answered status %d (%d bytes, %d words, %d ms).",
 			job.Name, res.Status, res.Size, res.Words, res.TimeMS),

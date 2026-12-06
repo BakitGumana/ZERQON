@@ -110,6 +110,15 @@ func OpenFile(path string) (*Store, error) {
 // Close releases the database handle.
 func (s *Store) Close() error { return s.db.Close() }
 
+// SQL exposes the underlying handle for v2 engine stores (graph, evidence,
+// traffic) which speak native PostgreSQL. Callers must check IsPostgres
+// first: the v2 engine schema is PostgreSQL-only.
+func (s *Store) SQL() *sql.DB { return s.db.db }
+
+// IsPostgres reports whether the store is on PostgreSQL (the v2 engine's
+// system of record). The SQLite path is the v1 dev escape hatch.
+func (s *Store) IsPostgres() bool { return s.db.dialect == dialectPostgres }
+
 func (s *Store) migrate() error {
 	const schema = `
 CREATE TABLE IF NOT EXISTS scans (

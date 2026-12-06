@@ -30,15 +30,15 @@ const (
 // Trace is one step in a worker's transcript. Traces are append-only and
 // shared: a worker may read another worker's traces, never its intent.
 type Trace struct {
-	ID        string
-	TaskID    string
-	IntentID  string
-	Step      int
-	Role      string
-	Kind      string
-	Tool      string
-	Payload   json.RawMessage
-	CreatedAt time.Time
+	ID        string          `json:"id"`
+	TaskID    string          `json:"task_id"`
+	IntentID  string          `json:"intent_id,omitempty"`
+	Step      int             `json:"step"`
+	Role      string          `json:"role"`
+	Kind      string          `json:"kind"`
+	Tool      string          `json:"tool,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
 }
 
 // Hypothesis is one entry in the task's hypothesis ledger. Unlike a trace it

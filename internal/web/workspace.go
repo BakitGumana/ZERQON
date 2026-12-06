@@ -20,14 +20,14 @@ import (
 // ---- workspaces (3a) ----
 
 type workspaceBody struct {
-	Name         string   `json:"name"`
-	ScopeDoc     string   `json:"scope_doc"`
-	AssetContext string   `json:"asset_context"`
-	ScopeAllow   string   `json:"scope_allow"`     // comma-separated host/path globs (C9)
-	ScopeDeny    string   `json:"scope_deny"`      // comma-separated, deny wins (C9)
-	ScopeSubdomains bool  `json:"scope_subdomains"`
-	ScopeEnforce bool     `json:"scope_enforce"`   // default OFF: prefills enforce_scope when ticked
-	HeadersJSON  *string  `json:"headers_json"`    // write-only (C9): nil = untouched
+	Name            string  `json:"name"`
+	ScopeDoc        string  `json:"scope_doc"`
+	AssetContext    string  `json:"asset_context"`
+	ScopeAllow      string  `json:"scope_allow"` // comma-separated host/path globs (C9)
+	ScopeDeny       string  `json:"scope_deny"`  // comma-separated, deny wins (C9)
+	ScopeSubdomains bool    `json:"scope_subdomains"`
+	ScopeEnforce    bool    `json:"scope_enforce"` // default OFF: prefills enforce_scope when ticked
+	HeadersJSON     *string `json:"headers_json"`  // write-only (C9): nil = untouched
 }
 
 func (s *Server) listWorkspaces(w http.ResponseWriter, r *http.Request) {

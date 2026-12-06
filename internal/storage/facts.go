@@ -13,11 +13,11 @@ import (
 
 // Fact kinds.
 const (
-	FactWAF       = "waf"
-	FactAuthWall  = "auth_wall"
-	FactParam     = "param_semantics"
-	FactDead      = "dead_endpoint"
-	FactNote      = "note"
+	FactWAF      = "waf"
+	FactAuthWall = "auth_wall"
+	FactParam    = "param_semantics"
+	FactDead     = "dead_endpoint"
+	FactNote     = "note"
 )
 
 // Fact is one learned truth about a workspace's target(s).
