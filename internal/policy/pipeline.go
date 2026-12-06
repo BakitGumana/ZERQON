@@ -84,6 +84,7 @@ type Pipeline struct {
 	rules           *Rules
 	approvals       Approvals
 	sandbox         SandboxRunner
+	inProcess       SandboxRunner
 	traces          TraceSink
 	boundary        *Boundary
 	wrapUpReserve   int64
@@ -98,7 +99,8 @@ type Options struct {
 	WrapUpReserve   int64
 	Rules           *Rules
 	Approvals       Approvals
-	Sandbox         SandboxRunner
+	Sandbox         SandboxRunner // mandatory: command-shaped tools land here
+	InProcess       SandboxRunner // optional: non-process tools (http, files...)
 	Traces          TraceSink
 	Boundary        *Boundary
 }
@@ -124,6 +126,7 @@ func New(opts Options) (*Pipeline, error) {
 		rules:           opts.Rules,
 		approvals:       opts.Approvals,
 		sandbox:         opts.Sandbox,
+		inProcess:       opts.InProcess,
 		traces:          opts.Traces,
 		boundary:        opts.Boundary,
 	}, nil
@@ -172,8 +175,13 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 			}
 		}
 	}
-	// 5. sandbox: the only execution path (invariant 8).
-	outcome, err := p.sandbox.Exec(ctx, req)
+	// 5. execution boundary: commands go to the sandbox (invariant 8);
+	// declared in-process tools go to their runner. Both are gated above.
+	runner := p.sandbox
+	if call.InProcess && p.inProcess != nil {
+		runner = p.inProcess
+	}
+	outcome, err := runner.Exec(ctx, req)
 	if err != nil {
 		p.trace(ctx, req, "tool_error", map[string]any{"error": err.Error()})
 		return nil, err

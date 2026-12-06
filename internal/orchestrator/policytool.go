@@ -17,6 +17,11 @@ import (
 // PolicyTools is the engine's tool executor.
 type PolicyTools struct {
 	Pipe *policy.Pipeline
+	// Registry marks which tools are in-process (http, files...). Command
+	// tools (bash) are absent and always hit the sandbox.
+	Registry interface {
+		Get(name string) (inProcess bool, ok bool)
+	}
 }
 
 // toolArgs is the wire shape workers use for tool calls.
@@ -35,6 +40,11 @@ func (t *PolicyTools) Execute(ctx context.Context, in *core.Intent, call *ToolCa
 		return nil, fmt.Errorf("policy: no pipeline wired")
 	}
 	pc := &policy.Call{Tool: call.Name}
+	if t.Registry != nil {
+		if inProcess, ok := t.Registry.Get(call.Name); ok && inProcess {
+			pc.InProcess = true
+		}
+	}
 	if len(call.Args) > 0 {
 		var args toolArgs
 		if err := json.Unmarshal(call.Args, &args); err == nil {

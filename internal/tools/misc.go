@@ -1,0 +1,213 @@
+package tools
+
+// The remaining core tools: webfetch (GET + readable text), files (confined
+// to the task dir), ask_operator (human-in-the-loop) and bash (declared
+// command-shaped; its executor is the sandbox via the pipeline).
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	nethttp "net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/IloveSinigang666/zerqon/internal/policy"
+)
+
+// ---- webfetch -------------------------------------------------------------
+
+// WebFetch retrieves a URL and returns readable text (tags stripped). The
+// raw response is captured to the traffic store like http.
+type WebFetch struct {
+	HTTP *HTTP
+}
+
+func (w *WebFetch) Name() string { return "webfetch" }
+func (w *WebFetch) Risk() Risk   { return RiskRead }
+
+func (w *WebFetch) Describe() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}`)
+}
+
+type webfetchArgs struct {
+	URL string `json:"url"`
+}
+
+var scriptStyleRE = regexp.MustCompile(`(?is)<(script|style)\b[^>]*>.*?</(script|style)>`)
+var tagRE = regexp.MustCompile(`(?s)<[^>]*>`)
+var spaceRE = regexp.MustCompile(`\s{2,}`)
+
+func (w *WebFetch) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	var args webfetchArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, fmt.Errorf("webfetch: args: %w", err)
+	}
+	if args.URL == "" {
+		return nil, fmt.Errorf("webfetch: url is required")
+	}
+	http := w.HTTP
+	if http == nil {
+		http = NewHTTP()
+	}
+	body, err := json.Marshal(httpArgs{Method: nethttp.MethodGet, URL: args.URL})
+	if err != nil {
+		return nil, err
+	}
+	res, err := http.Run(ctx, env, body)
+	if err != nil {
+		return nil, err
+	}
+	text := spaceRE.ReplaceAllString(tagRE.ReplaceAllString(scriptStyleRE.ReplaceAllString(string(res.Output), " "), " "), " ")
+	return &Result{
+		Summary:   fmt.Sprintf("fetched %s (%d chars of text)", args.URL, len(strings.TrimSpace(text))),
+		Output:    []byte(strings.TrimSpace(text)),
+		TrafficID: res.TrafficID,
+	}, nil
+}
+
+// ---- files ----------------------------------------------------------------
+
+// Files reads, writes and lists INSIDE the task directory. The boundary is
+// enforced here even though the pipeline also gates the call: a tool that
+// cannot escape cannot be argued into escaping.
+type Files struct{}
+
+func (f *Files) Name() string { return "files" }
+func (f *Files) Risk() Risk   { return RiskWrite }
+
+func (f *Files) Describe() json.RawMessage {
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "op":      {"type": "string", "enum": ["read","write","list"]},
+    "path":    {"type": "string"},
+    "content": {"type": "string"}
+  },
+  "required": ["op", "path"]
+}`)
+}
+
+type filesArgs struct {
+	Op      string `json:"op"`
+	Path    string `json:"path"`
+	Content string `json:"content,omitempty"`
+}
+
+func (f *Files) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	var args filesArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, fmt.Errorf("files: args: %w", err)
+	}
+	if env.TaskDir == "" {
+		return nil, fmt.Errorf("files: no task directory wired")
+	}
+	root, err := filepath.Abs(env.TaskDir)
+	if err != nil {
+		return nil, err
+	}
+	target := filepath.Clean(filepath.Join(root, args.Path))
+	// Confinement: the resolved path must stay under the task dir.
+	if !strings.HasPrefix(target, root+string(filepath.Separator)) && target != root {
+		return nil, fmt.Errorf("files: path %q escapes the task directory", args.Path)
+	}
+	switch args.Op {
+	case "read":
+		data, err := os.ReadFile(target)
+		if err != nil {
+			return nil, fmt.Errorf("files: read: %w", err)
+		}
+		return &Result{Summary: fmt.Sprintf("read %s (%d bytes)", args.Path, len(data)), Output: data}, nil
+	case "write":
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(target, []byte(args.Content), 0o600); err != nil {
+			return nil, fmt.Errorf("files: write: %w", err)
+		}
+		return &Result{Summary: fmt.Sprintf("wrote %s (%d bytes)", args.Path, len(args.Content)),
+			Output: []byte("ok")}, nil
+	case "list":
+		entries, err := os.ReadDir(target)
+		if err != nil {
+			return nil, fmt.Errorf("files: list: %w", err)
+		}
+		var b strings.Builder
+		for _, e := range entries {
+			kind := "file"
+			if e.IsDir() {
+				kind = "dir "
+			}
+			fmt.Fprintf(&b, "%s %s\n", kind, e.Name())
+		}
+		return &Result{Summary: fmt.Sprintf("listed %s (%d entries)", args.Path, len(entries)), Output: []byte(b.String())}, nil
+	default:
+		return nil, fmt.Errorf("files: unknown op %q", args.Op)
+	}
+}
+
+// ---- ask_operator ----------------------------------------------------------
+
+// AskOperator is the human-in-the-loop tool (inventory 59): the worker asks
+// the operator a question and blocks on the approval channel. Deny-closed by
+// default; the console's pending queue answers in production.
+type AskOperator struct{}
+
+func (a *AskOperator) Name() string { return "ask_operator" }
+func (a *AskOperator) Risk() Risk   { return RiskRead }
+
+func (a *AskOperator) Describe() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}`)
+}
+
+type askArgs struct {
+	Question string `json:"question"`
+}
+
+func (a *AskOperator) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	var args askArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, fmt.Errorf("ask_operator: args: %w", err)
+	}
+	if strings.TrimSpace(args.Question) == "" {
+		return nil, fmt.Errorf("ask_operator: question is required")
+	}
+	if env.Operator == nil {
+		return &Result{Summary: "no operator channel wired",
+			Output: []byte("The operator channel is unavailable; continue without asking.")}, nil
+	}
+	approved, who, err := env.Operator.Request(ctx, &policy.ApprovalRequest{
+		TaskID: env.TaskID, IntentID: env.IntentID, Tool: a.Name(), Reason: args.Question,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ask_operator: %w", err)
+	}
+	answer := "denied"
+	if approved {
+		answer = "answered"
+	}
+	return &Result{
+		Summary: fmt.Sprintf("operator (%s) %s", who, answer),
+		Output:  []byte(fmt.Sprintf("operator %s %s: %s", who, answer, args.Question)),
+	}, nil
+}
+
+// ---- bash ------------------------------------------------------------------
+
+// Bash is the command-shaped tool. It has no in-process Run: its execution
+// is the sandbox via the pipeline (invariant 8). It exists in the registry
+// so the planner can discover it and the pipeline knows it is command-shaped.
+type Bash struct{}
+
+func (b *Bash) Name() string { return "bash" }
+func (b *Bash) Risk() Risk   { return RiskDestructive }
+
+func (b *Bash) Describe() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"command":{"type":"array","items":{"type":"string"},"maxItems":64}},"required":["command"]}`)
+}
+
+func (b *Bash) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	return nil, fmt.Errorf("bash: commands execute only in the sandbox via the policy pipeline, never in-process")
+}

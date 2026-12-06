@@ -1,0 +1,124 @@
+package tools
+
+// The http tool: one scoped, captured request. It runs in-process (it is
+// request execution, not process execution), records both directions into
+// the traffic store, and returns the traffic id so a finding can bind this
+// exact exchange as proof (invariant 5's proof pointer).
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/traffic"
+)
+
+// HTTP is the request tool.
+type HTTP struct {
+	Client *http.Client // nil = a hardened default
+}
+
+// NewHTTP builds the tool with sane defaults (no proxy recursion, timeouts).
+func NewHTTP() *HTTP {
+	return &HTTP{Client: &http.Client{Timeout: 60 * time.Second}}
+}
+
+func (h *HTTP) Name() string { return "http" }
+func (h *HTTP) Risk() Risk   { return RiskNetwork }
+
+func (h *HTTP) Describe() json.RawMessage {
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "method":  {"type": "string", "enum": ["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"]},
+    "url":     {"type": "string"},
+    "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+    "body":    {"type": "string"}
+  },
+  "required": ["method", "url"]
+}`)
+}
+
+type httpArgs struct {
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    string            `json:"body,omitempty"`
+}
+
+// Run issues the request and captures it. The pipeline's target/scope gates
+// have already approved the URL.
+func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	var args httpArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, fmt.Errorf("http: args: %w", err)
+	}
+	if args.Method == "" || args.URL == "" {
+		return nil, fmt.Errorf("http: method and url are required")
+	}
+	var body io.Reader
+	if args.Body != "" {
+		body = strings.NewReader(args.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, args.Method, args.URL, body)
+	if err != nil {
+		return nil, fmt.Errorf("http: %w", err)
+	}
+	for k, v := range args.Headers {
+		req.Header.Set(k, v)
+	}
+	client := h.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	start := time.Now().UTC()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("http: %w", err)
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, fmt.Errorf("http: read: %w", err)
+	}
+
+	// Capture both directions in wire format.
+	rawReq, err := traffic.DumpRequestBytes(req)
+	if err != nil {
+		return nil, err
+	}
+	respCopy := *resp
+	respCopy.Body = io.NopCloser(bytes.NewReader(respBody))
+	rawResp, err := traffic.DumpResponseBytes(&respCopy)
+	if err != nil {
+		return nil, err
+	}
+	rec := &traffic.Record{
+		TaskID:     env.TaskID,
+		IntentID:   env.IntentID,
+		Method:     args.Method,
+		URL:        args.URL,
+		Status:     resp.StatusCode,
+		StartedAt:  start,
+		DurationMS: time.Since(start).Milliseconds(),
+	}
+	if env.Traffic != nil {
+		if err := env.Traffic.Put(ctx, rec, rawReq, rawResp); err != nil {
+			return nil, fmt.Errorf("http: capture: %w", err)
+		}
+	}
+	decoded, _, err := traffic.ResponseBody(rawResp)
+	if err != nil {
+		decoded = respBody
+	}
+	return &Result{
+		Summary:   fmt.Sprintf("%s %s -> %d (%d bytes)", args.Method, args.URL, resp.StatusCode, len(decoded)),
+		Output:    decoded,
+		TrafficID: rec.ID,
+	}, nil
+}

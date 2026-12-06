@@ -1,0 +1,182 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/traffic"
+)
+
+func mustJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func unmarshal(raw json.RawMessage, out any) error { return json.Unmarshal(raw, out) }
+
+func testEnv(t *testing.T) *Env {
+	t.Helper()
+	return &Env{
+		TaskID: "task-1", IntentID: "intent-1",
+		TaskDir: t.TempDir(), Traffic: traffic.NewMemoryStore(),
+	}
+}
+
+func TestHTTPToolCapturesTraffic(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("probe-token-XYZ"))
+	}))
+	defer origin.Close()
+
+	env := testEnv(t)
+	tool := NewHTTP()
+	res, err := tool.Run(context.Background(), env, mustJSON(t, map[string]any{
+		"method": "GET", "url": origin.URL + "/probe",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(res.Output), "probe-token-XYZ") {
+		t.Fatalf("output = %q", res.Output)
+	}
+	if res.TrafficID == "" {
+		t.Fatal("http tool did not return a traffic id")
+	}
+	// The capture is in the store and quotable (invariant 5's proof pointer).
+	rec, _, rawResp, err := env.Traffic.(traffic.Store).Get(context.Background(), res.TrafficID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != 200 || !strings.Contains(string(rawResp), "probe-token-XYZ") {
+		t.Fatalf("captured record = %+v", rec)
+	}
+}
+
+func TestWebFetchStripsTags(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html><head><style>body{color:red}</style></head><body><h1>Welcome</h1><p>to the site</p></body></html>"))
+	}))
+	defer origin.Close()
+
+	env := testEnv(t)
+	tool := &WebFetch{HTTP: NewHTTP()}
+	res, err := tool.Run(context.Background(), env, mustJSON(t, map[string]any{"url": origin.URL}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(res.Output)
+	if !strings.Contains(out, "Welcome") || !strings.Contains(out, "to the site") {
+		t.Fatalf("text = %q", out)
+	}
+	if strings.Contains(out, "<") || strings.Contains(out, "color:red") {
+		t.Fatalf("tags/styles survived: %q", out)
+	}
+}
+
+func TestFilesConfinedToTaskDir(t *testing.T) {
+	env := testEnv(t)
+	tool := &Files{}
+	ctx := context.Background()
+
+	if _, err := tool.Run(ctx, env, mustJSON(t, map[string]any{
+		"op": "write", "path": "notes/probe.txt", "content": "task data",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	res, err := tool.Run(ctx, env, mustJSON(t, map[string]any{"op": "read", "path": "notes/probe.txt"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(res.Output) != "task data" {
+		t.Fatalf("read = %q", res.Output)
+	}
+
+	// Escape attempts fail, including sneaky ones.
+	for _, p := range []string{"../escape.txt", "sub/../../escape", "..\\.\\escape"} {
+		if _, err := tool.Run(ctx, env, mustJSON(t, map[string]any{
+			"op": "write", "path": p, "content": "x",
+		})); err == nil {
+			t.Fatalf("path %q escaped the task dir", p)
+		}
+	}
+	if _, err := tool.Run(ctx, env, mustJSON(t, map[string]any{"op": "list", "path": "."})); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAskOperatorDenyClosedAndAttributed(t *testing.T) {
+	var asks int
+	approvals := policy.NewMemoryApprovals(func(ctx context.Context, req *policy.ApprovalRequest) (bool, string, error) {
+		asks++
+		if req.Reason != "may I run the aggressive module?" {
+			t.Fatalf("operator saw question %q", req.Reason)
+		}
+		return false, "operator-mallory", nil
+	})
+	env := testEnv(t)
+	env.Operator = approvals
+
+	tool := &AskOperator{}
+	res, err := tool.Run(context.Background(), env, mustJSON(t, map[string]any{
+		"question": "may I run the aggressive module?",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asks != 1 {
+		t.Fatalf("operator saw %d asks", asks)
+	}
+	if !strings.Contains(string(res.Output), "operator-mallory") || !strings.Contains(string(res.Output), "denied") {
+		t.Fatalf("output = %q", res.Output)
+	}
+}
+
+func TestBashRefusesInProcessExecution(t *testing.T) {
+	env := testEnv(t)
+	if _, err := (&Bash{}).Run(context.Background(), env, mustJSON(t, map[string]any{
+		"command": []string{"echo", "x"},
+	})); err == nil || !strings.Contains(err.Error(), "sandbox") {
+		t.Fatal("bash tool attempted in-process execution")
+	}
+}
+
+func TestRegistryDescribe(t *testing.T) {
+	reg := New()
+	if err := reg.Register(&Bash{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(&Files{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(&Files{}, true); err == nil {
+		t.Fatal("duplicate registration accepted")
+	}
+	names := reg.Names()
+	if len(names) != 2 || names[0] != "bash" || names[1] != "files" {
+		t.Fatalf("names = %v", names)
+	}
+	var catalog []struct {
+		Name      string `json:"name"`
+		Risk      Risk   `json:"risk"`
+		InProcess bool   `json:"in_process"`
+	}
+	if err := unmarshal(reg.Describe(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if catalog[0].Risk != RiskDestructive || catalog[0].InProcess {
+		t.Fatalf("bash catalog entry = %+v", catalog[0])
+	}
+	if catalog[1].InProcess != true {
+		t.Fatalf("files catalog entry = %+v", catalog[1])
+	}
+}

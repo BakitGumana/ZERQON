@@ -49,6 +49,11 @@ type Call struct {
 	Args    json.RawMessage `json:"args,omitempty"`
 	Command []string        `json:"command,omitempty"` // parsed argv for shell-ish tools
 	URL     string          `json:"url,omitempty"`     // request target for http-ish tools
+	// InProcess marks tools that are not process execution (HTTP, files):
+	// they run through the pipeline's in-process runner instead of the
+	// sandbox. Command-shaped calls ignore this and always hit the sandbox
+	// (invariant 8).
+	InProcess bool `json:"in_process,omitempty"`
 }
 
 // Render is the text string/regex rules run against.

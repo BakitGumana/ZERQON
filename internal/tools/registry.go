@@ -1,0 +1,118 @@
+// Package tools is the v2 engine's tool ecosystem (plan section "Tool
+// ecosystem"): a registry of declared tools the planner/worker can discover
+// and call. Every execution flows through the policy pipeline; the registry
+// only declares HOW a tool runs (in a container vs in-process) and WHAT it
+// may touch.
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+
+	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/traffic"
+)
+
+// Risk is a tool's declared danger level (plan section 5).
+type Risk string
+
+const (
+	RiskRead        Risk = "read"
+	RiskWrite       Risk = "write"
+	RiskNetwork     Risk = "network"
+	RiskDestructive Risk = "destructive"
+)
+
+// Tool is one declared capability.
+type Tool interface {
+	Name() string
+	// Describe returns the tool's JSON schema for model discovery.
+	Describe() json.RawMessage
+	Risk() Risk
+	// Run executes the tool. It never bypasses the pipeline: the pipeline
+	// gates the call BEFORE Run sees it, and Run's output is framed after.
+	Run(ctx context.Context, env *Env, args json.RawMessage) (*Result, error)
+}
+
+// Env is what the runtime gives a tool.
+type Env struct {
+	TaskID   string
+	IntentID string
+	TaskDir  string // the same dir containers mount at /task
+	Traffic  traffic.Store
+	Operator policy.Approvals // human-in-the-loop channel
+}
+
+// Result is a tool's raw outcome (the pipeline frames it).
+type Result struct {
+	Summary   string
+	Output    []byte
+	TrafficID string
+	Tokens    int64
+}
+
+// Entry is a registry slot: the tool plus how it executes.
+type Entry struct {
+	Tool Tool
+	// InProcess marks tools that are not process execution (HTTP, files):
+	// they run through the pipeline's in-process boundary instead of a
+	// container. Command-shaped tools (bash) leave this false and always
+	// hit the sandbox (invariant 8).
+	InProcess bool
+}
+
+// Registry holds the tool set.
+type Registry struct {
+	order  []string
+	byName map[string]Entry
+}
+
+// New returns an empty registry.
+func New() *Registry { return &Registry{byName: map[string]Entry{}} }
+
+// Register adds a tool; duplicate names fail loudly.
+func (r *Registry) Register(t Tool, inProcess bool) error {
+	name := t.Name()
+	if name == "" {
+		return fmt.Errorf("tools: empty name")
+	}
+	if _, dup := r.byName[name]; dup {
+		return fmt.Errorf("tools: duplicate tool %q", name)
+	}
+	r.order = append(r.order, name)
+	r.byName[name] = Entry{Tool: t, InProcess: inProcess}
+	return nil
+}
+
+// Get returns an entry.
+func (r *Registry) Get(name string) (Entry, bool) {
+	e, ok := r.byName[name]
+	return e, ok
+}
+
+// Names lists the tools in registration order (stable for prompts).
+func (r *Registry) Names() []string {
+	out := append([]string(nil), r.order...)
+	sort.Strings(out)
+	return out
+}
+
+// Describe renders the tool catalog for model discovery (tool RAG lands with
+// the capability ledger; this is the always-available core catalog).
+func (r *Registry) Describe() json.RawMessage {
+	type toolInfo struct {
+		Name        string          `json:"name"`
+		Risk        Risk            `json:"risk"`
+		InProcess   bool            `json:"in_process"`
+		Description json.RawMessage `json:"description"`
+	}
+	list := make([]toolInfo, 0, len(r.order))
+	for _, n := range r.order {
+		e := r.byName[n]
+		list = append(list, toolInfo{Name: n, Risk: e.Tool.Risk(), InProcess: e.InProcess, Description: e.Tool.Describe()})
+	}
+	raw, _ := json.Marshal(list)
+	return raw
+}
