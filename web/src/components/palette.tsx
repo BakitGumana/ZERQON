@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { authedURL, type Scan } from "../api";
-import type { ScreenKey } from "./sidebar";
+import { NAV_LEAVES, type ScreenKey } from "../navigation/sidebar";
 
 // Command palette (Ctrl+K): jump to screens, scans and actions with a
 // filtered, keyboard-driven list.
@@ -28,17 +28,11 @@ export function Palette(props: {
 
   type Item = { label: string; hint: string; run: () => void };
   const items = useMemo<Item[]>(() => {
-    const nav: Item[] = (
-      [
-        ["dashboard", "Go to Dashboard"], ["scan", "Go to Scan"], ["workspaces", "Go to Workspaces"],
-        ["findings", "Go to Findings"],
-        ["target", "Go to Target"], ["brain", "Go to Brain"], ["extracted", "Go to Extracted"],
-        ["scraper", "Go to Scraper"], ["repeater", "Go to Repeater"],
-        ["export", "Go to Export"],
-        ["reasoning", "Go to Reasoning"], ["history", "Go to History"],
-        ["modules", "Go to Modules"], ["templates", "Go to Templates"], ["settings", "Go to Settings"],
-      ] as Array<[ScreenKey, string]>
-    ).map(([key, label]) => ({ label, hint: "navigate", run: () => props.onGo(key) }));
+    const nav: Item[] = NAV_LEAVES.map((leaf) => ({
+      label: `Go to ${leaf.label}`,
+      hint: "navigate",
+      run: () => props.onGo(leaf.screen),
+    }));
 
     const actions: Item[] = [];
     if (props.runningId) {
@@ -55,7 +49,7 @@ export function Palette(props: {
       run: () => props.onOpenScan(s.id),
     }));
     return [...actions, ...nav, ...scanItems];
-  }, [props.scans, props.runningId, props.runningTarget]);
+  }, [props]);
 
   const filtered = useMemo(() => {
     const ql = q.toLowerCase();

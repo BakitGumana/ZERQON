@@ -3,6 +3,9 @@ import { api, authedURL, defaultScanOptions, MISSIONS, type Finding, type Module
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
 import { Sidebar, type ScreenKey } from "./components/sidebar";
+import { useSidebar } from "./components/nav/sidebar-provider";
+import { Icon } from "./components/nav/icons";
+import { GO_SHORTCUTS } from "./navigation/sidebar";
 import { ShortcutsModal } from "./components/shortcuts";
 import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
@@ -481,6 +484,7 @@ function EvidenceDrawer({
 export default function App() {
   const [screen, setScreen] = useState<ScreenKey>("landing");
   const [navOpen, setNavOpen] = useState(false); // mobile off-canvas rail
+  const { collapsed: rail, toggle: toggleRail } = useSidebar(); // desktop icon rail
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -689,15 +693,11 @@ export default function App() {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "?") { setShortcutsOpen((v) => !v); return; }
       if (e.key === "Escape") { setShortcutsOpen(false); return; }
+      if (e.key === "[") { e.preventDefault(); toggleRail(); return; }
       if (gPending) {
         gPending = false;
         window.clearTimeout(gTimer);
-        const map: Record<string, typeof screen> = {
-          d: "dashboard", s: "scan", w: "workspaces", f: "findings", t: "target",
-          b: "brain", e: "extracted", n: "repeater", x: "export",
-          r: "reasoning", h: "history", m: "modules", g: "settings", a: "ai",
-        };
-        const dest = map[e.key.toLowerCase()];
+        const dest = GO_SHORTCUTS[e.key.toLowerCase()];
         if (dest) { e.preventDefault(); setScreen(dest); }
         return;
       }
@@ -962,14 +962,14 @@ export default function App() {
   }
 
   return (
-    <div className={`app ${navOpen ? "nav-open" : ""}`}>
+    <div className={`app ${navOpen ? "nav-open" : ""}${rail ? " nav-collapsed" : ""}`}>
       <button
         className="nav-toggle"
         aria-label={navOpen ? "close navigation" : "open navigation"}
         aria-expanded={navOpen}
         onClick={() => setNavOpen((v) => !v)}
       >
-        {navOpen ? "✕" : "☰"}
+        <Icon name={navOpen ? "close" : "menu"} size={18} />
       </button>
       {navOpen && <div className="nav-scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
       <Sidebar
@@ -983,6 +983,10 @@ export default function App() {
         activeWorkspace={activeWs}
         onWorkspace={pickWorkspace}
         queueDepth={queueDepth}
+        collapsed={rail}
+        onToggleCollapsed={toggleRail}
+        onSearch={() => setPaletteOpen(true)}
+        onShortcuts={() => setShortcutsOpen(true)}
       />
       <Palette
         open={paletteOpen}
