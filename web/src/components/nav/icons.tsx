@@ -114,6 +114,12 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="10" cy="17" r="2" />
     </>
   ),
+  shield: (
+    <>
+      <path d="M12 3 5 6v5c0 4.4 3 8.2 7 10 4-1.8 7-5.6 7-10V6l-7-3Z" />
+      <path d="m9 12 2 2 4-4" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="7" />

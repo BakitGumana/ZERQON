@@ -22,6 +22,7 @@ import { HistoryScreen } from "./screens/history";
 import { AIScreen } from "./screens/ai";
 import { AutonomousScreen } from "./screens/autonomous";
 import { AgentsScreen } from "./screens/agents";
+import { ApprovalsScreen, InterceptRulesScreen } from "./screens/interception";
 import { WorkspacesScreen } from "./screens/workspaces";
 import { ExportScreen } from "./screens/export";
 import { Toasts, showToast } from "./components/toast";
@@ -1325,6 +1326,9 @@ export default function App() {
             onOpenScan={(id) => void openScanById(id)}
           />
         )}
+
+        {screen === "interceptrules" && <InterceptRulesScreen />}
+        {screen === "approvals" && <ApprovalsScreen />}
 
         {screen === "settings" && (
           <SettingsScreen

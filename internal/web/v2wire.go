@@ -9,6 +9,7 @@ import (
 
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
@@ -27,9 +28,12 @@ func (s *Server) AttachV2(st *storage.Store, blobDir string) {
 		return
 	}
 	db := st.SQL()
+	interceptStore := storage.NewInterceptPostgresStore(db)
 	s.V2 = &V2Deps{
-		Graph:    graph.New(graph.NewPostgresStore(db)),
-		Evidence: evidence.NewPostgresStore(db),
-		Traffic:  traffic.NewPostgresStore(db, traffic.NewBlobStore(blobDir)),
+		Graph:     graph.New(graph.NewPostgresStore(db)),
+		Evidence:  evidence.NewPostgresStore(db),
+		Traffic:   traffic.NewPostgresStore(db, traffic.NewBlobStore(blobDir)),
+		Intercept: interceptStore,
+		Approvals: policy.NewConsoleApprovals(approvalsSink{interceptStore}, approvalTimeout()),
 	}
 }

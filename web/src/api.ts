@@ -818,6 +818,31 @@ export type LLMTestResult = {
   error?: string;
 };
 
+// ---- Interception + approvals (G1.1) ----
+
+export type InterceptRule = {
+  id: string;
+  kind: "string" | "regex" | "argv";
+  pattern: string;
+  action: "allow" | "deny" | "ask";
+  enabled: boolean;
+  created_at?: string | null;
+};
+
+export type PendingApproval = {
+  id: string;
+  task_id?: string;
+  intent_id?: string;
+  tool: string;
+  reason?: string;
+  rendered?: string;
+  argv?: string[];
+  state: "pending" | "approved" | "denied" | "expired";
+  decided_by?: string;
+  created_at?: string | null;
+  decided_at?: string | null;
+};
+
 export const api = {
   listScans: () => req<Scan[]>("/api/scans"),
   getScan: (id: string) => req<{ scan: Scan; counts: Record<string, number> }>(`/api/scans/${id}`),
@@ -1242,5 +1267,30 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "text/plain" },
       body: text,
+    }),
+
+  // ---- interception rules + approval queue (v2, PostgreSQL required) ----
+  interceptRules: () => req<InterceptRule[]>("/api/v2/intercept/rules"),
+  createInterceptRule: (kind: InterceptRule["kind"], pattern: string, action: InterceptRule["action"]) =>
+    req<InterceptRule>("/api/v2/intercept/rules", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, pattern, action }),
+    }),
+  updateInterceptRule: (id: string, rule: Partial<InterceptRule>) =>
+    req<{ ok: boolean }>(`/api/v2/intercept/rules/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(rule),
+    }),
+  deleteInterceptRule: (id: string) =>
+    req<{ ok: boolean }>(`/api/v2/intercept/rules/${id}`, { method: "DELETE" }),
+  approvals: (state?: string) =>
+    req<PendingApproval[]>(`/api/v2/approvals${state ? `?state=${encodeURIComponent(state)}` : ""}`),
+  decideApproval: (id: string, approve: boolean) =>
+    req<{ ok: boolean }>(`/api/v2/approvals/${id}/decide`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approve }),
     }),
 };

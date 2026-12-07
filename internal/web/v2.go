@@ -14,6 +14,8 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
 
@@ -28,6 +30,10 @@ type V2Deps struct {
 	Graph    *graph.Service
 	Evidence evidence.Store
 	Traffic  traffic.Store
+	// Intercept holds the interception-rules CRUD + pending-approval queue
+	// (G1.1); Approvals is the pipeline-side approver sharing the same queue.
+	Intercept storage.InterceptStore
+	Approvals *policy.ConsoleApprovals
 }
 
 // v2 returns the injected deps or nil (v2 endpoints then report 503).
@@ -42,6 +48,7 @@ func (s *Server) registerV2(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/tasks/{id}/findings", s.v2Findings)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/traffic", s.v2Traffic)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/events", s.v2Events)
+	s.registerApprovals(mux)
 }
 
 func (s *Server) v2Unavailable(w http.ResponseWriter) {
