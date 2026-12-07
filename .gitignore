@@ -13,6 +13,7 @@
 !.gitattributes
 !LICENSE
 !README.md
+!run-sqlite.cmd
 
 # --- Repository directories that must stay -----------------------------------
 # Go v2 is the live implementation; the Python v1 is archived under legacy/.
