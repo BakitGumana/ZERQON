@@ -262,6 +262,12 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 		if prior <= 0 {
 			prior = deterministicPrior
 		}
+		// informational observation (private-key pass): the evidence is
+		// confirmed, but the module asserts no exploit — never "vulnerable"
+		if cand.Observation {
+			return s.build(cand, core.VerdictInconclusive, prior, nil, nil,
+				"informational observation - evidence confirmed, no exploit claimed"), false, "", nil
+		}
 		return s.build(cand, core.VerdictVulnerable, prior, nil, nil, ""), false, "", nil
 	}
 
@@ -443,6 +449,7 @@ func (s *Sink) persistSuppressed(cand *core.Candidate, reason string) error {
 		Baseline, Payload                   *core.Probe
 		Prior                               float64
 		Deterministic, SimilarOK            bool
+		Observation                         bool
 		Reasoning                           []string
 	}{
 		ID:            cand.ID,
@@ -460,6 +467,7 @@ func (s *Sink) persistSuppressed(cand *core.Candidate, reason string) error {
 		Prior:         cand.Prior,
 		Deterministic: cand.Deterministic,
 		SimilarOK:     cand.SimilarOK,
+		Observation:   cand.Observation,
 		Reasoning:     cand.Reasoning,
 	})
 	if err != nil {

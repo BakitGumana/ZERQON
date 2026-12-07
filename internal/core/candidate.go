@@ -47,6 +47,11 @@ type Candidate struct {
 	// against the supplied one and discards the supplied one on disagreement.
 	RefetchBaseline func(ctx context.Context) (*Probe, error)
 	Deterministic   bool
+	// Observation marks candidates that are confirmed informational
+	// observations rather than exploit claims (e.g. a malformed PEM block).
+	// The pipeline verifies the evidence deterministically but reports
+	// VerdictInconclusive — severity stays, "vulnerable" is never asserted.
+	Observation bool
 
 	// Kind is a stable classifier, e.g. "sqli-error", "exposed-file",
 	// "missing-header". Part of the fingerprint.

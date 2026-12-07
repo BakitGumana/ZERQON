@@ -39,8 +39,10 @@ const ScrapePromptVersion = 1
 // PlanPromptVersion pins the next-step-planner prompt contract.
 const PlanPromptVersion = 1
 
-// PayloadPromptVersion pins the payload-draft prompt contract.
-const PayloadPromptVersion = 1
+// PayloadPromptVersion pins the payload-draft prompt contract. v2: the case
+// file marks the recorded request as already executed, drafts must state how
+// they differ (variation), and verbatim repeats must be justified.
+const PayloadPromptVersion = 2
 
 // PayloadDraft is one LLM-drafted request for the operator to review in the
 // Repeater. It is a SUGGESTION: nothing ever sends it automatically, and a
@@ -53,11 +55,16 @@ type PayloadDraft struct {
 	Headers     [][2]string `json:"headers,omitempty"`
 	Body        string      `json:"body,omitempty"`
 	Explanation string      `json:"explanation"`
+	Variation   string      `json:"variation,omitempty"`    // what changed vs the recorded request
 	ExpectTrue  string      `json:"expect_true,omitempty"`  // what a real hit looks like
 	ExpectFalse string      `json:"expect_false,omitempty"` // what a false positive looks like
 	SafetyNote  string      `json:"safety_note,omitempty"`
-	Model       string      `json:"model"`
-	PromptVer   int         `json:"prompt_version"`
+	// Repeat is computed by the drafter, not the model: true when the draft
+	// is byte-equivalent to the request the scanner already recorded. A
+	// repeat is only accepted with a stated reason (verification re-fetch).
+	Repeat    bool   `json:"repeat,omitempty"`
+	Model     string `json:"model"`
+	PromptVer int    `json:"prompt_version"`
 }
 
 // PlanStep is one suggested MANUAL check for the analyst. The planner can

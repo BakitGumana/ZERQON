@@ -190,6 +190,33 @@ func TestSinkDeterministicSkipsRounds(t *testing.T) {
 	}
 }
 
+// An Observation candidate (confirmed evidence, no exploit claim — e.g. an
+// incomplete PEM block) keeps its severity but must never be asserted
+// vulnerable.
+func TestSinkObservationNeverVulnerable(t *testing.T) {
+	sink := &Sink{VerifyRounds: 3}
+	mc := mcFor()
+	cand := &core.Candidate{
+		Title: "Incomplete private key block", Kind: "secret:private-key-incomplete",
+		Asset: "/bundle.js", Severity: core.SevInfo,
+		Deterministic: true, Observation: true, Prior: 0.6,
+		Payload: &core.Probe{Status: 200, Body: "-----BEGIN PRIVATE KEY----- … (redacted)"},
+	}
+	f, suppressed, _, err := sink.verify(context.Background(), mc, cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suppressed || f == nil {
+		t.Fatalf("observation must be reported, got suppressed=%v f=%+v", suppressed, f)
+	}
+	if f.Verdict != core.VerdictInconclusive {
+		t.Errorf("observation verdict = %s, want inconclusive", f.Verdict)
+	}
+	if f.Severity != core.SevInfo || f.Confidence != 0.6 {
+		t.Errorf("severity/confidence must pass through: %s %.2f", f.Severity, f.Confidence)
+	}
+}
+
 func TestSinkRespectsTriageMemory(t *testing.T) {
 	sink := &Sink{VerifyRounds: 2, Triage: fakeTriage{"fp-hash": "false_positive"}}
 	mc := mcFor()
@@ -277,7 +304,7 @@ func TestBaselineReDerivation(t *testing.T) {
 	payload := &core.Probe{Status: 200, Body: realPage}
 	cand := &core.Candidate{
 		Title: "Reflected XSS", Kind: "xss-reflect", Asset: "/search",
-		URL: srv.URL + "/search",
+		URL:      srv.URL + "/search",
 		Baseline: fakeBaseline,
 		Payload:  payload,
 		// the independent control: reality disagrees with the module's claim
@@ -320,7 +347,7 @@ func TestBaselineReDerivation(t *testing.T) {
 	evil := &core.Probe{Status: 200, Body: realPage + "<script>alert(1)</script><!-- zqmarker zqprobe -->"}
 	candEvil := &core.Candidate{
 		Title: "Reflected XSS", Kind: "xss-reflect", Asset: "/search",
-		URL: srv.URL + "/search",
+		URL:      srv.URL + "/search",
 		Baseline: fakeBaseline,
 		Payload:  evil,
 		Resend: func(ctx context.Context) (*core.Probe, error) {
@@ -377,6 +404,7 @@ func verdictOf(f *core.Finding) core.Verdict {
 	}
 	return f.Verdict
 }
+
 // TestCrossModuleDedupe (v4 A5, H-76): two modules reporting the same class
 // on the same asset produce ONE finding with TWO evidence sources - not two
 // rows. The root-cause hint tag rides on every finding.
@@ -396,8 +424,8 @@ func TestCrossModuleDedupe(t *testing.T) {
 		return &core.Candidate{
 			Module: module, Title: "Reflected XSS in /search", Kind: "xss-reflect:q",
 			Asset: "/search", URL: "http://x.test/search?q=%3Cscript%3E",
-			Baseline: &core.Probe{Status: 200, Body: "<html>clean page</html>"},
-			Payload:  &core.Probe{Status: 200, Body: "<html>clean page<script>zq</script></html>"},
+			Baseline:      &core.Probe{Status: 200, Body: "<html>clean page</html>"},
+			Payload:       &core.Probe{Status: 200, Body: "<html>clean page<script>zq</script></html>"},
 			Deterministic: true,
 		}
 	}

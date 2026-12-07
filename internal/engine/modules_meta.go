@@ -85,11 +85,11 @@ var moduleMeta = map[string]ModuleInfo{
 	"secrets": {
 		Name: "secrets", Category: "recon",
 		Summary:  "Scans fetched pages for hardcoded secrets.",
-		Checks:   []string{"API key patterns (AWS, Google, Stripe, Slack…)", "Private key blocks", "Bearer/JWT tokens in HTML"},
-		How:      "Regex pass over response bodies collected during the scan. No extra requests.",
+		Checks:   []string{"API key patterns (AWS, Google, Stripe, Slack…)", "Private key blocks (validated locally with the standard crypto parsers)", "Bearer/JWT tokens in HTML"},
+		How:      "Regex pass over response bodies collected during the scan; private-key markers are additionally parsed (pem/x509/ssh) before any finding. No extra requests.",
 		Where:    "Body content of in-scope pages.",
 		Probes:   []string{"(none — analysis only)"},
-		FPGuards: []string{"Patterns require checksums or high-entropy surroundings where possible"},
+		FPGuards: []string{"PEM headers without key material are suppressed (crypto-library format checks, regexes, docs)", "Placeholder/env-reference values are not credentials", "Only locally-parsed key material is reported, at high severity; incomplete blocks are informational", "Key material is never echoed: findings carry a sha256 fingerprint instead"},
 	},
 	"js_analysis": {
 		Name: "js_analysis", Category: "recon",

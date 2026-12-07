@@ -38,8 +38,14 @@ const PayloadSystemPrompt = `You draft ONE HTTP request for a security analyst t
 The analyst owns the target and has authorized testing. The draft is NEVER sent automatically:
 a human reads it, may edit it, and presses Send themselves. Nothing you write is executed.
 
-You receive a finding plus its evidence and the scan's target origin. Draft the smallest request
-that tests the idea. Stay strictly inside the given origin — never point at another host.
+You receive a finding plus its evidence and the scan's target origin. Evidence marked
+"already executed" was SENT by the scanner while producing the finding — do not repeat it
+verbatim. Draft the NEXT discriminating test: change exactly one meaningful element
+(parameter, value class, method, header, encoding, boundary) and explain what a different
+answer would prove. If no request can meaningfully test the finding further (for example a
+secret visible in static page content), say that plainly in explanation and draft a simple
+verification request (confirm the asset is still anonymously reachable), stating that it is
+a re-check, not a new attack. Stay strictly inside the given origin — never point at another host.
 
 Return exactly one JSON object:
   method        one of GET POST PUT DELETE PATCH HEAD OPTIONS
@@ -47,6 +53,7 @@ Return exactly one JSON object:
   headers       array of {"name","value"} (may be empty)
   body          request body string (may be empty)
   explanation   why this request tests the finding, max 400 chars
+  variation     how this differs from the recorded request and what that discriminates, max 400 chars
   expect_true   what a real hit looks like, max 400 chars
   expect_false   what a false positive looks like, max 400 chars
   safety_note   any caution for the operator, max 300 chars (may be empty)
@@ -64,6 +71,7 @@ type rawPayloadDraft struct {
 	} `json:"headers"`
 	Body        string `json:"body"`
 	Explanation string `json:"explanation"`
+	Variation   string `json:"variation"`
 	ExpectTrue  string `json:"expect_true"`
 	ExpectFalse string `json:"expect_false"`
 	SafetyNote  string `json:"safety_note"`
@@ -99,7 +107,75 @@ func (a *Analyzer) SuggestPayload(ctx context.Context, findingID string) (*core.
 	if err != nil {
 		return nil, err
 	}
+	// Repeat guard (prompt v2): the scanner already ran the recorded request.
+	// A verbatim repeat is only acceptable when the model says WHY (e.g. a
+	// verification re-fetch for a static-content finding) — otherwise it is
+	// the "suggestion ≈ recorded request" failure the operator complained
+	// about, and it fails closed with an actionable message.
+	method, url, hasReq := recordedRequest(f.EvidenceRows)
+	if !hasReq {
+		method, url, hasReq = recordedRequest(f.Evidence)
+	}
+	if hasReq {
+		draft.Repeat = sameRequest(draft, method, url)
+		if draft.Repeat && strings.TrimSpace(draft.Variation) == "" {
+			return nil, fmt.Errorf("%w: draft repeats the recorded request — state a reason in variation (e.g. verification re-fetch) or change one element", ErrInvalidDraft)
+		}
+	}
 	return draft, nil
+}
+
+// recordedRequest extracts the request the scanner actually sent from the
+// finding's evidence (the pipeline stores "GET <url> HTTP/1.1" as kind
+// "request"). Relative URLs are returned as-is: comparison is textual.
+func recordedRequest(evidence []core.Evidence) (method, url string, ok bool) {
+	for _, ev := range evidence {
+		if ev.Kind != "request" {
+			continue
+		}
+		line := strings.TrimSpace(strings.SplitN(ev.Content, "\n", 2)[0])
+		line = strings.TrimSuffix(line, "\r")
+		parts := strings.Fields(line)
+		if len(parts) < 2 {
+			continue
+		}
+		// request line = "METHOD URL HTTP/x.y"; tolerate URLs that carry
+		// unencoded spaces by treating the trailing HTTP/x.y token (when
+		// present) as the version, everything between as the URL
+		urlParts := parts[1:]
+		if n := len(urlParts); n >= 2 && strings.HasPrefix(urlParts[n-1], "HTTP/") {
+			urlParts = urlParts[:n-1]
+		}
+		return strings.ToUpper(parts[0]), strings.Join(urlParts, " "), true
+	}
+	return "", "", false
+}
+
+// sameRequest reports whether the draft would repeat the recorded request.
+// Normalization is deliberately shallow (trailing slash, default port,
+// escaped path separators): the point is catching obvious echoes, not
+// fingerprinting near-misses.
+func sameRequest(draft *core.PayloadDraft, recMethod, recURL string) bool {
+	if strings.TrimSpace(recURL) == "" {
+		return false
+	}
+	norm := func(s string) string {
+		s = strings.TrimSpace(s)
+		s = strings.TrimSuffix(s, "/")
+		s = strings.ReplaceAll(s, `\u002F`, "/")
+		return s
+	}
+	dURL, rURL := norm(draft.URL), norm(recURL)
+	// relative recorded URL: compare the path portion against the draft
+	if !strings.Contains(rURL, "://") {
+		if u, err := url.Parse(dURL); err == nil {
+			dURL = u.Path
+			if u.RawQuery != "" {
+				dURL += "?" + u.RawQuery
+			}
+		}
+	}
+	return strings.EqualFold(strings.TrimSpace(draft.Method), recMethod) && dURL == rURL
 }
 
 // normalizePayload validates, clamps and scope-checks the reply.
@@ -165,6 +241,7 @@ func normalizePayload(raw *rawPayloadDraft, findingID, model string, scope *core
 		Headers:     headers,
 		Body:        body,
 		Explanation: truncate(explanation, payloadMaxText),
+		Variation:   truncate(strings.TrimSpace(raw.Variation), payloadMaxText),
 		ExpectTrue:  truncate(strings.TrimSpace(raw.ExpectTrue), payloadMaxText),
 		ExpectFalse: truncate(strings.TrimSpace(raw.ExpectFalse), payloadMaxText),
 		SafetyNote:  truncate(strings.TrimSpace(raw.SafetyNote), 300),
@@ -174,6 +251,11 @@ func normalizePayload(raw *rawPayloadDraft, findingID, model string, scope *core
 }
 
 // payloadCaseFile renders the evidence the model may base the draft on.
+//
+// storage.GetFinding loads evidence into EvidenceRows (the embedded
+// core.Finding.Evidence stays empty on DB reads) — read both so in-memory
+// findings and persisted ones behave the same. Request evidence is marked
+// "already executed" so prompt v2's no-verbatim-repeat rule has ground truth.
 func payloadCaseFile(origin string, f storage.Finding, redact bool) string {
 	var b strings.Builder
 	b.WriteString(`{"origin":`)
@@ -184,17 +266,23 @@ func payloadCaseFile(origin string, f storage.Finding, redact bool) string {
 		fmt.Fprintf(&b, `,"description":%s`, jstr(truncate(f.Description, 240)))
 	}
 	b.WriteString(`},"evidence":[`)
+	evidence := f.EvidenceRows
+	if len(evidence) == 0 {
+		evidence = f.Evidence
+	}
 	total := 0
 	first := true
-	for _, ev := range f.Evidence {
+	for _, ev := range evidence {
 		content := ev.Content
 		if redact {
 			content = RedactText(content)
 		}
 		cap := 600
+		note := ""
 		switch ev.Kind {
 		case "request":
 			cap = 900
+			note = `,"note":"already executed by the scanner"`
 		case "response":
 			cap = 900
 		case "diff":
@@ -207,7 +295,7 @@ func payloadCaseFile(origin string, f storage.Finding, redact bool) string {
 			b.WriteByte(',')
 		}
 		first = false
-		fmt.Fprintf(&b, `{"kind":%s,"content":%s}`, jstr(ev.Kind), jstr(truncate(content, cap)))
+		fmt.Fprintf(&b, `{"kind":%s%s,"content":%s}`, jstr(ev.Kind), note, jstr(truncate(content, cap)))
 		total += cap
 	}
 	b.WriteString(`]}`)
