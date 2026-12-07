@@ -116,3 +116,24 @@ func (r *Registry) Describe() json.RawMessage {
 	raw, _ := json.Marshal(list)
 	return raw
 }
+
+// Count returns how many tools are registered.
+func (r *Registry) Count() int { return len(r.order) }
+
+// Standard assembles the shipped tool set: the in-process tools (http,
+// webfetch, files, ask_operator) plus sandboxed bash. The engine's runner
+// and the console's agent registry both build from here so the UI always
+// matches what a task can actually call.
+func Standard() (*Registry, error) {
+	r := New()
+	for _, t := range []Tool{NewHTTP(), &WebFetch{}, &Files{}, &AskOperator{}, &Bash{}} {
+		inProcess := true
+		if _, isBash := t.(*Bash); isBash {
+			inProcess = false // command-shaped: always the sandbox (invariant 8)
+		}
+		if err := r.Register(t, inProcess); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
+}

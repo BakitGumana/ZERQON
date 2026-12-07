@@ -34,6 +34,9 @@ type V2Deps struct {
 	// (G1.1); Approvals is the pipeline-side approver sharing the same queue.
 	Intercept storage.InterceptStore
 	Approvals *policy.ConsoleApprovals
+	// LLM holds the profile registry (G2.1): named provider endpoints with
+	// sealed keys, an active star and health probes.
+	LLM storage.LLMProfileStore
 }
 
 // v2 returns the injected deps or nil (v2 endpoints then report 503).
@@ -50,6 +53,8 @@ func (s *Server) registerV2(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/tasks/{id}/events", s.v2Events)
 	s.registerApprovals(mux)
 	s.registerTraffic(mux)
+	s.registerLLMProfiles(mux)
+	s.registerAgentsRegistry(mux)
 }
 
 func (s *Server) v2Unavailable(w http.ResponseWriter) {

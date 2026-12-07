@@ -7,6 +7,7 @@ package web
 import (
 	"path/filepath"
 
+	"github.com/IloveSinigang666/zerqon/internal/auth"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
@@ -29,11 +30,23 @@ func (s *Server) AttachV2(st *storage.Store, blobDir string) {
 	}
 	db := st.SQL()
 	interceptStore := storage.NewInterceptPostgresStore(db)
+
+	// LLM profiles: keys are sealed under keys/secret.key (0600). A missing or
+	// wrong key is not startup-fatal here — the profiles routes surface it —
+	// but sealed keys without the master key fail closed.
+	var llmStore storage.LLMProfileStore
+	if key, kerr := auth.LoadOrCreateKey("keys"); kerr == nil {
+		if sealer, serr := auth.NewSecretsStore(db, key); serr == nil {
+			llmStore = storage.NewLLMProfilePostgresStore(db, sealer)
+		}
+	}
+
 	s.V2 = &V2Deps{
 		Graph:     graph.New(graph.NewPostgresStore(db)),
 		Evidence:  evidence.NewPostgresStore(db),
 		Traffic:   traffic.NewPostgresStore(db, traffic.NewBlobStore(blobDir)),
 		Intercept: interceptStore,
 		Approvals: policy.NewConsoleApprovals(approvalsSink{interceptStore}, approvalTimeout()),
+		LLM:       llmStore,
 	}
 }

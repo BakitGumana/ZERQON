@@ -870,6 +870,35 @@ export type TrafficBody = {
   truncated: boolean;
 };
 
+// ---- LLM profile registry (G2.1, v2 engine) ----
+
+export type LLMProfile = {
+  id: string;
+  name: string;
+  format: "anthropic" | "openai" | "openai-responses" | "ollama";
+  base_url?: string;
+  model: string;
+  priority: number;
+  rate_rpm?: number;
+  active: boolean;
+  key_hint?: string;
+  created_at?: string | null;
+};
+
+export type LLMHealth = { profile: string; ok: boolean; error?: string };
+
+export type LLMUsageRow = {
+  id: number;
+  task_id?: string;
+  profile_id?: string;
+  role?: string;
+  model?: string;
+  tokens_in: number;
+  tokens_out: number;
+  cache_read: number;
+  at?: string | null;
+};
+
 export const api = {
   listScans: () => req<Scan[]>("/api/scans"),
   getScan: (id: string) => req<{ scan: Scan; counts: Record<string, number> }>(`/api/scans/${id}`),
@@ -1330,4 +1359,60 @@ export const api = {
     return req<TrafficRecord[]>(`/api/v2/traffic${qs ? `?${qs}` : ""}`);
   },
   trafficBody: (id: string) => req<TrafficBody>(`/api/v2/traffic/${id}/body`),
+
+  // ---- LLM profiles (v2) ----
+  llmProfiles: () => req<LLMProfile[]>("/api/v2/llm/profiles"),
+  createLLMProfile: (p: { name: string; format: LLMProfile["format"]; base_url?: string; model: string; api_key?: string; priority?: number; rate_rpm?: number }) =>
+    req<LLMProfile>("/api/v2/llm/profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(p),
+    }),
+  updateLLMProfile: (id: string, p: Partial<LLMProfile> & { api_key?: string }) =>
+    req<LLMProfile>(`/api/v2/llm/profiles/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(p),
+    }),
+  deleteLLMProfile: (id: string) => req<{ ok: boolean }>(`/api/v2/llm/profiles/${id}`, { method: "DELETE" }),
+  activateLLMProfile: (id: string) =>
+    req<{ ok: boolean }>(`/api/v2/llm/profiles/${id}/activate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }),
+  llmHealth: () => req<LLMHealth[]>("/api/v2/llm/health"),
+  llmUsage: (limit = 50) => req<LLMUsageRow[]>(`/api/v2/llm/usage?limit=${limit}`),
+
+  // ---- system log ring (G2.2; process-level, works without PostgreSQL) ----
+  logsSnapshot: () => req<LogEntry[]>(`/api/v2/logs`),
+
+  // ---- agent registry (G2.3) ----
+  agentRegistry: () => req<AgentRegistry>(`/api/v2/agents`),
 };
+
+export type LogEntry = {
+  at: string;
+  level: "info" | "warn" | "error";
+  source: string;
+  msg: string;
+};
+
+// ---- Agent registry (G2.3, v2 engine) ----
+
+export type AgentDescriptor = {
+  key: string;
+  name: string;
+  builtin: boolean;
+  description: string;
+  tools: number;
+};
+
+export type AgentTool = {
+  name: string;
+  risk: "read" | "write" | "network" | "destructive";
+  in_process: boolean;
+  description: unknown;
+};
+
+export type AgentRegistry = { agents: AgentDescriptor[]; tools: AgentTool[] };

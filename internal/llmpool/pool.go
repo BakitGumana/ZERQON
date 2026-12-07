@@ -64,9 +64,9 @@ var ErrAllFailed = errors.New("llmpool: all providers failed")
 
 // Health is one profile's probe result.
 type Health struct {
-	Profile string
-	OK      bool
-	Error   string
+	Profile string `json:"profile"`
+	OK      bool   `json:"ok"`
+	Error   string `json:"error,omitempty"`
 }
 
 // Pool is the ordered provider chain.

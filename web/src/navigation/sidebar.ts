@@ -8,7 +8,7 @@
 export type ScreenKey =
   | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "recon" | "brain" | "extracted" | "scraper" | "compare"
   | "repeater" | "export" | "reasoning" | "history" | "modules" | "templates" | "settings" | "landing" | "ai" | "agents" | "hammer"
-  | "autonomous" | "interceptrules" | "approvals" | "traffic";
+  | "autonomous" | "interceptrules" | "approvals" | "traffic" | "llm" | "logs" | "agentregistry";
 
 export type IconName =
   | "dashboard" | "tasks" | "findings" | "assets" | "workspaces"
@@ -111,7 +111,18 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "System",
     items: [
-      { kind: "leaf", screen: "agents", label: "Agents", icon: "agents" },
+      {
+        kind: "parent",
+        id: "agents",
+        label: "Agents",
+        icon: "agents",
+        children: [
+          { kind: "leaf", screen: "agentregistry", label: "Registry", icon: "agents" },
+          { kind: "leaf", screen: "agents", label: "AI loop", icon: "brain" },
+        ],
+      },
+      { kind: "leaf", screen: "llm", label: "LLM", icon: "brain" },
+      { kind: "leaf", screen: "logs", label: "Logs", icon: "live" },
       {
         kind: "parent",
         id: "interception",
