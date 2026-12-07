@@ -843,6 +843,33 @@ export type PendingApproval = {
   decided_at?: string | null;
 };
 
+// ---- Captured traffic (G1.2, v2 engine) ----
+
+export type TrafficRecord = {
+  id: string;
+  task_id?: string;
+  intent_id?: string;
+  method: string;
+  url: string;
+  status: number;
+  started_at: string;
+  duration_ms: number;
+};
+
+export type TrafficBody = {
+  id: string;
+  task_id?: string;
+  method: string;
+  url: string;
+  status: number;
+  duration_ms: number;
+  request: string;
+  response: string;
+  request_bytes: number;
+  response_bytes: number;
+  truncated: boolean;
+};
+
 export const api = {
   listScans: () => req<Scan[]>("/api/scans"),
   getScan: (id: string) => req<{ scan: Scan; counts: Record<string, number> }>(`/api/scans/${id}`),
@@ -1293,4 +1320,14 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ approve }),
     }),
+  traffic: (f?: { method?: string; q?: string; task_id?: string; limit?: number }) => {
+    const p = new URLSearchParams();
+    if (f?.method) p.set("method", f.method);
+    if (f?.q) p.set("q", f.q);
+    if (f?.task_id) p.set("task_id", f.task_id);
+    if (f?.limit) p.set("limit", String(f.limit));
+    const qs = p.toString();
+    return req<TrafficRecord[]>(`/api/v2/traffic${qs ? `?${qs}` : ""}`);
+  },
+  trafficBody: (id: string) => req<TrafficBody>(`/api/v2/traffic/${id}/body`),
 };

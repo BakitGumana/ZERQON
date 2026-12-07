@@ -23,6 +23,7 @@ import { AIScreen } from "./screens/ai";
 import { AutonomousScreen } from "./screens/autonomous";
 import { AgentsScreen } from "./screens/agents";
 import { ApprovalsScreen, InterceptRulesScreen } from "./screens/interception";
+import { TrafficScreen } from "./screens/traffic";
 import { WorkspacesScreen } from "./screens/workspaces";
 import { ExportScreen } from "./screens/export";
 import { Toasts, showToast } from "./components/toast";
@@ -1329,6 +1330,7 @@ export default function App() {
 
         {screen === "interceptrules" && <InterceptRulesScreen />}
         {screen === "approvals" && <ApprovalsScreen />}
+        {screen === "traffic" && <TrafficScreen />}
 
         {screen === "settings" && (
           <SettingsScreen

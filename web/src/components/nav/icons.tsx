@@ -120,6 +120,14 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="m9 12 2 2 4-4" />
     </>
   ),
+  traffic: (
+    <>
+      <path d="M4 17V7a2 2 0 0 1 2-2h4" />
+      <path d="m8 3 2 2-2 2" />
+      <path d="M20 7v10a2 2 0 0 1-2 2h-4" />
+      <path d="m16 21-2-2 2-2" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="7" />

@@ -21,16 +21,16 @@ import (
 // Record is one captured HTTP exchange. The index row is small; the raw
 // request/response live in blobs (files in production, memory in tests).
 type Record struct {
-	ID         string
-	TaskID     string
-	IntentID   string
-	Method     string
-	URL        string
-	Status     int
-	ReqBlob    string
-	RespBlob   string
-	StartedAt  time.Time
-	DurationMS int64
+	ID         string    `json:"id"`
+	TaskID     string    `json:"task_id,omitempty"`
+	IntentID   string    `json:"intent_id,omitempty"`
+	Method     string    `json:"method"`
+	URL        string    `json:"url"`
+	Status     int       `json:"status"`
+	ReqBlob    string    `json:"req_blob,omitempty"`
+	RespBlob   string    `json:"resp_blob,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+	DurationMS int64     `json:"duration_ms"`
 }
 
 // ParseRequest parses a raw wire-format request.

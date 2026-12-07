@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +23,18 @@ type Store interface {
 	Put(ctx context.Context, rec *Record, rawReq, rawResp []byte) error
 	Get(ctx context.Context, id string) (*Record, []byte, []byte, error)
 	List(ctx context.Context, taskID string, limit int) ([]Record, error)
+	// Query is the console's filtered listing (gap-closure G1.2): newest
+	// first, newest = last Put.
+	Query(ctx context.Context, f QueryFilter) ([]Record, error)
+}
+
+// QueryFilter selects traffic rows for the console's traffic page. Zero
+// fields are wildcards; Limit <= 0 defaults to 200.
+type QueryFilter struct {
+	TaskID      string
+	Method      string
+	URLContains string
+	Limit       int
 }
 
 // MemoryStore keeps everything in RAM. Used by tests and the offline engine.
@@ -83,19 +95,29 @@ func (m *MemoryStore) Get(ctx context.Context, id string) (*Record, []byte, []by
 }
 
 func (m *MemoryStore) List(ctx context.Context, taskID string, limit int) ([]Record, error) {
+	return m.Query(ctx, QueryFilter{TaskID: taskID, Limit: limit})
+}
+
+func (m *MemoryStore) Query(ctx context.Context, f QueryFilter) ([]Record, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if f.Limit <= 0 {
+		f.Limit = 200
+	}
+	method := strings.ToUpper(f.Method)
 	out := make([]Record, 0, len(m.order))
-	for _, id := range m.order {
-		rec := m.byID[id]
-		if taskID != "" && rec.TaskID != taskID {
+	for i := len(m.order) - 1; i >= 0 && len(out) < f.Limit; i-- {
+		rec := m.byID[m.order[i]]
+		if f.TaskID != "" && rec.TaskID != f.TaskID {
+			continue
+		}
+		if method != "" && rec.Method != method {
+			continue
+		}
+		if f.URLContains != "" && !strings.Contains(rec.URL, f.URLContains) {
 			continue
 		}
 		out = append(out, *rec)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].StartedAt.After(out[j].StartedAt) })
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
 	}
 	return out, nil
 }

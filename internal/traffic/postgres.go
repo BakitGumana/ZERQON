@@ -91,14 +91,35 @@ FROM engine.traffic_index WHERE id = $1`
 }
 
 func (p *PostgresStore) List(ctx context.Context, taskID string, limit int) ([]Record, error) {
+	return p.Query(ctx, QueryFilter{TaskID: taskID, Limit: limit})
+}
+
+// Query is the console's filtered listing (G1.2). Zero filter fields are
+// wildcards; the URL filter is a substring match (ILIKE for the operator's
+// convenience).
+func (p *PostgresStore) Query(ctx context.Context, f QueryFilter) ([]Record, error) {
+	if f.Limit <= 0 {
+		f.Limit = 200
+	}
+	where := []string{"TRUE"}
+	args := []any{}
+	if f.TaskID != "" {
+		args = append(args, f.TaskID)
+		where = append(where, fmt.Sprintf("task_id = $%d", len(args)))
+	}
+	if f.Method != "" {
+		args = append(args, strings.ToUpper(f.Method))
+		where = append(where, fmt.Sprintf("method = $%d", len(args)))
+	}
+	if f.URLContains != "" {
+		args = append(args, "%"+f.URLContains+"%")
+		where = append(where, fmt.Sprintf("url ILIKE $%d", len(args)))
+	}
 	qry := `
 SELECT id, task_id, intent_id, method, url, status, req_blob, resp_blob, started_at, duration_ms
-FROM engine.traffic_index WHERE task_id = $1
-ORDER BY started_at DESC, id DESC`
-	if limit > 0 {
-		qry += fmt.Sprintf(" LIMIT %d", limit)
-	}
-	rows, err := p.db.QueryContext(ctx, qry, taskID)
+FROM engine.traffic_index WHERE ` + strings.Join(where, " AND ") + `
+ORDER BY started_at DESC, id DESC` + fmt.Sprintf(" LIMIT %d", f.Limit)
+	rows, err := p.db.QueryContext(ctx, qry, args...)
 	if err != nil {
 		return nil, err
 	}

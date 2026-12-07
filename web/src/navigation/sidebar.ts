@@ -8,12 +8,12 @@
 export type ScreenKey =
   | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "recon" | "brain" | "extracted" | "scraper" | "compare"
   | "repeater" | "export" | "reasoning" | "history" | "modules" | "templates" | "settings" | "landing" | "ai" | "agents" | "hammer"
-  | "autonomous" | "interceptrules" | "approvals";
+  | "autonomous" | "interceptrules" | "approvals" | "traffic";
 
 export type IconName =
   | "dashboard" | "tasks" | "findings" | "assets" | "workspaces"
   | "brain" | "scraper" | "hammer" | "repeater" | "compare" | "export"
-  | "agents" | "modules" | "templates" | "settings" | "shield"
+  | "agents" | "modules" | "templates" | "settings" | "shield" | "traffic"
   | "search" | "live" | "chevron" | "panel" | "more" | "menu" | "close" | "external";
 
 // Badges are dynamic; the sidebar resolves each kind against live counts.
@@ -95,6 +95,7 @@ export const NAV_GROUPS: NavGroup[] = [
           { kind: "leaf", screen: "extracted", label: "Extracted", icon: "export" },
         ],
       },
+      { kind: "leaf", screen: "traffic", label: "Traffic", icon: "traffic" },
       { kind: "leaf", screen: "workspaces", label: "Workspaces", icon: "workspaces" },
     ],
   },

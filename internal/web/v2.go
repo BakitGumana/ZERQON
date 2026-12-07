@@ -49,6 +49,7 @@ func (s *Server) registerV2(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/tasks/{id}/traffic", s.v2Traffic)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/events", s.v2Events)
 	s.registerApprovals(mux)
+	s.registerTraffic(mux)
 }
 
 func (s *Server) v2Unavailable(w http.ResponseWriter) {
