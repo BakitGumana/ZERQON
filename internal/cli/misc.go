@@ -101,6 +101,15 @@ var webCmd = &cobra.Command{
 			token = web.NewLaunchToken()
 		}
 
+		// --pg-auto (default off): scripts/CI never spawn Docker; explicit
+		// opt-in brings PostgreSQL up the way the double-click launcher does.
+		if pgAuto, _ := cmd.Flags().GetBool("pg-auto"); pgAuto {
+			if err := web.EnsurePostgresForced(os.Stdout); err != nil {
+				// fall through: openStore below reports the precise error
+				fmt.Printf("  (auto-start did not succeed: %v)\n", err)
+			}
+		}
+
 		st, err := openStore()
 		if err != nil {
 			return err
@@ -167,5 +176,6 @@ func init() {
 	webCmd.Flags().String("addr", "", "listen address (default: 127.0.0.1 with a random free port)")
 	webCmd.Flags().String("token", "", "per-launch console auth token (auto-generated when omitted)")
 	webCmd.Flags().String("static", "", "directory with the built console UI (web/dist)")
+	webCmd.Flags().Bool("pg-auto", false, "bring PostgreSQL up automatically (start Docker Desktop + zerqon-pg) before opening")
 	rootCmd.AddCommand(reportCmd, templatesCmd, webCmd, tuiCmd, doctorCmd)
 }

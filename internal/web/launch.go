@@ -42,8 +42,16 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	token := newLaunchToken()
 
 	st, err := storage.Open()
+	if err != nil && pgAutoEnabled() {
+		// Double-click experience (gap-closure plan G0): bring PostgreSQL up
+		// via Docker before giving up. The flow prints its own progress lines.
+		if ensureErr := ensurePostgresHook(stdout); ensureErr == nil {
+			st, err = storage.Open()
+		}
+	}
 	if err != nil {
-		return err
+		pgFailureScreen(stdout, err)
+		return fmt.Errorf("PostgreSQL is not reachable — see the steps above")
 	}
 	defer st.Close()
 
