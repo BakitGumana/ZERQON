@@ -34,23 +34,23 @@ const (
 
 // Task is one autonomous engagement against one target.
 type Task struct {
-	ID             string
-	Target         string
-	Goal           string
-	Mode           string
-	Status         TaskStatus
-	CompanyID      string
-	CreatedBy      string
-	BudgetTokens   int64
-	BudgetTurns    int
-	TokensUsed     int64
-	TurnsUsed      int
-	WrapUpReserve  int64
-	CreatedAt      time.Time
-	StartedAt      time.Time
-	FinishedAt     time.Time
-	TerminalReason TerminalReason
-	Metadata       map[string]string
+	ID             string            `json:"id"`
+	Target         string            `json:"target"`
+	Goal           string            `json:"goal"`
+	Mode           string            `json:"mode"`
+	Status         TaskStatus        `json:"status"`
+	CompanyID      string            `json:"company_id"`
+	CreatedBy      string            `json:"created_by"`
+	BudgetTokens   int64             `json:"budget_tokens"`
+	BudgetTurns    int               `json:"budget_turns"`
+	TokensUsed     int64             `json:"tokens_used"`
+	TurnsUsed      int               `json:"turns_used"`
+	WrapUpReserve  int64             `json:"wrap_up_reserve"`
+	CreatedAt      time.Time         `json:"created_at"`
+	StartedAt      time.Time         `json:"started_at"`
+	FinishedAt     time.Time         `json:"finished_at"`
+	TerminalReason TerminalReason    `json:"terminal_reason"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
 }
 
 // IntentState is the queue state of one unit of work.

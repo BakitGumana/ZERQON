@@ -62,9 +62,9 @@ export function AutonomousScreen() {
   const refresh = useCallback(async () => {
     try {
       const list = await v2<{ tasks: V2Task[] }>("tasks?limit=50");
-      setTasks(list.tasks);
+      setTasks(list.tasks ?? []);
       setUnavailable(false);
-      const id = selected || list.tasks[0]?.id || "";
+      const id = selected || list.tasks?.[0]?.id || "";
       if (!id) return;
       setSelected(id);
       const [ov, tr, fd, tf] = await Promise.all([
