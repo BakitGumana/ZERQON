@@ -69,7 +69,9 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, "  Press Ctrl+C (or close this window) to stop.")
 
-	srv := &http.Server{Addr: addr, Handler: NewWithToken(st, staticDir, token).Handler()}
+	console := NewWithToken(st, staticDir, token)
+	console.AttachV2(st, DefaultTrafficBlobDir())
+	srv := &http.Server{Addr: addr, Handler: console.Handler()}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
 

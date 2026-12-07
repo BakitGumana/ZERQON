@@ -112,7 +112,11 @@ var webCmd = &cobra.Command{
 		}
 		fmt.Printf("  Console ready:  http://%s/?zerqon_token=%s\n", addr, token)
 		fmt.Println("  (token required on every API call — restarting generates a new one)")
-		return web.NewWithToken(st, staticDir, token).ListenAndServe(addr)
+		srv := web.NewWithToken(st, staticDir, token)
+		// The v2 engine schema lives in PostgreSQL; on the SQLite escape hatch
+		// the API correctly reports 503 instead of pretending the queue exists.
+		srv.AttachV2(st, web.DefaultTrafficBlobDir())
+		return srv.ListenAndServe(addr)
 	},
 }
 
