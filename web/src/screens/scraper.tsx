@@ -183,7 +183,7 @@ export function ScraperScreen(props: {
   return (
     <>
       <h2 className="sect">Scraper</h2>
-      <p className="muted small" style={{ margin: "-6px 0 14px" }}>
+      <p className="muted small" style={{ margin: "0 0 16px" }}>
         Standalone website dump - pages, raw HTML, JS bundles, same-host API surface. Read-only
         (GET only): write tests are <b>planned</b> for the Repeater, never fired automatically.
         Full values visible here; exports are redacted.
@@ -191,7 +191,7 @@ export function ScraperScreen(props: {
 
       {/* launch form */}
       <div className="panel panel-pad" style={{ marginBottom: 16 }}>
-        <div className="scanbar" style={{ marginBottom: 10 }}>
+        <div className="scanbar" style={{ marginBottom: 14, padding: 0 }}>
           <input
             type="text"
             placeholder="https://target.com - same-host crawl"
@@ -208,50 +208,59 @@ export function ScraperScreen(props: {
             </button>
           )}
         </div>
-        <div className="set-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", alignItems: "start" }}>
-          <label className="set-card-label">
-            Max pages: <b>{maxPages}</b>
-            <input type="range" min={1} max={500} value={maxPages} disabled={running}
-              onChange={(e) => setMaxPages(Number(e.target.value))} />
-          </label>
-          <label className="set-toggle">
-            <input type="checkbox" checked={rawHTML} disabled={running} onChange={(e) => setRawHTML(e.target.checked)} />
-            Store raw HTML (gzip)
-          </label>
-          <label className="set-toggle">
-            <input type="checkbox" checked={probeAPIs} disabled={running} onChange={(e) => setProbeAPIs(e.target.checked)} />
-            Probe same-host API paths (GET)
-          </label>
-          <label className="set-toggle">
-            <input type="checkbox" checked={probeParams} disabled={running} onChange={(e) => setProbeParams(e.target.checked)} />
-            Parameter probes on readable paths
-          </label>
-          <label className="set-toggle">
-            <input type="checkbox" checked={harvest} disabled={running} onChange={(e) => setHarvest(e.target.checked)} />
-            Harvest data (tables, contacts, files, findings)
-          </label>
-          <label className="set-toggle">
-            <input type="checkbox" checked={downloadFiles} disabled={running} onChange={(e) => setDownloadFiles(e.target.checked)} />
-            Download found documents (≤20 MB each, for metadata mining)
-          </label>
-          <label className="set-card-label">
-            Collection: list select name (optional)
-            <input type="text" placeholder='examid' value={collSelect} disabled={running}
-              onChange={(e) => setCollSelect(e.target.value)} />
-          </label>
-          <label className="set-card-label">
-            View templates (one per line, kind=URL with {"{id}"})
-            <textarea rows={2} placeholder={"exam=testview.php?examid={id}&fontsize=12"} value={collViews} disabled={running}
-              className="mono" style={{ fontSize: 12, resize: "vertical" }}
-              onChange={(e) => setCollViews(e.target.value)} />
-          </label>
-          <label className="set-card-label">
-            Bearer token (optional, memory-only)
-            <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
+        <div className="form-2" style={{ alignItems: "start" }}>
+          <div>
+            <div className="form-group-title"><span>Crawl scope</span><span className="rule" /></div>
+            <label className="set-card-label">
+              <span className="field-head">
+                <span>Max pages</span>
+                <b className="mono">{maxPages}</b>
+              </span>
+              <input type="range" min={1} max={500} value={maxPages} disabled={running}
+                onChange={(e) => setMaxPages(Number(e.target.value))} />
+            </label>
+            <div className="toggle-stack">
+              <label className="set-toggle">
+                <input type="checkbox" checked={rawHTML} disabled={running} onChange={(e) => setRawHTML(e.target.checked)} />
+                Store raw HTML (gzip)
+              </label>
+              <label className="set-toggle">
+                <input type="checkbox" checked={probeAPIs} disabled={running} onChange={(e) => setProbeAPIs(e.target.checked)} />
+                Probe same-host API paths (GET)
+              </label>
+              <label className="set-toggle">
+                <input type="checkbox" checked={probeParams} disabled={running} onChange={(e) => setProbeParams(e.target.checked)} />
+                Parameter probes on readable paths
+              </label>
+              <label className="set-toggle">
+                <input type="checkbox" checked={harvest} disabled={running} onChange={(e) => setHarvest(e.target.checked)} />
+                Harvest data (tables, contacts, files, findings)
+              </label>
+              <label className="set-toggle">
+                <input type="checkbox" checked={downloadFiles} disabled={running} onChange={(e) => setDownloadFiles(e.target.checked)} />
+                Download found documents (≤20 MB each, for metadata mining)
+              </label>
+            </div>
+          </div>
+          <div>
+            <div className="form-group-title"><span>Collection options</span><span className="rule" /></div>
+            <label className="set-card-label">
+              List select name (optional)
+              <input type="text" placeholder="examid" value={collSelect} disabled={running}
+                onChange={(e) => setCollSelect(e.target.value)} />
+            </label>
+            <label className="set-card-label">
+              View templates (one per line, kind=URL with {"{id}"})
+              <textarea rows={2} placeholder={"exam=testview.php?examid={id}&fontsize=12"} value={collViews} disabled={running}
+                className="mono" style={{ fontSize: 12, resize: "vertical" }}
+                onChange={(e) => setCollViews(e.target.value)} />
+            </label>
+            <label className="set-card-label">
+              Bearer token (optional, memory-only)
               <input type="password" placeholder="eyJ… for token APIs" value={bearer} disabled={running}
                 onChange={(e) => setBearer(e.target.value)} />
-            </form>
-          </label>
+            </label>
+          </div>
         </div>
         {props.authCookie && (
           <p className="muted small" style={{ margin: "8px 0 0" }}>

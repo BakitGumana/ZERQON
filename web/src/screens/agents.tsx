@@ -78,18 +78,22 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
 
   return (
     <div className="screen-pad">
-      <div className="row1" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <h1 className="sect" style={{ margin: 0 }}>Agents - Mission Control</h1>
-        <span className={`chip mono ${wsState === "live" ? "ok" : "warn"}`}>
-          {wsState === "live" ? "● live" : wsState === "connecting" ? "○ connecting" : "○ reconnecting"}
-        </span>
-        {eta !== null && <span className="chip info mono">ETA ~{eta}s</span>}
-      </div>
-      <p className="muted small">
-        What the AI agents are thinking and doing, line by line, as it happens. Scan agents explore a
-        completed scan's target; crawl agents direct the scraper. Every line is also stored in the
-        run's transcript - the terminal replays it after a restart.
-      </p>
+      <header className="page-head">
+        <div>
+          <div className="row1" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <h2>Agents - Mission Control</h2>
+            <span className={`chip mono ${wsState === "live" ? "ok" : "warn"}`}>
+              {wsState === "live" ? "● live" : wsState === "connecting" ? "○ connecting" : "○ reconnecting"}
+            </span>
+            {eta !== null && <span className="chip info mono">ETA ~{eta}s</span>}
+          </div>
+          <p className="muted small">
+            What the AI agents are thinking and doing, line by line, as it happens. Scan agents explore a
+            completed scan's target; crawl agents direct the scraper. Every line is also stored in the
+            run's transcript - the terminal replays it after a restart.
+          </p>
+        </div>
+      </header>
 
       <AgentStartForms scans={props.scans} onStarted={(id, kind, rate) => {
         setTab(`${kind}/${id}`);
@@ -319,18 +323,20 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
             <input type="number" min={0} max={8} value={depth} onChange={(e) => setDepth(Number(e.target.value))} />
           </label>
         </div>
-        <label className="perm mono" style={{ padding: 0 }}>
-          <input type="checkbox" checked={writes} onChange={(e) => setWrites(e.target.checked)} />
-          write methods (tier 2 - every write is logged; approve-each below)
-        </label>
-        <label className="perm mono" style={{ padding: 0 }}>
-          <input type="checkbox" checked={approveEach} onChange={(e) => setApproveEach(e.target.checked)} disabled={!writes} />
-          ask me before each write
-        </label>
-        <label className="perm mono" style={{ padding: 0 }}>
-          <input type="checkbox" checked={resume} onChange={(e) => setResume(e.target.checked)} />
-          resume the last checkpointed frontier
-        </label>
+        <div className="toggle-stack">
+          <label className="perm mono" style={{ padding: 0 }}>
+            <input type="checkbox" checked={writes} onChange={(e) => setWrites(e.target.checked)} />
+            write methods (tier 2 - every write is logged; approve-each below)
+          </label>
+          <label className="perm mono" style={{ padding: 0 }}>
+            <input type="checkbox" checked={approveEach} onChange={(e) => setApproveEach(e.target.checked)} disabled={!writes} />
+            ask me before each write
+          </label>
+          <label className="perm mono" style={{ padding: 0 }}>
+            <input type="checkbox" checked={resume} onChange={(e) => setResume(e.target.checked)} />
+            resume the last checkpointed frontier
+          </label>
+        </div>
         <label className="set-card-label">
           OOB canary domain (optional - detects SSRF/blind callbacks out-of-band)
           <input type="text" value={oobDomain} placeholder="tunnel.example.com"

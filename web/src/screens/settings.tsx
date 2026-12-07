@@ -23,12 +23,16 @@ export function SettingsScreen(props: {
 
   return (
     <>
-      <h2 className="sect">Settings</h2>
-      <p className="muted small" style={{ marginBottom: 14 }}>
-        Per-scan defaults used by the GO button. Saved automatically in this browser.
-        Local AI settings are stored on the server so the CLI and console share them.
-      </p>
-      <div className="tabs" style={{ marginBottom: 16 }}>
+      <header className="page-head">
+        <div>
+          <h2>Settings</h2>
+          <p className="muted small">
+            Per-scan defaults used by the GO button. Saved automatically in this browser.
+            Local AI settings are stored on the server so the CLI and console share them.
+          </p>
+        </div>
+      </header>
+      <div className="tabs">
         {([["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"], ["ai", "Local AI"]] as Array<[Tab, string]>).map(([k, label]) => (
           <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{label}</div>
         ))}

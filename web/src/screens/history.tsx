@@ -1,5 +1,5 @@
 import { type Scan } from "../api";
-import { SevCounts, StatusRing } from "../App";
+import { SevCounts } from "../App";
 import { fmtDuration } from "./dashboard";
 
 // HistoryScreen: the full scan ledger (Session 5 componentization -
@@ -13,7 +13,15 @@ export function HistoryScreen(props: {
 }) {
   return (
     <>
-      <h2 className="sect">History</h2>
+      <header className="page-head">
+        <div>
+          <h2>History</h2>
+          <p className="muted small">
+            Every scan this console has run. Open a completed scan to read its findings,
+            or stop and delete runs you no longer need.
+          </p>
+        </div>
+      </header>
       <div className="panel">
         <table>
           <thead>
@@ -28,14 +36,16 @@ export function HistoryScreen(props: {
                 <td className="mono">{fmtDuration(s.duration_seconds)}</td>
                 <td className="mono">{s.requests.toLocaleString()}</td>
                 <td>
-                  <StatusRing scan={s} />
-                  {s.status === "running" ? (
-                    <button className="btn-stop small" aria-label="stop scan" title="stop scan" onClick={(e) => { e.stopPropagation(); props.onStop(s.id); }}>
-                      ■
-                    </button>
-                  ) : (
-                    <button className="btn-back small" aria-label="delete scan" title="delete scan" onClick={(e) => { e.stopPropagation(); props.onDelete(s.id); }}>✕</button>
-                  )}
+                  <div className="row-actions">
+                    <span className={`badge status-${s.status}`}>{s.status}</span>
+                    {s.status === "running" ? (
+                      <button className="btn-icon danger" aria-label="stop scan" title="stop scan" onClick={(e) => { e.stopPropagation(); props.onStop(s.id); }}>
+                        ■
+                      </button>
+                    ) : (
+                      <button className="btn-icon" aria-label="delete scan" title="delete scan" onClick={(e) => { e.stopPropagation(); props.onDelete(s.id); }}>✕</button>
+                    )}
+                  </div>
                 </td>
                 <td><SevCounts counts={s.counts} /></td>
               </tr>

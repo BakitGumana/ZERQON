@@ -52,13 +52,22 @@ function VerdictBadge({ v }: { v: string }) {
 
 // SevCounts renders the per-row severity chips used in the scans table.
 export function SevCounts({ counts }: { counts?: Record<string, number> }) {
-  const order = ["critical", "high", "medium", "low"];
-  if (!counts || order.every((s) => !counts[s])) return <span className="muted small">-</span>;
+  const order: Array<[string, string]> = [
+    ["critical", "C"], ["high", "H"], ["medium", "M"], ["low", "L"],
+  ];
+  if (!counts || order.every(([s]) => !counts[s])) return <span className="muted small">-</span>;
   return (
     <div className="sev-counts">
-      {order.map((s) =>
+      {order.map(([s, letter]) =>
         counts[s] ? (
-          <span key={s} className={`chip ${SEV_CHIP[s]}`}>{counts[s]}</span>
+          <span
+            key={s}
+            className={`chip ${SEV_CHIP[s]}`}
+            title={`${counts[s]} ${s} finding${counts[s] === 1 ? "" : "s"}`}
+            aria-label={`${counts[s]} ${s}`}
+          >
+            <b>{letter}</b>{counts[s]}
+          </span>
         ) : null,
       )}
     </div>
@@ -171,13 +180,17 @@ function TemplatesScreen() {
 
   return (
     <>
-      <h2 className="sect">User templates ({data.templates.length})</h2>
-      <p className="muted small" style={{ marginBottom: 14 }}>
-        Drop <span className="mono">*.yaml</span> files into{" "}
-        <span className="mono">templates/</span> next to zerqon.exe (or{" "}
-        <span className="mono">%APPDATA%\zerqon\templates</span>) - they run
-        as regular scan modules. See the example in the repo.
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Templates</h2>
+          <p className="muted small">
+            Drop <span className="mono">*.yaml</span> files into{" "}
+            <span className="mono">templates/</span> next to zerqon.exe (or{" "}
+            <span className="mono">%APPDATA%\zerqon\templates</span>) - they run
+            as regular scan modules. {data.templates.length} loaded.
+          </p>
+        </div>
+      </header>
       {data.templates.length === 0 && errors.length === 0 && (
         <div className="panel soon">
           <p><b>No user templates loaded.</b></p>
@@ -244,10 +257,15 @@ function ModulesScreen() {  const [mods, setMods] = useState<ModuleInfo[]>([]);
 
   return (
     <>
-      <h2 className="sect">Modules ({mods.length})</h2>
-      <p className="muted small" style={{ marginBottom: 14 }}>
-        Click a card to see what it checks, how it runs, and its false-positive guards.
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Modules</h2>
+          <p className="muted small">
+            {mods.length} built-in checks in two groups. Click a card to see what it checks,
+            how it runs, and its false-positive guards.
+          </p>
+        </div>
+      </header>
       <h2 className="sect">Recon ({recon.length})</h2>
       <div className="mgrid">{recon.map(card)}</div>
       <h2 className="sect">Vulnerability ({vuln.length})</h2>
@@ -1094,9 +1112,41 @@ export default function App() {
             }}
           />
         )}
+        {screen === "live" && !runningId && (
+          <>
+            <header className="page-head">
+              <div>
+                <h2>Live scan</h2>
+                <p className="muted small">
+                  The live event stream appears here while a scan is running. Start a task,
+                  or open a completed scan from History to review its transcript.
+                </p>
+              </div>
+            </header>
+            <div className="panel soon">
+              <p><b>No scan is running.</b></p>
+              <p className="muted" style={{ marginTop: 6 }}>
+                Start a new task to watch discovery, probes and findings stream in real time.
+              </p>
+              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                <button className="btn-primary" onClick={() => setScreen("scan")}>Start a task</button>
+                <button className="btn-secondary" onClick={() => setScreen("history")}>Browse history</button>
+              </div>
+            </div>
+          </>
+        )}
 
         {screen === "scan" && (
           <>
+            <header className="page-head">
+              <div>
+                <h2>New task</h2>
+                <p className="muted small">
+                  Point the scanner at a target and choose what the brain should do. Scans run one at a time;
+                  queue the next target while the current one is live.
+                </p>
+              </div>
+            </header>
             <div className="panel scanbar">
               <input
                 type="text"
@@ -1132,7 +1182,7 @@ export default function App() {
 
             {error && <div className="panel err mono">{error}</div>}
 
-            <p className="msec">What should the brain do?</p>
+            <h2 className="sect">What should the brain do?</h2>
             <div className="mission-grid">
               {MISSIONS.map((m) => (
                 <div
@@ -1151,10 +1201,10 @@ export default function App() {
               ))}
             </div>
 
-            <div className="panel" style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px" }}>
-              <label className="perm mono" style={{ padding: 0, display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, color: "var(--muted)", cursor: "pointer" }}>
-                <input type="checkbox" checked={opts.llm_analysis} onChange={(e) => setOpt("llm_analysis", e.target.checked)} style={{ accentColor: "var(--primary)" }} />
-                ✦ Analyze findings with local AI after the scan
+            <div className="panel llm-toggle-row">
+              <label className="perm mono">
+                <input type="checkbox" checked={opts.llm_analysis} onChange={(e) => setOpt("llm_analysis", e.target.checked)} />
+                Analyze findings with local AI after the scan
               </label>
               <details className="disc" style={{ margin: "0 0 0 auto", border: "none", background: "none" }}>
                 <summary style={{ padding: "2px 4px", fontSize: 12, color: "var(--muted)" }}>Advanced ▾</summary>

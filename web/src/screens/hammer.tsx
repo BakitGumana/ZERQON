@@ -441,6 +441,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
           <div className="scanbar hammer-launch">
             <input
               type="text"
+              aria-label="Target URL with FUZZ injection point"
               value={form.url}
               onChange={(e) => set("url", e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !busy) void launch(); }}
@@ -456,7 +457,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
           {err && <p className="mono small hammer-err">{err}</p>}
 
           <div className="form-group">
-            <div className="form-group-title"><span>Target</span><span className="rule" /></div>
+            <div className="form-group-title"><span>Job details</span><span className="rule" /></div>
             <div className="form-2">
               <label className="set-card-label">
                 Name
@@ -569,7 +570,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
               <label className="set-card-label">
                 Match status (-mc)
                 <input className="mono" value={form.matchStatus} onChange={(e) => set("matchStatus", e.target.value)}
-                  placeholder="200,301 (empty = everything)" />
+                  placeholder="200,301 (empty = all)" />
               </label>
             </div>
 

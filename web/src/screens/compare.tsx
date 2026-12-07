@@ -58,7 +58,12 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
   if (props.scans.length < 1) {
     return (
       <>
-        <h2 className="sect">Compare</h2>
+        <header className="page-head">
+          <div>
+            <h2>Compare scans</h2>
+            <p className="muted small">Run a target twice to read what is new, resolved and changed between scans.</p>
+          </div>
+        </header>
         <div className="panel soon"><p><b>Need two scans of the same target.</b></p>
           <p className="muted">Run a target twice - the compare view reads the delta: what's new, what's resolved, what changed. A workspace rerun (monitoring) records its baseline automatically.</p></div>
       </>
@@ -67,11 +72,15 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
 
   return (
     <>
-      <h2 className="sect">Compare scans</h2>
-      <p className="muted small" style={{ marginBottom: 14 }}>
-        The continuous-monitoring view: re-scan a target and read the delta. Leave the baseline
-        empty to use the scan's recorded monitoring baseline automatically.
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Compare scans</h2>
+          <p className="muted small">
+            The continuous-monitoring view: re-scan a target and read the delta. Leave the baseline
+            empty to use the scan's recorded monitoring baseline automatically.
+          </p>
+        </div>
+      </header>
       <div className="panel rfilter">
         <Select value={baseId} onChange={setBaseId}
           options={props.scans.map((s) => ({ value: s.id, label: `${s.target} · ${new Date(s.started_at || "").toLocaleDateString()} (${s.status})` }))} />
@@ -79,8 +88,8 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
         <Select value={againstId} onChange={setAgainstId}
           options={[{ value: "", label: "auto (recorded monitoring baseline)" }, ...props.scans.filter((s) => s.id !== baseId).map((s) => ({ value: s.id, label: `${s.target} · ${new Date(s.started_at || "").toLocaleDateString()} (${s.status})` }))]} />
         {data && baseId && (
-          <a className="btn-curl" href={authedURL(`/api/scans/${baseId}/compare?${againstId ? `against=${encodeURIComponent(againstId)}&` : ""}format=md`)} download
-            title="export the delta as a markdown changelog">↓ Delta MD</a>
+          <a className="btn-secondary" href={authedURL(`/api/scans/${baseId}/compare?${againstId ? `against=${encodeURIComponent(againstId)}&` : ""}format=md`)} download
+            title="export the delta as a markdown changelog">Export delta .md</a>
         )}
       </div>
 

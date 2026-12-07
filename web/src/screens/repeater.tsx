@@ -204,6 +204,15 @@ export function RepeaterScreen(props: {
 
   return (
     <div className="rep-page">
+      <header className="page-head">
+        <div>
+          <h2>Repeater</h2>
+          <p className="muted small">
+            Free-form request workbench for a target you are authorized to test. Send a request,
+            inspect the response, then save it as a template to seed the scan agent.
+          </p>
+        </div>
+      </header>
       {/* tab strip (Burp: named sub-tabs + add) */}
       <div className="rep-top">
         <div className="pill-row" style={{ flexWrap: "wrap", gap: 6, alignItems: "center" }}>
@@ -218,7 +227,6 @@ export function RepeaterScreen(props: {
             + New tab
           </button>
         </div>
-        <span className="muted small" style={{ marginLeft: "auto" }}>free-form target - you own the authorization</span>
       </div>
 
       {tabs.length === 0 ? (
@@ -236,7 +244,7 @@ export function RepeaterScreen(props: {
               <button className="btn-curl" style={{ padding: "4px 10px", fontSize: 11, marginLeft: "auto" }}
                 title="save this request as a template - the scan agent seeds from it"
                 disabled={!raw.trim()} onClick={() => void saveAsTemplate()}>
-                💾 Save as template
+                Save as template
               </button>
               <button className="btn-go" style={{ padding: "5px 22px", fontSize: 12 }}
                 disabled={sending || !raw.trim()} onClick={() => void send()}>

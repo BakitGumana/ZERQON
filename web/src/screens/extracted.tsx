@@ -21,13 +21,13 @@ const TAB_DEFS: Array<[Tab, string, string]> = [
 ];
 
 const KIND_META: Record<string, { icon: string; blurb: string }> = {
-  secret: { icon: "🗝", blurb: "keys, tokens and internal config baked into bundles or reachable files (masked)" },
-  "exposed-file": { icon: "📄", blurb: "backup/config files and directories reachable without authentication" },
-  sourcemap: { icon: "🗺", blurb: "source maps publishing the original source code" },
-  endpoint: { icon: "🛣", blurb: "routes that exist in code but may never have been crawled" },
-  param: { icon: "🎛", blurb: "parameters read client-side - attack surface the crawl never saw" },
-  sink: { icon: "⚡", blurb: "locations where tainted input would execute (innerHTML, eval…)" },
-  "third-party": { icon: "🌐", blurb: "off-scope scripts the target loads - the supply-chain picture" },
+  secret: { icon: "◆", blurb: "keys, tokens and internal config baked into bundles or reachable files (masked)" },
+  "exposed-file": { icon: "▤", blurb: "backup/config files and directories reachable without authentication" },
+  sourcemap: { icon: "◇", blurb: "source maps publishing the original source code" },
+  endpoint: { icon: "→", blurb: "routes that exist in code but may never have been crawled" },
+  param: { icon: "⇄", blurb: "parameters read client-side - attack surface the crawl never saw" },
+  sink: { icon: "⌁", blurb: "locations where tainted input would execute (innerHTML, eval…)" },
+  "third-party": { icon: "◎", blurb: "off-scope scripts the target loads - the supply-chain picture" },
 };
 
 export function ExtractedScreen(props: { workspaceId: string | null; scanId: string | null }) {

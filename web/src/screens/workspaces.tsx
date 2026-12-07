@@ -247,11 +247,15 @@ function ImportSection(props: { wsID: string }) {
 
   return (
     <>
-      <h2 className="sect">Workspaces</h2>
-      <p className="muted small" style={{ marginBottom: 14 }}>
-        One workspace per program. The active workspace (pickable in the sidebar) drives the asset-value
-        context used by impact economics, the monitoring baseline, and the workspace-wide inventory.
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Workspaces</h2>
+          <p className="muted small">
+            One workspace per program. The active workspace (pickable in the sidebar) drives the asset-value
+            context used by impact economics, the monitoring baseline, and the workspace-wide inventory.
+          </p>
+        </div>
+      </header>
       {err && <div className="panel err mono small">{err}</div>}
       {wsErr && (
         <div className="panel err mono small">
@@ -281,7 +285,7 @@ function ImportSection(props: { wsID: string }) {
                   <div className="mono small muted" style={{ marginBottom: 12 }}>
                     {c.scans} scan{c.scans === 1 ? "" : "s"} · {c.notes} note{c.notes === 1 ? "" : "s"} · {c.recon} recon · {c.eco} third-party host{c.eco === 1 ? "" : "s"}
                   </div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <div className="card-actions">
                     {!active && props.onWorkspace && (
                       <button className="btn-curl" onClick={() => props.onWorkspace!(w.id)}>Use</button>
                     )}

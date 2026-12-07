@@ -79,7 +79,12 @@ export function ExportScreen(props: {
   if (!props.workspaceId) {
     return (
       <>
-        <h2 className="sect">Export</h2>
+        <header className="page-head">
+          <div>
+            <h2>Export</h2>
+            <p className="muted small">Deliverables are per workspace - pick a program in the sidebar.</p>
+          </div>
+        </header>
         <div className="panel soon"><p><b>No workspace active.</b></p>
           <p className="muted">Pick a workspace in the sidebar - exports are per-program.</p></div>
       </>
@@ -88,11 +93,16 @@ export function ExportScreen(props: {
 
   return (
     <>
-      <h2 className="sect">Export</h2>
-      <p className="muted small" style={{ marginBottom: 14 }}>
-        deliverables for workspace <span className="mono">{props.workspaceName ?? props.workspaceId}</span> · {scans.length} completed scan{scans.length === 1 ? "" : "s"}
-      </p>
-      <div className="tabs" style={{ marginBottom: 16 }}>
+      <header className="page-head">
+        <div>
+          <h2>Export</h2>
+          <p className="muted small">
+            Deliverables for workspace <span className="mono">{props.workspaceName ?? props.workspaceId}</span> · {scans.length} completed scan{scans.length === 1 ? "" : "s"}.
+            Pick a submission format, preview it, then download.
+          </p>
+        </div>
+      </header>
+      <div className="tabs">
         {([["bounty", "Bounty", BOUNTY_HINT], ["report", "Report", "per-scan reports"], ["delta", "Delta", "what changed between two scans"]] as Array<[Tab, string, string]>).map(([k, label, hint]) => (
           <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)} title={hint}>{label}</div>
         ))}
