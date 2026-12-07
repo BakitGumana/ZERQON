@@ -1588,6 +1588,11 @@ export default function App() {
                 Local model {payloadDraft.model}, prompt v{payloadDraft.prompt_version}. This is a suggestion - the
                 scanner never auto-fires it. Review it, edit it, and press Send in the Repeater yourself.
               </p>
+              {payloadDraft.repeat && (
+                <div className="ribbon" style={{ marginTop: 8 }}>
+                  ≈ This draft repeats the request the scanner already sent{payloadDraft.variation ? " — see the stated reason below" : ""}. Treat it as a re-check, not a new test.
+                </div>
+              )}
               <div className="set-card-label">
                 Request line
                 <pre className="evpre" style={{ margin: "4px 0 10px" }}>{payloadDraft.method} {payloadDraft.url}</pre>
@@ -1610,6 +1615,12 @@ export default function App() {
                 <div className="set-card-label">
                   Why this request
                   <p className="desc" style={{ marginTop: 4 }}>{payloadDraft.explanation}</p>
+                </div>
+              )}
+              {payloadDraft.variation && (
+                <div className="set-card-label">
+                  What's different from the recorded request
+                  <p className="desc" style={{ marginTop: 4 }}>{payloadDraft.variation}</p>
                 </div>
               )}
               {payloadDraft.expect_true && (

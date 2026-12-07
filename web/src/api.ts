@@ -238,9 +238,11 @@ export type PayloadDraft = {
   headers?: Array<[string, string]>;
   body?: string;
   explanation: string;
+  variation?: string; // what changed vs the recorded request (prompt v2)
   expect_true?: string;
   expect_false?: string;
   safety_note?: string;
+  repeat?: boolean; // draft ≈ the request the scanner already sent
   model: string;
   prompt_version: number;
 };

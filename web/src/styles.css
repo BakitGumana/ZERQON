@@ -1623,6 +1623,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .rep-viewtab.on { color: var(--text); background: rgba(123, 123, 123, 0.16); border-color: rgba(123, 123, 123, 0.4); }
 .rep-raw {
   flex: 1; min-height: 0; width: 100%; resize: none; border: none; outline: none;
+  /* overflow matters for the RESPONSE side: it is a <pre>, which defaults to
+     visible — long bodies were clipped by .rep-pane's overflow:hidden with no
+     scrollbar. The request side is a <textarea> and scrolls natively. */
+  overflow: auto; overscroll-behavior: contain;
   background: rgba(14, 14, 14, 0.55); color: var(--text); font-family: var(--mono); font-size: 12px;
   line-height: 1.55; padding: 12px 14px;
 }
