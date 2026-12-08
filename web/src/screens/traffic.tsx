@@ -128,7 +128,7 @@ export function TrafficScreen() {
         </div>
 
         {selected && (
-          <div className="panel">
+          <div className="panel traffic-detail">
             <h3 className="mono small" style={{ wordBreak: "break-all" }}>
               {selected.method} {selected.url} <span className={statusChip(selected.status)}>{selected.status}</span>
             </h3>
@@ -137,13 +137,13 @@ export function TrafficScreen() {
               {selected.task_id && <> · task <span className="mono">{selected.task_id.slice(0, 8)}</span></>}
             </p>
             {loadingBody && <p className="muted small">loading…</p>}
-            <details open>
+            <details open className="traffic-req">
               <summary className="small">request</summary>
-              <pre className="mono small" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 280, overflow: "auto" }}>{selected.request || "(empty)"}</pre>
+              <pre className="mono small traffic-pre traffic-pre-req">{selected.request || "(empty)"}</pre>
             </details>
-            <details open>
+            <details open className="traffic-resp">
               <summary className="small">response</summary>
-              <pre className="mono small" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 320, overflow: "auto" }}>{selected.response || "(empty)"}</pre>
+              <pre className="mono small traffic-pre traffic-pre-resp">{selected.response || "(empty)"}</pre>
             </details>
           </div>
         )}

@@ -955,6 +955,62 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 }
 .diffpre .add { color: var(--ok); background: rgba(78, 173, 131, 0.08); display: block; }
 
+/* ---- traffic detail pane ----
+   The right pane lives in a grid row sized by the traffic table, so it must
+   fill that row: the response body takes every remaining pixel instead of
+   stopping at a fixed max-height and leaving a blank card below. */
+.traffic-detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  padding: 14px 16px;
+}
+.traffic-detail h3 { flex: none; margin-bottom: 5px; }
+.traffic-detail > p { flex: none; margin-bottom: 9px; }
+.traffic-detail details {
+  display: block;
+  min-height: 0;
+  flex: none;
+  margin-bottom: 10px;
+}
+.traffic-detail details.traffic-resp {
+  flex: 1 1 auto;
+  margin-bottom: 0;
+  position: relative;
+}
+.traffic-detail details.traffic-resp:not([open]) { flex: 0 0 auto; }
+.traffic-detail summary {
+  flex: none;
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 6px;
+}
+.traffic-detail .traffic-pre {
+  min-height: 0;
+  margin: 0;
+  padding: 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow: auto;
+}
+.traffic-pre-req { max-height: 240px; }
+/* the response body is absolutely positioned inside its details box: the
+   details height is flex-driven by the panel, and an in-flow pre inside
+   <details> does not inherit that height across the UA content slot */
+.traffic-detail .traffic-pre-resp {
+  position: absolute;
+  top: 27px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+
 /* ---- scraper page drawer (overlay form of the evidence drawer) ---- */
 .scrape-drawer-overlay {
   position: fixed; inset: 0; z-index: 90; display: flex; justify-content: flex-end;
