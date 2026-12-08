@@ -8,14 +8,14 @@ import (
 // Goal is one durable item on a task's todolist. The planner owns goals: it
 // decomposes the task objective into goals and later proves or abandons them.
 type Goal struct {
-	ID         string
-	TaskID     string
-	Title      string
-	Body       string
-	Status     GoalStatus
-	Priority   int
-	CreatedAt  time.Time
-	FinishedAt time.Time
+	ID         string     `json:"id"`
+	TaskID     string     `json:"task_id"`
+	Title      string     `json:"title"`
+	Body       string     `json:"body,omitempty"`
+	Status     GoalStatus `json:"status"`
+	Priority   int        `json:"priority,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	FinishedAt time.Time  `json:"finished_at,omitempty"`
 }
 
 // GoalStatus is the lifecycle of a goal.
@@ -44,14 +44,14 @@ type Trace struct {
 // Hypothesis is one entry in the task's hypothesis ledger. Unlike a trace it
 // is durable state: the planner and workers can re-open, confirm or refute it.
 type Hypothesis struct {
-	ID        string
-	TaskID    string
-	IntentID  string
-	Statement string
-	Status    HypothesisStatus
-	Evidence  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID        string           `json:"id"`
+	TaskID    string           `json:"task_id"`
+	IntentID  string           `json:"intent_id,omitempty"`
+	Statement string           `json:"statement"`
+	Status    HypothesisStatus `json:"status"`
+	Evidence  string           `json:"evidence,omitempty"`
+	CreatedAt time.Time        `json:"created_at"`
+	UpdatedAt time.Time        `json:"updated_at"`
 }
 
 // HypothesisStatus is the state of a ledger entry.
@@ -67,9 +67,9 @@ const (
 // TaskEvent is one append-only lifecycle record (status changes, budgets,
 // approvals, errors). It is the audit trail the console renders.
 type TaskEvent struct {
-	ID        int64
-	TaskID    string
-	Kind      string
-	Payload   map[string]any
-	CreatedAt time.Time
+	ID        int64          `json:"id"`
+	TaskID    string         `json:"task_id"`
+	Kind      string         `json:"kind"`
+	Payload   map[string]any `json:"payload,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
 }

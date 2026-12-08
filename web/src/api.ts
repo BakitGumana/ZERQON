@@ -1389,6 +1389,12 @@ export const api = {
 
   // ---- agent registry (G2.3) ----
   agentRegistry: () => req<AgentRegistry>(`/api/v2/agents`),
+
+  // ---- graph views (G3) ----
+  v2Tasks: () => req<{ tasks: V2TaskLite[] | null }>("/api/v2/tasks?limit=50").then((r) => r.tasks ?? []),
+  graphExploration: (taskId: string) => req<GraphExploration>(`/api/v2/tasks/${taskId}/graph/exploration`),
+  graphCoverage: (taskId: string) => req<GraphCoverage>(`/api/v2/tasks/${taskId}/graph/coverage`),
+  taskTraces: (taskId: string, limit = 200) => req<{ traces: GraphTrace[] }>(`/api/v2/tasks/${taskId}/traces?limit=${limit}`),
 };
 
 export type LogEntry = {
@@ -1416,3 +1422,82 @@ export type AgentTool = {
 };
 
 export type AgentRegistry = { agents: AgentDescriptor[]; tools: AgentTool[] };
+
+// ---- Graph views (G3, v2 engine) ----
+
+export type V2TaskLite = {
+  id: string;
+  target: string;
+  goal: string;
+  mode: string;
+  status: string;
+  created_at: string;
+};
+
+export type GraphNode = {
+  id: string;
+  task_id: string;
+  kind: "goal" | "intent" | "fact" | "finding" | "hint";
+  title: string;
+  body?: string;
+  status?: string;
+  created_by?: string;
+  created_at: string;
+};
+
+export type GraphGoal = {
+  id: string;
+  title: string;
+  body?: string;
+  status: "open" | "proved" | "abandoned";
+  created_at: string;
+};
+
+export type GraphEdgePayload = {
+  task_id: string;
+  src: string;
+  dst: string;
+  edge: "spawns" | "derived_from" | "yields" | "proves";
+};
+
+export type GraphExploration = {
+  goals: GraphGoal[];
+  nodes: GraphNode[];
+  edges: GraphEdgePayload[];
+  anchors: Record<string, string[]>;
+};
+
+export type GraphAsset = {
+  id: string;
+  company_id: string;
+  kind: string;
+  key: string;
+  value: string;
+  parent_id?: string;
+  dedup_key?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CoverageRow = {
+  asset: GraphAsset;
+  state: "tested" | "untested" | "out_of_scope";
+  last_intent_id?: string;
+  updated_at?: string;
+};
+
+export type GraphCoverage = {
+  rows: CoverageRow[];
+  counts: { tested: number; untested: number; out_of_scope: number };
+};
+
+export type GraphTrace = {
+  id: string;
+  intent_id?: string;
+  step: number;
+  role: string;
+  kind: string;
+  tool?: string;
+  payload?: unknown;
+  created_at: string;
+};

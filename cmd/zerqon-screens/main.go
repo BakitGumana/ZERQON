@@ -41,6 +41,7 @@ var screens = []struct {
 	{"recon", "Recon"},
 	{"extracted", "Extracted"},
 	{"traffic", "Traffic"},
+	{"coverage", "Coverage"},
 	{"workspaces", "Workspaces"},
 	{"brain", "Brain"},
 	{"scraper", "Scraper"},

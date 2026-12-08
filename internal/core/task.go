@@ -98,14 +98,14 @@ const (
 
 // ExplorationNode is one node in the task-local exploration graph.
 type ExplorationNode struct {
-	ID        string
-	TaskID    string
-	Kind      NodeKind
-	Title     string
-	Body      string
-	Status    string
-	CreatedBy string
-	CreatedAt time.Time
+	ID        string    `json:"id"`
+	TaskID    string    `json:"task_id"`
+	Kind      NodeKind  `json:"kind"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body,omitempty"`
+	Status    string    `json:"status,omitempty"`
+	CreatedBy string    `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // EdgeKind is the typed relationship between exploration nodes.
@@ -120,10 +120,10 @@ const (
 
 // ExplorationEdge links two exploration nodes.
 type ExplorationEdge struct {
-	TaskID string
-	Src    string
-	Dst    string
-	Edge   EdgeKind
+	TaskID string   `json:"task_id"`
+	Src    string   `json:"src"`
+	Dst    string   `json:"dst"`
+	Edge   EdgeKind `json:"edge"`
 }
 
 // AssetKind is the kind of a shared-graph asset.
@@ -141,15 +141,15 @@ const (
 // GraphAsset is a program-computed node in the shared asset graph. Parent and
 // DedupKey are derived by the program, never submitted by a model.
 type GraphAsset struct {
-	ID        string
-	CompanyID string
-	Kind      AssetKind
-	Key       string
-	Value     string
-	ParentID  string
-	DedupKey  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID        string    `json:"id"`
+	CompanyID string    `json:"company_id"`
+	Kind      AssetKind `json:"kind"`
+	Key       string    `json:"key"`
+	Value     string    `json:"value"`
+	ParentID  string    `json:"parent_id,omitempty"`
+	DedupKey  string    `json:"dedup_key,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // CoverageState is the per-task tested/untested state of an asset.
@@ -163,9 +163,9 @@ const (
 
 // CoverageEntry is one row of the coverage ledger.
 type CoverageEntry struct {
-	TaskID       string
-	AssetID      string
-	State        CoverageState
-	LastIntentID string
-	UpdatedAt    time.Time
+	TaskID       string        `json:"task_id"`
+	AssetID      string        `json:"asset_id"`
+	State        CoverageState `json:"state"`
+	LastIntentID string        `json:"last_intent_id,omitempty"`
+	UpdatedAt    time.Time     `json:"updated_at"`
 }

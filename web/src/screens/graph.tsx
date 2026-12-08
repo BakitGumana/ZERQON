@@ -1,0 +1,437 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type CoverageRow, type GraphAsset, type GraphGoal, type GraphNode, type GraphTrace, type V2TaskLite } from "../api";
+
+// Graph views (gap-closure G3): the v2 engine's exploration graph and the
+// per-task coverage ledger on one dependency-free canvas. A naive O(n²)
+// force simulation is fine here — asset and node counts are small, and the
+// plan caps rendering rather than pulling a chart library.
+
+type ViewMode = "exploration" | "coverage";
+
+type SimNode = {
+  id: string;
+  label: string;
+  kind: string; // node kind (exploration) or coverage state (coverage view)
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  pinned?: boolean;
+};
+
+const KIND_COLORS: Record<string, string> = {
+  goal: "var(--acc)",
+  intent: "var(--warn)",
+  fact: "var(--ok)",
+  finding: "var(--crit)",
+  hint: "var(--muted)",
+  tested: "var(--ok)",
+  untested: "var(--warn)",
+  out_of_scope: "var(--muted)",
+};
+
+const NODE_RADIUS: Record<string, number> = {
+  goal: 9,
+  intent: 7,
+  fact: 6,
+  finding: 8,
+  hint: 5,
+  tested: 7,
+  untested: 6,
+  out_of_scope: 5,
+};
+
+function colorFor(kind: string): string {
+  return KIND_COLORS[kind] ?? "var(--muted)";
+}
+
+// tick runs one O(n²) simulation step: pair repulsion, edge springs, center
+// pull, velocity damping. Small graphs settle in a few hundred ticks.
+function tick(nodes: SimNode[], edges: Array<[number, number]>, alpha: number) {
+  const n = nodes.length;
+  if (n === 0) return;
+  for (let i = 0; i < n; i++) {
+    const a = nodes[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = nodes[j];
+      let dx = b.x - a.x;
+      let dy = b.y - a.y;
+      let d2 = dx * dx + dy * dy;
+      if (d2 < 1) {
+        dx = (Math.random() - 0.5) * 2;
+        dy = (Math.random() - 0.5) * 2;
+        d2 = 4;
+      }
+      const f = (1600 * alpha) / d2;
+      const d = Math.sqrt(d2);
+      const fx = (dx / d) * f;
+      const fy = (dy / d) * f;
+      a.vx -= fx;
+      a.vy -= fy;
+      b.vx += fx;
+      b.vy += fy;
+    }
+  }
+  for (const [i, j] of edges) {
+    const a = nodes[i];
+    const b = nodes[j];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+    const rest = 90;
+    const f = (0.02 * alpha * (d - rest));
+    const fx = (dx / d) * f;
+    const fy = (dy / d) * f;
+    a.vx += fx;
+    a.vy += fy;
+    b.vx -= fx;
+    b.vy -= fy;
+  }
+  for (const node of nodes) {
+    node.vx += (300 - node.x) * 0.002 * alpha;
+    node.vy += (220 - node.y) * 0.002 * alpha;
+    if (node.pinned) {
+      node.vx = 0;
+      node.vy = 0;
+      continue;
+    }
+    node.vx *= 0.85;
+    node.vy *= 0.85;
+    node.x += Math.max(-30, Math.min(30, node.vx));
+    node.y += Math.max(-30, Math.min(30, node.vy));
+  }
+}
+
+export function GraphScreen() {
+  const [tasks, setTasks] = useState<V2TaskLite[]>([]);
+  const [taskId, setTaskId] = useState("");
+  const [mode, setMode] = useState<ViewMode>("exploration");
+  const [nodes, setNodes] = useState<GraphNode[]>([]);
+  const [goals, setGoals] = useState<GraphGoal[]>([]);
+  const [edges, setEdges] = useState<Array<{ src: string; dst: string; edge: string }>>([]);
+  const [anchors, setAnchors] = useState<Record<string, string[]>>({});
+  const [coverage, setCoverage] = useState<CoverageRow[]>([]);
+  const [counts, setCounts] = useState<{ tested: number; untested: number; out_of_scope: number } | null>(null);
+  const [selected, setSelected] = useState<{ kind: string; title: string; detail: Array<[string, string]> } | null>(null);
+  const [traces, setTraces] = useState<GraphTrace[]>([]);
+  const [hidden, setHidden] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState("");
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const simRef = useRef<SimNode[]>([]);
+  const edgeRef = useRef<Array<[number, number]>>([]);
+  const alphaRef = useRef(1);
+  const rafRef = useRef(0);
+
+  const refresh = useCallback(async () => {
+    if (!taskId) return;
+    try {
+      if (mode === "exploration") {
+        const g = await api.graphExploration(taskId);
+        setNodes(g.nodes ?? []);
+        setGoals(g.goals ?? []);
+        setEdges(g.edges ?? []);
+        setAnchors(g.anchors ?? {});
+      } else {
+        const c = await api.graphCoverage(taskId);
+        setCoverage(c.rows ?? []);
+        setCounts(c.counts ?? null);
+      }
+      setError("");
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [taskId, mode]);
+
+  // task list once, then graph data on task/mode change + a slow poll so a
+  // running task fills the canvas live (the engine is event-driven; polling
+  // keeps the console honest about freshness without websockets)
+  useEffect(() => {
+    api.v2Tasks().then((ts) => {
+      setTasks(ts);
+      if (!taskId && ts.length > 0) setTaskId(ts[0].id);
+    }).catch(() => { /* v2 off */ });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    void refresh();
+    const t = setInterval(() => void refresh(), 2500);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  // rebuild the simulation whenever the data or filters change
+  useEffect(() => {
+    let sims: SimNode[];
+    let simEdges: Array<[number, number]>;
+    if (mode === "exploration") {
+      const visible: Array<{ id: string; title: string; kind: string; pinned?: boolean }> = [
+        ...goals.filter(() => !hidden["goal"]).map((g) => ({ id: g.id, title: g.title, kind: "goal", pinned: true })),
+        ...nodes.filter((n) => !hidden[n.kind]).map((n) => ({ id: n.id, title: n.title, kind: n.kind })),
+      ];
+      const index = new Map<string, number>();
+      sims = visible.map((item, i) => {
+        index.set(item.id, i);
+        return {
+          id: item.id,
+          label: item.title.length > 28 ? item.title.slice(0, 27) + "…" : item.title,
+          kind: item.kind,
+          x: 300 + (Math.random() - 0.5) * 160,
+          y: 220 + (Math.random() - 0.5) * 120,
+          vx: 0,
+          vy: 0,
+          pinned: item.pinned,
+        };
+      });
+      simEdges = edges
+        .map((e) => [index.get(e.src), index.get(e.dst)] as [number | undefined, number | undefined])
+        .filter(([a, b]) => a !== undefined && b !== undefined) as Array<[number, number]>;
+      // anchors inform the inspector, not the layout: a fact stays with the
+      // force cloud and the inspector names the assets it observed
+      void anchors;
+    } else {
+      const visible = coverage.filter((r) => !hidden[r.state] && !hidden[r.asset.kind]);
+      const index = new Map<string, number>();
+      sims = visible.map((r, i) => {
+        index.set(r.asset.id, i);
+        return {
+          id: r.asset.id,
+          label: r.asset.value.length > 30 ? r.asset.value.slice(0, 29) + "…" : r.asset.value,
+          kind: r.state,
+          x: 300 + (Math.random() - 0.5) * 200,
+          y: 220 + (Math.random() - 0.5) * 140,
+          vx: 0,
+          vy: 0,
+          pinned: false,
+        };
+      });
+      // parent links give the asset graph its shape
+      simEdges = visible
+        .map((r, i) => (r.asset.parent_id && index.has(r.asset.parent_id) ? [index.get(r.asset.parent_id)!, i] as [number, number] : null))
+        .filter(Boolean) as Array<[number, number]>;
+    }
+    simRef.current = sims;
+    edgeRef.current = simEdges;
+    alphaRef.current = 1;
+  }, [mode, nodes, goals, edges, coverage, hidden]);
+
+  // render loop: run the simulation hot for ~2s after each data change, then
+  // idle (the RAF continues to redraw for hover/selection feedback)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const draw = () => {
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        canvas.width = canvas.clientWidth * devicePixelRatio;
+        canvas.height = canvas.clientHeight * devicePixelRatio;
+        ctx.scale(devicePixelRatio, devicePixelRatio);
+        const cw = canvas.clientWidth;
+        const ch = canvas.clientHeight;
+        const alpha = alphaRef.current;
+        if (alpha > 0.005) {
+          tick(simRef.current, edgeRef.current, alpha);
+          alphaRef.current = alpha * 0.985;
+        }
+        ctx.clearRect(0, 0, cw, ch);
+        const styles = getComputedStyle(canvas);
+        const lineColor = styles.getPropertyValue("--line") || "#333";
+        const textColor = styles.getPropertyValue("--muted") || "#888";
+        // edges
+        for (const [i, j] of edgeRef.current) {
+          const a = simRef.current[i];
+          const b = simRef.current[j];
+          if (!a || !b) continue;
+          ctx.strokeStyle = lineColor;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+        // nodes
+        for (const node of simRef.current) {
+          const r = NODE_RADIUS[node.kind] ?? 6;
+          const sel = selected?.title === node.label && selected.kind === node.kind;
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r + (sel ? 3 : 0), 0, Math.PI * 2);
+          ctx.fillStyle = colorFor(node.kind);
+          ctx.fill();
+          if (node.pinned) {
+            ctx.strokeStyle = lineColor;
+            ctx.stroke();
+          }
+          ctx.fillStyle = textColor;
+          ctx.font = "10px ui-sans-serif, system-ui";
+          ctx.textAlign = "center";
+          ctx.fillText(node.label, node.x, node.y + r + 11);
+        }
+      }
+      rafRef.current = requestAnimationFrame(draw);
+    };
+    rafRef.current = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
+
+  const pick = (ev: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    const y = ev.clientY - rect.top;
+    let best: SimNode | null = null;
+    let bestD = 400;
+    for (const node of simRef.current) {
+      const d = (node.x - x) ** 2 + (node.y - y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = node;
+      }
+    }
+    if (!best) {
+      setSelected(null);
+      setTraces([]);
+      return;
+    }
+    if (mode === "exploration") {
+      const node = nodes.find((n) => n.id === best.id);
+      const goal = goals.find((g) => g.id === best.id);
+      const detail: Array<[string, string]> = [];
+      if (node) {
+        detail.push(["kind", node.kind], ["status", node.status || "—"], ["by", node.created_by || "—"], ["at", new Date(node.created_at).toLocaleString()]);
+        if (node.body) detail.push(["body", node.body]);
+        const anchored = anchors[node.id] ?? [];
+        if (anchored.length > 0) detail.push(["anchored assets", String(anchored.length)]);
+      } else if (goal) {
+        detail.push(["kind", "goal"], ["status", goal.status], ["at", new Date(goal.created_at).toLocaleString()]);
+      }
+      setSelected({ kind: "kind" in (node ?? {}) ? (node as GraphNode).kind : "goal", title: best.label, detail });
+      // acceptance: click an intent → see its traces
+      if (node?.kind === "intent") {
+        api.taskTraces(taskId).then((r) => setTraces((r.traces ?? []).filter((t) => t.intent_id === node.id))).catch(() => setTraces([]));
+      } else {
+        setTraces([]);
+      }
+    } else {
+      const row = coverage.find((r) => r.asset.id === best.id);
+      if (!row) return;
+      const a: GraphAsset = row.asset;
+      setSelected({
+        kind: row.state,
+        title: a.value,
+        detail: [
+          ["kind", a.kind],
+          ["coverage", row.state],
+          ["dedup key", a.dedup_key || "—"],
+          ["last intent", row.last_intent_id ? row.last_intent_id.slice(0, 8) : "—"],
+          ["updated", row.updated_at ? new Date(row.updated_at).toLocaleString() : "—"],
+        ],
+      });
+      setTraces([]);
+    }
+  };
+
+  const header = (
+    <header className="page-head">
+      <div>
+        <h2>{mode === "exploration" ? "Exploration graph" : "Coverage"}</h2>
+        <p className="muted small">
+          {mode === "exploration"
+            ? "What the engine actually explored for this task — goals, worker intents, facts, findings and hints, wired by the planner's edges."
+            : "Every asset the company graph knows, colored by what this task did to it. Untested is the honest default."}
+        </p>
+      </div>
+    </header>
+  );
+
+  const legendKinds = mode === "exploration"
+    ? ["goal", "intent", "fact", "finding", "hint"]
+    : ["tested", "untested", "out_of_scope"];
+
+  return (
+    <>
+      {header}
+      {error && <div className="panel err mono small" style={{ marginBottom: 14 }}>{error}</div>}
+      <div className="panel panel-pad" style={{ marginBottom: 16 }}>
+        <div className="form-2" style={{ alignItems: "end" }}>
+          <label className="set-card-label">
+            Task
+            <select value={taskId} onChange={(e) => { setTaskId(e.target.value); setSelected(null); setTraces([]); }}>
+              {tasks.length === 0 && <option value="">no v2 tasks yet</option>}
+              {tasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.id.slice(0, 8)} · {t.target} · {t.status}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button className={`btn-secondary${mode === "exploration" ? " active" : ""}`} onClick={() => setMode("exploration")}>Exploration</button>
+            <button className={`btn-secondary${mode === "coverage" ? " active" : ""}`} onClick={() => setMode("coverage")}>Coverage</button>
+          </div>
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+          {legendKinds.map((k) => (
+            <button
+              key={k}
+              className="chip"
+              style={{ cursor: "pointer", opacity: hidden[k] ? 0.4 : 1, display: "inline-flex", alignItems: "center", gap: 6 }}
+              onClick={() => setHidden((h) => ({ ...h, [k]: !h[k] }))}
+              title="click to filter"
+            >
+              <span style={{ width: 8, height: 8, borderRadius: 8, background: colorFor(k), display: "inline-block" }} />
+              {k}
+            </button>
+          ))}
+          {mode === "coverage" && counts && (
+            <span className="muted small" style={{ marginLeft: "auto" }}>
+              {counts.tested} tested · {counts.untested} untested · {counts.out_of_scope} out of scope
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 300px", gap: 16, alignItems: "start" }}>
+        <div className="panel" style={{ position: "relative" }}>
+          <canvas
+            ref={canvasRef}
+            onClick={pick}
+            style={{ width: "100%", height: 460, display: "block", cursor: "pointer" }}
+            aria-label="graph canvas"
+          />
+          {tasks.length === 0 && (
+            <p className="empty-note" style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
+              No v2 tasks yet — queue one on the Autonomous screen.
+            </p>
+          )}
+        </div>
+        <div className="panel panel-pad">
+          {selected ? (
+            <>
+              <h3 style={{ marginTop: 0 }}>{selected.title}</h3>
+              <dl className="small" style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px" }}>
+                {selected.detail.map(([k, v]) => (
+                  <div key={k} style={{ display: "contents" }}>
+                    <dt className="muted">{k}</dt>
+                    <dd style={{ margin: 0, wordBreak: "break-word" }}>{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              {traces.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <h4>Traces ({traces.length})</h4>
+                  {traces.slice(0, 12).map((t) => (
+                    <div key={t.id} className="mono small muted" style={{ borderTop: "1px solid var(--line)", padding: "4px 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      #{t.step} [{t.kind}{t.tool ? ` · ${t.tool}` : ""}] {typeof t.payload === "string" ? t.payload : JSON.stringify(t.payload ?? "")}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="muted small">Click a node for its detail{mode === "exploration" ? " — intents also show their worker traces." : "."}</p>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
