@@ -356,3 +356,65 @@ func TestChatAgentSkipsIdenticalRepeat(t *testing.T) {
 		t.Fatalf("no skip nudge in %v", eventKinds(events))
 	}
 }
+
+// ZERQON_CHAT_MAX_TURNS overrides the default budget.
+func TestChatAgentTurnBudgetFromEnv(t *testing.T) {
+	if got := chatMaxTurnsDefault(); got != 10 {
+		t.Fatalf("default max turns = %d, want 10", got)
+	}
+	t.Setenv("ZERQON_CHAT_MAX_TURNS", "3")
+	if got := chatMaxTurnsDefault(); got != 3 {
+		t.Fatalf("env override = %d, want 3", got)
+	}
+	t.Setenv("ZERQON_CHAT_MAX_TURNS", "999")
+	if got := chatMaxTurnsDefault(); got != 10 {
+		t.Fatalf("uncapped override = %d, want the 50 cap to reject it and fall back", got)
+	}
+}
+
+// The verification recipe end to end: baseline + payload through the http
+// tool, then an answer citing the timing delta.
+func TestChatAgentVerificationChain(t *testing.T) {
+	sp := newScriptedProvider(t,
+		toolReply("http", `{"method":"GET","url":"https://t.example/children?id=1"}`),
+		toolReply("http", `{"method":"GET","url":"https://t.example/children?id=1 AND SLEEP(5)--"}`),
+		`{"answer":"Confirmed: baseline 120ms, payload 5230ms - the injection point responds to SLEEP(5). Time-based SQLi verified."}`)
+	served := map[string]int{}
+	var mu sync.Mutex
+	// wrap the scripted provider: the second http call is a real request the
+	// agent makes through the tool; timing differences come from the fake
+	// executor's results
+	var events []ChatEvent
+	executor := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		mu.Lock()
+		served[call.URL]++
+		n := served[call.URL]
+		mu.Unlock()
+		ms := 120
+		if strings.Contains(call.URL, "SLEEP") {
+			ms = 5230
+		}
+		_ = n
+		return &policy.Result{Framed: fmt.Sprintf("[timing: total %dms]\npage content", ms)}, nil
+	})
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: executor, MaxTurns: 10}
+	ans, err := ca.Run(context.Background(), nil, "verify the time-based SQLi on /children", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if execCalls := len(served); execCalls != 2 {
+		t.Fatalf("http tool ran %d times, want 2 (baseline + payload)", execCalls)
+	}
+	if !strings.Contains(ans, "Confirmed") {
+		t.Fatalf("answer: %q", ans)
+	}
+	calls := 0
+	for _, ev := range events {
+		if ev.Type == "tool_call" {
+			calls++
+		}
+	}
+	if calls < 2 {
+		t.Fatalf("tool_call events: %v", eventKinds(events))
+	}
+}

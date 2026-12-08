@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
@@ -207,5 +208,30 @@ func TestHTTPToolSurfacesRedirects(t *testing.T) {
 	}
 	if !strings.Contains(res.Summary, "redirected") {
 		t.Fatalf("redirect note missing from summary: %q", res.Summary)
+	}
+}
+
+// Time-based injection verification depends on the model SEEING the request
+// duration in the tool result.
+func TestHTTPToolReportsTiming(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(60 * time.Millisecond)
+		_, _ = w.Write([]byte("slow-ish"))
+	}))
+	defer origin.Close()
+
+	env := testEnv(t)
+	tool := NewHTTP()
+	res, err := tool.Run(context.Background(), env, mustJSON(t, map[string]any{
+		"method": "GET", "url": origin.URL + "/slow",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(res.Output), "[timing: total ") {
+		t.Fatalf("timing note missing from output: %q", res.Output)
+	}
+	if !strings.Contains(res.Summary, "ms)") {
+		t.Fatalf("timing missing from summary: %q", res.Summary)
 	}
 }

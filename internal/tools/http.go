@@ -140,17 +140,21 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	if err != nil {
 		decoded = respBody
 	}
-	// surface the redirect chain in the model-visible output
+	// surface the timing and the redirect chain in the model-visible output:
+	// time-based injection checks compare these durations, and a soft-404
+	// redirect must never read as a successful fetch
 	finalURL := ""
 	if resp.Request != nil && resp.Request.URL != nil {
 		finalURL = resp.Request.URL.String()
 	}
-	summary := fmt.Sprintf("%s %s -> %d (%d bytes)", args.Method, args.URL, resp.StatusCode, len(decoded))
+	elapsedMS := time.Since(start).Milliseconds()
+	summary := fmt.Sprintf("%s %s -> %d (%d bytes, %dms)", args.Method, args.URL, resp.StatusCode, len(decoded), elapsedMS)
+	notes := fmt.Sprintf("[timing: total %dms]", elapsedMS)
 	if finalURL != "" && finalURL != args.URL {
-		hopNote := fmt.Sprintf("[note: the server redirected this request; %s now serves the content below (hops: %s)]", finalURL, strings.Join(hops, " -> "))
 		summary += fmt.Sprintf(" (redirected to %s)", finalURL)
-		decoded = append([]byte(hopNote+"\n\n"), decoded...)
+		notes += fmt.Sprintf("\n[note: the server redirected this request; %s now serves the content below (hops: %s)]", finalURL, strings.Join(hops, " -> "))
 	}
+	decoded = append([]byte(notes+"\n\n"), decoded...)
 	return &Result{
 		Summary:   summary,
 		Output:    decoded,

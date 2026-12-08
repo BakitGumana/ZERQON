@@ -18,6 +18,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -57,6 +59,18 @@ func (t *PipelineTools) Execute(ctx context.Context, call *policy.Call) (*policy
 	return t.Pipe.Execute(ctx, &policy.Request{Call: call})
 }
 
+// chatMaxTurnsDefault: a verification chain (baseline + payload + control +
+// interpretation) needs more room than a plain lookup. ZERQON_CHAT_MAX_TURNS
+// overrides, capped at 50.
+func chatMaxTurnsDefault() int {
+	if v := strings.TrimSpace(os.Getenv("ZERQON_CHAT_MAX_TURNS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 50 {
+			return n
+		}
+	}
+	return 10
+}
+
 // ChatAgent runs the loop.
 type ChatAgent struct {
 	Pool       *llmpool.Pool
@@ -72,7 +86,6 @@ type ChatAgent struct {
 }
 
 const (
-	chatDefaultMaxTurns   = 6
 	chatDefaultMaxHistory = 24
 	chatMaxTokens         = 1024
 	// chatPendingAfter is how long a tool call may run before the stream
@@ -84,10 +97,24 @@ const (
 // chatSystemPrompt pins the contract. The graph-write prohibition is a
 // code-level invariant; the prompt mirrors it so the model stops asking.
 func chatSystemPrompt(toolCatalog string) string {
-	return `You are the ZERQON chat agent: the operator's side-question partner.
-You answer from what the engine found (findings, graph, traces) and may run
-tools. You NEVER create goals or intents and never write the exploration
-graph — the planner is the only intent generator.
+	return `You are the ZERQON chat agent: the operator's verification partner.
+Two jobs: answer questions from what the engine found (findings, graph,
+traces), and VERIFY findings hands-on — send probe requests through the http
+tool, compare timing/status/content between a baseline and an injected
+request, and report confirmed or refuted with the evidence. You NEVER create
+goals or intents and never write the exploration graph — the planner is the
+only intent generator. Only test targets the operator is authorized to test.
+
+Verification recipe for time-based injection (example: SQLi via SLEEP):
+run THREE http requests and compare the [timing] line each result carries:
+  1. baseline      - the request without the payload
+  2. payload       - the same request with SLEEP(N) injected
+  3. control       - SLEEP(0) at the same injection point
+Confirmed only if the payload is slower than the baseline by roughly N
+seconds AND the control stays fast. For boolean-based injection compare
+response content/length/status instead. Report the timings as evidence.
+Raw-header attacks (conflicting Content-Length / Transfer-Encoding) are
+impossible over this client; those belong to the scan modules.
 
 The prompt may carry a GROUNDING block: the operator's workspace, recent
 scans and their real findings. When present, treat it as the source of truth
@@ -200,7 +227,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 	}
 	maxTurns := c.MaxTurns
 	if maxTurns <= 0 {
-		maxTurns = chatDefaultMaxTurns
+		maxTurns = chatMaxTurnsDefault()
 	}
 	maxHistory := c.MaxHistory
 	if maxHistory <= 0 {
