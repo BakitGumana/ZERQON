@@ -616,6 +616,11 @@ input::placeholder, textarea::placeholder { color: #8a8a8a; opacity: 1; }
    never declared display:grid - forms stacked as blocks and dropdowns
    stretched full width. */
 .grid { display: grid; gap: 12px; }
+/* narrow screens: the inline column templates cannot reflow, so stack the
+   rows - a four-column form is unreadable under ~760px */
+@media (max-width: 760px) {
+  .grid { grid-template-columns: 1fr !important; }
+}
 /* mono preview cards (bounty/delta markdown, mono errors): the card is
    its own scroll container, so it carries its own gutter - text never
    touches the border, and the scroll ends inside the rounding */
