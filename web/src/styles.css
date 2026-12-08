@@ -340,6 +340,28 @@ body::before {
   background: var(--nav-active); border-color: var(--glass-border-strong);
   font-weight: 600;
 }
+
+/* ---- chat (G4): sessions rail + transcript filling the content height ---- */
+.chat-layout {
+  display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px;
+  align-items: stretch;
+  height: calc(100vh - 158px); min-height: 440px;
+}
+.chat-sessions { overflow-y: auto; min-height: 0; }
+.chat-transcript-panel { display: flex; flex-direction: column; min-height: 0; }
+.chat-transcript {
+  flex: 1; overflow-y: auto; padding: 16px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.chat-composer {
+  border-top: 1px solid var(--glass-border); padding: 12px;
+  display: flex; gap: 8px; align-items: flex-end;
+}
+@media (max-width: 900px) {
+  .chat-layout { grid-template-columns: 1fr; height: auto; }
+  .chat-sessions { max-height: 240px; }
+  .chat-transcript-panel { height: 72vh; }
+}
 .nav-user-companies { display: flex; flex-direction: column; gap: 2px; padding: 0 4px 4px; }
 .nav-user-company {
   display: flex; align-items: center; gap: 7px; padding: 5px 8px;

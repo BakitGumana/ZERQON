@@ -238,9 +238,9 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
     <>
       {header}
       {error && <div className="panel err mono small" style={{ marginBottom: 14 }}>{error}</div>}
-      <div style={{ display: "grid", gridTemplateColumns: "260px minmax(0,1fr)", gap: 16, alignItems: "start" }}>
+      <div className="chat-layout">
         {/* sessions */}
-        <div className="panel panel-pad">
+        <div className="panel panel-pad chat-sessions">
           <button className="btn-primary" style={{ width: "100%" }} onClick={() => void newChat()}>+ New chat</button>
           <label className="small muted" style={{ display: "flex", gap: 6, alignItems: "center", margin: "10px 0 6px" }}>
             <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
@@ -271,8 +271,8 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
         </div>
 
         {/* transcript + composer */}
-        <div className="panel" style={{ display: "flex", flexDirection: "column", height: 560 }}>
-          <div ref={transcriptRef} style={{ flex: 1, overflowY: "auto", padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="panel chat-transcript-panel">
+          <div ref={transcriptRef} className="chat-transcript">
             {messages.length === 0 && liveEvents.length === 0 && (
               <p className="empty-note">Pick a session and ask something — e.g. "what did you find on the login page?"</p>
             )}
@@ -308,7 +308,7 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
               </div>
             ))}
           </div>
-          <div style={{ borderTop: "1px solid var(--line)", padding: 12, display: "flex", gap: 8 }}>
+          <div className="chat-composer">
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
