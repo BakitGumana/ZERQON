@@ -191,6 +191,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/scrapes/{id}/stop", s.stopScrape)
 	mux.HandleFunc("DELETE /api/scrapes/{id}", s.deleteScrape)
 	mux.HandleFunc("GET /api/scrapes/{id}/export", s.exportScrape)
+	mux.HandleFunc("GET /api/scrapes/{id}/dump", s.dumpExport)
 
 	// scraper AI annotations + semantic search (phase 2), advisory only
 	mux.HandleFunc("POST /api/scrapes/{id}/annotate", s.postScrapeAnnotate)

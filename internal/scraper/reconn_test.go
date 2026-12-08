@@ -6,8 +6,11 @@ package scraper
 // with an exposure record for the PII fields.
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -181,3 +184,93 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+// The dump dataset export: merge, dedupe, BOM, and the empty refusal.
+func TestBuildDumpExport(t *testing.T) {
+	st := testScraperStore(t)
+	id := "scrape-dump-1"
+	// scrape_items FKs to scrapes: create the parent row first
+	if err := st.CreateScrape(id, "default", "https://t.example/", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	rows1 := []map[string]any{
+		{"id": "s1", "name": "Ana", "email": "ana@x.test"},
+		{"id": "s2", "name": "Ben", "email": "ben@x.test"},
+	}
+	rows2 := []map[string]any{
+		{"id": "s2", "name": "Ben", "email": "ben@x.test"}, // duplicate across pages
+		{"id": "s3", "name": "Cara", "email": "cara@x.test"},
+	}
+	p1, _ := json.Marshal(map[string]any{"entity": "Student", "skip": 0, "count": 2, "rows": rows1})
+	p2, _ := json.Marshal(map[string]any{"entity": "Student", "skip": 2, "count": 2, "rows": rows2})
+	if err := st.SaveScrapeItem(id, "dump:Student", "0", p1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveScrapeItem(id, "dump:Student", "2", p2); err != nil {
+		t.Fatal(err)
+	}
+
+	// csv: merged 3 unique rows, BOM present, one file per entity
+	ex, err := BuildDumpExport(st, id, "csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ex.Filename, "dump") {
+		t.Fatalf("filename: %q", ex.Filename)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(ex.Body), int64(len(ex.Body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(zr.File) != 1 || zr.File[0].Name != "Student.csv" {
+		names := []string{}
+		for _, f := range zr.File {
+			names = append(names, f.Name)
+		}
+		t.Fatalf("zip entries: %v", names)
+	}
+	data, err := readZip(zr.File[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data[0] != 0xEF || data[1] != 0xBB || data[2] != 0xBF {
+		t.Fatal("csv missing UTF-8 BOM")
+	}
+	text := string(data[3:])
+	for _, want := range []string{"s1", "Ana", "ana@x.test", "s3", "Cara"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("csv missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, "s2") != 1 {
+		t.Fatalf("duplicate id not deduped:\n%s", text)
+	}
+
+	// jsonl: every row tagged with the entity
+	ex, err = BuildDumpExport(st, id, "jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(ex.Body)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("jsonl lines = %d, want 3", len(lines))
+	}
+	if !strings.Contains(lines[0], `"_entity":"Student"`) {
+		t.Fatalf("jsonl entity tag missing: %s", lines[0])
+	}
+
+	// empty refusal
+	if _, err = BuildDumpExport(st, "scrape-nothing", "csv"); err == nil {
+		t.Fatal("empty dump export must refuse")
+	}
+}
+
+func readZip(f *zip.File) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(rc)
+}
+

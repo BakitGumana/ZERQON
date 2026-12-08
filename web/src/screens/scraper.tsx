@@ -964,6 +964,11 @@ function ScrapeDetail(props: {
       {(dumps?.length ?? 0) > 0 && (
         <>
           <h3 className="sect">Dumped collections</h3>
+          <div className="panel" style={{ marginBottom: 12, padding: "10px 14px", display: "flex", gap: 10, alignItems: "center" }}>
+            <span className="small muted">Full-values dataset (the dump is the point - these are not redacted):</span>
+            <a className="btn-secondary small" href={authedURL(`/api/scrapes/${scrape.id}/dump?format=csv`)}>Download CSV (zip)</a>
+            <a className="btn-secondary small" href={authedURL(`/api/scrapes/${scrape.id}/dump?format=jsonl`)}>Download JSONL</a>
+          </div>
           <div className="panel">
             <table>
               <thead><tr><th>Entity</th><th>Page (skip)</th><th>Rows</th></tr></thead>

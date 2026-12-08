@@ -157,6 +157,24 @@ func dumpAllEntities(st *storage.Store, scrapeID string) []storage.ScrapeItem {
 	return out
 }
 
+// dumpExport handles GET /api/scrapes/{id}/dump?format=csv|jsonl - the
+// full-values dataset download (operator-authed; the standard exports stay
+// redacted, this one is the point of the dump).
+func (s *Server) dumpExport(w http.ResponseWriter, r *http.Request) {
+	format := r.URL.Query().Get("format")
+	if format == "" {
+		format = "csv"
+	}
+	ex, err := scraper.BuildDumpExport(s.Store, r.PathValue("id"), format)
+	if err != nil {
+		writeScrapeErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", ex.ContentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+ex.Filename+`"`)
+	_, _ = w.Write(ex.Body)
+}
+
 // getScrapeHarvest handles GET /api/scrapes/{id}/harvest — the grouped
 // harvest report. Full values: the console is the only place PII is
 // visible; exports redact.
