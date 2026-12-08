@@ -53,6 +53,15 @@
   --rail-bg: rgba(31, 31, 31, 0.35);
   --option-bg: #1f1f1f;
   --hairline: rgba(51, 51, 51, 0.7);
+  --t-probe: #7baee0;
+  --t-skip: #d2a054;
+  --t-sum: #9ab8d8;
+  --t-done: #6fbf8f;
+  --t-err: #e07b7b;
+  --t-sig: #d2a054;
+  --t-oob: #c39be0;
+  --t-ses: #7baee0;
+  --t-pend: #e5a455;
 }
 /* ---- light theme (G5): same variable contract, daylight palette ---- */
 :root[data-theme="light"] {
@@ -86,6 +95,15 @@
   --rail-bg: rgba(255, 255, 255, 0.6);
   --option-bg: #ffffff;
   --hairline: rgba(0, 0, 0, 0.12);
+  --t-probe: #33618f;
+  --t-skip: #8f7315;
+  --t-sum: #4a5f7d;
+  --t-done: #2f7d5c;
+  --t-err: #b23a3a;
+  --t-sig: #8f7315;
+  --t-oob: #6b4fa0;
+  --t-ses: #33618f;
+  --t-pend: #a35a1f;
   --shadow: 0 6px 18px rgba(0, 0, 0, 0.10);
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -218,8 +236,8 @@ body::before {
 }
 .side-nav::-webkit-scrollbar { width: 6px; }
 .side-nav::-webkit-scrollbar-track { background: transparent; }
-.side-nav::-webkit-scrollbar-thumb { background: rgba(212, 212, 216, .14); border-radius: 3px; }
-.side-nav:hover::-webkit-scrollbar-thumb { background: rgba(212, 212, 216, .24); }
+.side-nav::-webkit-scrollbar-thumb { background: var(--nav-hover); border-radius: 3px; }
+.side-nav:hover::-webkit-scrollbar-thumb { background: var(--nav-active); }
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
 .nav-group + .nav-group { margin-top: 14px; }
 .nav-group-label {
@@ -352,13 +370,12 @@ body::before {
 }
 
 /* ---- chat (G4): sessions rail + transcript filling the content height ----
-   The chat screen opts out of the 1180px centered gutter (.content-full):
-   a chat app should use the full canvas. */
-.content.content-full { padding: 18px 24px 20px; }
+   Every screen is full-bleed now (the 1180px gutter rule is retired), so
+   the chat needs no opt-out class anymore. */
 .chat-layout {
   display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px;
   align-items: stretch;
-  height: calc(100vh - 148px); min-height: 440px;
+  height: calc(100vh - 138px); min-height: 440px;
 }
 .chat-sessions { overflow-y: auto; min-height: 0; }
 .chat-transcript-panel { display: flex; flex-direction: column; min-height: 0; }
@@ -496,10 +513,7 @@ body::before {
    titles, section labels, bare buttons, panels - on one shared left edge.
    (Auto margins on each child can't do this: class shorthands like
    `.sect { margin: 14px 0 10px }` override the side margins and drift.) */
-.content { overflow-y: auto; padding: 18px 24px 40px; height: 100vh; min-width: 0; }
-@supports (padding: max(0px)) {
-  .content { padding: 18px max(24px, calc((100% - 1180px) / 2)) 40px; }
-}
+.content { overflow-y: auto; padding: 18px 24px 20px; height: 100vh; min-width: 0; }
 .content h2 { font-size: 17px; font-weight: 700; line-height: 1.3; text-wrap: balance; }
 .content h3 { font-size: 14px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
 
@@ -559,12 +573,12 @@ input::placeholder, textarea::placeholder { color: #8a8a8a; opacity: 1; }
 .sect:first-child { margin-top: 0; }
 
 .btn-go {
-  background: linear-gradient(180deg, #eaeaee, #d4d4d8); color: var(--on-primary); border: none; border-radius: var(--radius-sm);
+  background: var(--primary); color: var(--on-primary); border: none; border-radius: var(--radius-sm);
   padding: 12px 34px; font-weight: 700; font-size: 14px; cursor: pointer; letter-spacing: .02em;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  box-shadow: var(--shadow);
 }
-.btn-go:hover { background: linear-gradient(180deg, #f4f4f5, #e2e2e6); transform: translateY(-1px); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
-.btn-go:active { transform: translateY(0); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+.btn-go:hover { background: var(--primary-hover); transform: translateY(-1px); }
+.btn-go:active { transform: translateY(0); }
 .btn-go:disabled { opacity: .55; cursor: default; transform: none; box-shadow: none; }
 .btn-back, .btn-secondary {
   background: var(--glass-soft); color: var(--text); border: 1px solid var(--glass-border); border-radius: var(--radius-sm);
@@ -1817,7 +1831,7 @@ th.sortable:hover { color: var(--accent); }
 /* scrollbars */
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: rgba(161, 161, 161, 0.2); border-radius: 5px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.2); }
+::-webkit-scrollbar-thumb:hover { background: var(--nav-hover); }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* ---- Session 3: dashboard panel, notebook ---- */
@@ -1927,7 +1941,7 @@ select option:checked {
 .fbar select:hover, .fbar input[type=text]:hover,
 .ws-edit input:hover, .ws-edit textarea:hover {
   border-color: rgba(161, 161, 161, 0.55);
-  background: rgba(23, 23, 23, 0.72);
+  background: var(--input-bg);
 }
 .scanbar input[type=text]:focus, .scanbar select:focus,
 .set-card label input[type=text]:focus, .set-card label input[type=number]:focus,
@@ -1937,7 +1951,7 @@ select option:checked {
 .ws-edit input:focus, .ws-edit textarea:focus {
   border-color: var(--primary);
   background: var(--input-bg);
-  box-shadow: 0 0 0 3px var(--nav-active), 0 0 18px rgba(212, 212, 216, 0.05);
+  box-shadow: 0 0 0 3px var(--nav-active);
 }
 .scanbar input[type=text]::placeholder, .set-card label input::placeholder,
 .set-card-label input::placeholder, .set-card-label textarea::placeholder,
@@ -2103,19 +2117,19 @@ select option:checked {
 .term-text { flex: 1; min-width: 0; }
 .term-think { color: var(--muted); font-style: italic; }
 .term-think .term-kind { color: var(--muted); }
-.term-probe .term-kind { color: #7baee0; }
-.term-skip { color: #d2a054; }
-.term-skip .term-kind { color: #d2a054; }
-.term-sum { color: #9ab8d8; }
-.term-sum .term-kind { color: #9ab8d8; }
-.term-done { color: #6fbf8f; }
-.term-done .term-kind { color: #6fbf8f; }
-.term-err { color: #e07b7b; }
-.term-err .term-kind { color: #e07b7b; }
-.term-sig { color: #d2a054; }
-.term-oob { color: #c39be0; }
-.term-ses { color: #7baee0; }
-.term-pend { color: #e5a45; }
+.term-probe .term-kind { color: var(--t-probe); }
+.term-skip { color: var(--t-skip); }
+.term-skip .term-kind { color: var(--t-skip); }
+.term-sum { color: var(--t-sum); }
+.term-sum .term-kind { color: var(--t-sum); }
+.term-done { color: var(--t-done); }
+.term-done .term-kind { color: var(--t-done); }
+.term-err { color: var(--t-err); }
+.term-err .term-kind { color: var(--t-err); }
+.term-sig { color: var(--t-sig); }
+.term-oob { color: var(--t-oob); }
+.term-ses { color: var(--t-ses); }
+.term-pend { color: var(--t-pend); }
 .term-find { color: #6fbf8f; font-weight: 700; }
 
 /* ---- HAMMER workbench (v4.5): split form + live ffuf terminal ---- */
