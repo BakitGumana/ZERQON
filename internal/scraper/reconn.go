@@ -55,10 +55,11 @@ func verdict(code int, ctype, word string) string {
 // ---- head intelligence ----------------------------------------------------
 
 var (
-	// apiPrefixRe: same-origin API prefixes named in full in the page head
-	// or inline state — analytics beacons are the classic leak
-	// (/api/app-logs/{appId}/... names the live /api/ mount).
-	apiPrefixRe = regexp.MustCompile(`["'](/api/[A-Za-z0-9_\-./]{2,60})`)
+	// apiPrefixRe: same-origin API prefixes named in the page head or
+	// inline state — analytics beacons are the classic leak
+	// (/api/app-logs/{appId}/... names the live /api/ mount). No quote
+	// anchor: the beacon rides template literals and concatenations too.
+	apiPrefixRe = regexp.MustCompile(`/api/[A-Za-z0-9_\-./]{2,60}`)
 )
 
 // mineHeadIntel records app ids and API prefixes found in page HTML (the
@@ -69,8 +70,8 @@ func (r *Run) mineHeadIntel(body string) {
 	if id := appIDFromContext(body); id != "" {
 		r.addHeadID(id)
 	}
-	for _, m := range apiPrefixRe.FindAllStringSubmatch(body, 8) {
-		p := strings.TrimSuffix(m[1], "/")
+	for _, m := range apiPrefixRe.FindAllString(body, 8) {
+		p := strings.TrimSuffix(m, "/")
 		if strings.Contains(p, "app-logs") || strings.Contains(p, "entities") ||
 			strings.Contains(p, "public-settings") || strings.HasSuffix(p, "/api") {
 			r.addHeadPrefix(p)

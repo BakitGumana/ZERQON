@@ -259,11 +259,11 @@ func TestHarvestAndFingerprint(t *testing.T) {
 		t.Errorf("secret context window missing: %q", secrets[0].Context)
 	}
 
-	candidates := deriveAPIPaths("base44", entities, "abc123def456", paths)
+	candidates := deriveAPIPaths("base44", entities, "abc123def456", paths, nil)
 	if len(candidates) != 1 || !strings.Contains(candidates[0], "/api/apps/abc123def456/entities/Student") {
 		t.Errorf("derived %v", candidates)
 	}
-	if got := deriveAPIPaths("base44", entities, "", paths); got != nil {
+	if got := deriveAPIPaths("base44", entities, "", paths, nil); got != nil {
 		t.Errorf("no app id must drop templates, got %v", got)
 	}
 }
@@ -298,7 +298,7 @@ func TestBase44GrammarWithoutAPIPrefix(t *testing.T) {
 	if fp := detectFingerprint(nil, paths); fp != "base44" {
 		t.Errorf("fingerprint %q, want base44", fp)
 	}
-	got := deriveAPIPaths("base44", []string{"Customer"}, "abc123def4567890abcdef12", paths)
+	got := deriveAPIPaths("base44", []string{"Customer"}, "abc123def4567890abcdef12", paths, nil)
 	if len(got) != 1 || !strings.HasPrefix(got[0], "/apps/abc123def4567890abcdef12/entities/Customer") {
 		t.Errorf("derived %v, want /apps/{id}/entities/Customer", got)
 	}

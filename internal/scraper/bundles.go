@@ -180,9 +180,13 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 	}
 
 	// id priority: config anchor > path-embedded > head intel > bare hex
+	// (the comment lied before: hex ran BEFORE head, and on scrubbed-target
+	// it picked a build hash while the correct id sat in the page head)
 	switch {
 	case ctxID != "":
 		appID = ctxID
+	case appID == "" && len(r.headIDsSnapshot()) > 0:
+		appID = r.headIDsSnapshot()[0]
 	case appID == "" && hexID != "":
 		appID = hexID
 	}
@@ -200,18 +204,32 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 	// probed as-is (25 garbage GETs on target.example taught that):
 	// the first placeholder is resolved with the discovered app id when
 	// one exists, and templates that stay unresolved are dropped.
-	derived := deriveAPIPaths(fingerprint, entityNames, appID, allPaths)
+	derived := deriveAPIPaths(fingerprint, entityNames, appID, allPaths, r.headPrefixesSnapshot())
 	resolved := resolveTemplates(allPaths, appID)
 	concrete := pathShaped(allPaths)
 	// on base44 the backend mounts under /api/apps/ — /apps/{id}/... GETs
-	// are the SPA router's HTML fallback (200 + index.html). Once the API
-	// shape is proven present, drop the router shape from the walk.
-	if fingerprint == "base44" && hasAPIShape(derived) {
+	// are the SPA router's HTML fallback (200 + index.html). The API mount
+	// is proven two ways: an /api/apps/ literal in the bundle, OR a head
+	// prefix starting with /api/ (the analytics beacon /api/app-logs/...
+	// names the live mount — scrubbed-target hid exactly that).
+	apiMounted := hasAPIShape(derived) || headPrefixesMountAPI(r.headPrefixesSnapshot())
+	if fingerprint == "base44" && apiMounted {
 		resolved = dropRouterShape(resolved)
 		concrete = dropRouterShape(concrete)
 	}
 	candidates = append(append(derived, resolved...), concrete...)
 	return candidates, fingerprint
+}
+
+// headPrefixesMountAPI reports whether a page-head prefix proves the API
+// lives under /api/ (e.g. the /api/app-logs/{appId}/... analytics beacon).
+func headPrefixesMountAPI(prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(p, "/api/") {
+			return true
+		}
+	}
+	return false
 }
 
 // harvestLiterals extracts URL-shaped strings with context windows.
@@ -300,7 +318,7 @@ func detectFingerprint(origins, paths []string) string {
 // into same-host candidate paths for Stage C. Everything stays on the
 // target origin; vendor hosts are never contacted. Templates without a
 // discoverable app id are dropped rather than probed blind.
-func deriveAPIPaths(fingerprint string, entityNames []string, appID string, paths []string) []string {
+func deriveAPIPaths(fingerprint string, entityNames []string, appID string, paths []string, headPrefixes []string) []string {
 	switch fingerprint {
 	case "base44":
 		if appID == "" {
@@ -309,9 +327,10 @@ func deriveAPIPaths(fingerprint string, entityNames []string, appID string, path
 		// the backend mounts under /api/apps/ (the methodology's curl
 		// shape); /apps/{id}/... without it is the SPA router fallback.
 		// Some deployments differ, so /apps/ remains the fallback when no
-		// /api/apps/ literal was harvested.
+		// /api/apps/ literal was harvested AND no head prefix proves the
+		// /api/ mount.
 		prefix := "/api/apps/"
-		if !containsAPIShape(paths) {
+		if !containsAPIShape(paths) && !headPrefixesMountAPI(headPrefixes) {
 			prefix = "/apps/"
 		}
 		var out []string
