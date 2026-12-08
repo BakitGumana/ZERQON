@@ -49,6 +49,7 @@ web/dist/
 .github/
 examples/
 scripts/
+!web/scripts/
 wordlists/
 Dockerfile
 Makefile
