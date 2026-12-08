@@ -234,6 +234,11 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 
 	answer, runErr := s.runChatTurn(runCtx, deps, session, history, b.Body, emit)
 	if runErr != nil && runCtx.Err() == nil {
+		// persist the failure so the transcript shows WHY nothing answered —
+		// a silent empty reply is the worst outcome for an operator
+		_ = st.AppendMessage(context.WithoutCancel(r.Context()), &storage.ChatMessage{
+			SessionID: sessionID, Role: storage.ChatRoleSystem, Body: "error: " + runErr.Error(),
+		})
 		ev, _ := json.Marshal(agent.ChatEvent{Type: "error", Body: runErr.Error()})
 		fmt.Fprintf(w, "data: %s\n\n", ev)
 		flusher.Flush()

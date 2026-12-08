@@ -316,6 +316,7 @@ function EvidenceDrawer({
   onClose,
   onSendToRepeater,
   onSuggestPayload,
+  onAskChat,
   notes,
   onAddNote,
 }: {
@@ -324,6 +325,7 @@ function EvidenceDrawer({
   onClose: () => void;
   onSendToRepeater: (f: Finding) => void;
   onSuggestPayload: (f: Finding) => void;
+  onAskChat?: (f: Finding) => void;
   notes?: Note[];
   onAddNote?: (body: string) => void;
 }) {
@@ -497,6 +499,9 @@ function EvidenceDrawer({
       <div className="drawer-foot">
         <button className="btn-tri" title="open this request in the Repeater workbench" onClick={() => onSendToRepeater(finding)}>⇥ Repeater</button>
         <button className="btn-tri" title="ask the local model to draft one test request (draft only - nothing is sent)" onClick={() => onSuggestPayload(finding)}>✦ Payload</button>
+        {onAskChat && (
+          <button className="btn-tri" title="open a chat session about this finding — grounded in this workspace's scans" onClick={() => onAskChat(finding)}>Chat</button>
+        )}
         <button className={`btn-tri confirm ${finding.triage_status === "confirmed" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "confirmed")}>Confirm</button>
         <button className={`btn-tri fp ${finding.triage_status === "false_positive" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "false_positive")}>FP</button>
         <button className={`btn-tri ignore ${finding.triage_status === "ignored" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "ignored")}>Ignore</button>
@@ -521,6 +526,11 @@ export default function App() {
   useEffect(() => {
     initTheme();
   }, []);
+
+  // chat seed (G4): "Ask AI" on a finding creates a session scoped to it —
+  // titled after the finding, bound to the scan's workspace, with the
+  // opening question pre-sent
+  const [chatSeed, setChatSeed] = useState<{ title: string; workspaceId: string; message: string } | null>(null);
 
   useEffect(() => {
     api.stats().then(setStats).catch(() => setStats(null));
@@ -1345,7 +1355,12 @@ export default function App() {
         {screen === "traffic" && <TrafficScreen />}
         {screen === "llm" && <LLMScreen />}
         {screen === "coverage" && <GraphScreen />}
-        {screen === "chat" && <ChatScreen />}
+        {screen === "chat" && (
+          <ChatScreen
+            seed={chatSeed}
+            onSeedDone={() => setChatSeed(null)}
+          />
+        )}
         {screen === "logs" && <LogsScreen />}
         {screen === "agentregistry" && <AgentRegistryScreen />}
 
@@ -1582,6 +1597,16 @@ export default function App() {
                 finding={selected}
                 onTriage={markTriage}
                 onClose={() => setSelected(null)}
+                onAskChat={(f) => {
+                  const asset = f.asset || openScan?.target || liveTarget || "";
+                  setChatSeed({
+                    title: "Finding: " + f.title,
+                    workspaceId: openScan?.workspace_id || activeWs || "",
+                    message: `Tell me about this finding: "${f.title}" — severity ${f.severity}, verdict ${f.verdict}, on ${asset}. What did we catch here, what is the evidence, and what should I check next?`,
+                  });
+                  setSelected(null);
+                  setScreen("chat");
+                }}
                 onSendToRepeater={(f) => {
                   const seed = requestFromFinding(f);
                   let url = seed.url;

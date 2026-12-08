@@ -12,7 +12,12 @@ type StreamState =
   | { phase: "streaming" }
   | { phase: "waiting-approval" };
 
-export function ChatScreen() {
+// ChatSeed is what "Ask AI" on a finding hands over: a new session titled
+// after the finding, bound to the scan's workspace, with the opening
+// question sent automatically.
+export type ChatSeed = { title: string; workspaceId: string; message: string };
+
+export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSeedDone?: () => void }) {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [showArchived, setShowArchived] = useState(false);
   const [activeId, setActiveId] = useState("");
@@ -54,6 +59,27 @@ export function ChatScreen() {
     setPending([]);
   }, [activeId, loadMessages]);
 
+  // "Ask AI" handoff from a finding: create the scoped session, then send
+  // the opening question automatically. The ref guards against double-run.
+  const seedStarted = useRef(false);
+  useEffect(() => {
+    if (!seed || seedStarted.current) return;
+    seedStarted.current = true;
+    (async () => {
+      try {
+        const s = await api.createChatSession(seed.title, seed.workspaceId);
+        await loadSessions();
+        setActiveId(s.id);
+        onSeedDone?.();
+        await send({ body: seed.message, sessionId: s.id });
+      } catch (e) {
+        setError(String(e));
+        onSeedDone?.();
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seed]);
+
   // while a run waits on an operator, poll the G1.1 queue for this chat's
   // pending asks (task_id carries the session id)
   useEffect(() => {
@@ -83,14 +109,15 @@ export function ChatScreen() {
     }
   };
 
-  const send = async () => {
-    const body = draft.trim();
-    if (!body || !activeId || stream.phase === "streaming") return;
-    setDraft("");
+  const send = async (override?: { body: string; sessionId: string }) => {
+    const body = (override?.body ?? draft).trim();
+    const sessionId = override?.sessionId ?? activeId;
+    if (!body || !sessionId || stream.phase === "streaming") return;
+    if (!override) setDraft("");
     setError("");
     // optimistic user row; the stream refreshes the transcript afterwards
     setMessages((m) => [...m, {
-      id: "local-" + Date.now(), session_id: activeId, role: "user", body, tokens: 0,
+      id: "local-" + Date.now(), session_id: sessionId, role: "user", body, tokens: 0,
     }]);
     setStream({ phase: "streaming" });
     setLiveEvents([]);
@@ -98,7 +125,7 @@ export function ChatScreen() {
     const ac = new AbortController();
     abortRef.current = ac;
     try {
-      const res = await fetch(api.chatSendURL(activeId), {
+      const res = await fetch(api.chatSendURL(sessionId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ body }),
@@ -145,8 +172,11 @@ export function ChatScreen() {
       abortRef.current = null;
       setStream({ phase: "idle" });
       setPending([]);
-      await loadMessages(activeId);
-      setLiveEvents([]);
+      await loadMessages(override?.sessionId ?? activeId);
+      // keep the run's live events visible when it ended badly — a silent
+      // empty transcript after a failed run is the worst outcome; they
+      // clear on the next send
+      setLiveEvents((evs) => (evs.some((e) => e.kind === "error") ? evs : []));
     }
   };
 
@@ -288,6 +318,7 @@ export function ChatScreen() {
                   void send();
                 }
               }}
+              aria-label="chat composer"
               placeholder={activeId ? "Ask about findings, traces, assets — or tell the agent to run a tool…" : "Create or pick a session first"}
               disabled={!activeId || stream.phase === "streaming"}
               rows={2}
@@ -313,6 +344,14 @@ function ChatBubble({ role, body }: { role: string; body: string }) {
         <summary style={{ cursor: "pointer" }}>🔧 {head}</summary>
         <div className="muted" style={{ marginTop: 6, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{rest.join("\n")}</div>
       </details>
+    );
+  }
+  if (role === "system") {
+    const isErr = body.startsWith("error:");
+    return (
+      <div className="small" style={{ alignSelf: "center", maxWidth: "90%", color: isErr ? "var(--crit, #b23a3a)" : "var(--muted)", fontStyle: "italic" }}>
+        {body}
+      </div>
     );
   }
   const mine = role === "user";
