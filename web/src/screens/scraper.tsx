@@ -53,6 +53,8 @@ export function ScraperScreen(props: {
   const [rawHTML, setRawHTML] = useState(true);
   const [probeAPIs, setProbeAPIs] = useState(true);
   const [probeParams, setProbeParams] = useState(true);
+  const [dumpAPIs, setDumpAPIs] = useState(true);
+  const [dumpCap, setDumpCap] = useState(2000);
   const [harvest, setHarvest] = useState(true);
   const [downloadFiles, setDownloadFiles] = useState(false);
   const [collSelect, setCollSelect] = useState("");
@@ -65,7 +67,15 @@ export function ScraperScreen(props: {
   const [rows, setRows] = useState<ScrapeRow[]>([]);
   const [scrapeErr, setScrapeErr] = useState(false);
   const [openID, setOpenID] = useState<string>("");
-  const [detail, setDetail] = useState<{ scrape: ScrapeRow; pages: ScrapePageMeta[]; bundles: ScrapeItem[]; apis: ScrapeItem[] } | null>(null);
+  const [detail, setDetail] = useState<{
+    scrape: ScrapeRow;
+    pages: ScrapePageMeta[];
+    bundles: ScrapeItem[];
+    apis: ScrapeItem[];
+    configs?: ScrapeItem[];
+    exposures?: ScrapeItem[];
+    dumps?: ScrapeItem[];
+  } | null>(null);
   const [harvestRep, setHarvestRep] = useState<HarvestReport | null>(null);
   const [drawer, setDrawer] = useState<{ meta: ScrapePageMeta; page: ScrapeDigest; html: string } | null>(null);
   const pollRef = useRef<number | null>(null);
@@ -122,6 +132,8 @@ export function ScraperScreen(props: {
         raw_html: rawHTML,
         probe_apis: probeAPIs,
         probe_params: probeParams,
+        dump_apis: dumpAPIs,
+        dump_cap: dumpCap,
         harvest,
         download_files: downloadFiles,
         collections,
@@ -152,7 +164,15 @@ export function ScraperScreen(props: {
     setHarvestRep(null);
     try {
       const d = await api.getScrape(id);
-      setDetail({ scrape: d.scrape, pages: d.pages, bundles: d.bundles, apis: d.apis });
+      setDetail({
+        scrape: d.scrape,
+        pages: d.pages,
+        bundles: d.bundles,
+        apis: d.apis,
+        configs: d.configs ?? [],
+        exposures: d.exposures ?? [],
+        dumps: d.dumps ?? [],
+      });
       api.scrapeHarvest(id).then(setHarvestRep).catch(() => setHarvestRep(null));
     } catch (e) {
       showToast(String((e as Error).message || e));
@@ -232,6 +252,25 @@ export function ScraperScreen(props: {
                 <input type="checkbox" checked={probeParams} disabled={running} onChange={(e) => setProbeParams(e.target.checked)} />
                 Parameter probes on readable paths
               </label>
+              <label className="set-toggle">
+                <input type="checkbox" checked={dumpAPIs} disabled={running} onChange={(e) => setDumpAPIs(e.target.checked)} />
+                Dump openly readable collections (count-first, capped)
+              </label>
+              {dumpAPIs && (
+                <label className="set-toggle small muted" style={{ paddingLeft: 24 }}>
+                  Row cap per entity:
+                  <input
+                    type="number"
+                    value={dumpCap}
+                    min={100}
+                    max={20000}
+                    step={100}
+                    disabled={running}
+                    onChange={(e) => setDumpCap(Number(e.target.value) || 2000)}
+                    style={{ width: 110, marginLeft: 8 }}
+                  />
+                </label>
+              )}
               <label className="set-toggle">
                 <input type="checkbox" checked={harvest} disabled={running} onChange={(e) => setHarvest(e.target.checked)} />
                 Harvest data (tables, contacts, files, findings)
@@ -374,7 +413,15 @@ export function ScraperScreen(props: {
 /* ---------- detail: pages + bundles + API + probe plan ---------- */
 
 function ScrapeDetail(props: {
-  detail: { scrape: ScrapeRow; pages: ScrapePageMeta[]; bundles: ScrapeItem[]; apis: ScrapeItem[] };
+  detail: {
+    scrape: ScrapeRow;
+    pages: ScrapePageMeta[];
+    bundles: ScrapeItem[];
+    apis: ScrapeItem[];
+    configs?: ScrapeItem[];
+    exposures?: ScrapeItem[];
+    dumps?: ScrapeItem[];
+  };
   openID: string;
   harvest: HarvestReport | null;
   onClose: () => void;
@@ -382,7 +429,7 @@ function ScrapeDetail(props: {
   onSendToRepeater?: (seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string }) => void;
   onOpenAgents?: () => void;
 }) {
-  const { scrape, pages, bundles, apis } = props.detail;
+  const { scrape, pages, bundles, apis, configs, exposures, dumps } = props.detail;
   const { harvest } = props;
   const [fKind, setFKind] = useState("");
   const [fText, setFText] = useState("");
@@ -830,7 +877,7 @@ function ScrapeDetail(props: {
           <h3 className="sect">API surface (same-host, GET-only)</h3>
           <div className="panel">
           <table>
-            <thead><tr><th>Path</th><th>Anonymous</th><th>With session</th><th>Params</th><th>Schema</th><th title="advisory local-AI label">AI</th></tr></thead>
+            <thead><tr><th>Path</th><th>Verdict</th><th>Anonymous</th><th>Count</th><th>With session</th><th>Params</th><th>Schema</th><th title="advisory local-AI label">AI</th></tr></thead>
             <tbody>
               {apis.map((it) => {
                 const ap = safeParse<APIPathItem>(it.data);
@@ -838,7 +885,9 @@ function ScrapeDetail(props: {
                 return (
                   <tr key={it.id}>
                     <td className="mono" style={{ maxWidth: 300, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ap.path}</td>
+                    <td><span className="chip">{ap.verdict || "-"}</span></td>
                     <td><StatusWord word={ap.anon} /></td>
+                    <td className="mono small">{ap.count ?? "-"}</td>
                     <td>{ap.authed ? <StatusWord word={ap.authed} /> : <span className="muted small">-</span>}</td>
                     <td className="mono small">{(ap.params_confirmed ?? []).join(", ") || "-"}</td>
                     <td className="mono small muted">{ap.schema?.fields?.map((f) => `${f.name}:${f.type}`).slice(0, 6).join(", ") || "-"}</td>
@@ -852,6 +901,86 @@ function ScrapeDetail(props: {
             200 [] proves the route exists but row-level security hides rows; the flip 401→200 with
             your session is the permission map.
           </p>
+          </div>
+        </>
+      )}
+
+      {/* reconn: stack config probes */}
+      {(configs?.length ?? 0) > 0 && (
+        <>
+          <h3 className="sect">Stack config probes</h3>
+          <div className="panel">
+            <table>
+              <thead><tr><th>App id</th><th>public_settings</th><th>Verdict</th></tr></thead>
+              <tbody>
+                {configs!.map((it) => {
+                  const c = safeParse<Record<string, unknown>>(it.data);
+                  if (!c) return null;
+                  return (
+                    <tr key={it.id}>
+                      <td className="mono small">{String(c.app_id ?? "-")}</td>
+                      <td className="mono small">{String(c.public_settings ?? "-")}</td>
+                      <td>{c.verdict ? <span className="chip ok">{String(c.verdict)}</span> : <span className="muted small">gated or unknown</span>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {/* reconn: exposure records */}
+      {(exposures?.length ?? 0) > 0 && (
+        <>
+          <h3 className="sect">Exposure - anonymous reads of real data</h3>
+          <div className="panel">
+            <table>
+              <thead><tr><th>Entity</th><th>Path</th><th>Rows</th><th>PII fields</th></tr></thead>
+              <tbody>
+                {exposures!.map((it) => {
+                  const e = safeParse<Record<string, unknown>>(it.data);
+                  if (!e) return null;
+                  const fRaw = Array.isArray(e.pii_fields) ? (e.pii_fields as string[]) : [];
+                  return (
+                    <tr key={it.id}>
+                      <td>{String(e.entity ?? "-")}</td>
+                      <td className="mono small" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis" }}>{String(e.path ?? "-")}</td>
+                      <td className="mono small">{String(e.rows ?? "0")}</td>
+                      <td className="mono small">{fRaw.join(", ") || "-"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <p className="muted small" style={{ margin: "8px 14px 10px" }}>
+              These records were served to an anonymous client (no session). The login wall is cosmetic for these endpoints; full rows live in the JSON export.
+            </p>
+          </div>
+        </>
+      )}
+
+      {/* reconn: dump */}
+      {(dumps?.length ?? 0) > 0 && (
+        <>
+          <h3 className="sect">Dumped collections</h3>
+          <div className="panel">
+            <table>
+              <thead><tr><th>Entity</th><th>Page (skip)</th><th>Rows</th></tr></thead>
+              <tbody>
+                {dumps!.map((it) => {
+                  const d = safeParse<Record<string, unknown>>(it.data);
+                  if (!d) return null;
+                  return (
+                    <tr key={it.id}>
+                      <td>{String(d.entity ?? it.type.replace("dump:", ""))}</td>
+                      <td className="mono small">{it.url}</td>
+                      <td className="mono small">{String(d.count ?? "-")}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </>
       )}
@@ -1200,7 +1329,7 @@ type BundleItem = {
 };
 
 type APIPathItem = {
-  path: string; code: number; anon: string; authed?: string;
+  path: string; code: number; anon: string; verdict?: string; count?: number; authed?: string;
   schema?: { fields?: Array<{ name: string; type: string; example?: string }>; is_sample?: boolean; sample?: string };
   params_confirmed?: string[]; allow?: string;
   write_probe?: { method: string; body: string; expect: string; risk: string; target_sample?: string };

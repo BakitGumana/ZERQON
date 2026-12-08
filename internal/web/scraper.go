@@ -122,7 +122,9 @@ func (s *Server) getScrape(w http.ResponseWriter, r *http.Request) {
 	bundles, _ := s.Store.ListScrapeItems(id, "bundle")
 	apis, _ := s.Store.ListScrapeItems(id, "apipath")
 	manifests, _ := s.Store.ListScrapeItems(id, "manifest")
-	for _, lst := range []*[]storage.ScrapeItem{&bundles, &apis, &manifests} {
+	configs, _ := s.Store.ListScrapeItems(id, "config")
+	exposures, _ := s.Store.ListScrapeItems(id, "exposure")
+	for _, lst := range []*[]storage.ScrapeItem{&bundles, &apis, &manifests, &configs, &exposures} {
 		if *lst == nil {
 			*lst = []storage.ScrapeItem{}
 		}
@@ -133,7 +135,26 @@ func (s *Server) getScrape(w http.ResponseWriter, r *http.Request) {
 		"bundles":   bundles,
 		"apis":      apis,
 		"manifests": manifests,
+		"configs":   configs,
+		"exposures": exposures,
+		"dumps":     dumpAllEntities(s.Store, id),
 	})
+}
+
+// dumpAllEntities collects every dump item (kind "dump:<entity>") — the
+// per-entity kind needs a prefix scan, not an exact type match.
+func dumpAllEntities(st *storage.Store, scrapeID string) []storage.ScrapeItem {
+	all, err := st.ListScrapeItems(scrapeID, "")
+	if err != nil {
+		return []storage.ScrapeItem{}
+	}
+	var out []storage.ScrapeItem
+	for _, it := range all {
+		if strings.HasPrefix(it.Type, "dump:") {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // getScrapeHarvest handles GET /api/scrapes/{id}/harvest — the grouped

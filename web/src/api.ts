@@ -691,6 +691,8 @@ export type ScrapeStartBody = {
   probe_apis?: boolean;
   probe_params?: boolean;
   probe_options?: boolean;
+  dump_apis?: boolean;
+  dump_cap?: number;
   harvest?: boolean;
   download_files?: boolean;
   collections?: Array<{ select: string; views: Record<string, string> }>;
@@ -1111,7 +1113,16 @@ export const api = {
   listScrapes: (workspaceID?: string) =>
     req<ScrapeRow[]>(`/api/scrapes${workspaceID ? `?workspace_id=${encodeURIComponent(workspaceID)}` : ""}`),
   getScrape: (id: string) =>
-    req<{ scrape: ScrapeRow; pages: ScrapePageMeta[]; bundles: ScrapeItem[]; apis: ScrapeItem[]; manifests: ScrapeItem[] }>(`/api/scrapes/${id}`),
+    req<{
+      scrape: ScrapeRow;
+      pages: ScrapePageMeta[];
+      bundles: ScrapeItem[];
+      apis: ScrapeItem[];
+      manifests: ScrapeItem[];
+      configs?: ScrapeItem[];
+      exposures?: ScrapeItem[];
+      dumps?: ScrapeItem[];
+    }>(`/api/scrapes/${id}`),
   getScrapePage: (id: string, pageID: number) =>
     req<{ page: ScrapeDigest; html: string }>(`/api/scrapes/${id}/pages/${pageID}`),
   scrapeHarvest: (id: string) => req<HarvestReport>(`/api/scrapes/${id}/harvest`),
