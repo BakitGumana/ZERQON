@@ -274,7 +274,11 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
         <div className="panel chat-transcript-panel">
           <div ref={transcriptRef} className="chat-transcript">
             {messages.length === 0 && liveEvents.length === 0 && (
-              <p className="empty-note">Pick a session and ask something — e.g. "what did you find on the login page?"</p>
+              <div className="chat-empty">
+                {activeId
+                  ? "Ask anything — the agent answers from this workspace's scans and findings, and can run tools."
+                  : "Pick a session on the left, or start a new one — e.g. \u201cwhat did you find on the login page?\u201d"}
+              </div>
             )}
             {messages.map((m) => (
               <ChatBubble key={m.id} role={m.role} body={m.body} />
@@ -283,21 +287,13 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
               ev.kind === "answer"
                 ? <ChatBubble key={"live-" + i} role="assistant" body={ev.text} />
                 : (
-                  <div
-                    key={"live-" + i}
-                    className="mono small"
-                    style={{
-                      alignSelf: "flex-start", maxWidth: "90%",
-                      background: ev.kind === "error" ? "var(--err-bg, rgba(200,60,60,.15))" : ev.kind === "waiting" ? "var(--warn-bg, rgba(220,180,60,.15))" : "var(--panel-2, rgba(127,127,127,.12))",
-                      borderRadius: 8, padding: "6px 10px",
-                    }}
-                  >
+                  <div key={"live-" + i} className={`chat-chip${ev.kind === "error" ? " chat-chip-err" : ""}`}>
                     {ev.kind === "waiting" ? "⏳ " : ev.kind === "error" ? "✖ " : "🔧 "}{ev.text}
                   </div>
                 )
             ))}
             {pending.map((p) => (
-              <div key={p.id} className="panel panel-pad" style={{ alignSelf: "stretch", border: "1px solid var(--warn, #c90)" }}>
+              <div key={p.id} className="chat-approval">
                 <div className="mono small">🔒 approval needed: <b>{p.tool}</b></div>
                 {p.rendered && <div className="mono small muted" style={{ marginTop: 4, wordBreak: "break-all" }}>{p.rendered}</div>}
                 {p.reason && <div className="small muted" style={{ marginTop: 4 }}>{p.reason}</div>}
@@ -340,35 +336,14 @@ function ChatBubble({ role, body }: { role: string; body: string }) {
   if (role === "tool") {
     const [head, ...rest] = body.split("\n");
     return (
-      <details className="mono small" style={{ alignSelf: "flex-start", maxWidth: "90%", background: "var(--panel-2, rgba(127,127,127,.12))", borderRadius: 8, padding: "6px 10px" }}>
-        <summary style={{ cursor: "pointer" }}>🔧 {head}</summary>
+      <details className="chat-chip">
+        <summary>🔧 {head}</summary>
         <div className="muted" style={{ marginTop: 6, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{rest.join("\n")}</div>
       </details>
     );
   }
   if (role === "system") {
-    const isErr = body.startsWith("error:");
-    return (
-      <div className="small" style={{ alignSelf: "center", maxWidth: "90%", color: isErr ? "var(--crit, #b23a3a)" : "var(--muted)", fontStyle: "italic" }}>
-        {body}
-      </div>
-    );
+    return <div className={`chat-bubble system${body.startsWith("error:") ? " error" : ""}`}>{body}</div>;
   }
-  const mine = role === "user";
-  return (
-    <div
-      className="small"
-      style={{
-        alignSelf: mine ? "flex-end" : "flex-start",
-        maxWidth: "85%",
-        background: mine ? "var(--acc-bg, rgba(80,140,255,.18))" : "var(--panel-2, rgba(127,127,127,.12))",
-        borderRadius: 10,
-        padding: "8px 12px",
-        whiteSpace: "pre-wrap",
-        wordBreak: "break-word",
-      }}
-    >
-      {body}
-    </div>
-  );
+  return <div className={`chat-bubble ${role === "user" ? "user" : "assistant"}`}>{body}</div>;
 }

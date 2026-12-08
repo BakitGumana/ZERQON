@@ -1063,7 +1063,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="content">
+      <main className={`content${screen === "chat" ? " content-full" : ""}`}>
         {screen === "dashboard" && (
           <>
             {!onboarded && (
