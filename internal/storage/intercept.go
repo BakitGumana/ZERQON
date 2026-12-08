@@ -183,10 +183,8 @@ func (p *InterceptPostgresStore) InsertPending(ctx context.Context, a *PendingAp
 	if a.ID == "" {
 		a.ID = uuid.NewString()
 	}
-	// 0001 keeps referential integrity: every pending row belongs to a task.
-	if a.TaskID == "" {
-		return errors.New("pending approval requires task_id")
-	}
+	// 0006: task_id is nullable — chat asks have no task. A supplied id must
+	// still exist (the FK stays).
 	argv := "[]"
 	if len(a.Argv) > 0 {
 		b, err := json.Marshal(a.Argv)
@@ -197,7 +195,7 @@ func (p *InterceptPostgresStore) InsertPending(ctx context.Context, a *PendingAp
 	}
 	_, err := p.db.ExecContext(ctx,
 		`INSERT INTO engine.intercept_pending (id, task_id, intent_id, tool, reason, rendered, argv, state)
-		 VALUES ($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7::jsonb,'pending')`,
+		 VALUES ($1,NULLIF($2,'')::uuid,NULLIF($3,'')::uuid,$4,$5,$6,$7::jsonb,'pending')`,
 		a.ID, a.TaskID, a.IntentID, a.Tool, a.Reason, a.Rendered, argv)
 	return err
 }

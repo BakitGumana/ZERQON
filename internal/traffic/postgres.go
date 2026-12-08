@@ -52,7 +52,7 @@ func (p *PostgresStore) Put(ctx context.Context, rec *Record, rawReq, rawResp []
 	}
 	qry := `
 INSERT INTO engine.traffic_index (id, task_id, intent_id, method, url, status, req_blob, resp_blob, started_at, duration_ms)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+VALUES ($1,NULLIF($2,'')::uuid,$3,$4,$5,$6,$7,$8,$9,$10)
 ON CONFLICT (id) DO NOTHING`
 	_, err := p.db.ExecContext(ctx, qry,
 		rec.ID, rec.TaskID, textOrNull(rec.IntentID), rec.Method, rec.URL,
@@ -70,15 +70,15 @@ SELECT id, task_id, intent_id, method, url, status, req_blob, resp_blob, started
 FROM engine.traffic_index WHERE id = $1`
 	row := p.db.QueryRowContext(ctx, qry, id)
 	rec := &Record{}
-	var intent, reqBlob, respBlob sql.NullString
-	if err := row.Scan(&rec.ID, &rec.TaskID, &intent, &rec.Method, &rec.URL,
+	var task, intent, reqBlob, respBlob sql.NullString
+	if err := row.Scan(&rec.ID, &task, &intent, &rec.Method, &rec.URL,
 		&rec.Status, &reqBlob, &respBlob, &rec.StartedAt, &rec.DurationMS); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil, nil, ErrNotFound
 		}
 		return nil, nil, nil, err
 	}
-	rec.IntentID, rec.ReqBlob, rec.RespBlob = intent.String, reqBlob.String, respBlob.String
+	rec.TaskID, rec.IntentID, rec.ReqBlob, rec.RespBlob = task.String, intent.String, reqBlob.String, respBlob.String
 	rawReq, err := p.blobs.Get(rec.ReqBlob)
 	if err != nil {
 		return nil, nil, nil, err
@@ -127,12 +127,12 @@ ORDER BY started_at DESC, id DESC` + fmt.Sprintf(" LIMIT %d", f.Limit)
 	var out []Record
 	for rows.Next() {
 		var rec Record
-		var intent, reqBlob, respBlob sql.NullString
-		if err := rows.Scan(&rec.ID, &rec.TaskID, &intent, &rec.Method, &rec.URL,
+		var task, intent, reqBlob, respBlob sql.NullString
+		if err := rows.Scan(&rec.ID, &task, &intent, &rec.Method, &rec.URL,
 			&rec.Status, &reqBlob, &respBlob, &rec.StartedAt, &rec.DurationMS); err != nil {
 			return nil, err
 		}
-		rec.IntentID, rec.ReqBlob, rec.RespBlob = intent.String, reqBlob.String, respBlob.String
+		rec.TaskID, rec.IntentID, rec.ReqBlob, rec.RespBlob = task.String, intent.String, reqBlob.String, respBlob.String
 		out = append(out, rec)
 	}
 	return out, rows.Err()

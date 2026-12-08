@@ -48,5 +48,6 @@ func (s *Server) AttachV2(st *storage.Store, blobDir string) {
 		Intercept: interceptStore,
 		Approvals: policy.NewConsoleApprovals(approvalsSink{interceptStore}, approvalTimeout()),
 		LLM:       llmStore,
+		Chat:      storage.NewChatPostgresStore(db),
 	}
 }

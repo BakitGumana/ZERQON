@@ -2,7 +2,7 @@ package sandbox
 
 // The policy adapter: `policy.SandboxRunner` implemented over a Backend, so
 // the pipeline's step 5 is a real container execution, never an in-process
-// call. Command-shaped calls only — HTTP tools execute in-process through
+// call. Command-shaped calls only - HTTP tools execute in-process through
 // the traffic pipeline but are still command-free (invariant 8 covers
 // process execution).
 
@@ -63,4 +63,16 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 		Output:   append(append([]byte{}, res.Stdout...), res.Stderr...),
 		ExitCode: res.ExitCode,
 	}, nil
+}
+
+// PolicyRunnerFromEnv builds the pipeline's command runner from
+// ZERQON_SANDBOX: "required" (default) wires the Docker backend, "off" is
+// the loud dev escape hatch (every Exec fails with ErrDisabled, deny
+// closed). The docker default keeps chat/engine tools honest on a machine
+// with the daemon up and failing loudly where it is not.
+func PolicyRunnerFromEnv() *PolicyRunner {
+	if ModeFromEnv() == ModeOff {
+		return &PolicyRunner{}
+	}
+	return &PolicyRunner{Backend: NewDocker(), TaskRoot: "data/sandbox/tasks"}
 }

@@ -1,0 +1,332 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type ChatMessage, type ChatSession, type PendingApproval } from "../api";
+
+// Chat (gap-closure G4.4): the operator's HITL console against the engine's
+// chat agent. Sessions on the left, transcript + composer on the right.
+// Tool calls stream in as chips (collapsed, expandable); an ask blocks the
+// run and surfaces an inline approval card fed by the G1.1 queue — deciding
+// there wakes the blocked call exactly like it does for a worker.
+
+type StreamState =
+  | { phase: "idle" }
+  | { phase: "streaming" }
+  | { phase: "waiting-approval" };
+
+export function ChatScreen() {
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
+  const [activeId, setActiveId] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [stream, setStream] = useState<StreamState>({ phase: "idle" });
+  const [liveEvents, setLiveEvents] = useState<Array<{ kind: string; text: string }>>([]);
+  const [pending, setPending] = useState<PendingApproval[]>([]);
+  const [error, setError] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+
+  const loadSessions = useCallback(async () => {
+    try {
+      setSessions(await api.chatSessions(showArchived));
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [showArchived]);
+
+  const loadMessages = useCallback(async (id: string) => {
+    if (!id) {
+      setMessages([]);
+      return;
+    }
+    try {
+      setMessages(await api.chatMessages(id));
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSessions();
+  }, [loadSessions]);
+  useEffect(() => {
+    void loadMessages(activeId);
+    setLiveEvents([]);
+    setPending([]);
+  }, [activeId, loadMessages]);
+
+  // while a run waits on an operator, poll the G1.1 queue for this chat's
+  // pending asks (task_id carries the session id)
+  useEffect(() => {
+    if (stream.phase !== "waiting-approval" || !activeId) return;
+    let alive = true;
+    const tick = async () => {
+      try {
+        const rows = await api.approvals("pending");
+        if (alive) setPending(rows.filter((r) => !r.task_id || r.task_id === activeId));
+      } catch { /* ignore */ }
+    };
+    void tick();
+    const t = setInterval(() => void tick(), 2000);
+    return () => { alive = false; clearInterval(t); };
+  }, [stream.phase, activeId]);
+
+  useEffect(() => {
+    transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight });
+  }, [messages, liveEvents]);
+
+  const decide = async (id: string, approve: boolean) => {
+    try {
+      await api.decideApproval(id, approve);
+      setPending((p) => p.filter((r) => r.id !== id));
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const send = async () => {
+    const body = draft.trim();
+    if (!body || !activeId || stream.phase === "streaming") return;
+    setDraft("");
+    setError("");
+    // optimistic user row; the stream refreshes the transcript afterwards
+    setMessages((m) => [...m, {
+      id: "local-" + Date.now(), session_id: activeId, role: "user", body, tokens: 0,
+    }]);
+    setStream({ phase: "streaming" });
+    setLiveEvents([]);
+
+    const ac = new AbortController();
+    abortRef.current = ac;
+    try {
+      const res = await fetch(api.chatSendURL(activeId), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body }),
+        signal: ac.signal,
+      });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const frames = buf.split("\n\n");
+        buf = frames.pop() ?? "";
+        for (const frame of frames) {
+          const line = frame.split("\n").find((l) => l.startsWith("data: "));
+          if (!line) continue;
+          let ev: { type?: string; tool?: string; summary?: string; body?: string; pending?: boolean };
+          try {
+            ev = JSON.parse(line.slice(6));
+          } catch {
+            continue;
+          }
+          if (ev.type === "tool_call") {
+            setLiveEvents((e) => [...e, {
+              kind: ev.pending ? "waiting" : "call",
+              text: ev.pending ? `${ev.tool}: ${ev.summary ?? "waiting for an operator decision"}` : `${ev.tool}: ${ev.summary ?? ""}`,
+            }]);
+            if (ev.pending) setStream({ phase: "waiting-approval" });
+          } else if (ev.type === "tool_result") {
+            setLiveEvents((e) => [...e, { kind: "result", text: `${ev.tool}: ${ev.body ?? ""}` }]);
+            setStream({ phase: "streaming" });
+          } else if (ev.type === "answer") {
+            setLiveEvents((e) => [...e, { kind: "answer", text: ev.body ?? "" }]);
+          } else if (ev.type === "error") {
+            setLiveEvents((e) => [...e, { kind: "error", text: ev.body ?? "error" }]);
+          }
+        }
+      }
+    } catch (e) {
+      if (!String(e).includes("abort")) setError(String(e));
+    } finally {
+      abortRef.current = null;
+      setStream({ phase: "idle" });
+      setPending([]);
+      await loadMessages(activeId);
+      setLiveEvents([]);
+    }
+  };
+
+  const cancel = async () => {
+    if (!activeId) return;
+    try {
+      await api.chatCancel(activeId);
+    } catch { /* the stream ends on its own */ }
+    abortRef.current?.abort();
+  };
+
+  const newChat = async () => {
+    try {
+      const s = await api.createChatSession("New chat");
+      await loadSessions();
+      setActiveId(s.id);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const archive = async (s: ChatSession) => {
+    try {
+      await api.updateChatSession(s.id, { archived: !s.archived });
+      await loadSessions();
+      if (s.id === activeId) setActiveId("");
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const remove = async (s: ChatSession) => {
+    try {
+      await api.deleteChatSession(s.id);
+      await loadSessions();
+      if (s.id === activeId) setActiveId("");
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const header = (
+    <header className="page-head">
+      <div>
+        <h2>Chat</h2>
+        <p className="muted small">
+          Side questions, grounded in what the engine actually found. The agent can run tools —
+          every call passes the same policy gate as a worker, and an ask waits for your decision here.
+          Chat never writes the exploration graph.
+        </p>
+      </div>
+    </header>
+  );
+
+  return (
+    <>
+      {header}
+      {error && <div className="panel err mono small" style={{ marginBottom: 14 }}>{error}</div>}
+      <div style={{ display: "grid", gridTemplateColumns: "260px minmax(0,1fr)", gap: 16, alignItems: "start" }}>
+        {/* sessions */}
+        <div className="panel panel-pad">
+          <button className="btn-primary" style={{ width: "100%" }} onClick={() => void newChat()}>+ New chat</button>
+          <label className="small muted" style={{ display: "flex", gap: 6, alignItems: "center", margin: "10px 0 6px" }}>
+            <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+            show archived
+          </label>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            {sessions.length === 0 && <p className="empty-note small">No sessions yet.</p>}
+            {sessions.map((s) => (
+              <div
+                key={s.id}
+                className="intel-row"
+                style={{ cursor: "pointer", background: s.id === activeId ? "var(--panel-2, rgba(127,127,127,.12))" : undefined }}
+                onClick={() => setActiveId(s.id)}
+              >
+                <div className="intel-main" style={{ minWidth: 0 }}>
+                  <span className="intel-value" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.title}</span>
+                  <span className="mono small muted">{s.created_at ? new Date(s.created_at).toLocaleString() : ""}</span>
+                </div>
+                <div style={{ display: "flex", gap: 4 }}>
+                  <button className="btn-secondary small" title={s.archived ? "unarchive" : "archive"} onClick={(e) => { e.stopPropagation(); void archive(s); }}>
+                    {s.archived ? "↩" : "🗄"}
+                  </button>
+                  <button className="btn-secondary small" title="delete" onClick={(e) => { e.stopPropagation(); void remove(s); }}>✕</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* transcript + composer */}
+        <div className="panel" style={{ display: "flex", flexDirection: "column", height: 560 }}>
+          <div ref={transcriptRef} style={{ flex: 1, overflowY: "auto", padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+            {messages.length === 0 && liveEvents.length === 0 && (
+              <p className="empty-note">Pick a session and ask something — e.g. "what did you find on the login page?"</p>
+            )}
+            {messages.map((m) => (
+              <ChatBubble key={m.id} role={m.role} body={m.body} />
+            ))}
+            {liveEvents.map((ev, i) => (
+              ev.kind === "answer"
+                ? <ChatBubble key={"live-" + i} role="assistant" body={ev.text} />
+                : (
+                  <div
+                    key={"live-" + i}
+                    className="mono small"
+                    style={{
+                      alignSelf: "flex-start", maxWidth: "90%",
+                      background: ev.kind === "error" ? "var(--err-bg, rgba(200,60,60,.15))" : ev.kind === "waiting" ? "var(--warn-bg, rgba(220,180,60,.15))" : "var(--panel-2, rgba(127,127,127,.12))",
+                      borderRadius: 8, padding: "6px 10px",
+                    }}
+                  >
+                    {ev.kind === "waiting" ? "⏳ " : ev.kind === "error" ? "✖ " : "🔧 "}{ev.text}
+                  </div>
+                )
+            ))}
+            {pending.map((p) => (
+              <div key={p.id} className="panel panel-pad" style={{ alignSelf: "stretch", border: "1px solid var(--warn, #c90)" }}>
+                <div className="mono small">🔒 approval needed: <b>{p.tool}</b></div>
+                {p.rendered && <div className="mono small muted" style={{ marginTop: 4, wordBreak: "break-all" }}>{p.rendered}</div>}
+                {p.reason && <div className="small muted" style={{ marginTop: 4 }}>{p.reason}</div>}
+                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                  <button className="btn-primary small" onClick={() => void decide(p.id, true)}>Approve</button>
+                  <button className="btn-secondary small" onClick={() => void decide(p.id, false)}>Deny</button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{ borderTop: "1px solid var(--line)", padding: 12, display: "flex", gap: 8 }}>
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
+              placeholder={activeId ? "Ask about findings, traces, assets — or tell the agent to run a tool…" : "Create or pick a session first"}
+              disabled={!activeId || stream.phase === "streaming"}
+              rows={2}
+              style={{ flex: 1, resize: "vertical" }}
+            />
+            {stream.phase === "streaming" || stream.phase === "waiting-approval" ? (
+              <button className="btn-secondary" onClick={() => void cancel()}>Stop</button>
+            ) : (
+              <button className="btn-primary" onClick={() => void send()} disabled={!draft.trim() || !activeId}>Send</button>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ChatBubble({ role, body }: { role: string; body: string }) {
+  if (role === "tool") {
+    const [head, ...rest] = body.split("\n");
+    return (
+      <details className="mono small" style={{ alignSelf: "flex-start", maxWidth: "90%", background: "var(--panel-2, rgba(127,127,127,.12))", borderRadius: 8, padding: "6px 10px" }}>
+        <summary style={{ cursor: "pointer" }}>🔧 {head}</summary>
+        <div className="muted" style={{ marginTop: 6, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{rest.join("\n")}</div>
+      </details>
+    );
+  }
+  const mine = role === "user";
+  return (
+    <div
+      className="small"
+      style={{
+        alignSelf: mine ? "flex-end" : "flex-start",
+        maxWidth: "85%",
+        background: mine ? "var(--acc-bg, rgba(80,140,255,.18))" : "var(--panel-2, rgba(127,127,127,.12))",
+        borderRadius: 10,
+        padding: "8px 12px",
+        whiteSpace: "pre-wrap",
+        wordBreak: "break-word",
+      }}
+    >
+      {body}
+    </div>
+  );
+}

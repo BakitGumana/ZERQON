@@ -37,6 +37,10 @@ type V2Deps struct {
 	// LLM holds the profile registry (G2.1): named provider endpoints with
 	// sealed keys, an active star and health probes.
 	LLM storage.LLMProfileStore
+	// Chat holds the HITL chat sessions (G4.1). The run loop builds its
+	// pipeline per turn so rule edits apply immediately, but it always
+	// shares Approvals — one operator decision wakes every blocked caller.
+	Chat storage.ChatStore
 }
 
 // v2 returns the injected deps or nil (v2 endpoints then report 503).
@@ -52,6 +56,7 @@ func (s *Server) registerV2(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/tasks/{id}/traffic", s.v2Traffic)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/events", s.v2Events)
 	s.registerGraphRoutes(mux)
+	s.registerChat(mux)
 	s.registerApprovals(mux)
 	s.registerTraffic(mux)
 	s.registerLLMProfiles(mux)

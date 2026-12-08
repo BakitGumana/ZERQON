@@ -28,6 +28,7 @@ import { LLMScreen } from "./screens/llm";
 import { LogsScreen } from "./screens/logs";
 import { AgentRegistryScreen } from "./screens/agentregistry";
 import { GraphScreen } from "./screens/graph";
+import { ChatScreen } from "./screens/chat";
 import { WorkspacesScreen } from "./screens/workspaces";
 import { ExportScreen } from "./screens/export";
 import { Toasts, showToast } from "./components/toast";
@@ -1337,6 +1338,7 @@ export default function App() {
         {screen === "traffic" && <TrafficScreen />}
         {screen === "llm" && <LLMScreen />}
         {screen === "coverage" && <GraphScreen />}
+        {screen === "chat" && <ChatScreen />}
         {screen === "logs" && <LogsScreen />}
         {screen === "agentregistry" && <AgentRegistryScreen />}
 

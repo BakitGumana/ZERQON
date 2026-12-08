@@ -1,0 +1,328 @@
+package agent
+
+// The HITL chat agent (gap-closure G4.2): one conversation turn loop over
+// the llmpool provider chain, with the P5 toolset behind the single policy
+// pipeline (invariant 6 — chat can trigger approvals exactly like a worker).
+//
+// Protocol: llmpool speaks plain completions, so tool calling rides a JSON
+// contract — the model replies with exactly one object, either
+//   {"answer": "..."}                        — final text for the operator
+//   {"tool": name, "args": {...}, "why": "..."} — one tool call to run
+// Anything unparseable is treated as the answer (resilient to model drift).
+//
+// Invariant 1 applies verbatim: chat never writes the exploration graph. It
+// reads findings/graph/traces for grounding and runs tools; the planner
+// stays the only intent generator.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/llmpool"
+	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/tools"
+)
+
+// ChatEvent is what the SSE stream relays for one user message.
+type ChatEvent struct {
+	Type    string `json:"type"` // tool_call|tool_result|approval_pending|answer|error
+	Tool    string `json:"tool,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	Body    string `json:"body,omitempty"`
+	// Pending marks a call that is (still) blocked on an operator decision.
+	Pending bool `json:"pending,omitempty"`
+}
+
+// ChatToolExecutor runs one gated tool call. The production adapter wraps
+// the policy pipeline; tests fake it.
+type ChatToolExecutor interface {
+	Execute(ctx context.Context, call *policy.Call) (*policy.Result, error)
+}
+
+// PipelineTools adapts the policy pipeline to the chat loop (the chat
+// sibling of orchestrator.PolicyTools). Declines come back as normal tool
+// results so the model sees WHY nothing ran.
+type PipelineTools struct {
+	Pipe *policy.Pipeline
+}
+
+// Execute runs the call through the full gate sequence.
+func (t *PipelineTools) Execute(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+	if t.Pipe == nil {
+		return nil, fmt.Errorf("policy: no pipeline wired")
+	}
+	return t.Pipe.Execute(ctx, &policy.Request{Call: call})
+}
+
+// ChatAgent runs the loop.
+type ChatAgent struct {
+	Pool       *llmpool.Pool
+	Exec       ChatToolExecutor
+	Registry   *tools.Registry // model-facing catalog
+	MaxTurns   int             // per user message; default 6
+	MaxHistory int             // transcript messages kept verbatim; default 24
+}
+
+const (
+	chatDefaultMaxTurns   = 6
+	chatDefaultMaxHistory = 24
+	chatMaxTokens         = 1024
+	// chatPendingAfter is how long a tool call may run before the stream
+	// reports it as possibly waiting on an operator. In-process tools
+	// finish faster than this; an ask blocks until decided.
+	chatPendingAfter = 750 * time.Millisecond
+)
+
+// chatSystemPrompt pins the contract. The graph-write prohibition is a
+// code-level invariant; the prompt mirrors it so the model stops asking.
+func chatSystemPrompt(toolCatalog string) string {
+	return `You are the ZERQON chat agent: the operator's side-question partner.
+You answer from what the engine found (findings, graph, traces) and may run
+tools. You NEVER create goals or intents and never write the exploration
+graph — the planner is the only intent generator.
+
+Tools you may call (one per turn):
+` + toolCatalog + `
+To call a tool reply with exactly one JSON object, no prose:
+  {"tool":"<name>","args":{...},"why":"one sentence"}
+To answer the operator reply with exactly one JSON object, no prose:
+  {"answer":"your reply, markdown allowed"}
+Answer from evidence. Cite specific findings or traces when you have them.
+If the evidence does not cover the question, say so plainly.`
+}
+
+// chatTranscript renders the (compacted) history plus the new user message
+// as the completion prompt. Older rows collapse to one honest summary line
+// — the P1 traces-compaction approach, applied to chat.
+func chatTranscript(history []ChatTurnRecord, userMsg string) string {
+	const marker = "…%d earlier messages omitted…"
+	var b strings.Builder
+	b.WriteString("Conversation so far:\n")
+	if len(history) > chatDefaultMaxHistory {
+		fmt.Fprintf(&b, marker+"\n", len(history)-chatDefaultMaxHistory)
+		history = history[len(history)-chatDefaultMaxHistory:]
+	}
+	for _, t := range history {
+		switch t.Role {
+		case "user":
+			fmt.Fprintf(&b, "operator: %s\n", oneLine(t.Body))
+		case "assistant":
+			fmt.Fprintf(&b, "you: %s\n", oneLine(t.Body))
+		case "tool":
+			fmt.Fprintf(&b, "tool result: %s\n", oneLine(t.Body))
+		}
+	}
+	fmt.Fprintf(&b, "\noperator: %s\n\nReply with exactly one JSON object now.", oneLine(userMsg))
+	return b.String()
+}
+
+type ChatTurnRecord struct {
+	Role string
+	Body string
+}
+
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 400 {
+		s = s[:397] + "…"
+	}
+	return s
+}
+
+// extractChatReply pulls the first JSON object out of the completion.
+func extractChatReply(text string) (json.RawMessage, bool) {
+	start := strings.Index(text, "{")
+	if start < 0 {
+		return nil, false
+	}
+	depth := 0
+	inStr := false
+	esc := false
+	for i := start; i < len(text); i++ {
+		c := text[i]
+		if inStr {
+			if esc {
+				esc = false
+			} else if c == '\\' {
+				esc = true
+			} else if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return json.RawMessage(text[start : i+1]), true
+			}
+		}
+	}
+	return nil, false
+}
+
+// chatReply is the model's parsed decision.
+type chatReply struct {
+	Answer string          `json:"answer"`
+	Tool   string          `json:"tool"`
+	Args   json.RawMessage `json:"args"`
+	Why    string          `json:"why"`
+}
+
+// Run processes one user message against the session history. It emits
+// stream events and returns the final answer text (the caller persists the
+// assistant/tool messages).
+func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg string, emit func(ChatEvent)) (string, error) {
+	if c.Pool == nil {
+		return "", fmt.Errorf("chat: no provider pool wired")
+	}
+	maxTurns := c.MaxTurns
+	if maxTurns <= 0 {
+		maxTurns = chatDefaultMaxTurns
+	}
+	maxHistory := c.MaxHistory
+	if maxHistory <= 0 {
+		maxHistory = chatDefaultMaxHistory
+	}
+
+	catalog := ""
+	if c.Registry != nil {
+		catalog = string(c.Registry.Describe())
+	}
+	system := chatSystemPrompt(catalog)
+
+	// local history copy grows with tool turns inside this Run
+	conv := append([]ChatTurnRecord(nil), history...)
+
+	for turn := 0; turn < maxTurns; turn++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if len(conv) > maxHistory+maxTurns+4 {
+			conv = conv[len(conv)-maxHistory-maxTurns-4:]
+		}
+		resp, err := c.Pool.Complete(ctx, &llmpool.Request{
+			System:    system,
+			Prompt:    chatTranscript(conv, userMsg),
+			MaxTokens: chatMaxTokens,
+		})
+		if err != nil {
+			return "", err
+		}
+
+		var reply chatReply
+		if raw, ok := extractChatReply(resp.Text); ok {
+			_ = json.Unmarshal(raw, &reply)
+		}
+		if reply.Tool == "" {
+			ans := strings.TrimSpace(reply.Answer)
+			if ans == "" {
+				ans = strings.TrimSpace(resp.Text) // model drift: the raw text IS the answer
+			}
+			emit(ChatEvent{Type: "answer", Body: ans})
+			return ans, nil
+		}
+
+		// tool turn: emit, run through the gate, report
+		call := &policy.Call{Tool: reply.Tool, Args: reply.Args}
+		if err := c.fillCall(call, reply.Args); err != nil {
+			body := "tool error: " + err.Error()
+			emit(ChatEvent{Type: "tool_result", Tool: reply.Tool, Body: body, Summary: "error"})
+			conv = append(conv, ChatTurnRecord{Role: "tool", Body: body})
+			continue
+		}
+		emit(ChatEvent{Type: "tool_call", Tool: call.Tool, Summary: call.Render()})
+
+		res, err := c.execWithPending(ctx, call, emit)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			// the tool itself failed (bad args, transport, ...): the model
+			// sees the error and adapts — a tool failure is not a chat failure
+			body := "tool error: " + err.Error()
+			emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: body, Summary: "error"})
+			conv = append(conv,
+				ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
+				ChatTurnRecord{Role: "tool", Body: body})
+			continue
+		}
+		body := res.Framed
+		if res.DeclinedBy != "" {
+			body = "declined by " + res.DeclinedBy + ": " + res.Reason
+		}
+		emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: oneLine(body), Summary: fmt.Sprintf("exit=%d bytes=%d", res.ExitCode, len(res.Output))})
+		conv = append(conv,
+			ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
+			ChatTurnRecord{Role: "tool", Body: oneLine(body)})
+	}
+	emit(ChatEvent{Type: "error", Body: fmt.Sprintf("gave up after %d turns without an answer", maxTurns)})
+	return "", fmt.Errorf("chat: no answer after %d turns", maxTurns)
+}
+
+// fillCall maps the model's args onto the pipeline Call shape (URL/command),
+// mirroring orchestrator.toolArgs.
+func (c *ChatAgent) fillCall(call *policy.Call, args json.RawMessage) error {
+	if len(args) == 0 {
+		return nil
+	}
+	var a struct {
+		Command []string `json:"command"`
+		URL     string   `json:"url"`
+		Method  string   `json:"method"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return fmt.Errorf("unparseable args: %w", err)
+	}
+	call.URL = a.URL
+	call.Command = a.Command
+	if c.Registry != nil {
+		if entry, ok := c.Registry.Get(call.Tool); ok && entry.InProcess {
+			call.InProcess = true
+		}
+	}
+	return nil
+}
+
+// execWithPending runs the gated call; if it is still running after
+// chatPendingAfter it reports approval_pending once and keeps waiting. An
+// ask blocks inside ConsoleApprovals until the operator decides — the
+// console's approvals queue is the card.
+func (c *ChatAgent) execWithPending(ctx context.Context, call *policy.Call, emit func(ChatEvent)) (*policy.Result, error) {
+	type outcome struct {
+		res *policy.Result
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := c.Exec.Execute(ctx, call)
+		done <- outcome{res, err}
+	}()
+	timer := time.NewTimer(chatPendingAfter)
+	defer timer.Stop()
+	pending := false
+	for {
+		select {
+		case out := <-done:
+			if out.err != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return out.res, out.err
+		case <-timer.C:
+			if !pending {
+				pending = true
+				emit(ChatEvent{Type: "tool_call", Tool: call.Tool, Pending: true, Summary: "waiting for an operator decision (see Approvals, pending)"})
+			}
+			timer.Reset(chatPendingAfter)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}

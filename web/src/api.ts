@@ -1395,6 +1395,31 @@ export const api = {
   graphExploration: (taskId: string) => req<GraphExploration>(`/api/v2/tasks/${taskId}/graph/exploration`),
   graphCoverage: (taskId: string) => req<GraphCoverage>(`/api/v2/tasks/${taskId}/graph/coverage`),
   taskTraces: (taskId: string, limit = 200) => req<{ traces: GraphTrace[] }>(`/api/v2/tasks/${taskId}/traces?limit=${limit}`),
+
+  // ---- chat stack (G4) ----
+  chatSessions: (archived = false) => req<ChatSession[]>(`/api/v2/chat/sessions${archived ? "?archived=1" : ""}`),
+  createChatSession: (title?: string) =>
+    req<ChatSession>("/api/v2/chat/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: title ?? "" }),
+    }),
+  updateChatSession: (id: string, p: { title?: string; archived?: boolean }) =>
+    req<ChatSession>(`/api/v2/chat/sessions/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(p),
+    }),
+  deleteChatSession: (id: string) => req<{ ok: boolean }>(`/api/v2/chat/sessions/${id}`, { method: "DELETE" }),
+  chatMessages: (id: string) => req<ChatMessage[]>(`/api/v2/chat/sessions/${id}/messages`),
+  chatCancel: (id: string) =>
+    req<{ ok: boolean }>(`/api/v2/chat/sessions/${id}/cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }),
+  // sendChatMessage streams the SSE run; the screen consumes res.body raw.
+  chatSendURL: (id: string) => authedURL(`/api/v2/chat/sessions/${id}/messages`),
 };
 
 export type LogEntry = {
@@ -1500,4 +1525,31 @@ export type GraphTrace = {
   tool?: string;
   payload?: unknown;
   created_at: string;
+};
+
+// ---- Chat stack (G4, v2 engine) ----
+
+export type ChatSession = {
+  id: string;
+  workspace_id?: string;
+  title: string;
+  archived: boolean;
+  created_at?: string | null;
+};
+
+export type ChatMessage = {
+  id: string;
+  session_id: string;
+  role: "user" | "assistant" | "system" | "tool";
+  body: string;
+  tokens: number;
+  created_at?: string | null;
+};
+
+export type ChatStreamEvent = {
+  type: "tool_call" | "tool_result" | "answer" | "error" | "done";
+  tool?: string;
+  summary?: string;
+  body?: string;
+  pending?: boolean;
 };

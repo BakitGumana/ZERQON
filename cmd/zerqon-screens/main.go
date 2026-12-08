@@ -27,6 +27,7 @@ var screens = []struct {
 	label string // "" = landing (pre-launch)
 }{
 	{"landing", ""},
+	{"chat", "Chat"},
 	{"dashboard", "Dashboard"},
 	{"scan", "New task"},
 	{"autonomous", "Autonomous"},
