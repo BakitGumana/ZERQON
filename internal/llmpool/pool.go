@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,9 @@ type Pool struct {
 }
 
 // New builds the chain, ordered by priority (stable for equal priorities).
+// The client timeout is generous by default: a local model processing a
+// long grounded prompt legitimately takes minutes. ZERQON_LLM_TIMEOUT
+// overrides it (Go duration, e.g. 30m).
 func New(profiles []Profile) *Pool {
 	ordered := append([]Profile(nil), profiles...)
 	for i := 1; i < len(ordered); i++ {
@@ -85,7 +89,18 @@ func New(profiles []Profile) *Pool {
 			ordered[j], ordered[j-1] = ordered[j-1], ordered[j]
 		}
 	}
-	return &Pool{profiles: ordered, client: &http.Client{Timeout: 120 * time.Second}}
+	return &Pool{profiles: ordered, client: &http.Client{Timeout: llmTimeout()}}
+}
+
+// llmTimeout is the per-completion HTTP timeout. Local inference on long
+// prompts is the slow path this default exists for.
+func llmTimeout() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("ZERQON_LLM_TIMEOUT")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	}
+	return 10 * time.Minute
 }
 
 // Profiles returns the ordered chain.
