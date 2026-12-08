@@ -328,11 +328,11 @@ func TestBase44DropsSPARouterShape(t *testing.T) {
 	if !hasAPIShape([]string{"/api/apps/x/entities/User?limit=1"}) {
 		t.Fatal("api shape should be detected")
 	}
-	got := dropRouterShape([]string{
+	got := dropPrefix([]string{
 		"/apps/8af9/entities/User/me",
 		"/api/apps/8af9/entities/User?limit=1",
 		"/api/v1/items",
-	})
+	}, "/apps/")
 	want := []string{"/api/apps/8af9/entities/User?limit=1", "/api/v1/items"}
 	if len(got) != len(want) {
 		t.Fatalf("dropRouterShape %v, want %v", got, want)

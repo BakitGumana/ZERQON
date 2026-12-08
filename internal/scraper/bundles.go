@@ -199,23 +199,20 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 	r.appID = appID
 
 	fingerprint = detectFingerprint(origins, allPaths)
-	// candidates: fingerprint-derived entity paths + RESOLVED templates +
+	// candidates: adapter-derived entity paths + RESOLVED templates +
 	// concrete path-shaped literals. Raw `${...}` templates are never
 	// probed as-is (25 garbage GETs on target.example taught that):
 	// the first placeholder is resolved with the discovered app id when
 	// one exists, and templates that stay unresolved are dropped.
-	derived := deriveAPIPaths(fingerprint, entityNames, appID, allPaths, r.headPrefixesSnapshot())
+	derived := deriveFor(fingerprint, appID, entityNames, allPaths, r.headPrefixesSnapshot())
 	resolved := resolveTemplates(allPaths, appID)
 	concrete := pathShaped(allPaths)
-	// on base44 the backend mounts under /api/apps/ — /apps/{id}/... GETs
-	// are the SPA router's HTML fallback (200 + index.html). The API mount
-	// is proven two ways: an /api/apps/ literal in the bundle, OR a head
-	// prefix starting with /api/ (the analytics beacon /api/app-logs/...
-	// names the live mount — scrubbed-target hid exactly that).
-	apiMounted := hasAPIShape(derived) || headPrefixesMountAPI(r.headPrefixesSnapshot())
-	if fingerprint == "base44" && apiMounted {
-		resolved = dropRouterShape(resolved)
-		concrete = dropRouterShape(concrete)
+	// router-fallback drop: when the adapter's grammar speaks the API
+	// mount, the /apps/{id}/... router shape only produces SOFT_404s
+	g := grammarFor(fingerprint)
+	if g != nil && g.pathShape != "" && hasAPIShape(derived) {
+		resolved = dropPrefix(resolved, g.pathShape)
+		concrete = dropPrefix(concrete, g.pathShape)
 	}
 	candidates = append(append(derived, resolved...), concrete...)
 	return candidates, fingerprint
@@ -386,12 +383,11 @@ func hasAPIShape(candidates []string) bool {
 	return false
 }
 
-// dropRouterShape removes /apps/{id}/... paths — on base44 these hit the
-// SPA router's HTML fallback, not the API.
-func dropRouterShape(vals []string) []string {
+// dropPrefix removes paths starting with mount (the router-fallback drop).
+func dropPrefix(vals []string, mount string) []string {
 	out := make([]string, 0, len(vals))
 	for _, v := range vals {
-		if !strings.HasPrefix(v, "/apps/") {
+		if !strings.HasPrefix(v, mount) {
 			out = append(out, v)
 		}
 	}

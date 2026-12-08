@@ -8,6 +8,7 @@ package scraper
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
@@ -274,3 +277,31 @@ func readZip(f *zip.File) ([]byte, error) {
 	return io.ReadAll(rc)
 }
 
+
+// stageConfig in isolation: the config oracle is probed and recorded even
+// when nothing else runs.
+func TestStageConfigBase44Isolated(t *testing.T) {
+	srv := newBase44Fixture()
+	defer srv.Close()
+	st := testScraperStore(t)
+	cs := &core.ScanSettings{Target: srv.URL, Rate: 500, Timeout: 10}
+	client, err := httpclient.New(cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Run{id: "scrape-config-1", store: st, target: srv.URL, host: strings.TrimPrefix(srv.URL, "http://"), anonClient: client, client: client, ctx: context.Background()}
+	// scrape_items FKs to scrapes: the parent row must exist
+	if err := st.CreateScrape(r.id, "default", srv.URL+"/", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	r.stat = Status{Status: "running"}
+	r.stageConfig("base44", "6a34c00b4eb734d581aac7ef")
+	items, _ := st.ListScrapeItems(r.id, "config")
+	if len(items) == 0 {
+		all, _ := st.ListScrapeItems(r.id, "")
+		t.Fatalf("no config item (all items: %d)", len(all))
+	}
+	if !strings.Contains(items[0].Data, "public_without_login") {
+		t.Fatalf("config data: %s", items[0].Data)
+	}
+}

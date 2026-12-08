@@ -138,32 +138,39 @@ func (r *Run) resolveAppID() string {
 	return ""
 }
 
-// stageConfig probes the detected stack's configuration endpoint. For base44
-// that is /api/apps/public/prod/public-settings/by-id/{appId} — one request
-// that announces whether the whole dataset is readable without login.
+// stageConfig probes the detected stack's configuration endpoint (the
+// grammar's config oracle): for base44 that is public-settings by app id —
+// one request that announces whether the whole dataset is readable without
+// login.
 func (r *Run) stageConfig(fingerprint, appID string) {
-	if fingerprint != "base44" || appID == "" || r.ctx.Err() != nil {
+	g := grammarFor(fingerprint)
+	if g == nil || g.configPath == nil || appID == "" || r.ctx.Err() != nil {
 		return
 	}
 	r.setStage("config")
 	u := mustURL(r.target)
-	u.Path = "/api/apps/public/prod/public-settings/by-id/" + appID
+	u.Path = g.configPath(appID)
 	probe, err := r.anonClient.Get(r.ctx, u.String(), r.acceptJSON())
 	if err != nil || probe.Status >= 400 {
 		return
 	}
 	r.addBytes(int64(len(probe.Body)))
 	settings := ""
-	if m := publicSettingsRe.FindStringSubmatch(probe.Body); m != nil {
-		settings = m[1]
+	if g.configField != "" {
+		var body map[string]any
+		if json.Unmarshal([]byte(probe.Body), &body) == nil {
+			if v, ok := body[g.configField].(string); ok {
+				settings = v
+			}
+		}
 	}
 	rec := map[string]any{
-		"app_id":          appID,
-		"url":             u.String(),
-		"public_settings": settings,
-		"body":            truncate(probe.Body, 400),
+		"app_id":     appID,
+		"url":        u.String(),
+		g.configField: settings,
+		"body":       truncate(probe.Body, 400),
 	}
-	if settings == "public_without_login" {
+	if settings == g.configOpenV {
 		rec["verdict"] = "OPEN: the API serves data without login; the UI wall is cosmetic"
 	}
 	_ = r.store.SaveScrapeItem(r.id, "config", u.String(), mustJSON(rec))
@@ -229,24 +236,20 @@ const dumpPageLimit = 200
 // collection makes the exposure worth a finding.
 var piiKeys = []string{"email", "first_name", "last_name", "full_name", "name", "phone", "student_no", "student_number", "share_token", "token"}
 
-// dumpOne walks one entity collection with the grammar's native paging
-// (base44: limit/skip), storing rows as scrape items and returning the row
-// count plus any PII fields seen. Idempotent storage and the row cap keep
-// the walk bounded; an identical page ends it early. A mid-walk 401 on the
-// authed walk means the session expired: reported, never silent.
-func (r *Run) dumpOne(cl *httpclient.Client, entitiesURL, entity string, cap int) (int64, []string, string) {
+// dumpOne walks one entity collection with the grammar's native paging,
+// storing rows as scrape items and returning the row count plus any PII
+// fields seen. Idempotent storage and the row cap keep the walk bounded; an
+// identical page ends it early. A mid-walk 401 on the authed walk means the
+// session expired: reported, never silent.
+func (r *Run) dumpOne(cl *httpclient.Client, g *Grammar, entitiesURL, entity string, cap int) (int64, []string, string) {
 	stored := int64(0)
 	pii := map[string]bool{}
 	prevSHA := ""
 	skip := 0
 	stopped := ""
 	for stored < int64(cap) && r.ctx.Err() == nil {
-		u := mustURL(entitiesURL)
-		q := u.Query()
-		q.Set("limit", fmt.Sprint(dumpPageLimit))
-		q.Set("skip", fmt.Sprint(skip))
-		u.RawQuery = q.Encode()
-		probe, err := cl.Get(r.ctx, u.String(), r.acceptJSON())
+		walkURL := pageParams(g, entitiesURL, skip, dumpPageLimit)
+		probe, err := cl.Get(r.ctx, walkURL, r.acceptJSON())
 		if err != nil {
 			break
 		}
@@ -324,7 +327,7 @@ func (r *Run) stageDump(apis []*APIPath, fingerprint string) {
 		if authedReadable && !anonReadable {
 			cl = r.client
 		}
-		if n, ok := r.probeCount(cl, entitiesURL); ok {
+		if n, ok := countFor(cl, grammarFor(fingerprint), entitiesURL); ok {
 			ap.Count = &n
 			if n > int64(r.opts.DumpCap) {
 				_ = r.store.SaveScrapeItem(r.id, "dump:"+entity, "sizing", mustJSON(map[string]any{
@@ -338,7 +341,7 @@ func (r *Run) stageDump(apis []*APIPath, fingerprint string) {
 		if u == nil {
 			continue
 		}
-		stored, pii, stopped := r.dumpOne(cl, u.String(), entity, r.opts.DumpCap)
+		stored, pii, stopped := r.dumpOne(cl, grammarFor(fingerprint), u.String(), entity, r.opts.DumpCap)
 		if stored == 0 {
 			continue
 		}
