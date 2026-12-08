@@ -249,6 +249,18 @@ func TestChatAgentNoPoolFailsClosed(t *testing.T) {
 	}
 }
 
+func TestChatAgentGroundingInEveryPrompt(t *testing.T) {
+	sp := newScriptedProvider(t, `{"answer":"cited"}`)
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: &fakeExecutor{}, Grounding: "GROUNDING (workspace: acme)\n- https://t.example [done] findings: high=2"}
+	if _, err := ca.Run(context.Background(), nil, "what did you find?", emitter(&events)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sp.lastPrompt(), "GROUNDING (workspace: acme)") {
+		t.Fatalf("grounding missing from the prompt:\n%s", sp.lastPrompt())
+	}
+}
+
 // TestChatAgentDeclinesCarryToModel proves a gate decline feeds back as a
 // tool result (the model must see WHY nothing ran), never as a hard error.
 func TestChatAgentDeclinesCarryToModel(t *testing.T) {

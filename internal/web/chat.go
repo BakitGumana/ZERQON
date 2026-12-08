@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/IloveSinigang666/zerqon/internal/agent"
@@ -175,7 +176,8 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 	}
 	st := deps.Chat
 	sessionID := r.PathValue("id")
-	if _, err := st.GetSession(r.Context(), sessionID); err != nil {
+	session, err := st.GetSession(r.Context(), sessionID)
+	if err != nil {
 		s.chatErr(w, err)
 		return
 	}
@@ -195,6 +197,11 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// the just-persisted user message is passed to the agent separately as
+	// userMsg — drop it from the history so the prompt does not repeat it
+	if n := len(history); n > 0 && history[n-1].ID == user.ID {
+		history = history[:n-1]
 	}
 
 	runCtx, cancel := context.WithCancel(r.Context())
@@ -225,7 +232,7 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	answer, runErr := s.runChatTurn(runCtx, deps, sessionID, history, b.Body, emit)
+	answer, runErr := s.runChatTurn(runCtx, deps, session, history, b.Body, emit)
 	if runErr != nil && runCtx.Err() == nil {
 		ev, _ := json.Marshal(agent.ChatEvent{Type: "error", Body: runErr.Error()})
 		fmt.Fprintf(w, "data: %s\n\n", ev)
@@ -247,10 +254,11 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 }
 
 // runChatTurn assembles the run's moving parts: the provider pool from the
-// LLM profile registry, and the single-gate pipeline (fresh rules so rule
-// edits apply immediately; ConsoleApprovals is shared so an operator's
-// decision wakes the blocked tool call exactly like it does for the engine).
-func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, sessionID string, history []storage.ChatMessage, userMsg string, emit func(agent.ChatEvent)) (string, error) {
+// LLM profile registry, the single-gate pipeline (fresh rules so rule edits
+// apply immediately; ConsoleApprovals is shared so an operator's decision
+// wakes the blocked tool call exactly like it does for the engine), and the
+// workspace grounding that ties "the site" to real scans and findings.
+func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage.ChatSession, history []storage.ChatMessage, userMsg string, emit func(agent.ChatEvent)) (string, error) {
 	if deps.LLM == nil {
 		return "", fmt.Errorf("no LLM profile registry wired (PostgreSQL required)")
 	}
@@ -262,6 +270,14 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, sessionID string
 	reg, err := tools.Standard()
 	if err != nil {
 		return "", fmt.Errorf("tool registry: %w", err)
+	}
+
+	// the findings tool: the agent's read-only window into the operator's
+	// scan history (needs the v1 store; nil in some tests = no tool)
+	if s.Store != nil {
+		if err := reg.Register(&findingsTool{st: s.Store, workspaceID: session.WorkspaceID}, true); err != nil {
+			return "", fmt.Errorf("findings tool: %w", err)
+		}
 	}
 
 	// interception rules: loaded fresh per turn so the Rules screen applies
@@ -300,6 +316,151 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, sessionID string
 	for _, m := range history {
 		turns = append(turns, agent.ChatTurnRecord{Role: m.Role, Body: m.Body})
 	}
-	chatAgent := &agent.ChatAgent{Pool: pool, Exec: &agent.PipelineTools{Pipe: pipe}, Registry: reg}
+	chatAgent := &agent.ChatAgent{
+		Pool: pool, Exec: &agent.PipelineTools{Pipe: pipe}, Registry: reg,
+		Grounding: s.chatGrounding(session),
+	}
 	return chatAgent.Run(ctx, turns, userMsg, emit)
+}
+
+// chatGrounding renders the workspace + recent scans + findings summary the
+// agent sees on every completion. It is what lets "the login page" resolve
+// to a real scan when the history holds many. Nil-store safe (tests).
+func (s *Server) chatGrounding(session *storage.ChatSession) string {
+	if s.Store == nil || session == nil {
+		return ""
+	}
+	var b strings.Builder
+	wsName := ""
+	if session.WorkspaceID != "" {
+		if ws, err := s.Store.GetWorkspace(session.WorkspaceID); err == nil {
+			wsName = ws.Name
+		}
+	}
+
+	// recent scans: the workspace's when bound, else the newest overall —
+	// stated honestly either way
+	scans, err := s.Store.ListWorkspaceScans(session.WorkspaceID, 5)
+	if err != nil || len(scans) == 0 {
+		scans, err = s.Store.ListScans(5)
+	}
+	if err != nil || len(scans) == 0 {
+		return ""
+	}
+	scope := ""
+	if wsName != "" {
+		scope = fmt.Sprintf("workspace: %s", wsName)
+	} else {
+		scope = "no workspace bound — grounded in the most recent scan"
+	}
+	fmt.Fprintf(&b, "GROUNDING (%s)\nrecent scans:", scope)
+	for _, sc := range scans {
+		fmt.Fprintf(&b, "\n- %s [%s] id=%s", sc.Target, sc.Status, sc.ID)
+		if len(sc.Counts) > 0 {
+			fmt.Fprintf(&b, " findings:")
+			for _, sev := range []string{"critical", "high", "medium", "low", "info"} {
+				if n := sc.Counts[sev]; n > 0 {
+					fmt.Fprintf(&b, " %s=%d", sev, n)
+				}
+			}
+		}
+	}
+
+	// findings of the newest scan, capped: the baseline the model cites
+	// without a tool round trip
+	latest := scans[0]
+	findings, err := s.Store.ListFindings(latest.ID)
+	if err != nil {
+		return b.String()
+	}
+	fmt.Fprintf(&b, "\nfindings in %s (newest scan):", latest.Target)
+	n := 0
+	for _, f := range findings {
+		if n >= 15 {
+			fmt.Fprintf(&b, "\n… and %d more (call the findings tool to list)", len(findings)-n)
+			break
+		}
+		fmt.Fprintf(&b, "\n- [%s][%s] %s — %s", f.Severity, f.Verdict, f.Title, f.Asset)
+		n++
+	}
+	if n == 0 {
+		b.WriteString("\n(no findings recorded)")
+	}
+	return b.String()
+}
+
+// findingsTool is the chat agent's read-only window into scan history
+// (G4.2 grounding, deep-lookup half): list or filter findings by scan and
+// title/asset substring. Reads only — it can never write the graph.
+type findingsTool struct {
+	st          *storage.Store
+	workspaceID string
+}
+
+func (f *findingsTool) Name() string     { return "findings" }
+func (f *findingsTool) Risk() tools.Risk { return tools.RiskRead }
+
+func (f *findingsTool) Describe() json.RawMessage {
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "scan_id": {"type": "string", "description": "scan to read; omit for the newest scan in the session's workspace"},
+    "q":       {"type": "string", "description": "substring filter over title and asset"},
+    "limit":   {"type": "integer", "description": "max findings returned (default 20)"}
+  }
+}`)
+}
+
+func (f *findingsTool) Run(ctx context.Context, env *tools.Env, args json.RawMessage) (*tools.Result, error) {
+	var a struct {
+		ScanID string `json:"scan_id"`
+		Q      string `json:"q"`
+		Limit  int    `json:"limit"`
+	}
+	if len(args) > 0 {
+		_ = json.Unmarshal(args, &a)
+	}
+	scanID := a.ScanID
+	target := ""
+	if scanID == "" {
+		latest, err := f.st.LatestWorkspaceScan(f.workspaceID)
+		if err != nil || latest == nil {
+			scans, serr := f.st.ListScans(1)
+			if serr != nil || len(scans) == 0 {
+				return &tools.Result{Summary: "no scans recorded", Output: []byte("no scans recorded")}, nil
+			}
+			latest = &scans[0]
+		}
+		scanID = latest.ID
+		target = latest.Target
+	} else if row, err := f.st.GetScan(scanID); err == nil && row != nil {
+		target = row.Target
+	}
+	findings, err := f.st.ListFindings(scanID)
+	if err != nil {
+		return nil, err
+	}
+	limit := a.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	type row struct {
+		Title    string `json:"title"`
+		Severity string `json:"severity"`
+		Verdict  string `json:"verdict"`
+		Asset    string `json:"asset"`
+	}
+	q := strings.ToLower(a.Q)
+	out := make([]row, 0, limit)
+	for _, fnd := range findings {
+		if q != "" && !strings.Contains(strings.ToLower(fnd.Title), q) && !strings.Contains(strings.ToLower(fnd.Asset), q) {
+			continue
+		}
+		out = append(out, row{Title: fnd.Title, Severity: string(fnd.Severity), Verdict: string(fnd.Verdict), Asset: fnd.Asset})
+		if len(out) >= limit {
+			break
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"scan_id": scanID, "target": target, "count": len(out), "findings": out})
+	return &tools.Result{Summary: fmt.Sprintf("%d findings for %s", len(out), target), Output: body}, nil
 }

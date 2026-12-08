@@ -160,7 +160,10 @@ export function ChatScreen() {
 
   const newChat = async () => {
     try {
-      const s = await api.createChatSession("New chat");
+      // bind to the active workspace: the agent's grounding (recent scans +
+      // findings summary) resolves "the site" against it
+      const ws = localStorage.getItem("zerqon.workspace") || "";
+      const s = await api.createChatSession("New chat", ws);
       await loadSessions();
       setActiveId(s.id);
     } catch (e) {

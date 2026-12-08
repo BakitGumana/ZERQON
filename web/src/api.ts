@@ -1412,11 +1412,11 @@ export const api = {
 
   // ---- chat stack (G4) ----
   chatSessions: (archived = false) => req<ChatSession[]>(`/api/v2/chat/sessions${archived ? "?archived=1" : ""}`),
-  createChatSession: (title?: string) =>
+  createChatSession: (title?: string, workspaceId?: string) =>
     req<ChatSession>("/api/v2/chat/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: title ?? "" }),
+      body: JSON.stringify({ title: title ?? "", workspace_id: workspaceId ?? "" }),
     }),
   updateChatSession: (id: string, p: { title?: string; archived?: boolean }) =>
     req<ChatSession>(`/api/v2/chat/sessions/${id}`, {

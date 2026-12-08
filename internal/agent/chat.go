@@ -64,6 +64,11 @@ type ChatAgent struct {
 	Registry   *tools.Registry // model-facing catalog
 	MaxTurns   int             // per user message; default 6
 	MaxHistory int             // transcript messages kept verbatim; default 24
+	// Grounding is the operator's real data (workspace, recent scans and
+	// their findings) injected into every completion. The chat tool call
+	// "findings" can read deeper; this block is the baseline awareness that
+	// answers "what did you find on <site>" without a lookup round trip.
+	Grounding string
 }
 
 const (
@@ -84,6 +89,12 @@ You answer from what the engine found (findings, graph, traces) and may run
 tools. You NEVER create goals or intents and never write the exploration
 graph — the planner is the only intent generator.
 
+The prompt may carry a GROUNDING block: the operator's workspace, recent
+scans and their real findings. When present, treat it as the source of truth
+about what was scanned and found — cite those specifics. When the operator
+names "the site" or "the login page", they mean the scans in the grounding
+block. For deeper lookups call the findings tool with a scan_id or a query.
+
 Tools you may call (one per turn):
 ` + toolCatalog + `
 To call a tool reply with exactly one JSON object, no prose:
@@ -94,12 +105,16 @@ Answer from evidence. Cite specific findings or traces when you have them.
 If the evidence does not cover the question, say so plainly.`
 }
 
-// chatTranscript renders the (compacted) history plus the new user message
-// as the completion prompt. Older rows collapse to one honest summary line
-// — the P1 traces-compaction approach, applied to chat.
-func chatTranscript(history []ChatTurnRecord, userMsg string) string {
+// chatTranscript renders the grounding block, the (compacted) history and
+// the new user message as the completion prompt. Older rows collapse to one
+// honest summary line — the P1 traces-compaction approach, applied to chat.
+func chatTranscript(grounding string, history []ChatTurnRecord, userMsg string) string {
 	const marker = "…%d earlier messages omitted…"
 	var b strings.Builder
+	if grounding != "" {
+		b.WriteString(grounding)
+		b.WriteString("\n\n")
+	}
 	b.WriteString("Conversation so far:\n")
 	if len(history) > chatDefaultMaxHistory {
 		fmt.Fprintf(&b, marker+"\n", len(history)-chatDefaultMaxHistory)
@@ -210,7 +225,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 		}
 		resp, err := c.Pool.Complete(ctx, &llmpool.Request{
 			System:    system,
-			Prompt:    chatTranscript(conv, userMsg),
+			Prompt:    chatTranscript(c.Grounding, conv, userMsg),
 			MaxTokens: chatMaxTokens,
 		})
 		if err != nil {
