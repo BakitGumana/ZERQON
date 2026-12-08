@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ChatMessage, type ChatSession, type PendingApproval } from "../api";
+import { Md } from "../md";
 
 // Chat (gap-closure G4.4): the operator's HITL console against the engine's
 // chat agent. Sessions on the left, transcript + composer on the right.
 // Tool calls stream in as chips (collapsed, expandable); an ask blocks the
-// run and surfaces an inline approval card fed by the G1.1 queue — deciding
+// run and surfaces an inline approval card fed by the G1.1 queue - deciding
 // there wakes the blocked call exactly like it does for a worker.
 
 type StreamState =
@@ -173,7 +174,7 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
       setStream({ phase: "idle" });
       setPending([]);
       await loadMessages(override?.sessionId ?? activeId);
-      // keep the run's live events visible when it ended badly — a silent
+      // keep the run's live events visible when it ended badly - a silent
       // empty transcript after a failed run is the worst outcome; they
       // clear on the next send
       setLiveEvents((evs) => (evs.some((e) => e.kind === "error") ? evs : []));
@@ -226,7 +227,7 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
       <div>
         <h2>Chat</h2>
         <p className="muted small">
-          Side questions, grounded in what the engine actually found. The agent can run tools —
+          Side questions, grounded in what the engine actually found. The agent can run tools -
           every call passes the same policy gate as a worker, and an ask waits for your decision here.
           Chat never writes the exploration graph.
         </p>
@@ -276,8 +277,8 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
             {messages.length === 0 && liveEvents.length === 0 && (
               <div className="chat-empty">
                 {activeId
-                  ? "Ask anything — the agent answers from this workspace's scans and findings, and can run tools."
-                  : "Pick a session on the left, or start a new one — e.g. \u201cwhat did you find on the login page?\u201d"}
+                  ? "Ask anything - the agent answers from this workspace's scans and findings, and can run tools."
+                  : "Pick a session on the left, or start a new one - e.g. \u201cwhat did you find on the login page?\u201d"}
               </div>
             )}
             {messages.map((m) => (
@@ -315,7 +316,7 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
                 }
               }}
               aria-label="chat composer"
-              placeholder={activeId ? "Ask about findings, traces, assets — or tell the agent to run a tool…" : "Create or pick a session first"}
+              placeholder={activeId ? "Ask about findings, traces, assets - or tell the agent to run a tool…" : "Create or pick a session first"}
               disabled={!activeId || stream.phase === "streaming"}
               rows={2}
               style={{ flex: 1, resize: "vertical" }}
@@ -345,5 +346,13 @@ function ChatBubble({ role, body }: { role: string; body: string }) {
   if (role === "system") {
     return <div className={`chat-bubble system${body.startsWith("error:") ? " error" : ""}`}>{body}</div>;
   }
-  return <div className={`chat-bubble ${role === "user" ? "user" : "assistant"}`}>{body}</div>;
+  // assistant answers carry markdown (bold, lists) - rendered, never raw
+  if (role === "assistant") {
+    return (
+      <div className="chat-bubble assistant">
+        <Md text={body} />
+      </div>
+    );
+  }
+  return <div className="chat-bubble user">{body}</div>;
 }

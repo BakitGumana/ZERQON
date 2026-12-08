@@ -500,7 +500,7 @@ function EvidenceDrawer({
         <button className="btn-tri" title="open this request in the Repeater workbench" onClick={() => onSendToRepeater(finding)}>⇥ Repeater</button>
         <button className="btn-tri" title="ask the local model to draft one test request (draft only - nothing is sent)" onClick={() => onSuggestPayload(finding)}>✦ Payload</button>
         {onAskChat && (
-          <button className="btn-tri" title="open a chat session about this finding — grounded in this workspace's scans" onClick={() => onAskChat(finding)}>Chat</button>
+          <button className="btn-tri" title="open a chat session about this finding - grounded in this workspace's scans" onClick={() => onAskChat(finding)}>Chat</button>
         )}
         <button className={`btn-tri confirm ${finding.triage_status === "confirmed" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "confirmed")}>Confirm</button>
         <button className={`btn-tri fp ${finding.triage_status === "false_positive" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "false_positive")}>FP</button>
@@ -527,7 +527,7 @@ export default function App() {
     initTheme();
   }, []);
 
-  // chat seed (G4): "Ask AI" on a finding creates a session scoped to it —
+  // chat seed (G4): "Ask AI" on a finding creates a session scoped to it -
   // titled after the finding, bound to the scan's workspace, with the
   // opening question pre-sent
   const [chatSeed, setChatSeed] = useState<{ title: string; workspaceId: string; message: string } | null>(null);
@@ -1546,7 +1546,7 @@ export default function App() {
                             <th className="sortable" onClick={() => { setSortKey("severity"); setSortDir(sortKey === "severity" && sortDir === 1 ? -1 : 1); }}>Severity{arrow("severity")}</th>
                             <th>Verdict</th>
                             <th className="sortable" onClick={() => { setSortKey("confidence"); setSortDir(sortKey === "confidence" && sortDir === 1 ? -1 : 1); }}>Confidence{arrow("confidence")}</th>
-                            <th className="sortable" title="advisory local-AI priority (1–5) - a second opinion, never the verdict" onClick={() => { setSortKey("ai"); setSortDir(sortKey === "ai" && sortDir === 1 ? -1 : 1); }}>AI{arrow("ai")}</th>
+                            <th className="sortable" title="advisory local-AI priority (1-5) - a second opinion, never the verdict" onClick={() => { setSortKey("ai"); setSortDir(sortKey === "ai" && sortDir === 1 ? -1 : 1); }}>AI{arrow("ai")}</th>
                             <th className="sortable" onClick={() => { setSortKey("title"); setSortDir(sortKey === "title" && sortDir === 1 ? -1 : 1); }}>Title{arrow("title")}</th>
                             <th className="sortable" onClick={() => { setSortKey("module"); setSortDir(sortKey === "module" && sortDir === 1 ? -1 : 1); }}>Module{arrow("module")}</th>
                           </tr>
@@ -1563,7 +1563,7 @@ export default function App() {
                               </td>
                               <td><SevChip sev={f.severity} /></td>
                               <td><VerdictBadge v={f.verdict} /></td>
-                              <td className="mono" title="calibrated 0–1: body difference + reproducibility + status delta blended with the module's prior - full breakdown in the Confidence tab">
+                              <td className="mono" title="calibrated 0-1: body difference + reproducibility + status delta blended with the module's prior - full breakdown in the Confidence tab">
                                 {Math.round(f.confidence * 100)}%
                               </td>
                               <td title={f.analysis ? `advisory only: ${f.analysis.assessment.replace("_", " ")} · ${f.analysis.model}${f.analysis.pass === "deep" ? " (deep)" : ""}` : "no AI annotation"}>
@@ -1602,7 +1602,7 @@ export default function App() {
                   setChatSeed({
                     title: "Finding: " + f.title,
                     workspaceId: openScan?.workspace_id || activeWs || "",
-                    message: `Tell me about this finding: "${f.title}" — severity ${f.severity}, verdict ${f.verdict}, on ${asset}. What did we catch here, what is the evidence, and what should I check next?`,
+                    message: `Tell me about this finding: "${f.title}" - severity ${f.severity}, verdict ${f.verdict}, on ${asset}. What did we catch here, what is the evidence, and what should I check next?`,
                   });
                   setSelected(null);
                   setScreen("chat");
@@ -1638,7 +1638,7 @@ export default function App() {
               </p>
               {payloadDraft.repeat && (
                 <div className="ribbon" style={{ marginTop: 8 }}>
-                  ≈ This draft repeats the request the scanner already sent{payloadDraft.variation ? " — see the stated reason below" : ""}. Treat it as a re-check, not a new test.
+                  ≈ This draft repeats the request the scanner already sent{payloadDraft.variation ? " - see the stated reason below" : ""}. Treat it as a re-check, not a new test.
                 </div>
               )}
               <div className="set-card-label">
