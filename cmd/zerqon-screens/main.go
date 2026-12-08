@@ -74,6 +74,14 @@ const navClickJS = `(() => {
   return "clicked:" + lbl;
 })()`
 
+// themeJS pins the palette before the SPA reads it: localStorage is the
+// stored preference, data-theme is what the CSS keys on.
+const themeJS = `(() => {
+  localStorage.setItem("zerqon.theme", %q);
+  document.documentElement.dataset.theme = %q;
+  return "theme:" + %q;
+})()`
+
 func main() {
 	if len(os.Args) < 3 {
 		fmt.Println("usage: zerqon-screens <baseURL-with-token> <outDir>")
@@ -86,11 +94,21 @@ func main() {
 		w, h int64
 		tag  string
 	}{
-		{1600, 900, "desktop"},
+		{1440, 900, "desktop"},
+		{1024, 768, "tablet"},
 		{390, 844, "mobile"},
 	} {
-		// fresh browser per viewport: a clean context guarantees each pass
-		// starts on the landing page
+		for _, theme := range []string{"dark", "light"} {
+			capturePass(base, outDir, vp.tag, vp.w, vp.h, theme)
+		}
+	}
+}
+
+// capturePass walks every screen in one viewport/theme combination.
+func capturePass(base, outDir, tag string, w, h int64, theme string) {
+	{
+		// fresh browser per pass: a clean context guarantees the landing
+		// page, and the theme rides localStorage before the SPA reads it
 		ctx, cancel := chromedp.NewExecAllocator(context.Background(),
 			append(chromedp.DefaultExecAllocatorOptions[:],
 				chromedp.Flag("headless", true),
@@ -99,7 +117,7 @@ func main() {
 			)...)
 		ctx, cancel2 := chromedp.NewContext(ctx)
 		ctx, cancel3 := context.WithTimeout(ctx, 10*time.Minute)
-		if _, err := chromedp.Run(ctx, chromedp.EmulateViewport(vp.w, vp.h)); err != nil {
+		if _, err := chromedp.Run(ctx, chromedp.EmulateViewport(w, h)); err != nil {
 			fmt.Println("viewport:", err)
 			os.Exit(1)
 		}
@@ -111,33 +129,54 @@ func main() {
 				if !launched {
 					if _, err := chromedp.Run(ctx, chromedp.Steps(
 						chromedp.Navigate(base),
-						chromedp.Sleep(1000*time.Millisecond),
+						chromedp.Sleep(700*time.Millisecond),
+					)); err != nil {
+						fmt.Printf("%s/%s launch: %v\n", tag, s.name, err)
+						break
+					}
+					if _, err := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf(themeJS, theme, theme, theme))); err != nil {
+						fmt.Printf("%s theme: %v\n", tag, err)
+					}
+					if _, err := chromedp.Run(ctx, chromedp.Steps(
+						chromedp.Sleep(300*time.Millisecond),
 						chromedp.Click(chromedp.CSS(".land-cta")),
 						chromedp.Sleep(800*time.Millisecond),
 					)); err != nil {
-						fmt.Printf("%s/%s launch: %v\n", vp.tag, s.name, err)
+						fmt.Printf("%s/%s click: %v\n", tag, s.name, err)
 						break
 					}
 					launched = true
 				}
 				res, err := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf(navClickJS, s.label)))
 				if err != nil || res != "clicked:"+s.label {
-					fmt.Printf("%s/%s nav: %v (%s)\n", vp.tag, s.name, err, res)
+					fmt.Printf("%s/%s nav: %v (%s)\n", tag, s.name, err, res)
 					continue
+				}
+			} else if theme == "light" {
+				// the landing shot needs the palette flipped too
+				if _, err := chromedp.Run(ctx, chromedp.Steps(
+					chromedp.Navigate(base),
+					chromedp.Sleep(700*time.Millisecond),
+				)); err != nil {
+					fmt.Printf("%s/landing nav: %v\n", tag, err)
+					continue
+				}
+				if _, err := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf(themeJS, theme, theme, theme))); err != nil {
+					fmt.Printf("%s/landing theme: %v\n", tag, err)
 				}
 			}
 			if _, err := chromedp.Run(ctx, chromedp.Steps(
 				chromedp.Sleep(900*time.Millisecond),
 			)); err != nil {
-				fmt.Printf("%s/%s: %v\n", vp.tag, s.name, err)
+				fmt.Printf("%s/%s: %v\n", tag, s.name, err)
 				continue
 			}
 			shot, err := chromedp.Run(ctx, chromedp.FullScreenshot(100))
 			if err != nil {
-				fmt.Printf("%s/%s shot: %v\n", vp.tag, s.name, err)
+				fmt.Printf("%s/%s shot: %v\n", tag, s.name, err)
 				continue
 			}
-			name := filepath.Join(outDir, fmt.Sprintf("%s-%s.png", vp.tag, s.name))
+			name := filepath.Join(outDir, fmt.Sprintf("%s-%s-%s.png", tag, theme, s.name))
 			if err := os.WriteFile(name, shot, 0o644); err != nil {
 				fmt.Println("write:", err)
 				continue

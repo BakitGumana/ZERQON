@@ -212,6 +212,11 @@ func (m *MemoryStore) UpsertAsset(ctx context.Context, candidate AssetCandidate)
 	return &cp, true, nil
 }
 
+func (m *MemoryStore) ListCompanies(_ context.Context) ([]core.Company, error) {
+	// the memory twin has no company table: tests seed assets directly
+	return nil, nil
+}
+
 func (m *MemoryStore) ListAssets(ctx context.Context, companyID string) ([]core.GraphAsset, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

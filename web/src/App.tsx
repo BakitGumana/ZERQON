@@ -6,6 +6,7 @@ import { Sidebar, type ScreenKey } from "./components/sidebar";
 import { useSidebar } from "./components/nav/sidebar-provider";
 import { Icon } from "./components/nav/icons";
 import { GO_SHORTCUTS } from "./navigation/sidebar";
+import { initTheme } from "./theme";
 import { ShortcutsModal } from "./components/shortcuts";
 import { DashboardScreen } from "./screens/dashboard";
 import { TargetScreen } from "./screens/target";
@@ -514,6 +515,12 @@ export default function App() {
   const [refresh, setRefresh] = useState(0);
   const scans = useScans(refresh);
   const [stats, setStats] = useState<Stats | null>(null);
+
+  // theme (G5): stored choice + live "system" tracking, before first paint
+  // of the palette matters
+  useEffect(() => {
+    initTheme();
+  }, []);
 
   useEffect(() => {
     api.stats().then(setStats).catch(() => setStats(null));

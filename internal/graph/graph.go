@@ -53,6 +53,7 @@ type Store interface {
 
 	UpsertAsset(ctx context.Context, candidate AssetCandidate) (*core.GraphAsset, bool, error)
 	ListAssets(ctx context.Context, companyID string) ([]core.GraphAsset, error)
+	ListCompanies(ctx context.Context) ([]core.Company, error)
 	LinkAnchor(ctx context.Context, nodeID, assetID string) error
 	ListAnchors(ctx context.Context, taskID string) (map[string][]string, error)
 

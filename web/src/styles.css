@@ -49,6 +49,35 @@
   --nav-hover: rgba(255, 255, 255, 0.055);
   --nav-active: rgba(212, 212, 216, 0.10);
 }
+/* ---- light theme (G5): same variable contract, daylight palette ---- */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f4f2;
+  --surface: #ffffff;
+  --border: #d8d8d4;
+  --text: #1d1d1b;
+  --muted: #63635e;
+  --primary: #3f3f46;
+  --primary-hover: #232327;
+  --on-primary: #fafafa;
+  --accent: #18181b;
+  --ok: #2f7d5c;
+  --crit: #b23a3a;
+  --high: #a35a1f;
+  --med: #8f7315;
+  --low: #33618f;
+  --info: #5a6b85;
+  --glass: rgba(255, 255, 255, 0.55);
+  --glass-rail: rgba(255, 255, 255, 0.68);
+  --glass-strong: rgba(255, 255, 255, 0.82);
+  --glass-float: rgba(255, 255, 255, 0.75);
+  --glass-soft: rgba(244, 244, 242, 0.6);
+  --glass-border: rgba(216, 216, 212, 0.9);
+  --glass-border-strong: rgba(29, 29, 27, 0.22);
+  --nav-hover: rgba(0, 0, 0, 0.05);
+  --nav-active: rgba(0, 0, 0, 0.09);
+  --shadow: 0 6px 18px rgba(0, 0, 0, 0.10);
+}
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body, #root { height: 100%; }
 body {
@@ -296,6 +325,26 @@ body::before {
 }
 .nav-user-ext { display: inline-flex; color: var(--muted); }
 .nav-user-sep { height: 1px; margin: 4px 2px; background: var(--glass-border); }
+.nav-user-section {
+  padding: 6px 8px 2px; font-size: 10.5px; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--muted);
+}
+.nav-user-themes { display: flex; gap: 4px; padding: 2px 4px 6px; }
+.nav-user-themes button {
+  flex: 1; padding: 4px 6px; border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm); background: transparent; color: var(--text);
+  font-size: 12px; cursor: pointer;
+}
+.nav-user-themes button:hover { background: rgba(123, 123, 123, .16); }
+.nav-user-themes button[aria-checked="true"] {
+  background: var(--nav-active); border-color: var(--glass-border-strong);
+  font-weight: 600;
+}
+.nav-user-companies { display: flex; flex-direction: column; gap: 2px; padding: 0 4px 4px; }
+.nav-user-company {
+  display: flex; align-items: center; gap: 7px; padding: 5px 8px;
+  font-size: 13px; color: var(--text); border-radius: var(--radius-sm);
+}
 
 /* collapsed rail: icon column, vertically stacked header */
 @media (min-width: 901px) {

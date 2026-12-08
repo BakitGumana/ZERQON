@@ -57,6 +57,7 @@ func (s *Server) registerV2(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/tasks/{id}/events", s.v2Events)
 	s.registerGraphRoutes(mux)
 	s.registerChat(mux)
+	s.registerCompanies(mux)
 	s.registerApprovals(mux)
 	s.registerTraffic(mux)
 	s.registerLLMProfiles(mux)

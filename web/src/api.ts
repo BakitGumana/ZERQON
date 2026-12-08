@@ -547,6 +547,10 @@ function authInit(init?: RequestInit): RequestInit {
   return merged;
 }
 
+// Mock preview (G5): the fixtures live in mock.ts; type-only import keeps
+// the dependency cycle harmless.
+import { mockFor, mockMode } from "./mock";
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   // The server's CSRF guard rejects every POST without an application/json
   // content type, including intentionally bodyless calls like "stop scan".
@@ -561,6 +565,13 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
       merged.body = merged.body ?? "{}";
     }
   }
+  // Mock preview mode (G5, inventory 185): ?mock=1 serves seeded fixtures
+  // with the same shapes as the v2 routes — the screenshot pass and UI
+  // demos run without an engine behind the console.
+  if (mockMode() && (init?.method ?? "GET") === "GET") {
+    const hit = mockFor<T>(url);
+    if (hit !== undefined) return hit;
+  }
   const sep = url.includes("?") ? "&" : "?";
   const r = await fetch(url + sep + tokenQS(), authInit(merged));
   if (!r.ok) {
@@ -569,6 +580,9 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   }
   return r.json() as Promise<T>;
 }
+
+// mockMode + mockFor live in mock.ts (fixtures for the G1–G4 read routes).
+// They are lazy-required here so api.ts stays the single fetch seam.
 
 // reqText is req for text endpoints (markdown previews, deltas) that must
 // NOT be JSON-parsed.
@@ -1420,6 +1434,9 @@ export const api = {
     }),
   // sendChatMessage streams the SSE run; the screen consumes res.body raw.
   chatSendURL: (id: string) => authedURL(`/api/v2/chat/sessions/${id}/messages`),
+
+  // ---- companies (G5, read-only grouping) ----
+  companies: () => req<Company[]>(`/api/v2/companies`),
 };
 
 export type LogEntry = {
@@ -1552,4 +1569,10 @@ export type ChatStreamEvent = {
   summary?: string;
   body?: string;
   pending?: boolean;
+};
+
+export type Company = {
+  id: string;
+  name: string;
+  created_at: string;
 };

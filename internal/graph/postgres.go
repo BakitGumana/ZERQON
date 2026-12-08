@@ -286,6 +286,25 @@ ORDER BY kind, key`
 	return out, rows.Err()
 }
 
+// ListCompanies returns the shared-asset groupings (read-only console view).
+func (p *PostgresStore) ListCompanies(ctx context.Context) ([]core.Company, error) {
+	rows, err := p.db.QueryContext(ctx,
+		`SELECT id, name, created_at FROM engine.companies ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	var out []core.Company
+	for rows.Next() {
+		var c core.Company
+		if err := rows.Scan(&c.ID, &c.Name, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 func (p *PostgresStore) LinkAnchor(ctx context.Context, nodeID, assetID string) error {
 	const q = `
 INSERT INTO engine.exploration_anchors (node_id, asset_id) VALUES ($1,$2)

@@ -2,7 +2,11 @@
 // that don't deserve a nav row (settings, shortcuts, collapse, source).
 
 import { useEffect, useRef, useState } from "react";
+import { api, type Company } from "../../api";
 import { Icon } from "./icons";
+import { getTheme, setTheme, type ThemeName } from "../../theme";
+
+const THEME_LABELS: Record<ThemeName, string> = { dark: "Dark", light: "Light", system: "System" };
 
 export function NavUser({
   compact,
@@ -18,7 +22,18 @@ export function NavUser({
   onToggleCollapsed: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState<ThemeName>(() => getTheme());
+  const [companies, setCompanies] = useState<Company[]>([]);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  // companies load once per menu open (read-only grouping; the switcher
+  // gains switching when per-company workspaces land)
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    api.companies().then((c) => { if (alive) setCompanies(c); }).catch(() => { /* v2 off */ });
+    return () => { alive = false; };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -63,6 +78,37 @@ export function NavUser({
 
       {open && (
         <div className="nav-user-menu" role="menu">
+          <div className="nav-user-sep" />
+          <div className="nav-user-section">Account</div>
+          {companies.length > 0 && (
+            <div className="nav-user-companies">
+              {companies.map((c) => (
+                <div key={c.id} className="nav-user-company" title="read-only grouping (assets + tasks)">
+                  <span className="nav-avatar-dot" aria-hidden="true" />
+                  <span>{c.name}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="nav-user-sep" />
+          <div className="nav-user-section">Theme</div>
+          <div className="nav-user-themes" role="group" aria-label="Theme">
+            {(["dark", "light", "system"] as ThemeName[]).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="menuitemradio"
+                aria-checked={current === t}
+                onClick={() => {
+                  setTheme(t);
+                  setCurrent(t);
+                }}
+              >
+                {THEME_LABELS[t]}
+              </button>
+            ))}
+          </div>
+          <div className="nav-user-sep" />
           <button type="button" role="menuitem" onClick={() => run(() => onGo("settings"))}>
             <span>Settings</span>
             <kbd>G G</kbd>
