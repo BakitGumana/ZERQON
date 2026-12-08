@@ -41,8 +41,10 @@ type APIPath struct {
 	Path      string      `json:"path"`
 	Code      int         `json:"code"`
 	Anon      string      `json:"anon"` // 200-data | 200-empty | 401 | 403 | 404 | not-json | err
+	Verdict   string      `json:"verdict,omitempty"` // OPEN | GATED | ABSENT | SOFT_404 | THROTTLED | ERROR
 	Authed    string      `json:"authed,omitempty"`
 	Schema    *Schema     `json:"schema,omitempty"`
+	Count     *int64      `json:"count,omitempty"` // /count oracle (base44 grammar)
 	Params    []string    `json:"params_confirmed,omitempty"`
 	Allow     string      `json:"allow,omitempty"` // OPTIONS Allow header (opt-in probe)
 	ProbePlan *WriteProbe `json:"write_probe,omitempty"`
@@ -57,19 +59,22 @@ const (
 )
 
 // stageAPIs walks same-host API candidates: one GET per path, status
-// taxonomy, schema capture from the first record, tiny param probes, the
-// anon-vs-authed permission map, the opt-in OPTIONS probe, and — never
-// executed — the write-probe plan.
-func (r *Run) stageAPIs(candidates []string, fingerprint string) {
+// taxonomy + reconn verdict, schema capture from the first record, tiny
+// param probes, the anon-vs-authed permission map, the opt-in OPTIONS
+// probe, and — never executed — the write-probe plan. Returns the walked
+// paths for the dump stage.
+func (r *Run) stageAPIs(candidates []string, fingerprint string) []*APIPath {
 	r.setStage("apis")
 	if len(candidates) == 0 {
-		return
+		return nil
 	}
 
-	// dedupe + resolve + same-host filter + cap
+	// dedupe + resolve + same-host filter + cap; head-intel prefixes join
+	// the candidate pool (the beacon that names the live /api/ mount)
 	base := mustURL(r.target)
 	seen := map[string]bool{}
 	var paths []*url.URL
+	candidates = append(candidates, r.headPrefixesSnapshot()...)
 	for _, c := range candidates {
 		if len(paths) >= maxAPIPaths {
 			break
@@ -87,7 +92,7 @@ func (r *Run) stageAPIs(candidates []string, fingerprint string) {
 	paramBudget := maxParamProbes
 	for _, u := range paths {
 		if r.ctx.Err() != nil {
-			return
+			return results
 		}
 		r.setCurrent(u.String())
 		ap := &APIPath{Path: u.Path}
@@ -100,6 +105,7 @@ func (r *Run) stageAPIs(candidates []string, fingerprint string) {
 		} else {
 			ap.Code = probe.Status
 			ap.Anon = statusWord(probe.Status, probe.Body)
+			ap.Verdict = verdict(probe.Status, probe.Headers.Get("Content-Type"), ap.Anon)
 			if ap.Anon == stData || ap.Anon == stEmpty {
 				ap.Schema = schemaFromRecord(probe.Body)
 			}
@@ -122,11 +128,11 @@ func (r *Run) stageAPIs(candidates []string, fingerprint string) {
 	// permission map: re-walk gated paths WITH the session (client carries
 	// the cookie; bearer rides the headers). The flip 401→200 is the map.
 	if !r.hasAuth() {
-		return
+		return results
 	}
 	for _, ap := range results {
 		if r.ctx.Err() != nil {
-			return
+			return results
 		}
 		if ap.Anon != "401" && ap.Anon != "403" {
 			continue
@@ -147,6 +153,7 @@ func (r *Run) stageAPIs(candidates []string, fingerprint string) {
 		}
 		_ = r.store.SaveScrapeItem(r.id, "apipath", ap.Path, mustJSON(ap))
 	}
+	return results
 }
 
 // attachProbePlan emits the write-probe PLAN for writable-looking paths.
@@ -247,6 +254,8 @@ func statusWord(code int, body string) string {
 		return "403"
 	case code == 404:
 		return "404"
+	case code == 429:
+		return "429"
 	case code == 200:
 		return wordFor200(body)
 	default:

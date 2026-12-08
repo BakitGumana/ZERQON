@@ -30,6 +30,8 @@ func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 		ProbeAPIs      bool   `json:"probe_apis"`
 		ProbeParams    bool   `json:"probe_params"`
 		ProbeOpts      bool   `json:"probe_options"`
+		DumpAPIs       *bool  `json:"dump_apis"`
+		DumpCap        int    `json:"dump_cap"`
 		Harvest        *bool  `json:"harvest"`
 		DownloadFiles  bool   `json:"download_files"`
 		Collections    []struct {
@@ -58,6 +60,8 @@ func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 		ProbeAPIs:      body.ProbeAPIs,
 		ProbeParams:    body.ProbeParams,
 		ProbeOpts:      body.ProbeOpts,
+		DumpAPIs:       body.DumpAPIs,
+		DumpCap:        body.DumpCap,
 		Harvest:        body.Harvest,
 		DownloadFiles:  body.DownloadFiles,
 		Collections:    collections,

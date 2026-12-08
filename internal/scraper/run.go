@@ -132,7 +132,12 @@ func (r *Run) run() {
 	if r.ctx.Err() == nil {
 		apiCandidates, fingerprint := r.stageBundles(scripts)
 		if r.ctx.Err() == nil && r.opts.ProbeAPIs {
-			r.stageAPIs(apiCandidates, fingerprint)
+			apis := r.stageAPIs(apiCandidates, fingerprint)
+			r.stageConfig(fingerprint, r.resolveAppID())
+			if r.ctx.Err() == nil && r.opts.dumpOn() {
+				r.stageDump(apis, fingerprint)
+				r.raiseExposureFindings()
+			}
 		}
 	}
 	r.fetchManifests(manifests)
@@ -297,6 +302,12 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 			r.sniff.observe(probe.Headers, body, page.Links)
 			r.noteFetched(u)
 			r.mineRoutes(string(body))
+			// head intel (reconn): app ids + API prefixes ride the page head
+			// and inline state - the analytics beacon names the live /api/
+			// mount even when no bundle yields it
+			if page.Kind == kindShell || page.Kind == kindContent || page.Kind == kindLogin {
+				r.mineHeadIntel(string(body))
+			}
 
 			htmlGz := []byte(nil)
 			if r.opts.RawHTML && page.Kind != kindAsset {

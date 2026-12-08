@@ -46,6 +46,14 @@ func BuildExport(st *storage.Store, scrapeID, format string) (*Export, error) {
 	if err != nil {
 		return nil, err
 	}
+	configs, err := st.ListScrapeItems(scrapeID, "config")
+	if err != nil {
+		return nil, err
+	}
+	exposures, err := st.ListScrapeItems(scrapeID, "exposure")
+	if err != nil {
+		return nil, err
+	}
 	harvest, err := BuildHarvestReport(st, scrapeID)
 	if err != nil {
 		return nil, err
@@ -77,12 +85,27 @@ func BuildExport(st *storage.Store, scrapeID, format string) (*Export, error) {
 		}
 	}
 
+	var configRecs []map[string]any
+	for _, it := range configs {
+		var c map[string]any
+		if json.Unmarshal([]byte(it.Data), &c) == nil {
+			configRecs = append(configRecs, c)
+		}
+	}
+	var exposureRecs []map[string]any
+	for _, it := range exposures {
+		var e map[string]any
+		if json.Unmarshal([]byte(it.Data), &e) == nil {
+			exposureRecs = append(exposureRecs, e)
+		}
+	}
+
 	base := fmt.Sprintf("scrape-%s", scrapeID[:8])
 	switch strings.ToLower(format) {
 	case "json":
 		return exportJSON(row, redactedPages, redactedBundles, redactedAPIs, harvest, base)
 	case "md", "markdown":
-		return exportMarkdown(row, redactedPages, redactedBundles, redactedAPIs, harvest, base)
+		return exportMarkdown(row, redactedPages, redactedBundles, redactedAPIs, harvest, configRecs, exposureRecs, base)
 	case "csv":
 		return exportCSV(row, redactedPages, base)
 	case "zip":
@@ -108,7 +131,7 @@ func exportJSON(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []
 	return &Export{Filename: base + ".json", ContentType: "application/json", Body: b}, nil
 }
 
-func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, base string) (*Export, error) {
+func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, configs []map[string]any, exposures []map[string]any, base string) (*Export, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Scrape — %s\n\n", row.Target)
 	fmt.Fprintf(&b, "- status: %s (%s)\n", row.Status, row.StopWhy)
@@ -143,14 +166,18 @@ func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, api
 	}
 
 	if len(apis) > 0 {
-		b.WriteString("\n## API surface (same-host probes, GET-only)\n\n| Path | Anonymous | Authed | Params | Allow | Probe plan |\n|---|---|---|---|---|---|\n")
+		b.WriteString("\n## API surface (same-host probes, GET-only)\n\n| Path | Verdict | Anonymous | Count | Authed | Params | Allow | Probe plan |\n|---|---|---|---|---|---|---|---|\n")
 		for _, ap := range apis {
 			plan := ""
 			if ap.ProbePlan != nil {
 				plan = "planned (Repeater)"
 			}
-			fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s | %s |\n",
-				ap.Path, ap.Anon, ap.Authed, strings.Join(ap.Params, ","), ap.Allow, plan)
+			count := ""
+			if ap.Count != nil {
+				count = fmt.Sprint(*ap.Count)
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s | %s | %s | %s |\n",
+				ap.Path, ap.Verdict, ap.Anon, count, ap.Authed, strings.Join(ap.Params, ","), ap.Allow, plan)
 			if ap.Schema != nil && len(ap.Schema.Fields) > 0 {
 				b.WriteString("\n    schema: ")
 				for i, f := range ap.Schema.Fields {
@@ -173,6 +200,42 @@ func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, api
 			}
 			fmt.Fprintf(&b, "- `POST %s` body `%s`\n  - expect: %s\n  - risk: %s\n", ap.Path, ap.ProbePlan.Body, ap.ProbePlan.Expect, ap.ProbePlan.Risk)
 		}
+	}
+
+	// reconn sections: stack config verdicts + exposure records
+	if len(configs) > 0 {
+		b.WriteString("\n## Stack config probes\n\n| App id | public_settings | Verdict |\n|---|---|---|\n")
+		for _, c := range configs {
+			aid, _ := c["app_id"].(string)
+			ps, _ := c["public_settings"].(string)
+			verdict, _ := c["verdict"].(string)
+			if verdict == "" {
+				verdict = "gated or unknown"
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | %s |\n", aid, mdCell(ps), verdict)
+		}
+		b.WriteString("\n")
+	}
+	if len(exposures) > 0 {
+		b.WriteString("\n## Exposure (anonymous reads of real data)\n\n| Entity | Path | Rows | PII fields |\n|---|---|---|---|\n")
+		for _, e := range exposures {
+			entity, _ := e["entity"].(string)
+			p, _ := e["path"].(string)
+			rows, _ := e["rows"].(float64)
+			fRaw, _ := e["pii_fields"].([]any)
+			var fields []string
+			for _, fv := range fRaw {
+				if s, ok := fv.(string); ok {
+					fields = append(fields, s)
+				}
+			}
+			fmt.Fprintf(&b, "| %s | `%s` | %.0f | %s |\n", entity, p, rows, strings.Join(fields, ", "))
+		}
+		b.WriteString("\nThe rows above were served to an anonymous client (no session). The login wall is cosmetic for these endpoints; full records live in the JSON export.\n\n")
+	}
+	requests := row.Pages + row.Bundles + row.APIPaths
+	if requests > 0 {
+		fmt.Fprintf(&b, "## Request volume\n\nAt least %d documented requests were sent during this scrape (crawl pages, bundles, API probes - rate-limited, responses archived).\n\n", requests)
 	}
 
 	if harvest != nil && (len(harvest.Contacts) > 0 || len(harvest.Files) > 0 || len(harvest.Rows) > 0 || len(harvest.KV) > 0) {

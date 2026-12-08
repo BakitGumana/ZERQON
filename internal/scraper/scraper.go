@@ -56,6 +56,8 @@ type Options struct {
 	ProbeAPIs     bool             `json:"probe_apis"`        // Stage C: same-host API walk (default on)
 	ProbeParams   bool             `json:"probe_params"`      // limit/skip/fields variants on 200 paths
 	ProbeOpts     bool             `json:"probe_options"`     // opt-in OPTIONS Allow probe (default off)
+	DumpAPIs      *bool            `json:"dump_apis,omitempty"` // dump openly readable collections (default on)
+	DumpCap       int              `json:"dump_cap"`          // max rows per entity (100..20000, default 2000)
 	Harvest       *bool            `json:"harvest,omitempty"` // harvest pass (default on)
 	DownloadFiles bool             `json:"download_files"`    // opt-in document downloads (default off)
 	Collections   []CollectionSpec `json:"collections,omitempty"`
@@ -92,11 +94,23 @@ func (o Options) normalize() Options {
 	if o.DictProbes > dictProbesMax {
 		o.DictProbes = dictProbesMax
 	}
+	if o.DumpCap <= 0 {
+		o.DumpCap = 2000
+	}
+	if o.DumpCap < 100 {
+		o.DumpCap = 100
+	}
+	if o.DumpCap > 20000 {
+		o.DumpCap = 20000
+	}
 	return o
 }
 
 // harvestOn reports whether the harvest pass should run (default on).
 func (o Options) harvestOn() bool { return o.Harvest == nil || *o.Harvest }
+
+// dumpOn reports whether the dump stage should run (default on).
+func (o Options) dumpOn() bool { return o.DumpAPIs == nil || *o.DumpAPIs }
 
 // Stage caps from the locked plan. They are constants, not options: the
 // caps are the safety story, and the tests assert them.
@@ -245,6 +259,7 @@ type Status struct {	Status       string     `json:"status"`          // none | 
 	PagesDone    int        `json:"pages_done"`
 	BundlesDone  int        `json:"bundles_done"`
 	APIPathsDone int        `json:"api_paths_done"`
+	RowsDumped   int64      `json:"rows_dumped"`
 	Bytes        int64      `json:"bytes"`
 	Current      string     `json:"current,omitempty"` // URL in flight
 	Started      *time.Time `json:"started_at,omitempty"`
@@ -333,6 +348,9 @@ type Run struct {
 	authCookie string             // present? drives the permission-map re-walk
 	bearer     string             // optional Authorization: Bearer value (memory-only)
 	sniff      stackSniffer       // stack fingerprints from crawled responses (dict order)
+	headIDs    []string           // app ids mined from page heads + inline state (reconn)
+	headPrefixes []string         // API prefixes mined from page heads (beacons, reconn)
+	appID      string             // resolved BaaS app id (bundle anchor > head intel)
 	router     map[string]bool    // SPA routes mined from page markup (C7)
 	coverage   map[string]*PrefixCoverage // per top-level prefix (C7)
 	lastSHA    map[string]string  // pagination early-stop: chain key → last page SHA (C7)

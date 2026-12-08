@@ -179,13 +179,20 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 		_ = r.store.SaveScrapeItem(r.id, "bundle", u, mustJSON(b))
 	}
 
-	// id priority: config anchor > path-embedded > bare hex constant
+	// id priority: config anchor > path-embedded > head intel > bare hex
 	switch {
 	case ctxID != "":
 		appID = ctxID
 	case appID == "" && hexID != "":
 		appID = hexID
 	}
+	if appID == "" {
+		for _, h := range r.headIDsSnapshot() {
+			appID = h
+			break
+		}
+	}
+	r.appID = appID
 
 	fingerprint = detectFingerprint(origins, allPaths)
 	// candidates: fingerprint-derived entity paths + RESOLVED templates +
