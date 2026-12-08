@@ -123,7 +123,7 @@ export function LLMScreen() {
       {error && <p className="chip err" style={{ display: "inline-block", marginBottom: 8 }}>{error}</p>}
 
       {draft && (
-        <div className="panel" style={{ marginBottom: 12 }}>
+        <div className="panel panel-pad">
           <h3>{draft.id ? "Edit profile" : "New profile"}</h3>
           <div className="grid" style={{ gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8 }}>
             <label className="muted small">name

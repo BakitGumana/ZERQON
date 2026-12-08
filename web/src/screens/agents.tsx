@@ -303,22 +303,22 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
             onChange={(e) => setObjective(e.target.value)} />
         </label>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <label className="set-card-label" style={{ width: 120 }}>
+          <label className="set-card-label" style={{ flex: "1 1 180px", minWidth: 170 }}>
             Mode
             <select value={mode} onChange={(e) => setMode(e.target.value as "survey" | "deep")}>
               <option value="survey">survey (d2/b8)</option>
               <option value="deep">deep (d4/b16)</option>
             </select>
           </label>
-          <label className="set-card-label" style={{ width: 120 }}>
+          <label className="set-card-label" style={{ flex: "1 1 120px", minWidth: 110 }}>
             Rate (req/s)
             <input type="number" min={0.5} max={10} step={0.5} value={rate} onChange={(e) => setRate(Number(e.target.value))} />
           </label>
-          <label className="set-card-label" style={{ width: 120 }}>
+          <label className="set-card-label" style={{ flex: "1 1 120px", minWidth: 110 }}>
             Max probes
             <input type="number" min={1} max={120} value={steps} onChange={(e) => setSteps(Number(e.target.value))} />
           </label>
-          <label className="set-card-label" style={{ width: 130 }}>
+          <label className="set-card-label" style={{ flex: "1 1 130px", minWidth: 120 }}>
             Max depth (0 = auto)
             <input type="number" min={0} max={8} value={depth} onChange={(e) => setDepth(Number(e.target.value))} />
           </label>

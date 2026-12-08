@@ -81,7 +81,7 @@ export function TrafficScreen() {
         </div>
       </header>
 
-      <div className="panel">
+      <div className="panel panel-pad">
         <div className="grid" style={{ gridTemplateColumns: "140px 1fr auto", gap: 8, alignItems: "center" }}>
           <select value={method} onChange={(e) => setMethod(e.target.value)} style={{ width: "100%" }}>
             {METHODS.map((m) => <option key={m} value={m}>{m || "any method"}</option>)}

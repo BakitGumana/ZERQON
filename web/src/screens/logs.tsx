@@ -75,8 +75,8 @@ export function LogsScreen() {
         <span className={`chip ${live ? "ok" : ""}`} title={live ? "stream connected" : "stream disconnected"}>{live ? "live" : "reconnecting…"}</span>
       </header>
 
-      <div className="panel">
-        <div className="grid" style={{ gridTemplateColumns: "1fr auto auto auto auto auto", gap: 8, alignItems: "center" }}>
+      <div className="panel panel-pad">
+        <div className="grid" style={{ gridTemplateColumns: "1fr auto auto auto auto auto auto", gap: 8, alignItems: "center" }}>
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}

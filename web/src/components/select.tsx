@@ -102,7 +102,7 @@ export function Select(props: {
     }
   };
 
-  const panelMaxH = Math.min(280, options.length * 36 + 8);
+  const panelMaxH = Math.min(320, options.length * 42 + 12);
 
   return (
     <div ref={rootRef} className={`select ${className ?? ""} ${open ? "open" : ""} ${disabled ? "disabled" : ""}`} style={style} id={id}>
@@ -144,8 +144,10 @@ export function Select(props: {
                 onClick={() => { onChange(o.value); setOpen(false); }}
                 onMouseEnter={() => setHighlight(i)}
               >
-                {o.value === value && <span className="select-check">✓</span>}
-                {o.label}
+                {o.value === value
+                  ? <span className="select-check">✓</span>
+                  : <span className="select-check" aria-hidden />}
+                <span className="select-option-label">{o.label}</span>
               </div>
             ))}
           </div>

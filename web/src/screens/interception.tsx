@@ -106,9 +106,9 @@ export function InterceptRulesScreen() {
         </div>
       </header>
 
-      <div className="panel">
+      <div className="panel panel-pad">
         <h3>New rule</h3>
-        <div className="grid" style={{ gridTemplateColumns: "120px 1fr 220px auto", gap: 8, alignItems: "end" }}>
+        <div className="grid" style={{ gridTemplateColumns: "120px 1fr 330px auto", gap: 8, alignItems: "end" }}>
           <label className="muted small">kind
             <select value={kind} onChange={(e) => setKind(e.target.value as InterceptRule["kind"])} style={{ width: "100%" }}>
               {KINDS.map((x) => <option key={x.k} value={x.k}>{x.label}</option>)}
@@ -129,7 +129,7 @@ export function InterceptRulesScreen() {
         {error && <p className="chip err" style={{ display: "inline-block" }}>{error}</p>}
       </div>
 
-      <div className="panel">
+      <div className="panel panel-pad">
         <h3>Rules {rules ? `(${rules.length})` : ""}</h3>
         {rules === null && <p className="muted small">loading…</p>}
         {rules !== null && rules.length === 0 && (
@@ -204,7 +204,7 @@ export function ApprovalsScreen() {
 
   if (unavailable) {
     return (
-      <div className="panel">
+      <div className="panel panel-pad">
         <p><b>Approvals need the v2 engine (PostgreSQL).</b></p>
         <p className="muted small">Start the console with <span className="mono">ZERQON_DB=postgres</span>; the double-click launcher does this automatically.</p>
       </div>
@@ -230,7 +230,7 @@ export function ApprovalsScreen() {
       </div>
       {error && <p className="chip err" style={{ display: "inline-block", marginBottom: 8 }}>{error}</p>}
 
-      <div className="panel">
+      <div className="panel panel-pad">
         {items === null && <p className="muted small">loading…</p>}
         {items !== null && items.length === 0 && (
           <p className="muted small">

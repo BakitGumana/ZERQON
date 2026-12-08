@@ -47,7 +47,7 @@ export function AgentRegistryScreen() {
         </div>
       </header>
 
-      <div className="panel" style={{ marginBottom: 12 }}>
+      <div className="panel panel-pad" style={{ marginBottom: 12 }}>
         <h3>{t("agents.count")} {reg ? `(${reg.agents.length})` : ""}</h3>
         {reg === null && <p className="muted small">loading…</p>}
         {reg !== null && (
