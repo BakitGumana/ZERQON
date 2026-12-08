@@ -61,6 +61,17 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	if args.Method == "" || args.URL == "" {
 		return nil, fmt.Errorf("http: method and url are required")
 	}
+	// Go's transport refuses a manually set Content-Length that disagrees
+	// with the body ("ContentLength=N with Body length 0") — the cryptic
+	// error the model saw when attempting CL.TE desync by hand. Raw-header
+	// smuggling is out of scope for this client: say so plainly.
+	if args.Body == "" {
+		for k := range args.Headers {
+			if strings.EqualFold(k, "Content-Length") {
+				return nil, fmt.Errorf("http: Content-Length with an empty body cannot be sent over this client — raw-header request smuggling needs socket-level control; use the request-smuggling scan module instead")
+			}
+		}
+	}
 	var body io.Reader
 	if args.Body != "" {
 		body = strings.NewReader(args.Body)

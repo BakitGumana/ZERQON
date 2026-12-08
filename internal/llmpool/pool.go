@@ -411,11 +411,12 @@ func ollamaRequest(ctx context.Context, prof Profile, req *Request, maxTokens in
 	messages = append(messages, map[string]any{"role": "user", "content": req.Prompt})
 	// Ollama defaults num_ctx to ~4k tokens: the chat loop's grounding block
 	// plus tool results overflow it and get truncated silently — the model
-	// then forgets its own earlier calls and repeats them. Ask for a window
-	// that fits the conversation.
+	// then forgets its own earlier calls and repeats them. 8192 fits the
+	// grounding + compacted transcript without pushing a 9B model's KV cache
+	// out of a 6GB GPU (which offloads to CPU and crawls).
 	payload := map[string]any{
 		"model": prof.Model, "messages": messages, "stream": false,
-		"options": map[string]any{"num_ctx": 16384},
+		"options": map[string]any{"num_ctx": 8192},
 	}
 	return post(ctx, prof, strings.TrimSuffix(prof.BaseURL, "/")+"/api/chat", payload)
 }
