@@ -34,6 +34,18 @@ type SecretsStore struct {
 
 // LoadOrCreateKey loads keys/secret.key (0600) or creates it. The key is
 // derived to 32 bytes for AES-256.
+// DefaultKeysDir is the machine-local home for secret.key. Anchored to the
+// user config dir (not the process working directory): a launcher that
+// starts the console from a different folder must never derive a different
+// sealing key from the same database.
+func DefaultKeysDir() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		dir = "."
+	}
+	return filepath.Join(dir, "zerqon", "keys")
+}
+
 func LoadOrCreateKey(dir string) ([]byte, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("auth: keys dir: %w", err)

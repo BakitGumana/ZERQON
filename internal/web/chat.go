@@ -265,7 +265,9 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 // workspace grounding that ties "the site" to real scans and findings.
 func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage.ChatSession, history []storage.ChatMessage, userMsg string, emit func(agent.ChatEvent)) (string, error) {
 	if deps.LLM == nil {
-		return "", fmt.Errorf("no LLM profile registry wired (PostgreSQL required)")
+		// Chat works but the profile store does not: the secrets key could
+		// not open the sealed rows (see the console log for the exact reason).
+		return "", fmt.Errorf("no LLM profile registry available - the secrets key for this launch cannot open the sealed profiles (details in the console log); check the LLM screen")
 	}
 	pool, err := poolFromProfiles(ctx, deps.LLM)
 	if err != nil {

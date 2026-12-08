@@ -5,6 +5,7 @@ package web
 // /api/v2 endpoints answer 503 (the console shows the Postgres notice).
 
 import (
+	"log"
 	"path/filepath"
 
 	"github.com/IloveSinigang666/zerqon/internal/auth"
@@ -31,14 +32,19 @@ func (s *Server) AttachV2(st *storage.Store, blobDir string) {
 	db := st.SQL()
 	interceptStore := storage.NewInterceptPostgresStore(db)
 
-	// LLM profiles: keys are sealed under keys/secret.key (0600). A missing or
-	// wrong key is not startup-fatal here — the profiles routes surface it —
-	// but sealed keys without the master key fail closed.
+	// LLM profiles: keys are sealed under the machine-local keys dir
+	// (auth.DefaultKeysDir — never CWD-relative: a launcher starting the
+	// console from another folder must not derive a different sealing key
+	// from the same database). A missing or wrong key is not startup-fatal
+	// here — the profiles routes surface it — but it must be LOUD: a silent
+	// nil reads as "PostgreSQL required" on the chat screen.
 	var llmStore storage.LLMProfileStore
-	if key, kerr := auth.LoadOrCreateKey("keys"); kerr == nil {
-		if sealer, serr := auth.NewSecretsStore(db, key); serr == nil {
-			llmStore = storage.NewLLMProfilePostgresStore(db, sealer)
-		}
+	if key, kerr := auth.LoadOrCreateKey(auth.DefaultKeysDir()); kerr != nil {
+		log.Printf("v2 wiring: llm profiles disabled - secrets key: %v", kerr)
+	} else if sealer, serr := auth.NewSecretsStore(db, key); serr != nil {
+		log.Printf("v2 wiring: llm profiles disabled - secrets store: %v", serr)
+	} else {
+		llmStore = storage.NewLLMProfilePostgresStore(db, sealer)
 	}
 
 	s.V2 = &V2Deps{
