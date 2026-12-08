@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 )
 
 // verdict vocabulary (reconn methodology): one label per API path that
@@ -173,12 +174,12 @@ func (r *Run) stageConfig(fingerprint, appID string) {
 // countRe matches a JSON body that is a bare number (the /count shape).
 var countRe = regexp.MustCompile(`^\s*(\d+)\s*$`)
 
-// probeCount asks the base44 grammar's count oracle for one entity
-// collection: {entitiesRoot}/count returns a bare number.
-func (r *Run) probeCount(entitiesURL string) (int64, bool) {
+// probeCount asks the grammar's count oracle for one entity collection:
+// base44's {entitiesRoot}/count returns a bare number.
+func (r *Run) probeCount(cl *httpclient.Client, entitiesURL string) (int64, bool) {
 	cu := strings.TrimSuffix(entitiesURL, "/") + "/count"
 	cu = strings.Replace(cu, "?limit=1/count", "/count?limit=1", 1)
-	probe, err := r.anonClient.Get(r.ctx, cu, r.acceptJSON())
+	probe, err := cl.Get(r.ctx, cu, r.acceptJSON())
 	if err != nil || probe.Status != 200 {
 		return 0, false
 	}
@@ -228,23 +229,32 @@ const dumpPageLimit = 200
 // collection makes the exposure worth a finding.
 var piiKeys = []string{"email", "first_name", "last_name", "full_name", "name", "phone", "student_no", "student_number", "share_token", "token"}
 
-// dumpOne walks one openly readable entity collection with the grammar's
-// native paging (base44: limit/skip), storing rows as scrape items and
-// returning the row count plus any PII fields seen. Idempotent storage and
-// the row cap keep the walk bounded; an identical page ends it early.
-func (r *Run) dumpOne(entitiesURL, entity string, cap int) (int64, []string) {
+// dumpOne walks one entity collection with the grammar's native paging
+// (base44: limit/skip), storing rows as scrape items and returning the row
+// count plus any PII fields seen. Idempotent storage and the row cap keep
+// the walk bounded; an identical page ends it early. A mid-walk 401 on the
+// authed walk means the session expired: reported, never silent.
+func (r *Run) dumpOne(cl *httpclient.Client, entitiesURL, entity string, cap int) (int64, []string, string) {
 	stored := int64(0)
 	pii := map[string]bool{}
 	prevSHA := ""
 	skip := 0
+	stopped := ""
 	for stored < int64(cap) && r.ctx.Err() == nil {
 		u := mustURL(entitiesURL)
 		q := u.Query()
 		q.Set("limit", fmt.Sprint(dumpPageLimit))
 		q.Set("skip", fmt.Sprint(skip))
 		u.RawQuery = q.Encode()
-		probe, err := r.anonClient.Get(r.ctx, u.String(), r.acceptJSON())
-		if err != nil || probe.Status != 200 {
+		probe, err := cl.Get(r.ctx, u.String(), r.acceptJSON())
+		if err != nil {
+			break
+		}
+		if probe.Status == 401 && stored > 0 {
+			stopped = fmt.Sprintf("session expired or gate re-engaged after %d rows", stored)
+			break
+		}
+		if probe.Status != 200 {
 			break
 		}
 		var rows []map[string]any
@@ -276,12 +286,15 @@ func (r *Run) dumpOne(entitiesURL, entity string, cap int) (int64, []string) {
 	for k := range pii {
 		fields = append(fields, k)
 	}
-	return stored, fields
+	return stored, fields, stopped
 }
 
-// stageDump walks every anonymously readable entity collection the API walk
-// proved, bounded by DumpCap. PII-shaped rows raise an exposure record (the
-// quote-verified finding's evidence: endpoint, row count, fields, sample).
+// stageDump walks every readable entity collection the API walk proved,
+// bounded by DumpCap: anonymously readable ones through the anon client
+// (PII rows raise exposure records), and - when a session is configured -
+// gated paths the permission map proved authed-readable, through the
+// session client. The two passes are kept separate: anon exposure is the
+// finding; authed dumps are the operator's own data.
 func (r *Run) stageDump(apis []*APIPath, fingerprint string) {
 	if !r.opts.dumpOn() || fingerprint == "" {
 		return
@@ -291,7 +304,10 @@ func (r *Run) stageDump(apis []*APIPath, fingerprint string) {
 		if r.ctx.Err() != nil {
 			return
 		}
-		if ap.Anon != stData || ap.Schema == nil {
+		anonReadable := ap.Anon == stData && ap.Schema != nil
+		authedReadable := r.hasAuth() && ap.Authed == stData && ap.Schema != nil &&
+			(ap.Anon == "401" || ap.Anon == "403")
+		if !anonReadable && !authedReadable {
 			continue
 		}
 		entity := entityName(ap.Path)
@@ -302,8 +318,13 @@ func (r *Run) stageDump(apis []*APIPath, fingerprint string) {
 		if !strings.Contains(entitiesURL, "limit=") {
 			entitiesURL += "?limit=1"
 		}
-		// count first (methodology: one call decides whether to pull)
-		if n, ok := r.probeCount(entitiesURL); ok {
+		// count first (methodology: one call decides whether to pull) -
+		// with the same client that will do the walk
+		cl := r.anonClient
+		if authedReadable && !anonReadable {
+			cl = r.client
+		}
+		if n, ok := r.probeCount(cl, entitiesURL); ok {
 			ap.Count = &n
 			if n > int64(r.opts.DumpCap) {
 				_ = r.store.SaveScrapeItem(r.id, "dump:"+entity, "sizing", mustJSON(map[string]any{
@@ -317,14 +338,19 @@ func (r *Run) stageDump(apis []*APIPath, fingerprint string) {
 		if u == nil {
 			continue
 		}
-		stored, pii := r.dumpOne(u.String(), entity, r.opts.DumpCap)
+		stored, pii, stopped := r.dumpOne(cl, u.String(), entity, r.opts.DumpCap)
 		if stored == 0 {
 			continue
 		}
 		r.mu.Lock()
 		r.stat.RowsDumped += stored
 		r.mu.Unlock()
-		if len(pii) > 0 {
+		if stopped != "" {
+			_ = r.store.SaveScrapeItem(r.id, "dump:"+entity, "note", mustJSON(map[string]any{
+				"entity": entity, "note": stopped,
+			}))
+		}
+		if len(pii) > 0 && anonReadable {
 			rec := map[string]any{
 				"entity":     entity,
 				"path":       ap.Path,
