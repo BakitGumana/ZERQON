@@ -321,3 +321,38 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+// A model stuck repeating the identical tool call must not burn turns: the
+// repeat is skipped with a nudge to change approach.
+func TestChatAgentSkipsIdenticalRepeat(t *testing.T) {
+	sp := newScriptedProvider(t,
+		toolReply("webfetch", `{"url":"https://t.example/admin/settings.py"}`),
+		toolReply("webfetch", `{"url":"https://t.example/admin/settings.py"}`),
+		`{"answer":"the admin path soft-redirects to the homepage"}`)
+	execCalls := 0
+	executor := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		execCalls++
+		return &policy.Result{Framed: "homepage content (redirected)"}, nil
+	})
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: executor, MaxTurns: 5}
+	ans, err := ca.Run(context.Background(), nil, "fetch the admin settings", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans == "" {
+		t.Fatal("no answer")
+	}
+	if execCalls != 1 {
+		t.Fatalf("executor ran %d times, want 1 (the repeat must be skipped)", execCalls)
+	}
+	sawSkip := false
+	for _, ev := range events {
+		if ev.Type == "tool_result" && strings.Contains(ev.Body, "skipped") {
+			sawSkip = true
+		}
+	}
+	if !sawSkip {
+		t.Fatalf("no skip nudge in %v", eventKinds(events))
+	}
+}

@@ -2,6 +2,7 @@ package llmpool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -155,5 +156,52 @@ func TestHealthProbes(t *testing.T) {
 	}
 	if !health[0].OK || health[1].OK {
 		t.Fatalf("health = %+v", health)
+	}
+}
+
+// Every failed attempt must appear in the error: with a mixed chain (a local
+// model plus dead remote keys) "last error" alone blamed deepseek while the
+// real failure was the local model's.
+func TestAllProvidersFailedAggregatesAttempts(t *testing.T) {
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "nope", http.StatusInternalServerError)
+	}))
+	defer broken.Close()
+	pool := New([]Profile{
+		{Name: "alpha", Format: FormatOllama, BaseURL: broken.URL, Model: "m", Priority: 1},
+		{Name: "beta", Format: FormatOllama, BaseURL: broken.URL, Model: "m", Priority: 2},
+	})
+	_, err := pool.Complete(context.Background(), &Request{Prompt: "x"})
+	if !errors.Is(err, ErrAllFailed) {
+		t.Fatalf("err = %v, want ErrAllFailed", err)
+	}
+	if !strings.Contains(err.Error(), "alpha") || !strings.Contains(err.Error(), "beta") {
+		t.Fatalf("attempts not aggregated: %v", err)
+	}
+}
+
+// The ollama wire must ask for a real context window: the default ~4k
+// silently truncates the chat loop's grounding + tool results, and the model
+// then forgets its own earlier calls and repeats them.
+func TestOllamaRequestSetsContextWindow(t *testing.T) {
+	var gotOptions map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		opts, _ := body["options"].(map[string]any)
+		gotOptions = opts
+		_, _ = w.Write([]byte(`{"message":{"content":"ok"},"prompt_eval_count":1,"eval_count":1}`))
+	}))
+	defer srv.Close()
+	pool := New([]Profile{{Name: "local", Format: FormatOllama, BaseURL: srv.URL, Model: "qwen3.5:9b", Priority: 1}})
+	if _, err := pool.Complete(context.Background(), &Request{Prompt: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if gotOptions == nil {
+		t.Fatal("no options in the ollama payload")
+	}
+	nc, ok := gotOptions["num_ctx"].(float64)
+	if !ok || nc < 8192 {
+		t.Fatalf("num_ctx = %v, want >= 8192", gotOptions["num_ctx"])
 	}
 }

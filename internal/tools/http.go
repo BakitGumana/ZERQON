@@ -76,6 +76,19 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	if client == nil {
 		client = http.DefaultClient
 	}
+	// record redirect hops: a target that bounces /admin/settings.py to the
+	// homepage must SAY so — otherwise the model sees homepage content,
+	// cannot tell a soft-404 from a hit, and retries the same call forever
+	var hops []string
+	follower := *client // shallow copy: never mutate the shared client
+	follower.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		hops = append(hops, req.URL.String())
+		if len(via) >= 10 {
+			return fmt.Errorf("stopped after 10 redirects")
+		}
+		return nil
+	}
+	client = &follower
 	start := time.Now().UTC()
 	resp, err := client.Do(req)
 	if err != nil {
@@ -116,8 +129,19 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	if err != nil {
 		decoded = respBody
 	}
+	// surface the redirect chain in the model-visible output
+	finalURL := ""
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
+	summary := fmt.Sprintf("%s %s -> %d (%d bytes)", args.Method, args.URL, resp.StatusCode, len(decoded))
+	if finalURL != "" && finalURL != args.URL {
+		hopNote := fmt.Sprintf("[note: the server redirected this request; %s now serves the content below (hops: %s)]", finalURL, strings.Join(hops, " -> "))
+		summary += fmt.Sprintf(" (redirected to %s)", finalURL)
+		decoded = append([]byte(hopNote+"\n\n"), decoded...)
+	}
 	return &Result{
-		Summary:   fmt.Sprintf("%s %s -> %d (%d bytes)", args.Method, args.URL, resp.StatusCode, len(decoded)),
+		Summary:   summary,
 		Output:    decoded,
 		TrafficID: rec.ID,
 	}, nil

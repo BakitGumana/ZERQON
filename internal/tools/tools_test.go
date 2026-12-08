@@ -180,3 +180,32 @@ func TestRegistryDescribe(t *testing.T) {
 		t.Fatalf("files catalog entry = %+v", catalog[1])
 	}
 }
+
+// The model must SEE a redirect: a target that bounces /admin/settings.py to
+// the homepage otherwise reads as a successful fetch and gets retried forever.
+func TestHTTPToolSurfacesRedirects(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("homepage-content-NOT-the-admin-page"))
+	})
+	mux.HandleFunc("/admin/settings.py", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/", http.StatusFound)
+	})
+	origin := httptest.NewServer(mux)
+	defer origin.Close()
+
+	env := testEnv(t)
+	tool := NewHTTP()
+	res, err := tool.Run(context.Background(), env, mustJSON(t, map[string]any{
+		"method": "GET", "url": origin.URL + "/admin/settings.py",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(res.Output), "redirected") {
+		t.Fatalf("redirect note missing from output: %q", res.Output)
+	}
+	if !strings.Contains(res.Summary, "redirected") {
+		t.Fatalf("redirect note missing from summary: %q", res.Summary)
+	}
+}

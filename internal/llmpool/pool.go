@@ -116,16 +116,16 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 		return nil, ErrNoProvider
 	}
 
-	var lastErr error
+	var attempts []string
 	for i := 0; i < len(chain); i++ {
 		prof := chain[(start+i)%len(chain)]
 		resp, err := complete(ctx, p.client, prof, req)
 		if err == nil {
 			return resp, nil
 		}
-		lastErr = err
+		attempts = append(attempts, fmt.Sprintf("%s: %v", prof.Name, err))
 	}
-	return nil, fmt.Errorf("%w: last error: %v", ErrAllFailed, lastErr)
+	return nil, fmt.Errorf("%w: %s", ErrAllFailed, strings.Join(attempts, " | "))
 }
 
 // Health probes every profile concurrently.
@@ -394,7 +394,14 @@ func ollamaRequest(ctx context.Context, prof Profile, req *Request, maxTokens in
 		messages = append(messages, map[string]any{"role": "system", "content": req.System})
 	}
 	messages = append(messages, map[string]any{"role": "user", "content": req.Prompt})
-	payload := map[string]any{"model": prof.Model, "messages": messages, "stream": false}
+	// Ollama defaults num_ctx to ~4k tokens: the chat loop's grounding block
+	// plus tool results overflow it and get truncated silently — the model
+	// then forgets its own earlier calls and repeats them. Ask for a window
+	// that fits the conversation.
+	payload := map[string]any{
+		"model": prof.Model, "messages": messages, "stream": false,
+		"options": map[string]any{"num_ctx": 16384},
+	}
 	return post(ctx, prof, strings.TrimSuffix(prof.BaseURL, "/")+"/api/chat", payload)
 }
 

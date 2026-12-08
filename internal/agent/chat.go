@@ -215,6 +215,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 
 	// local history copy grows with tool turns inside this Run
 	conv := append([]ChatTurnRecord(nil), history...)
+	var lastCall string // the last executed tool call, for repeat detection
 
 	for turn := 0; turn < maxTurns; turn++ {
 		if err := ctx.Err(); err != nil {
@@ -245,7 +246,9 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			return ans, nil
 		}
 
-		// tool turn: emit, run through the gate, report
+		// tool turn: emit, run through the gate, report. An identical
+		// repeat of the previous call is not executed again — the model
+		// gets its previous result back with a nudge to change approach.
 		call := &policy.Call{Tool: reply.Tool, Args: reply.Args}
 		if err := c.fillCall(call, reply.Args); err != nil {
 			body := "tool error: " + err.Error()
@@ -253,16 +256,23 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			conv = append(conv, ChatTurnRecord{Role: "tool", Body: body})
 			continue
 		}
+		identity := fmt.Sprintf("%s %s", call.Tool, call.Render())
+		if lastCall != "" && identity == lastCall {
+			nudge := "skipped: you already ran this exact call and received that result; it will not change. Change the approach or answer with what you have."
+			emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: "skipped (repeated call)"})
+			conv = append(conv, ChatTurnRecord{Role: "tool", Body: nudge})
+			continue
+		}
 		emit(ChatEvent{Type: "tool_call", Tool: call.Tool, Summary: call.Render()})
 
-		res, err := c.execWithPending(ctx, call, emit)
-		if err != nil {
+		res, execErr := c.execWithPending(ctx, call, emit)
+		if execErr != nil {
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
 			// the tool itself failed (bad args, transport, ...): the model
 			// sees the error and adapts — a tool failure is not a chat failure
-			body := "tool error: " + err.Error()
+			body := "tool error: " + execErr.Error()
 			emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: body, Summary: "error"})
 			conv = append(conv,
 				ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
@@ -274,6 +284,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			body = "declined by " + res.DeclinedBy + ": " + res.Reason
 		}
 		emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: oneLine(body), Summary: fmt.Sprintf("exit=%d bytes=%d", res.ExitCode, len(res.Output))})
+		lastCall = identity
 		conv = append(conv,
 			ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
 			ChatTurnRecord{Role: "tool", Body: oneLine(body)})
