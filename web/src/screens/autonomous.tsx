@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { authedURL } from "../api";
 
 // The Autonomous screen (phase 7): the v2 engine's task queue and its read
-// surface — overview counts, worker traces, findings and captured traffic.
+// surface - overview counts, worker traces, findings and captured traffic.
 // It polls; the engine itself is event-driven server-side.
 
 type V2Task = {
@@ -199,7 +199,7 @@ export function AutonomousScreen() {
             {tasks.length === 0 && (
               <tr>
                 <td colSpan={5}>
-                  <span className="empty-note">No v2 tasks yet — queue one above.</span>
+                  <span className="empty-note">No v2 tasks yet - queue one above.</span>
                 </td>
               </tr>
             )}

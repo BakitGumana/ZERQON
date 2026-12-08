@@ -74,8 +74,8 @@ export function NavDisclosure({
         className={`nav-link nav-parent${active ? " active" : ""}${open ? " open" : ""}`}
         aria-expanded={compact ? undefined : open}
         aria-controls={`nav-children-${item.id}`}
-        aria-label={compact ? `${item.label} — expand sidebar` : undefined}
-        title={compact ? `${item.label} — expand sidebar` : undefined}
+        aria-label={compact ? `${item.label} - expand sidebar` : undefined}
+        title={compact ? `${item.label} - expand sidebar` : undefined}
         onClick={onToggle}
       >
         <span className="nav-ic" aria-hidden="true"><Icon name={item.icon} /></span>

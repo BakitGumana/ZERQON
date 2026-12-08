@@ -56,7 +56,7 @@ export function ScanTrust(props: { scan: Scan }) {
   return (
     <details className="panel" style={{ marginBottom: 12, padding: "10px 14px" }}>
       <summary className="muted small" style={{ cursor: "pointer" }}>
-        Trust &amp; transparency (v4) — stage waterfall, crawl reachability, agent provenance
+        Trust &amp; transparency (v4) - stage waterfall, crawl reachability, agent provenance
       </summary>
 
       {reach != null && typeof reach.discovered === "number" && (
@@ -66,7 +66,7 @@ export function ScanTrust(props: { scan: Scan }) {
             {reach.exercised ?? 0} of {reach.discovered} discovered parameter(s) exercised by probes
             {reach.exercised === 0 && reach.discovered > 0 && (
               <span style={{ color: "var(--crit)" }}>
-                {" "}— NO parameters probed: param-driven findings are NOT expected this scan
+                {" "}- NO parameters probed: param-driven findings are NOT expected this scan
               </span>
             )}
             {(reach.unprobed?.length ?? 0) > 0 && (
@@ -82,7 +82,7 @@ export function ScanTrust(props: { scan: Scan }) {
       {kills != null && totalKills > 0 && (
         <div style={{ marginTop: 10 }}>
           <b className="small">Stage waterfall</b>
-          <span className="muted small"> — {totalKills} candidate(s) declined, with reasons:</span>
+          <span className="muted small"> - {totalKills} candidate(s) declined, with reasons:</span>
           <div className="mono small" style={{ marginTop: 4 }}>
             {KILL_LABELS.map(([key, label]) =>
               kills[key] ? (
@@ -104,7 +104,7 @@ export function ScanTrust(props: { scan: Scan }) {
           </div>
           {injectionDetected && (
             <div className="small" style={{ color: "var(--crit)", marginTop: 2 }}>
-              prompt-injection canary echoed at step {injectionDetected} — affected proposal dropped
+              prompt-injection canary echoed at step {injectionDetected} - affected proposal dropped
             </div>
           )}
         </div>

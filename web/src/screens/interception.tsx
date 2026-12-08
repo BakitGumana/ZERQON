@@ -4,26 +4,26 @@ import { api, type InterceptRule, type PendingApproval } from "../api";
 // Interception screens (gap-closure G1.1): the operator's side of the policy
 // pipeline. Rules decide allow/deny/ask per tool call (string / regex /
 // argv-prefix, denylist semantics live server-side); Approvals is the queue
-// of ask-matches waiting on a human decision. Both are v2 endpoints — they
+// of ask-matches waiting on a human decision. Both are v2 endpoints - they
 // need PostgreSQL.
 
 const KINDS: Array<{ k: InterceptRule["kind"]; label: string; hint: string }> = [
   { k: "string", label: "string", hint: "substring match on the rendered call" },
   { k: "regex", label: "regex", hint: "regexp match on the rendered call" },
-  { k: "argv", label: "argv", hint: `JSON array of 1–8 tokens; matches only a single simple command's prefix (["nmap"] → nmap *)` },
+  { k: "argv", label: "argv", hint: `JSON array of 1-8 tokens; matches only a single simple command's prefix (["nmap"] → nmap *)` },
 ];
 
 const ACTIONS: Array<{ a: InterceptRule["action"]; label: string }> = [
-  { a: "allow", label: "allow — run without asking" },
-  { a: "deny", label: "deny — always refuse" },
-  { a: "ask", label: "ask — hold for operator approval" },
+  { a: "allow", label: "allow - run without asking" },
+  { a: "deny", label: "deny - always refuse" },
+  { a: "ask", label: "ask - hold for operator approval" },
 ];
 
 function argvPreview(pattern: string): string {
   try {
     const toks = JSON.parse(pattern) as string[];
     if (Array.isArray(toks) && toks.length > 0) return toks[0] + (toks.length > 1 ? " …" : " *");
-  } catch { /* not argv — no preview */ }
+  } catch { /* not argv - no preview */ }
   return "";
 }
 
@@ -125,7 +125,7 @@ export function InterceptRulesScreen() {
           </label>
           <button className="primary" disabled={!pattern.trim()} onClick={create}>Add rule</button>
         </div>
-        <p className="muted small">{kindHint}{kind === "argv" && argvPreview(pattern) && <> — matches commands starting with <span className="mono">{argvPreview(pattern)}</span></>}</p>
+        <p className="muted small">{kindHint}{kind === "argv" && argvPreview(pattern) && <> - matches commands starting with <span className="mono">{argvPreview(pattern)}</span></>}</p>
         {error && <p className="chip err" style={{ display: "inline-block" }}>{error}</p>}
       </div>
 
@@ -133,7 +133,7 @@ export function InterceptRulesScreen() {
         <h3>Rules {rules ? `(${rules.length})` : ""}</h3>
         {rules === null && <p className="muted small">loading…</p>}
         {rules !== null && rules.length === 0 && (
-          <p className="muted small">No rules yet — the pipeline runs every call ungated by interception (target gate, scope, budget and sandbox still apply).</p>
+          <p className="muted small">No rules yet - the pipeline runs every call ungated by interception (target gate, scope, budget and sandbox still apply).</p>
         )}
         {rules !== null && rules.length > 0 && (
           <div style={{ overflowX: "auto" }}>
@@ -235,7 +235,7 @@ export function ApprovalsScreen() {
         {items !== null && items.length === 0 && (
           <p className="muted small">
             {state === "pending"
-              ? "Nothing waiting — held calls will appear here and the sidebar badge tracks this queue."
+              ? "Nothing waiting - held calls will appear here and the sidebar badge tracks this queue."
               : `No ${state} records.`}
           </p>
         )}

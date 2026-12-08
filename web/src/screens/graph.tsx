@@ -3,7 +3,7 @@ import { api, type CoverageRow, type GraphAsset, type GraphGoal, type GraphNode,
 
 // Graph views (gap-closure G3): the v2 engine's exploration graph and the
 // per-task coverage ledger on one dependency-free canvas. A naive O(n²)
-// force simulation is fine here — asset and node counts are small, and the
+// force simulation is fine here - asset and node counts are small, and the
 // plan caps rendering rather than pulling a chart library.
 
 type ViewMode = "exploration" | "coverage";
@@ -297,7 +297,7 @@ export function GraphScreen() {
       const goal = goals.find((g) => g.id === best.id);
       const detail: Array<[string, string]> = [];
       if (node) {
-        detail.push(["kind", node.kind], ["status", node.status || "—"], ["by", node.created_by || "—"], ["at", new Date(node.created_at).toLocaleString()]);
+        detail.push(["kind", node.kind], ["status", node.status || "-"], ["by", node.created_by || "-"], ["at", new Date(node.created_at).toLocaleString()]);
         if (node.body) detail.push(["body", node.body]);
         const anchored = anchors[node.id] ?? [];
         if (anchored.length > 0) detail.push(["anchored assets", String(anchored.length)]);
@@ -321,9 +321,9 @@ export function GraphScreen() {
         detail: [
           ["kind", a.kind],
           ["coverage", row.state],
-          ["dedup key", a.dedup_key || "—"],
-          ["last intent", row.last_intent_id ? row.last_intent_id.slice(0, 8) : "—"],
-          ["updated", row.updated_at ? new Date(row.updated_at).toLocaleString() : "—"],
+          ["dedup key", a.dedup_key || "-"],
+          ["last intent", row.last_intent_id ? row.last_intent_id.slice(0, 8) : "-"],
+          ["updated", row.updated_at ? new Date(row.updated_at).toLocaleString() : "-"],
         ],
       });
       setTraces([]);
@@ -336,7 +336,7 @@ export function GraphScreen() {
         <h2>{mode === "exploration" ? "Exploration graph" : "Coverage"}</h2>
         <p className="muted small">
           {mode === "exploration"
-            ? "What the engine actually explored for this task — goals, worker intents, facts, findings and hints, wired by the planner's edges."
+            ? "What the engine actually explored for this task - goals, worker intents, facts, findings and hints, wired by the planner's edges."
             : "Every asset the company graph knows, colored by what this task did to it. Untested is the honest default."}
         </p>
       </div>
@@ -400,7 +400,7 @@ export function GraphScreen() {
           />
           {tasks.length === 0 && (
             <p className="empty-note" style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
-              No v2 tasks yet — queue one on the Autonomous screen.
+              No v2 tasks yet - queue one on the Autonomous screen.
             </p>
           )}
         </div>
@@ -428,7 +428,7 @@ export function GraphScreen() {
               )}
             </>
           ) : (
-            <p className="muted small">Click a node for its detail{mode === "exploration" ? " — intents also show their worker traces." : "."}</p>
+            <p className="muted small">Click a node for its detail{mode === "exploration" ? " - intents also show their worker traces." : "."}</p>
           )}
         </div>
       </div>

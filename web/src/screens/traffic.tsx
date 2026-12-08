@@ -3,7 +3,7 @@ import { api, type TrafficBody, type TrafficRecord } from "../api";
 
 // Traffic screen (gap-closure G1.2): every exchange the engine captured,
 // across tasks. A row opens the raw request/response pair; filters narrow
-// by method and URL substring. v2 endpoints — PostgreSQL required.
+// by method and URL substring. v2 endpoints - PostgreSQL required.
 
 const METHODS = ["", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 
@@ -75,7 +75,7 @@ export function TrafficScreen() {
         <div>
           <h2>Traffic</h2>
           <p className="muted small">
-            Every request/response pair the engine captured — the same evidence the findings
+            Every request/response pair the engine captured - the same evidence the findings
             quote from. Click a row for the raw wire format.
           </p>
         </div>
@@ -100,7 +100,7 @@ export function TrafficScreen() {
         <div className="panel">
           {rows === null && <p className="muted small">loading…</p>}
           {rows !== null && rows.length === 0 && (
-            <p className="muted small">No traffic captured yet — run an autonomous task or a scan; every sandboxed HTTP call lands here.</p>
+            <p className="muted small">No traffic captured yet - run an autonomous task or a scan; every sandboxed HTTP call lands here.</p>
           )}
           {rows !== null && rows.length > 0 && (
             <div style={{ overflowX: "auto" }}>

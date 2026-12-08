@@ -566,7 +566,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     }
   }
   // Mock preview mode (G5, inventory 185): ?mock=1 serves seeded fixtures
-  // with the same shapes as the v2 routes — the screenshot pass and UI
+  // with the same shapes as the v2 routes - the screenshot pass and UI
   // demos run without an engine behind the console.
   if (mockMode() && (init?.method ?? "GET") === "GET") {
     const hit = mockFor<T>(url);
@@ -581,7 +581,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-// mockMode + mockFor live in mock.ts (fixtures for the G1–G4 read routes).
+// mockMode + mockFor live in mock.ts (fixtures for the G1-G4 read routes).
 // They are lazy-required here so api.ts stays the single fetch seam.
 
 // reqText is req for text endpoints (markdown previews, deltas) that must

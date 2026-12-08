@@ -1,5 +1,5 @@
 // i18n scaffolding (gap-closure G5, inventory 188): one t() over locale
-// tables. `en` is the source of truth and is type-checked — a key that does
+// tables. `en` is the source of truth and is type-checked - a key that does
 // not exist cannot be compiled. Screens migrated so far: agent registry,
 // LLM, logs (G2 system screens); the G1/G3 screens and the legacy screens
 // keep their literals until the follow-up sweep.
@@ -13,15 +13,15 @@ const en = {
   "agents.count": "Agents",
   "agents.toolCount": "Tools",
   "agents.builtin": "built-in",
-  "agents.empty": "The registry is empty — the standard tool catalog failed to load.",
+  "agents.empty": "The registry is empty - the standard tool catalog failed to load.",
   "llm.title": "LLM profiles",
-  "llm.subtitle": "The provider chain every engine agent calls. Lower priority runs first; on failure the next profile takes over (A/B rotation spreads workers). Keys are sealed at rest — only a hint is shown.",
+  "llm.subtitle": "The provider chain every engine agent calls. Lower priority runs first; on failure the next profile takes over (A/B rotation spreads workers). Keys are sealed at rest - only a hint is shown.",
   "llm.probeAll": "Probe all",
   "llm.add": "Add profile",
   "llm.profiles": "Profiles",
   "llm.probing": "Probing…",
   "logs.title": "System logs",
-  "logs.subtitle": "Live backend log stream — planner / worker / traffic / guard — teed from the process logger.",
+  "logs.subtitle": "Live backend log stream - planner / worker / traffic / guard - teed from the process logger.",
   "logs.live": "live",
   "logs.all": "All",
   "logs.info": "info",

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, authedURL, type LogEntry } from "../api";
 
-// System logs (gap-closure G2.2): the live backend log stream — planner,
-// worker, traffic, guard… — over SSE, with severity chips, a text filter,
+// System logs (gap-closure G2.2): the live backend log stream - planner,
+// worker, traffic, guard… - over SSE, with severity chips, a text filter,
 // pause and client-side clear. Process-level: it works even when the
 // database is down, which is exactly when you want it.
 
@@ -70,7 +70,7 @@ export function LogsScreen() {
       <header className="page-head">
         <div>
           <h2>System logs</h2>
-          <p className="muted small">Live backend log stream — planner / worker / traffic / guard — teed from the process logger.</p>
+          <p className="muted small">Live backend log stream - planner / worker / traffic / guard - teed from the process logger.</p>
         </div>
         <span className={`chip ${live ? "ok" : ""}`} title={live ? "stream connected" : "stream disconnected"}>{live ? "live" : "reconnecting…"}</span>
       </header>
@@ -97,7 +97,7 @@ export function LogsScreen() {
       </div>
 
       <div className="panel" style={{ maxHeight: "60vh", overflowY: "auto" }}>
-        {filtered.length === 0 && <p className="muted small">{entries.length === 0 ? "No log lines yet — they appear as soon as anything runs." : "Nothing matches the filter."}</p>}
+        {filtered.length === 0 && <p className="muted small">{entries.length === 0 ? "No log lines yet - they appear as soon as anything runs." : "Nothing matches the filter."}</p>}
         {filtered.map((e, i) => (
           <div key={i} style={{ display: "flex", gap: 8, padding: "3px 0", alignItems: "baseline" }}>
             <span className="muted small mono" style={{ whiteSpace: "nowrap" }}>{new Date(e.at).toLocaleTimeString()}</span>

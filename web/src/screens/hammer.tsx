@@ -5,17 +5,17 @@ import { Select } from "../components/select";
 
 // HAMMER (v4.5): the ffuf-style content-discovery workbench. The operator
 // owns the throttle (threads default 40, rate 0 = unlimited); results are
-// RECORDS — promotion to a finding is an explicit per-result action, the
+// RECORDS - promotion to a finding is an explicit per-result action, the
 // engine never reports on its own.
 //
 // Layout: launch form + live terminal side by side (ffuf's streaming view),
 // results table full width below for promotion/export. "All lists" merges
-// the drop folder into one deduped FUZZ wordlist — one job, one throttle.
+// the drop folder into one deduped FUZZ wordlist - one job, one throttle.
 
 const MODES = [
-  { value: "clusterbomb", label: "Clusterbomb — every combination" },
-  { value: "pitchfork", label: "Pitchfork — lists paired by index" },
-  { value: "sniper", label: "Sniper — one word, every position" },
+  { value: "clusterbomb", label: "Clusterbomb - every combination" },
+  { value: "pitchfork", label: "Pitchfork - lists paired by index" },
+  { value: "sniper", label: "Sniper - one word, every position" },
 ];
 
 // the shipped extension preset (also on disk as extensions-common.txt):
@@ -100,10 +100,10 @@ function fmtBytes(n: number): string {
 }
 
 function fmtElapsed(start?: string | null, end?: string | null, now?: number): string {
-  if (!start) return "—";
+  if (!start) return "-";
   const a = new Date(start).getTime();
   const b = end ? new Date(end).getTime() : (now ?? Date.now());
-  if (isNaN(a) || isNaN(b) || b < a) return "—";
+  if (isNaN(a) || isNaN(b) || b < a) return "-";
   const s = Math.round((b - a) / 1000);
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
@@ -269,7 +269,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
   const inlineWords = useMemo(() => parseWords(form.words), [form.words]);
 
   const scanOptions = useMemo(() => [
-    { value: "", label: "— none (records only) —" },
+    { value: "", label: "- none (records only) -" },
     ...props.scans.slice(0, 20).map((s) => ({
       value: s.id,
       label: `${s.target.slice(0, 40)} · ${s.mission || s.mode} · ${s.id.slice(0, 8)}`,
@@ -285,7 +285,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
     setErr("");
     if (!form.url.trim()) { setErr("a URL template is required (FUZZ marks the position)"); return; }
     // inline words come from the textarea; file mode names lists from the
-    // drop folder — the server reads them and the engine merges same-keyword
+    // drop folder - the server reads them and the engine merges same-keyword
     // lists into one deduped FUZZ wordlist ("all at once")
     const wordlistsBody = form.source === "inline"
       ? [{ keyword: "FUZZ", name: "inline", words: inlineWords }]
@@ -413,7 +413,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
   };
 
   const downloadLog = () => {
-    const text = results.map((r) => `${lineText(r)}${r.excerpt ? "  — " + r.excerpt : ""}`).join("\n");
+    const text = results.map((r) => `${lineText(r)}${r.excerpt ? "  - " + r.excerpt : ""}`).join("\n");
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     const a = document.createElement("a");
     a.href = url;
@@ -430,7 +430,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
       <h2 className="sect">Hammer</h2>
       <p className="muted small hammer-intro">
         ffuf-style content discovery, the operator owns the throttle.
-        Results are records — promote a hit to make it a finding.{" "}
+        Results are records - promote a hit to make it a finding.{" "}
         <span className="mono muted">FUZZ</span> marks the injection point;
         it can appear anywhere in the URL.
       </p>
@@ -518,7 +518,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
               <>
                 <div className="wl-picker">
                   {wordlists.length === 0 && (
-                    <p className="empty-note">the drop folder is empty — upload a .txt below</p>
+                    <p className="empty-note">the drop folder is empty - upload a .txt below</p>
                   )}
                   {wordlists.map((w) => {
                     const on = form.files.includes(w.name);
@@ -590,7 +590,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
             </div>
 
             <details className="advanced">
-              <summary>Advanced — recursion</summary>
+              <summary>Advanced - recursion</summary>
               <div className="form-2" style={{ marginTop: 12 }}>
                 <label className="set-card-label">
                   Recursion depth (0 = off)
@@ -633,7 +633,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
             <div className="hammer-term-stats-row mono muted small">
               {jobView
                 ? `${jobView.done}/${jobView.total} · ${counts.matched} matched · ${jobView.errors} err · ${fmtElapsed(jobView.started_at, jobView.finished_at, clock)} · ${jobView.threads}t · ${jobView.rate > 0 ? jobView.rate + "/s" : "unlimited"}`
-                : "idle — launch a job to start the stream"}
+                : "idle - launch a job to start the stream"}
             </div>
 
             <div className="hammer-progress">
@@ -664,7 +664,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
             <div className={`term term-live hammer-term ${jobView ? "" : "is-idle"}`} ref={termRef} onScroll={onTermScroll}>
               {!jobView && (
                 <div className="term-row ln-muted">
-                  <span className="term-text">select a job above or launch one — every request streams here</span>
+                  <span className="term-text">select a job above or launch one - every request streams here</span>
                 </div>
               )}
               {jobView && termRows.length === 0 && (
@@ -696,7 +696,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
       {selectedJob && (
         <div className="panel hammer-results">
           <div className="hammer-results-head">
-            <h3 className="sect">Results — {selectedJob.name || selectedJob.id.slice(0, 8)}</h3>
+            <h3 className="sect">Results - {selectedJob.name || selectedJob.id.slice(0, 8)}</h3>
             <span className="mono muted small">{counts.matched} matched / {counts.total} records</span>
             <label className="set-toggle" style={{ marginLeft: "auto" }}>
               <input type="checkbox" checked={matchedOnly} onChange={(e) => setMatchedOnly(e.target.checked)} />
@@ -718,7 +718,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
           </div>
           {visible.length === 0 ? (
             <p className="empty-note">
-              {selectedJob.status === "running" ? "firing — lines appear here as records land" : "no rows in this window"}
+              {selectedJob.status === "running" ? "firing - lines appear here as records land" : "no rows in this window"}
             </p>
           ) : (
             <div className="hammer-results-scroll">
@@ -759,7 +759,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
           )}
           {selectedJob && !selectedJob.scan_id && counts.matched > 0 && (
             <p className="empty-note">
-              launched without a linked scan — promotion needs one; relaunch with a scan selected.
+              launched without a linked scan - promotion needs one; relaunch with a scan selected.
             </p>
           )}
         </div>

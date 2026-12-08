@@ -29,7 +29,7 @@ export function WorkspaceSwitcher({
         type="button"
         className="nav-workspace-button"
         onClick={onExpand}
-        title={`Workspace: ${active?.name ?? "default"} — expand sidebar`}
+        title={`Workspace: ${active?.name ?? "default"} - expand sidebar`}
         aria-label={`Workspace: ${active?.name ?? "default"}. Expand sidebar.`}
       >
         <Icon name="workspaces" />

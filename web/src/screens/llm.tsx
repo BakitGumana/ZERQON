@@ -4,7 +4,7 @@ import { api, type LLMHealth, type LLMProfile, type LLMUsageRow } from "../api";
 // LLM profiles (gap-closure G2.1): the provider chain the v2 engine calls.
 // The starred card is active; priority orders the failover chain; keys are
 // sealed server-side and shown only as hints. v1's advisory single-config
-// stays in Settings — this is the engine's registry.
+// stays in Settings - this is the engine's registry.
 
 const FORMATS: Array<{ f: LLMProfile["format"]; label: string; hosted: boolean }> = [
   { f: "anthropic", label: "anthropic", hosted: true },
@@ -111,7 +111,7 @@ export function LLMScreen() {
           <h2>LLM profiles</h2>
           <p className="muted small">
             The provider chain every engine agent calls. Lower priority runs first; on failure the next
-            profile takes over (A/B rotation spreads workers). Keys are sealed at rest — only a hint is shown.
+            profile takes over (A/B rotation spreads workers). Keys are sealed at rest - only a hint is shown.
           </p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
@@ -161,7 +161,7 @@ export function LLMScreen() {
       {profiles === null && <p className="muted small">loading…</p>}
       {profiles !== null && profiles.length === 0 && (
         <div className="panel">
-          <p className="muted small">No profiles yet — add one above. The v1 advisory AI (Settings → Local AI) is independent and keeps working.</p>
+          <p className="muted small">No profiles yet - add one above. The v1 advisory AI (Settings → Local AI) is independent and keeps working.</p>
         </div>
       )}
 
@@ -186,12 +186,12 @@ export function LLMScreen() {
                           <b>{p.name}</b> <span className="chip">{p.format}</span>
                           {p.active && <span className="chip ok">active</span>}
                         </div>
-                        <div className="muted small mono">{p.base_url || "—"}</div>
+                        <div className="muted small mono">{p.base_url || "-"}</div>
                         {p.key_hint && <div className="muted small mono">key {p.key_hint}</div>}
                       </td>
                       <td className="mono small">{p.model}</td>
                       <td className="mono small">{p.priority}</td>
-                      <td className="mono small">{p.rate_rpm ? `${p.rate_rpm}/min` : "—"}</td>
+                      <td className="mono small">{p.rate_rpm ? `${p.rate_rpm}/min` : "-"}</td>
                       <td>
                         {h === undefined
                           ? <span className="muted small">not probed</span>

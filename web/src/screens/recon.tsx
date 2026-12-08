@@ -3,7 +3,7 @@ import { api, type Asset } from "../api";
 import { Select } from "../components/select";
 import { Skeleton } from "../components/skeleton";
 
-// Recon screen: the attack-surface map the recon modules drew —
+// Recon screen: the attack-surface map the recon modules drew -
 // subdomains, stack fingerprints, ports, DNS records, historical URLs.
 // This data was always stored per scan, but no screen ever read it back;
 // this is the view that finally surfaces it (the same rows the CLI
@@ -77,7 +77,7 @@ export function ReconScreen(props: { scanId: string | null; target?: string }) {
       <p className="muted small" style={{ marginBottom: 14 }}>
         {assets.length} asset{assets.length === 1 ? "" : "s"} mapped{props.target ? <> for <span className="mono">{props.target}</span></> : null} ·
         what the recon modules (dns, subdomains, tech, ports, crawl, js_analysis, wayback, ct) discovered.
-        Groups are collapsed — click one to expand. Sources that found nothing now say why in the scan log.
+        Groups are collapsed - click one to expand. Sources that found nothing now say why in the scan log.
       </p>
 
       <div className="panel rfilter">
