@@ -17,26 +17,31 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 	"github.com/IloveSinigang666/zerqon/internal/scraper"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
-func warmCLITargetSession(ctx context.Context, client *httpclient.Client, settings *core.ScanSettings) {
+// warmCLITargetSession unblinds a CLI scan against a bot-mitigated host.
+// When the wall cannot be solved it fails the scan row and returns an error:
+// continuing would spend the budget profiling the vendor's ecosystem instead
+// of the target.
+func warmCLITargetSession(ctx context.Context, client *httpclient.Client, settings *core.ScanSettings, st *storage.Store, scanID string) error {
 	if settings.AuthCookie != "" {
 		// the operator supplied their own session: trust it over a render
-		return
+		return nil
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	probe, err := client.Get(probeCtx, settings.Target, nil)
 	cancel()
 	if err != nil {
-		return // unreachable/dead target: the engine reports it its own way
+		return nil // unreachable/dead target: the engine reports it its own way
 	}
 	vendor := scraper.DetectChallenge(probe.Status, probe.Headers, []byte(probe.Body))
 	if vendor == "" {
-		return
+		return nil
 	}
-	fmt.Printf("bot mitigation (%s): target is walled for plain HTTP clients — rendering once through a browser\n", vendor)
+	fmt.Printf("bot mitigation (%s): target is walled for plain HTTP clients — solving through a browser\n", vendor)
 
-	brCtx, brCancel := context.WithTimeout(ctx, 60*time.Second)
+	brCtx, brCancel := context.WithTimeout(ctx, 90*time.Second)
 	br, berr := browserfetch.WarmSession(brCtx, settings.Target)
 	brCancel()
 	if berr != nil || br == nil {
@@ -44,11 +49,15 @@ func warmCLITargetSession(ctx context.Context, client *httpclient.Client, settin
 		if berr != nil {
 			msg += ": " + berr.Error()
 		}
-		fmt.Println(msg + " — the scan will see the checkpoint, not the app")
-		return
+		_ = st.AddReasoning(scanID, "auth", "warmup", msg, nil)
+		_ = st.FinishScan(scanID, "failed")
+		return fmt.Errorf("%s — the scan would only see the checkpoint, not the app; supply a session cookie (--auth-cookie) and re-run", msg)
 	}
 	if u, uerr := url.Parse(settings.Target); uerr == nil {
 		client.SetCookies(u, br.Cookies)
 	}
+	_ = st.AddReasoning(scanID, "auth", "warmup",
+		fmt.Sprintf("browser solved the %s challenge: %d session cookie(s) shared with the scan", vendor, len(br.Cookies)), nil)
 	fmt.Printf("browser solved the %s challenge: %d session cookie(s) shared with the scan\n", vendor, len(br.Cookies))
+	return nil
 }

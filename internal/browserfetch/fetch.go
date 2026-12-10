@@ -146,16 +146,41 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]s
 	}, nil
 }
 
-// WarmSession renders the target once through a throwaway browser and
-// returns the solved session. Scan runners probe their target first and call
-// this only when the plain-HTTP answer was a wall; the returned cookies are
-// then handed to the scan's HTTP client.
+// WarmSession renders the target through a throwaway browser and returns the
+// solved session. Scan runners probe their target first and call this only
+// when the plain-HTTP answer was a wall; the returned cookies are then handed
+// to the scan's HTTP client.
+//
+// The vendor's solver is probabilistic under rate pressure: a render can come
+// back still-walled (observed live: first attempt 429+checkpoint, second
+// attempt passes). Retrying is the difference between a scan that sees the
+// app and one that spends its budget mapping the vendor's status pages.
 func WarmSession(ctx context.Context, target string) (*scraper.BrowserResponse, error) {
 	f, err := New()
 	if err != nil {
 		return nil, err
 	}
-	return f.Fetch(ctx, target, nil)
+	const attempts = 3
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		br, ferr := f.Fetch(ctx, target, nil)
+		if ferr != nil {
+			lastErr = ferr
+		} else if !isChallengeDOM(string(br.Body)) {
+			return br, nil
+		} else {
+			lastErr = fmt.Errorf("render %d/%d still returned the checkpoint", attempt, attempts)
+		}
+		select {
+		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("challenge unsolved")
+	}
+	return nil, fmt.Errorf("browser could not solve the wall: %w", lastErr)
 }
 
 // CookieHeader serializes the response's cookies for the target's host into

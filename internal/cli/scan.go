@@ -330,7 +330,9 @@ func executeScan(target string, opts *scanOptions) error {
 		httpClient.SetScope(sc)
 	}
 
-	warmCLITargetSession(ctx, httpClient, &settings)
+	if werr := warmCLITargetSession(ctx, httpClient, &settings, st, pre.ID); werr != nil {
+		return werr
+	}
 
 	// authenticated testing (CLI): establish the session before modules run
 	if settings.AuthEnabled {
