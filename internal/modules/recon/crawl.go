@@ -54,10 +54,12 @@ func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 				break
 			}
 			g.Go(func() error {
-				if !mc.CanRequest(gctx) || !mc.Scope.InScope(u) {
-					return nil
-				}
-				resp, err := mc.Client.Get(gctx, u, nil)
+				// FetchScoped, not Client.Get: on a bot-mitigated host every
+				// page must render through the wired browser (the gateway
+				// owns scope, budget and the challenge fallback — bypassing
+				// it is how the crawl once mapped Vercel's ecosystem instead
+				// of the app behind the wall)
+				resp, err := mc.FetchScoped(gctx, u)
 				if err != nil {
 					return nil
 				}

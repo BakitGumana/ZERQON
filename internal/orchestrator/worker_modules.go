@@ -108,6 +108,7 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 		Registry:     engine.DefaultRegistry(),
 		Bus:          bus,
 		Client:       httpClient,
+		Browser:      browserRenderer{w.Browser},
 		Brain:        brain.Profiler{},
 		ProfileStore: w.Store,
 		ReasonStore:  w.Store,
@@ -175,6 +176,22 @@ func (w *ModuleWorker) bridgeExposureFindings(ctx context.Context, intent *core.
 		}
 	}
 	return reported
+}
+
+// browserRenderer adapts the worker's scraper.BrowserFetcher to the engine's
+// core.BrowserRenderer seam, so the passive ladder renders checkpoint-walled
+// fetches through the same browser the scrape uses.
+type browserRenderer struct{ bf scraper.BrowserFetcher }
+
+func (r browserRenderer) RenderPage(ctx context.Context, rawURL string) (int, string, []byte, error) {
+	if r.bf == nil {
+		return 0, "", nil, fmt.Errorf("no browser wired")
+	}
+	br, err := r.bf.Fetch(ctx, rawURL, nil)
+	if err != nil || br == nil {
+		return 0, "", nil, err
+	}
+	return br.Status, br.ContentType, br.Body, nil
 }
 
 // warmBrowserSession renders the target once and returns a Cookie header

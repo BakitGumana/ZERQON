@@ -1129,44 +1129,59 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 }
 
 // warmTargetSession unblinds the scan against a bot-mitigated host: a plain
-// GET to the target decides, and a wall is solved through a real browser so
-// the engine's modules see the app, not the checkpoint. It reports whether
-// the target is walled and whether the wall was solved — an unsolved wall is
-// the operator's decision point, not something to burn the scan on. Runs for
+// GET to the target decides, and a persistent browser session solves the
+// wall. The SAME session is returned for the engine: the wall's clearance is
+// bound to the browser's TLS fingerprint, so sharing cookies with the scan's
+// HTTP client does not work — every walled fetch must render through this
+// browser. Reports (walled, solved, renderer); an unsolved wall is the
+// operator's decision point, not something to burn the scan on. Runs for
 // every v1 mission (recon/analyst/pentester/auditor) and every mode.
-func (s *Server) warmTargetSession(ctx context.Context, bus *core.EventBus, client *httpclient.Client, settings *core.ScanSettings, scanID string) (walled, solved bool) {
+func (s *Server) warmTargetSession(ctx context.Context, bus *core.EventBus, client *httpclient.Client, settings *core.ScanSettings, scanID string) (walled, solved bool, renderer core.BrowserRenderer) {
 	if settings.AuthCookie != "" {
 		// the operator supplied their own session: trust it over a render
-		return false, false
+		return false, false, nil
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	probe, err := client.Get(probeCtx, settings.Target, nil)
 	cancel()
 	if err != nil {
-		return false, false // unreachable/dead target: the engine reports it its own way
+		return false, false, nil // unreachable/dead target: the engine reports it its own way
 	}
 	vendor := scraper.DetectChallenge(probe.Status, probe.Headers, []byte(probe.Body))
 	if vendor == "" {
-		return false, false
+		return false, false, nil
 	}
-	s.warmEvent(bus, scanID, fmt.Sprintf("bot mitigation (%s): target is walled for plain HTTP clients — solving through a browser", vendor))
+	s.warmEvent(bus, scanID, fmt.Sprintf("bot mitigation (%s): target is walled for plain HTTP clients — rendering through a browser session", vendor))
 
-	brCtx, brCancel := context.WithTimeout(ctx, 90*time.Second)
-	br, berr := browserfetch.WarmSession(brCtx, settings.Target)
-	brCancel()
-	if berr != nil || br == nil {
-		msg := "browser fallback failed"
-		if berr != nil {
-			msg += ": " + berr.Error()
+	bs, berr := browserfetch.NewSession()
+	if berr != nil {
+		s.warmEvent(bus, scanID, "browser fallback unavailable: "+berr.Error())
+		return true, false, nil
+	}
+	// solve once now (retried): the session keeps the clearance for the scan
+	solvedOnce := false
+	for attempt := 1; attempt <= 3; attempt++ {
+		renderCtx, renderCancel := context.WithTimeout(ctx, 60*time.Second)
+		status, _, body, rerr := bs.RenderPage(renderCtx, settings.Target)
+		renderCancel()
+		if rerr == nil && status != 0 && !strings.Contains(strings.ToLower(string(body)), "security checkpoint") {
+			solvedOnce = true
+			break
 		}
-		s.warmEvent(bus, scanID, msg)
-		return true, false
+		select {
+		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
+			bs.Close()
+			return true, false, nil
+		}
 	}
-	if u, uerr := url.Parse(settings.Target); uerr == nil {
-		client.SetCookies(u, br.Cookies)
+	if !solvedOnce {
+		bs.Close()
+		s.warmEvent(bus, scanID, "browser could not solve the wall after 3 renders")
+		return true, false, nil
 	}
-	s.warmEvent(bus, scanID, fmt.Sprintf("browser solved the %s challenge: %d session cookie(s) shared with the scan", vendor, len(br.Cookies)))
-	return true, true
+	s.warmEvent(bus, scanID, fmt.Sprintf("browser session solved the %s challenge — engine fetches render through it", vendor))
+	return true, true, bs
 }
 
 // warmEvent reports one warm-up step to the live stream AND persists it:
@@ -1198,7 +1213,8 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		client.SetScope(sc)
 	}
 
-	if walled, solved := s.warmTargetSession(context.Background(), bus, client, settings, scanID); walled && !solved {
+	walled, solved, renderer := s.warmTargetSession(context.Background(), bus, client, settings, scanID)
+	if walled && !solved {
 		// An unsolved wall means every module would map the vendor's pages
 		// (the 06:04 analyst scan spent 934 requests on vercel-status,
 		// community.vercel.com and v0.app). Stop honestly instead.
@@ -1207,6 +1223,9 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		_ = s.Store.AddReasoning(scanID, "auth", "warmup", msg, nil)
 		_ = s.Store.FinishScan(scanID, "failed")
 		return
+	}
+	if renderer != nil {
+		defer renderer.(interface{ Close() }).Close()
 	}
 
 	registry := engine.DefaultRegistry()
@@ -1259,6 +1278,7 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		Registry:     registry,
 		Bus:          bus,
 		Client:       client,
+		Browser:      renderer, // renders checkpoint-walled fetches (nil = HTTP-only)
 		OOB:          oobListener,
 		Brain:        brain.Profiler{},
 		ProfileStore: s.Store,

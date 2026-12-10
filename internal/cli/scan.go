@@ -330,9 +330,15 @@ func executeScan(target string, opts *scanOptions) error {
 		httpClient.SetScope(sc)
 	}
 
-	if werr := warmCLITargetSession(ctx, httpClient, &settings, st, pre.ID); werr != nil {
+	renderer, werr := warmCLITargetSession(ctx, httpClient, &settings, st, pre.ID)
+	if werr != nil {
 		return werr
 	}
+	if rc, ok := renderer.(interface{ Close() }); ok {
+		defer rc.Close()
+	}
+	// renders checkpoint-walled fetches (nil = HTTP-only)
+	eng.Browser = renderer
 
 	// authenticated testing (CLI): establish the session before modules run
 	if settings.AuthEnabled {

@@ -1,9 +1,14 @@
-// Package browserfetch renders a URL through a real Chrome-family browser.
+// Package browserfetch renders URLs through a real Chrome-family browser.
 // It exists for one job: hosts that answer plain HTTP clients with a
 // bot-mitigation interstitial (Vercel's challenge, Cloudflare's "just a
-// moment"). A real browser solves the challenge, the DOM the app actually
-// serves comes back, and its cookie jar is handed to the scraper so the rest
-// of the run stays plain HTTP.
+// moment"). A real browser solves the challenge and returns the DOM the app
+// actually serves.
+//
+// Sharing the solved cookie with a Go HTTP client does NOT work in general:
+// the vendor binds clearance to the answering client's TLS fingerprint, so
+// only a real render gets through. Callers that need many pages (the v1
+// module gateway) use a persistent Session; one-shot renders (the scrape
+// chain's per-page fallback) use Fetcher.
 //
 // The tool fails closed: without an installed browser it returns an error,
 // never a fabricated page.
@@ -15,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
@@ -63,14 +69,124 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]s
 	runCtx, runCancel := context.WithTimeout(bctx, f.timeout)
 	defer runCancel()
 
-	// Headless UA is a bot tell: Vercel hands HeadlessChrome the checkpoint.
-	// Report the same browser minus the "Headless" token.
-	if ua, uerr := chromedp.Run(runCtx, chromedp.Evaluate[string]("navigator.userAgent")); uerr == nil && ua != "" {
-		realUA := strings.ReplaceAll(ua, "Headless", "")
-		if realUA != ua {
-			nop := emulation.SetUserAgentOverrideParams{UserAgent: realUA}
-			_ = chromedp.Do(runCtx, voidCommand(emulation.SetUserAgentOverride, nop))
+	uaStripped := false
+	status, finalURL, contentType, body, err := navigateAndSettle(runCtx, rawURL, headers, &uaStripped)
+	if err != nil {
+		return nil, err
+	}
+	cookies, err := allCookies(runCtx)
+	if err != nil {
+		return nil, fmt.Errorf("browserfetch cookies: %w", err)
+	}
+	h := http.Header{}
+	if contentType != "" {
+		h.Set("Content-Type", contentType)
+	}
+	return &scraper.BrowserResponse{
+		Status:      status,
+		ContentType: contentType,
+		Body:        []byte(body),
+		Header:      h,
+		Cookies:     toHTTPCookies(cookies),
+		FinalURL:    finalURL,
+	}, nil
+}
+
+// Session is a persistent renderer: one headless browser kept alive across
+// renders, so the challenge is solved once and every later navigation rides
+// the cleared session — fast, and the fingerprint always matches, which is
+// exactly what a shared cookie cannot do for a Go HTTP client. RenderPage is
+// serialized; the owner must call Close.
+type Session struct {
+	mu          sync.Mutex
+	execPath    string
+	timeout     time.Duration
+	started     bool
+	booted      bool
+	uaStripped  bool
+	allocCtx    context.Context
+	allocCancel context.CancelFunc
+	tabCtx      context.Context
+	tabCancel   context.CancelFunc
+}
+
+// NewSession prepares a persistent renderer; the browser launches lazily on
+// the first RenderPage.
+func NewSession() (*Session, error) {
+	p, ok := vuln.BrowserPath()
+	if !ok {
+		return nil, fmt.Errorf("no Chrome/Edge installed — browser fallback unavailable")
+	}
+	return &Session{execPath: p, timeout: 45 * time.Second}, nil
+}
+
+// RenderPage navigates the session's tab and returns the settled DOM.
+func (s *Session) RenderPage(ctx context.Context, rawURL string) (int, string, []byte, error) {
+	if strings.TrimSpace(rawURL) == "" {
+		return 0, "", nil, fmt.Errorf("browserfetch: empty url")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.started {
+		opts := append(chromedp.DefaultExecAllocatorOptions[:],
+			chromedp.ExecPath(s.execPath),
+			chromedp.Flag("disable-blink-features", "AutomationControlled"),
+			chromedp.WSURLReadTimeout(60*time.Second),
+		)
+		// the allocator outlives every call: the browser IS the session
+		s.allocCtx, s.allocCancel = chromedp.NewExecAllocator(context.Background(), opts...)
+		s.tabCtx, s.tabCancel = chromedp.NewContext(s.allocCtx)
+		s.started = true
+	}
+	if !s.booted {
+		// The browser's lifetime is bound to the context of its FIRST Run
+		// call. Boot it on the bare tab context — a per-call timeout context
+		// here kills the browser the moment that call ends (observed live:
+		// warm-up render fine, every later render "context canceled").
+		if _, berr := chromedp.Run(s.tabCtx, chromedp.Evaluate[int]("1")); berr != nil {
+			return 0, "", nil, fmt.Errorf("browserfetch boot: %w", berr)
 		}
+		s.booted = true
+	}
+	// per-call deadline derived from the tab context (safe only after the
+	// browser has run once — documented chromedp behavior)
+	runCtx, runCancel := context.WithTimeout(s.tabCtx, s.timeout)
+	defer runCancel()
+
+	status, _, contentType, body, err := navigateAndSettle(runCtx, rawURL, nil, &s.uaStripped)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	return status, contentType, []byte(body), nil
+}
+
+// Close tears the browser down. Safe to call more than once.
+func (s *Session) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.started {
+		return
+	}
+	s.tabCancel()
+	s.allocCancel()
+	s.started = false
+}
+
+// navigateAndSettle drives one navigation on the given tab context: UA tell
+// stripped once, optional extra headers, then navigate and poll until the
+// DOM stops looking like a checkpoint (the challenge runs its proof-of-work
+// and reloads itself; the SPA hydrates after that).
+func navigateAndSettle(runCtx context.Context, rawURL string, headers map[string]string, uaStripped *bool) (status int, finalURL, contentType, body string, err error) {
+	// Headless UA is a bot tell: Vercel hands HeadlessChrome the checkpoint.
+	// Report the same browser minus the "Headless" token — once per session.
+	if uaStripped != nil && !*uaStripped {
+		if ua, uerr := chromedp.Run(runCtx, chromedp.Evaluate[string]("navigator.userAgent")); uerr == nil && ua != "" {
+			if realUA := strings.ReplaceAll(ua, "Headless", ""); realUA != ua {
+				_ = chromedp.Do(runCtx, voidCommand(emulation.SetUserAgentOverride,
+					emulation.SetUserAgentOverrideParams{UserAgent: realUA}))
+			}
+		}
+		*uaStripped = true
 	}
 
 	// Extra session headers (operator cookie/bearer) only apply when given.
@@ -83,46 +199,35 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]s
 			voidCommand(network.SetExtraHTTPHeaders, network.SetExtraHTTPHeadersParams{
 				Headers: nh,
 			})); err != nil {
-			return nil, fmt.Errorf("browserfetch headers: %w", err)
+			return 0, "", "", "", fmt.Errorf("browserfetch headers: %w", err)
 		}
 	}
 
 	// NavigateResponse waits for the load event and reports the document's
-	// HTTP status — the scraper needs it to tell a wall from real content.
+	// HTTP status — the caller needs it to tell a wall from real content.
 	resp, err := chromedp.Run(runCtx, chromedp.NavigateResponse(rawURL))
 	if err != nil {
-		return nil, fmt.Errorf("browserfetch navigate: %w", err)
+		return 0, "", "", "", fmt.Errorf("browserfetch navigate: %w", err)
 	}
 
-	// A challenge page runs its proof-of-work and reloads itself; the SPA
-	// hydrates after that. Poll until the DOM stops looking like a wall
-	// (bounded) instead of snapshotting too early.
-	var body string
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		body, _ = chromedp.Run(runCtx, chromedp.Evaluate[string](`document.documentElement ? document.documentElement.outerHTML : ""`))
 		if !isChallengeDOM(body) || time.Now().After(deadline) {
 			break
 		}
-		if err := chromedp.Do(runCtx, chromedp.Sleep(750*time.Millisecond)); err != nil {
+		if serr := chromedp.Do(runCtx, chromedp.Sleep(750*time.Millisecond)); serr != nil {
 			break
 		}
 	}
 
-	finalURL, err := chromedp.Run(runCtx, chromedp.Location())
+	finalURL, err = chromedp.Run(runCtx, chromedp.Location())
 	if err != nil {
 		finalURL = rawURL
 	}
-	contentType, _ := chromedp.Run(runCtx, chromedp.Evaluate[string](`document.contentType || "text/html"`))
-	cookies, err := allCookies(runCtx)
-	if err != nil {
-		return nil, fmt.Errorf("browserfetch cookies: %w", err)
-	}
-	h := http.Header{}
-	if contentType != "" {
-		h.Set("Content-Type", contentType)
-	}
-	status := 200
+	contentType, _ = chromedp.Run(runCtx, chromedp.Evaluate[string](`document.contentType || "text/html"`))
+
+	status = 200
 	if resp != nil && resp.Status != 0 {
 		status = int(resp.Status)
 	}
@@ -136,20 +241,12 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]s
 			status = nav
 		}
 	}
-	return &scraper.BrowserResponse{
-		Status:      status,
-		ContentType: contentType,
-		Body:        []byte(body),
-		Header:      h,
-		Cookies:     toHTTPCookies(cookies),
-		FinalURL:    finalURL,
-	}, nil
+	return status, finalURL, contentType, body, nil
 }
 
 // WarmSession renders the target through a throwaway browser and returns the
-// solved session. Scan runners probe their target first and call this only
-// when the plain-HTTP answer was a wall; the returned cookies are then handed
-// to the scan's HTTP client.
+// solved session. Kept for callers that only need a one-shot render; scan
+// runners should prefer a Session (the clearance lives in the browser).
 //
 // The vendor's solver is probabilistic under rate pressure: a render can come
 // back still-walled (observed live: first attempt 429+checkpoint, second

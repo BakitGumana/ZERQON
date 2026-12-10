@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"runtime/debug"
 	"strings"
@@ -96,6 +97,7 @@ type ModuleContext struct {
 	Module   string
 	Finder   FindingSink
 	Assets   AssetSink
+	Browser  BrowserRenderer // optional: renders checkpoint-walled fetches
 
 	requests  int64
 	encCycle  int32 // atomic: payload-encoding=all cycle
@@ -105,6 +107,16 @@ type ModuleContext struct {
 // AssetSink receives discovered assets.
 type AssetSink interface {
 	AddAsset(ctx context.Context, mc *ModuleContext, a Asset) error
+}
+
+// BrowserRenderer fetches a URL through a real browser. Bot-mitigation walls
+// (Vercel, Cloudflare) bind their clearance to the answering client's TLS
+// fingerprint — a solved cookie does not unblock the scan's HTTP client — so
+// on a walled host the ONLY way a module sees the app is a real render.
+// Modules never call it directly: FetchScoped falls back to it when a
+// response is a checkpoint. Nil keeps the scan HTTP-only.
+type BrowserRenderer interface {
+	RenderPage(ctx context.Context, rawURL string) (status int, contentType string, body []byte, err error)
 }
 
 // NewModuleContext builds the per-module execution context.
@@ -254,6 +266,12 @@ func (mc *ModuleContext) NextPathVariant(rawURL string) string {
 
 // FetchScoped fetches a URL after checking scope. Use for target-host
 // requests; third-party lookups (crt.sh, wayback) use the client directly.
+//
+// When the answer is a bot-mitigation checkpoint and a browser is wired, the
+// page is rendered instead: the wall's clearance is bound to the answering
+// client's TLS fingerprint, so cookies cannot carry the scan's HTTP stack
+// through — only a real render can. Same-host URLs only: the renderer must
+// never be pointed at third-party hosts the challenge page links to.
 func (mc *ModuleContext) FetchScoped(ctx context.Context, url string) (*Probe, error) {
 	if !mc.Scope.InScope(url) {
 		return nil, ErrOutOfScope
@@ -261,7 +279,46 @@ func (mc *ModuleContext) FetchScoped(ctx context.Context, url string) (*Probe, e
 	if !mc.CanRequest(ctx) {
 		return nil, fmt.Errorf("request budget exhausted")
 	}
-	return mc.Client.Get(ctx, url, nil)
+	probe, err := mc.Client.Get(ctx, url, nil)
+	if err != nil || mc.Browser == nil {
+		return probe, err
+	}
+	if DetectChallenge(probe.Status, probe.Headers, []byte(probe.Body)) == "" {
+		return probe, nil
+	}
+	if !sameHost(url, mc.Settings.Target) {
+		return probe, nil // third-party asset: the wall is not ours to solve
+	}
+	status, contentType, body, rerr := mc.Browser.RenderPage(ctx, url)
+	if rerr != nil || status == 0 {
+		return probe, nil // honest: the render failed, keep the wall response
+	}
+	if mc.Shared != nil {
+		mc.Shared.IncRequests() // the render was a real request; count it
+	}
+	h := http.Header{}
+	if contentType != "" {
+		h.Set("Content-Type", contentType)
+	}
+	return &Probe{Status: status, Headers: h, Body: string(body)}, nil
+}
+
+// sameHost reports whether a and b share a hostname (port ignored).
+func sameHost(a, b string) bool {
+	ha, erra := hostOf(a)
+	hb, errb := hostOf(b)
+	return erra == nil && errb == nil && ha != "" && strings.EqualFold(ha, hb)
+}
+
+func hostOf(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", err
+	}
+	if u.Host == "" {
+		return "", fmt.Errorf("no host")
+	}
+	return u.Hostname(), nil
 }
 
 // FetchScopedHeaders fetches a URL with extra request headers after checking
@@ -317,8 +374,9 @@ type Engine struct {
 	Bus      *EventBus
 	Finder   FindingSink
 	Assets   AssetSink
-	Client   HTTPDoer    // shared, rate-limited client
-	OOB      OOBRecorder // optional out-of-band callback listener for all modules
+	Client   HTTPDoer        // shared, rate-limited client
+	Browser  BrowserRenderer // optional: renders checkpoint-walled fetches
+	OOB      OOBRecorder     // optional out-of-band callback listener for all modules
 	ScanID   string
 
 	// Reasoning layer hooks (all optional; runners wire them in).
@@ -537,6 +595,7 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 			go func(m Module) {
 				defer func() { <-sem; done <- struct{}{} }()
 				mc := NewModuleContext(m.Name(), settings, scope, e.Bus, shared, e.Client, e.Finder, e.Assets)
+				mc.Browser = e.Browser
 				setState(m.Name(), "running")
 				e.Bus.Publish(Event{Kind: EventModuleStart, ScanID: id, Module: m.Name()})
 				if err := runModuleBounded(ctx, m, mc, moduleDeadline, stopGrace); err != nil {
