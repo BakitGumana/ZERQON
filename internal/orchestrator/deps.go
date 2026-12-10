@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/exploiter"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
@@ -161,6 +162,11 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// The engine round-robins workers WITHIN one intent, so a single
 	// dispatch worker is the honest selection point.
 	moduleWorker := &ModuleWorker{Store: rc.Store, Session: rc.Session, Scrape: scraper.RunOnce, Findings: rc.Findings}
+	// The browser fallback is best-effort: no installed Chrome/Edge means
+	// the campaign still runs HTTP-only and reports the wall honestly.
+	if bf, berr := browserfetch.New(); berr == nil {
+		moduleWorker.Browser = bf
+	}
 	worker := &dispatchWorker{byKind: map[string]Worker{
 		IntentKindRecon:   moduleWorker,
 		IntentKindExploit: exploitWorker,

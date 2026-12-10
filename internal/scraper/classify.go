@@ -16,6 +16,12 @@ import (
 // generic "little text" signals because SPAs genuinely render later.
 func classifyPage(code int, contentType string, body []byte, page *Page) string {
 	ct := strings.ToLower(contentType)
+	// A bot-mitigation interstitial can arrive as 403, 429 or even 200. It
+	// must never be mistaken for a login wall or an empty site: that is how
+	// "blocked" silently became "nothing here".
+	if detectChallenge(code, nil, body) != "" {
+		return kindChallenge
+	}
 	switch {
 	case code == 401 || code == 403:
 		return kindLogin

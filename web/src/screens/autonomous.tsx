@@ -105,6 +105,10 @@ export function AutonomousScreen() {
   const [goal, setGoal] = useState("");
   const [planner, setPlanner] = useState("auto");
   const [budget, setBudget] = useState("0");
+  // Session credentials ride with the run only (memory-only, never stored).
+  // A challenged host or a login wall needs the operator's own session.
+  const [sessCookie, setSessCookie] = useState("");
+  const [sessBearer, setSessBearer] = useState("");
   const [run, setRun] = useState<V2RunJob | null>(null);
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
@@ -207,6 +211,7 @@ export function AutonomousScreen() {
         goal: t.goal,
         planner,
         budget: budgetNum,
+        ...sessionBody(),
       });
       await refresh();
     } catch (e) {
@@ -262,7 +267,7 @@ export function AutonomousScreen() {
       if (!created.id) throw new Error("task created without an id");
       setSelected(created.id);
       const budgetNum = Number(budget) || 0;
-      await v2Post<{ task_id: string }>(`tasks/${created.id}/run`, { planner, budget: budgetNum });
+      await v2Post<{ task_id: string }>(`tasks/${created.id}/run`, { planner, budget: budgetNum, ...sessionBody() });
       await refresh();
     } catch (e) {
       setError(String(e));
@@ -272,6 +277,13 @@ export function AutonomousScreen() {
   const runActive = run && (run.state === "queued" || run.state === "running");
   const selectedTask = tasks.find((t) => t.id === selected) ?? null;
   const campaignShown = !!run && run.task_id === selected;
+
+  // sessionBody never persists: the values live in React state and are sent
+  // only with the run that uses them.
+  const sessionBody = () => ({
+    ...(sessCookie.trim() ? { session_cookie: sessCookie.trim() } : {}),
+    ...(sessBearer.trim() ? { bearer: sessBearer.trim() } : {}),
+  });
 
   const header = (
     <header className="page-head">
@@ -332,6 +344,32 @@ export function AutonomousScreen() {
             />
           </label>
         </div>
+        <div className="form-2" style={{ alignItems: "end", marginTop: 8 }}>
+          <label className="set-card-label">
+            <span>Session cookie <span className="muted">(optional · memory-only)</span></span>
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder="name=value; other=value"
+              value={sessCookie}
+              onChange={(e) => setSessCookie(e.target.value)}
+            />
+          </label>
+          <label className="set-card-label">
+            <span>Bearer token <span className="muted">(optional · memory-only)</span></span>
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder="eyJ…"
+              value={sessBearer}
+              onChange={(e) => setSessBearer(e.target.value)}
+            />
+          </label>
+        </div>
+        <p className="muted small" style={{ marginTop: 6 }}>
+          A bot-mitigated or login-walled host needs your own session. The campaign
+          carries it into the ladder and the scrape; it is never stored or exported.
+        </p>
         <div className="queue-foot">
           <p className="muted small">
             Queue the task, then hit Run: the planner decomposes the goal into intents

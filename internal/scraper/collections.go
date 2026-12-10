@@ -100,7 +100,7 @@ func (r *Run) stageCollections() {
 					Kind: hItem, List: spec.Select, ID: item.Value,
 					Label: item.Label, URL: u.String(),
 				}
-				if probe, err := r.client.Get(r.ctx, u.String(), r.baseHeaders()); err != nil {
+				if probe, err := r.fetchPage(u.String()); err != nil {
 					rec.Code = 0 // honest: transport failure
 				} else {
 					rec.Code = probe.Status
@@ -108,6 +108,9 @@ func (r *Run) stageCollections() {
 					page := extractPage(b, u)
 					page.Code = probe.Status
 					page.Kind = classifyPage(probe.Status, probe.Headers.Get("Content-Type"), b, page)
+					if v := detectChallenge(probe.Status, probe.Headers, b); v != "" {
+						page.Kind = kindChallenge
+					}
 					r.addBytes(int64(len(b)))
 
 					htmlGz := []byte(nil)

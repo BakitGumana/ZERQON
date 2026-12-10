@@ -70,6 +70,17 @@ var sourceMapRe = regexp.MustCompile("[#@]\\s*sourceMappingURL=([\\w.\\-/%]+\\.m
 
 func (m JSAnalysis) Run(ctx context.Context, mc *core.ModuleContext) error {
 	files := core.PrioritizeJS(mc.Shared.JSList())
+	// Defense in depth: even if a caller added a foreign <script src>, the
+	// module never fetches it. Third-party code stays inventory, not target.
+	if mc.Scope != nil {
+		kept := files[:0]
+		for _, f := range files {
+			if mc.Scope.InScope(f) {
+				kept = append(kept, f)
+			}
+		}
+		files = kept
+	}
 	max := m.MaxFiles
 	if max <= 0 {
 		max = 60

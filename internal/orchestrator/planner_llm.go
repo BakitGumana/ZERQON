@@ -35,13 +35,15 @@ type LLMPlanner struct {
 const MaxPlannerIntents = 3
 
 // plannerDecision is the validated model reply.
+type plannerIntent struct {
+	Kind      string `json:"kind"`
+	Objective string `json:"objective"`
+}
+
 type plannerDecision struct {
-	Action  string `json:"action"` // add_intents | finish | noop
-	Intents []struct {
-		Kind      string `json:"kind"`
-		Objective string `json:"objective"`
-	} `json:"intents"`
-	Reason string `json:"reason"`
+	Action  string          `json:"action"` // add_intents | finish | noop
+	Intents []plannerIntent `json:"intents"`
+	Reason  string          `json:"reason"`
 }
 
 const plannerSystemPrompt = `You are the planner of ZERQON v2, an authorized-scanning tool.
@@ -107,9 +109,9 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			existing[plannerKey(kindOf(in), objectiveText(in))] = true
 		}
 		for _, pi := range d.Intents {
-			kind := strings.ToLower(strings.TrimSpace(pi.Kind))
+			kind := normalizePlannerKind(pi.Kind)
 			objective := strings.TrimSpace(pi.Objective)
-			if !validPlannerKind(kind) || objective == "" {
+			if objective == "" {
 				continue
 			}
 			if existing[plannerKey(kind, objective)] {
@@ -120,7 +122,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 				MaxTurns:  1,
 			}}, nil
 		}
-		return p.heuristicFallback(ctx, view, "the model listed no usable intents")
+		return p.heuristicFallback(ctx, view, "the model listed no usable intents: "+intentsSnippet(d.Intents))
 
 	default:
 		return p.heuristicFallback(ctx, view, fmt.Sprintf("unknown action %q", d.Action))
@@ -156,6 +158,61 @@ func (p *LLMPlanner) budgetFloor() int64 {
 	return 25_000
 }
 
+// normalizePlannerKind maps the kind vocabulary a model actually emits onto
+// the engine's three kinds. Discarding an intent because the model wrote
+// "reconnaissance" (or "enumeration", "attack", "review") starved entire
+// campaigns into the heuristic ladder. Unknown non-empty kinds become
+// exploit — the engine always has a worker for it.
+func normalizePlannerKind(k string) string {
+	k = strings.ToLower(strings.TrimSpace(k))
+	switch k {
+	case IntentKindRecon, IntentKindExploit, IntentKindAudit:
+		return k
+	}
+	switch {
+	case strings.Contains(k, "recon"), strings.Contains(k, "enum"),
+		strings.Contains(k, "discover"), strings.Contains(k, "crawl"),
+		strings.Contains(k, "scan"), strings.Contains(k, "map"),
+		strings.Contains(k, "fingerprint"):
+		return IntentKindRecon
+	case strings.Contains(k, "audit"), strings.Contains(k, "review"),
+		strings.Contains(k, "sweep"), strings.Contains(k, "assess"),
+		strings.Contains(k, "completeness"), strings.Contains(k, "verify"):
+		return IntentKindAudit
+	default:
+		return IntentKindExploit
+	}
+}
+
+// intentsSnippet renders what the model proposed for the fallback hint, so a
+// silently bypassed planner is diagnosable from the trace.
+func intentsSnippet(in []plannerIntent) string {
+	if len(in) == 0 {
+		return "(none)"
+	}
+	parts := make([]string, 0, len(in))
+	for i, pi := range in {
+		if i >= 3 {
+			parts = append(parts, "…")
+			break
+		}
+		parts = append(parts, fmt.Sprintf("kind=%q objective=%q", truncateStr(pi.Kind, 24), truncateStr(pi.Objective, 40)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func truncateStr(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= n {
+		return s
+	}
+	if n <= 1 {
+		return s[:n]
+	}
+	return s[:n-1] + "…"
+}
+
+// keep the old validator for callers/tests that only need membership.
 func validPlannerKind(k string) bool {
 	switch k {
 	case IntentKindRecon, IntentKindExploit, IntentKindAudit:
@@ -190,7 +247,7 @@ func plannerCaseFile(view *PlanView) string {
 		}
 		fmt.Fprintf(&b, "  [%s] %s (%s)\n", kindOf(in), in.State, detail)
 	}
-	b.WriteString("\nReply with exactly one JSON object: {\"action\":\"add_intents|finish|noop\",\"intents\":[{\"kind\":\"...\",\"objective\":\"...\"}],\"reason\":\"...\"}")
+	b.WriteString("\nReply with exactly one JSON object: {\"action\":\"add_intents|finish|noop\",\"intents\":[{\"kind\":\"recon|exploit|audit\",\"objective\":\"...\"}],\"reason\":\"...\"}")
 	return b.String()
 }
 

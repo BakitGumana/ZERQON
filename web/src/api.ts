@@ -649,7 +649,7 @@ export type PrefixCoverage = {
 };
 
 export type ScrapeStatus = {
-  status: string; // none | running | finished | stopped | failed
+  status: string; // none | running | finished | stopped | failed | blocked
   stage?: string; // crawl | bundles | apis
   scrape_id?: string;
   target?: string;
@@ -662,6 +662,7 @@ export type ScrapeStatus = {
   started_at?: string | null;
   elapsed_seconds: number;
   stop_why?: string;
+  blocked?: string; // bot-mitigation vendor when status === "blocked"
   coverage?: Record<string, PrefixCoverage>; // per top-level prefix (C7)
 };
 

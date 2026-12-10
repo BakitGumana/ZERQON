@@ -477,3 +477,137 @@ func (r *Run) raiseExposureFindings() {
 		}
 	}
 }
+
+// ---- secret findings ------------------------------------------------------
+
+// maxSecretFindings bounds the secret bridge so a bundle stuffed with dummy
+// shapes cannot flood the findings table.
+const maxSecretFindings = 20
+
+// raiseSecretFindings turns mined bundle secrets and client config leaks into
+// first-class findings. Before this, a key found by the scrape chain lived on
+// the bundle record and never reached the evidence panel — the exact blind
+// spot that made a planted key look "not found".
+func (r *Run) raiseSecretFindings() {
+	if r.store == nil {
+		return
+	}
+	seen := map[string]bool{}
+	raised := 0
+	add := func(source, note, value, context string, sev core.Severity) {
+		if raised >= maxSecretFindings || value == "" || note == "" {
+			return
+		}
+		key := source + "|" + note + "|" + value
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		masked := maskSecret(value)
+		// the provenance window can contain the raw value: scrub it before
+		// it becomes evidence.
+		safeCtx := truncate(strings.ReplaceAll(context, value, masked), 300)
+		f := &core.Finding{
+			ID:         uuid.NewString(),
+			ScanID:     r.findingScanID,
+			Title:      truncate(fmt.Sprintf("%s exposed in client asset — %s", note, truncate(source, 90)), 160),
+			Severity:   sev,
+			Verdict:    core.VerdictVulnerable,
+			Confidence: 0.95,
+			Asset:      truncate(source, 200),
+			Module:     "scraper_secret",
+			Description: fmt.Sprintf("The client-side asset %s embeds what matches a %s (%s). Anyone who can load the page can read it. The value is masked in findings; the console-only scrape record keeps the full context.",
+				truncate(source, 120), note, masked),
+			Tags: []string{"scraper", "secret", "client-side"},
+			Evidence: []core.Evidence{{
+				Kind:     "response",
+				Content:  safeCtx,
+				Metadata: map[string]string{"masked_value": masked},
+			}},
+		}
+		if err := r.store.AddFinding(f); err == nil {
+			raised++
+		}
+	}
+
+	if items, err := r.store.ListScrapeItems(r.id, "bundle"); err == nil {
+		for _, it := range items {
+			var b Bundle
+			if json.Unmarshal([]byte(it.Data), &b) != nil {
+				continue
+			}
+			src := it.URL
+			if src == "" {
+				src = b.URL
+			}
+			for _, s := range b.Secrets {
+				add(src, s.Kind, s.Value, s.Context, secretSeverity(s.Kind))
+			}
+		}
+	}
+
+	if items, err := r.store.ListScrapeItems(r.id, "configleak"); err == nil {
+		for _, it := range items {
+			var l ConfigLeak
+			if json.Unmarshal([]byte(it.Data), &l) != nil {
+				continue
+			}
+			src := l.Source
+			if src == "" {
+				src = it.URL
+			}
+			add(src, configLeakNote(l), l.Value, l.Context, configLeakSeverity(l.Kind))
+		}
+	}
+}
+
+// secretSeverity maps a pattern's note to a calibrated severity.
+func secretSeverity(note string) core.Severity {
+	switch note {
+	case "AWS access key id", "Stripe live secret key", "GitHub personal access token",
+		"GitHub fine-grained token", "PEM private key":
+		return core.SevCritical
+	case "Google API key", "Slack token", "OpenAI API key", "OpenAI project key", "Embedded password":
+		return core.SevHigh
+	case "Stripe publishable key":
+		return core.SevInfo
+	default:
+		return core.SevMedium
+	}
+}
+
+func configLeakNote(l ConfigLeak) string {
+	switch l.Kind {
+	case "apikey":
+		return "API key"
+	case "jwt":
+		return "JWT token"
+	case "appid":
+		return "Application id"
+	case "url", "origin":
+		return "Service URL"
+	case "id":
+		return "Client id"
+	default:
+		return "Client config value"
+	}
+}
+
+func configLeakSeverity(kind string) core.Severity {
+	switch kind {
+	case "apikey", "jwt":
+		return core.SevHigh
+	case "appid", "id":
+		return core.SevInfo
+	default:
+		return core.SevLow
+	}
+}
+
+// maskSecret keeps enough to recognize a key without making it usable.
+func maskSecret(v string) string {
+	if len(v) <= 8 {
+		return "****"
+	}
+	return v[:4] + strings.Repeat("*", 8) + v[len(v)-2:]
+}

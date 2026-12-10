@@ -23,6 +23,7 @@ const STATUS_CHIP: Record<string, string> = {
   "running": "chip info",
   "stopped": "chip warn",
   "failed": "chip err",
+  "blocked": "chip err",
 };
 
 function kindChip(kind: string) {
@@ -100,6 +101,7 @@ export function ScraperScreen(props: {
           if (st.status === "finished") showToast("scrape finished");
           if (st.status === "stopped") showToast(`scrape stopped (${st.stop_why || "operator"})`);
           if (st.status === "failed") showToast("scrape failed");
+          if (st.status === "blocked") showToast(`scrape blocked: ${st.blocked || st.stop_why || "bot mitigation"}`, "err");
         }
       }).catch(() => {});
     }, 1500);

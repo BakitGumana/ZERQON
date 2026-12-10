@@ -100,13 +100,41 @@ func TestLLMPlannerFinishAndNoopFallsBack(t *testing.T) {
 	}
 }
 
+func TestLLMPlannerNormalizesModelKinds(t *testing.T) {
+	// Local models write the kind vocabulary they know. A campaign must not
+	// fall back to the deterministic ladder because the model said
+	// "reconnaissance" instead of "recon".
+	cases := []struct {
+		body string
+		want string
+	}{
+		{`{"action":"add_intents","intents":[{"kind":"reconnaissance","objective":"enumerate the API"}]}`, IntentKindRecon},
+		{`{"action":"add_intents","intents":[{"kind":"enumeration","objective":"list routes"}]}`, IntentKindRecon},
+		{`{"action":"add_intents","intents":[{"kind":"attack","objective":"prove the leak"}]}`, IntentKindExploit},
+		{`{"action":"add_intents","intents":[{"kind":"review","objective":"sweep for gaps"}]}`, IntentKindAudit},
+		{`{"action":"add_intents","intents":[{"kind":"DANCE","objective":"x"}]}`, IntentKindExploit},
+	}
+	for _, tc := range cases {
+		p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{tc.body}}}
+		d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+		if err != nil {
+			t.Fatalf("%q: %v", tc.body, err)
+		}
+		if d.Kind != DecisionAddIntent || d.Intent == nil {
+			t.Fatalf("%q: want an intent, got %+v", tc.body, d)
+		}
+		if k := kindOf(*d.Intent); k != tc.want {
+			t.Fatalf("%q: kind %q, want %q", tc.body, k, tc.want)
+		}
+	}
+}
+
 func TestLLMPlannerFailsOpenToLadder(t *testing.T) {
 	// Garbage output never kills the run and never half-parses an intent:
 	// the heuristic ladder decides instead (fail-OPEN to the deterministic
 	// campaign — the no_intents dead-run a 4B model produced).
 	for _, body := range []string{
 		`not json at all`,
-		`{"action":"add_intents","intents":[{"kind":"DANCE","objective":"x"}]}`,
 		`{"action":"add_intents","intents":[{"kind":"exploit","objective":""}]}`,
 		`{"action":"unknown_action"}`,
 	} {

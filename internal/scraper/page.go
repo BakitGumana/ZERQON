@@ -100,6 +100,9 @@ const (
 	kindWAFEmpty = "waf-empty"
 	kindError    = "error"
 	kindAsset    = "asset"
+	// kindChallenge is a bot-mitigation interstitial (Vercel/Cloudflare): a
+	// wall, not a login page and not an empty site.
+	kindChallenge = "challenge"
 )
 
 // Ctx is a string found in a bundle with surrounding context — the

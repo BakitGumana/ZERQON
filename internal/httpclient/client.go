@@ -75,6 +75,37 @@ func (c *Client) SetScope(sc *core.Scope) {
 	c.scope = sc
 }
 
+// SetCookies feeds an external session (a real browser's jar) into every
+// client entry. This is how a solved bot challenge becomes a plain-HTTP
+// session for the rest of the scan. Cookies without a path are scoped to /
+// — a bare cookie dropped at /auth/login must still ride every request.
+func (c *Client) SetCookies(u *url.URL, cookies []*http.Cookie) {
+	if u == nil || len(cookies) == 0 {
+		return
+	}
+	normalized := make([]*http.Cookie, 0, len(cookies))
+	for _, ck := range cookies {
+		if ck == nil || ck.Name == "" {
+			continue
+		}
+		cc := *ck
+		if cc.Path == "" {
+			cc.Path = "/"
+		}
+		normalized = append(normalized, &cc)
+	}
+	if len(normalized) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, e := range c.entries {
+		if e.jar != nil {
+			e.jar.SetCookies(u, normalized)
+		}
+	}
+}
+
 // maxConsecFails is the dead-target threshold: this many transport errors
 // in a row (any request, any module) means the port may be gone.
 const maxConsecFails = 10
@@ -569,6 +600,19 @@ func (c *Client) sendWith(hc *http.Client, e *proxyEntry, ctx context.Context, m
 			}
 		}
 	}
+	if c.st.AuthBearer != "" || len(c.st.AuthHeaders) > 0 {
+		if u, uerr := url.Parse(rawURL); uerr == nil && strings.EqualFold(u.Hostname(), c.targetHost) {
+			if c.st.AuthBearer != "" && !hasHeaderFold(headers, "Authorization") {
+				req.Header.Set("Authorization", "Bearer "+c.st.AuthBearer)
+			}
+			for k, v := range c.st.AuthHeaders {
+				if k == "" || strings.EqualFold(k, "Host") || hasHeaderFold(headers, k) {
+					continue
+				}
+				req.Header.Set(k, v)
+			}
+		}
+	}
 	if c.st.RandomizeHeaders {
 		// noise fills gaps only: explicit module headers always win
 		for k, v := range c.noiseHeaders() {
@@ -596,6 +640,17 @@ func (c *Client) userAgent() string {
 		return c.st.UserAgent
 	}
 	return userAgents[c.ri(len(userAgents))]
+}
+
+// hasHeaderFold reports whether the caller already set a header, so injected
+// session headers never override an explicit module choice.
+func hasHeaderFold(headers map[string]string, name string) bool {
+	for k := range headers {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrCaptchaAbort is returned when captcha-action=abort and a challenge

@@ -100,6 +100,15 @@ var moduleMeta = map[string]ModuleInfo{
 		Probes:   []string{"GET /static/app.js"},
 		FPGuards: []string{"Secret patterns are high-confidence shapes only; matched secrets are masked in findings"},
 	},
+	"scraper_secret": {
+		Name: "scraper_secret", Category: "recon",
+		Summary:  "Raises credential-shaped literals mined from client bundles and config into first-class findings.",
+		Checks:   []string{"AWS/GitHub/Google/Stripe/OpenAI/Slack keys", "JWT tokens and PEM private keys", "Generic api_key / password assignments", "Client config leaks (app ids, service URLs)"},
+		How:      "The scrape chain's bundle miner and config harvester run their pattern pass over every fetched bundle and page; this bridge reports each distinct hit once, masked.",
+		Where:    "Client-rendered assets and inline config the anonymous browser can read.",
+		Probes:   []string{"(none — analysis of already-fetched assets)"},
+		FPGuards: []string{"High-confidence shapes only; values are masked in findings and evidence, full values stay console-only", "One finding per source+pattern+value; capped per run"},
+	},
 	"headers": {
 		Name: "headers", Category: "vuln",
 		Summary:  "Security header audit.",

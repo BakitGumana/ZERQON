@@ -17,6 +17,8 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/brain"
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -35,6 +37,9 @@ type ModuleWorker struct {
 	// Session optionally carries the operator's cookie/bearer into the
 	// scraper's authed second pass (anon exposure is still the finding).
 	Session *tools.SessionCreds
+	// Browser renders challenged pages and hands the solved cookie jar to
+	// the HTTP clients. Nil keeps the worker HTTP-only (tests/CLI).
+	Browser scraper.BrowserFetcher
 	// Scrape runs the reconn chain. Nil disables it (module-only tests).
 	// Injected so tests can stub the network-heavy stage.
 	Scrape func(ctx context.Context, st *storage.Store, target, workspaceID, scanID string, opts scraper.Options, ss *scraper.ScrapeSettings) (scraper.Status, error)
@@ -75,6 +80,24 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 	settings.Target = target
 	settings.Mode = core.ModePassive // the recon ladder, read-only
 	settings.Runner = "v2-module-worker"
+	// Confinement is opt-in: without this the ladder treats every third-party
+	// <script src> as in-scope (how Vercel's status CDN produced two bogus
+	// source-map findings on a page we never actually reached).
+	settings.EnforceScope = true
+	if w.Session != nil {
+		settings.AuthCookie = w.Session.CookieA
+		settings.AuthBearer = w.Session.Bearer
+		settings.AuthHeaders = w.Session.Headers
+	}
+	// Bot mitigation: a plain HTTP ladder is blind against a host that only
+	// serves its app to a real browser. One rendered load harvests the
+	// solved session, so the ladder (and the scrape below) see the app.
+	if w.Session.Empty() && w.Browser != nil {
+		if hdr := w.warmBrowserSession(ctx, target); hdr != "" {
+			settings.AuthCookie = hdr
+			w.Session = &tools.SessionCreds{CookieA: hdr}
+		}
+	}
 
 	httpClient, err := httpclient.New(&settings)
 	if err != nil {
@@ -139,7 +162,7 @@ func (w *ModuleWorker) bridgeExposureFindings(ctx context.Context, intent *core.
 	}
 	reported := 0
 	for _, f := range finds {
-		if f.Module != "scraper_exposure" {
+		if f.Module != "scraper_exposure" && f.Module != "scraper_secret" {
 			continue
 		}
 		_, _, err := w.Findings.Report(ctx, intent, &FindingReport{
@@ -155,6 +178,38 @@ func (w *ModuleWorker) bridgeExposureFindings(ctx context.Context, intent *core.
 	return reported
 }
 
+// warmBrowserSession renders the target once and returns a Cookie header
+// scoped to its host. Empty when no browser is wired, the render failed, or
+// the browser set nothing — the ladder then runs anonymously as before.
+func (w *ModuleWorker) warmBrowserSession(ctx context.Context, target string) string {
+	if w.Browser == nil {
+		return ""
+	}
+	br, err := w.Browser.Fetch(ctx, target, nil)
+	if err != nil || br == nil || len(br.Cookies) == 0 {
+		return ""
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	var parts []string
+	seen := map[string]bool{}
+	for _, c := range br.Cookies {
+		if c == nil || c.Name == "" || seen[c.Name] {
+			continue
+		}
+		d := strings.ToLower(strings.TrimPrefix(c.Domain, "."))
+		if d != "" && d != host && !strings.HasSuffix(host, "."+d) {
+			continue
+		}
+		seen[c.Name] = true
+		parts = append(parts, c.Name+"="+c.Value)
+	}
+	return strings.Join(parts, "; ")
+}
+
 // runReconn executes one bounded scrape against the campaign target. Caps
 // are deliberately small: the campaign wants evidence and a sample, not a
 // full archive (the Scraper screen is the deep-dump path). Errors are
@@ -167,6 +222,7 @@ func (w *ModuleWorker) runReconn(ctx context.Context, target, scanID string) str
 	if w.Session != nil {
 		ss.Cookie = w.Session.CookieA
 		ss.Bearer = w.Session.Bearer
+		ss.Headers = w.Session.Headers
 	}
 	// the scrape joins the campaign's workspace so it appears in the same
 	// console filter as the scan it belongs to.
@@ -181,18 +237,27 @@ func (w *ModuleWorker) runReconn(ctx context.Context, target, scanID string) str
 		DictProbes:     20,
 		ProbeAPIs:      true,
 		DumpCap:        200,
+		Browser:        w.Browser,
 	}, ss)
 	if err != nil {
 		return "reconn scraper error: " + err.Error()
 	}
+	if st.Status == "blocked" || st.Blocked != "" {
+		return fmt.Sprintf("reconn: BLOCKED=bot-mitigation(%s) pages=%d bundles=%d — campaign is blind; supply a session cookie or a browser",
+			st.Blocked, st.PagesDone, st.BundlesDone)
+	}
 	exposures := 0
+	secrets := 0
 	if finds, ferr := w.Store.ListFindings(scanID); ferr == nil {
 		for _, f := range finds {
-			if f.Module == "scraper_exposure" {
+			switch f.Module {
+			case "scraper_exposure":
 				exposures++
+			case "scraper_secret":
+				secrets++
 			}
 		}
 	}
-	return fmt.Sprintf("reconn: scrape=%s pages=%d bundles=%d api_paths=%d rows=%d exposures=%d",
-		st.Status, st.PagesDone, st.BundlesDone, st.APIPathsDone, st.RowsDumped, exposures)
+	return fmt.Sprintf("reconn: scrape=%s pages=%d bundles=%d api_paths=%d rows=%d exposures=%d secrets=%d",
+		st.Status, st.PagesDone, st.BundlesDone, st.APIPathsDone, st.RowsDumped, exposures, secrets)
 }

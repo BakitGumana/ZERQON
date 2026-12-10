@@ -98,12 +98,16 @@ type ScanSettings struct {
 	// AuthCookieB (Session 5, multi-role A/B): an OPTIONAL second session
 	// cookie for a different role — the auth_matrix module diffs access
 	// between role A, role B and anonymous on privileged URLs.
-	AuthEnabled  bool   `json:"auth_enabled"`
-	AuthCookie   string `json:"auth_cookie,omitempty"`    // raw Cookie header value
-	AuthCookieB  string `json:"auth_cookie_b,omitempty"`  // second role's cookie (A/B testing)
-	AuthLoginURL string `json:"auth_login_url,omitempty"` // form login page
-	AuthUsername string `json:"auth_username,omitempty"`
-	AuthPassword string `json:"auth_password,omitempty"`
+	AuthEnabled bool   `json:"auth_enabled"`
+	AuthCookie  string `json:"auth_cookie,omitempty"`   // raw Cookie header value
+	AuthCookieB string `json:"auth_cookie_b,omitempty"` // second role's cookie (A/B testing)
+	AuthBearer  string `json:"auth_bearer,omitempty"`   // Authorization: Bearer value
+	// AuthHeaders are extra request headers for authenticated testing
+	// (memory-only; never persisted or exported).
+	AuthHeaders  map[string]string `json:"-"`
+	AuthLoginURL string            `json:"auth_login_url,omitempty"` // form login page
+	AuthUsername string            `json:"auth_username,omitempty"`
+	AuthPassword string            `json:"auth_password,omitempty"`
 
 	// Completion webhook: POSTs a summary (counts + risk) when the scan
 	// finishes. Payload styles: generic (JSON), discord, slack.

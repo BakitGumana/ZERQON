@@ -81,8 +81,9 @@ func TestClassifyLoginByIDOnlyFields(t *testing.T) {
 
 func TestClassifyWAFEmpty200(t *testing.T) {
 	// a 200 with a tiny body, no links, no images: a WAF page, not an
-	// "empty site" (methodology Step 2: label honestly)
-	body := []byte("<html><body>checking your browser</body></html>")
+	// "empty site" (methodology Step 2: label honestly). The body must not
+	// carry a challenge phrase — that is kindChallenge, not waf-empty.
+	body := []byte("<html><body>nothing here</body></html>")
 	p := extractPage(body, mustURL("http://x.test/"))
 	kind := classifyPage(200, "text/html", body, p)
 	if kind != kindWAFEmpty {

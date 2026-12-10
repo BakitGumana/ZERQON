@@ -24,19 +24,29 @@ type Bundle struct {
 	Secrets        []Ctx  `json:"secrets,omitempty"`
 }
 
-// secretPatterns: high-confidence credential shapes in JS bundles
-// (same shapes as the recon js_analysis module — kept local so the
-// packages stay decoupled).
+// secretPatterns: high-confidence credential shapes in JS bundles. The set
+// is the superset of the recon secrets module (classic + fine-grained
+// GitHub, legacy + project-scoped OpenAI, publishable Stripe, PEM private
+// keys, generic api_key/password assignments) so a key planted in a client
+// config cannot be invisible to the scrape chain.
 var secretPatterns = []struct {
 	re   *regexp.Regexp
 	note string
+	sev  core.Severity
 }{
-	{regexp.MustCompile(`AIza[0-9A-Za-z\-_]{30,}`), "Google API key"},
-	{regexp.MustCompile(`AKIA[0-9A-Z]{16}`), "AWS access key id"},
-	{regexp.MustCompile(`sk_live_[0-9a-zA-Z]{16,}`), "Stripe live secret key"},
-	{regexp.MustCompile(`ghp_[0-9A-Za-z]{30,}`), "GitHub personal access token"},
-	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}`), "JWT token"},
-	{regexp.MustCompile(`xox[baprs]-[0-9A-Za-z\-]{10,}`), "Slack token"},
+	{regexp.MustCompile(`AKIA[0-9A-Z]{16}`), "AWS access key id", core.SevCritical},
+	{regexp.MustCompile(`sk_live_[0-9a-zA-Z]{16,}`), "Stripe live secret key", core.SevCritical},
+	{regexp.MustCompile(`pk_live_[0-9a-zA-Z]{16,}`), "Stripe publishable key", core.SevInfo},
+	{regexp.MustCompile(`ghp_[0-9A-Za-z]{30,}`), "GitHub personal access token", core.SevCritical},
+	{regexp.MustCompile(`github_pat_[0-9A-Za-z_]{22,}`), "GitHub fine-grained token", core.SevCritical},
+	{regexp.MustCompile(`AIza[0-9A-Za-z\-_]{30,}`), "Google API key", core.SevHigh},
+	{regexp.MustCompile(`xox[baprs]-[0-9A-Za-z\-]{10,}`), "Slack token", core.SevHigh},
+	{regexp.MustCompile(`sk-[A-Za-z0-9]{20,}T3BlbkFJ[A-Za-z0-9]{20,}`), "OpenAI API key", core.SevHigh},
+	{regexp.MustCompile(`sk-(?:proj|live)-[A-Za-z0-9_\-]{20,}`), "OpenAI project key", core.SevHigh},
+	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}`), "JWT token", core.SevMedium},
+	{regexp.MustCompile(`(?i)api[_-]?key\s*[:=]\s*["'][A-Za-z0-9_\-]{16,}["']`), "Generic API key", core.SevMedium},
+	{regexp.MustCompile(`(?i)(?:password|passwd|pwd)\s*[:=]\s*["'][^"'\s]{8,}["']`), "Embedded password", core.SevHigh},
+	{regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----`), "PEM private key", core.SevCritical},
 }
 
 // literalRes pull API-ish strings out of (minified) bundles: explicit call
@@ -123,7 +133,7 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 		seen[u] = true
 		r.setCurrent(u)
 
-		probe, err := r.client.Get(r.ctx, u, r.baseHeaders())
+		probe, err := r.fetchPage(u)
 		if err != nil || probe.Status >= 400 {
 			continue
 		}

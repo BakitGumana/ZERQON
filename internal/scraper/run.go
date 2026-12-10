@@ -31,6 +31,9 @@ type ScrapeSettings struct {
 	UA      string  `json:"user_agent,omitempty"`
 	Cookie  string  `json:"cookie,omitempty"` // raw Cookie header
 	Bearer  string  `json:"bearer,omitempty"` // Authorization: Bearer value
+	// Headers are extra request headers from the operator's session
+	// (memory-only; never persisted or exported).
+	Headers map[string]string `json:"-"`
 }
 
 // newRun validates the target, builds the HTTP client, and records the
@@ -109,6 +112,8 @@ func newRun(st *storage.Store, target, workspaceID string, opts Options, ss *Scr
 		anonClient: anonClient,
 		authCookie: ss.Cookie,
 		bearer:     ss.Bearer,
+		headers:    ss.Headers,
+		browser:    opts.Browser,
 		router:     map[string]bool{},
 		lastSHA:    map[string]string{},
 		pagBudget:  pagBudget,
@@ -146,6 +151,12 @@ func RunOnce(ctx context.Context, st *storage.Store, target, workspaceID, scanID
 // helpers are sequential — the scrape is deliberately serialized.
 func (r *Run) run() {
 	scripts, manifests := r.stageCrawl()
+	// A wall is terminal: mining bundles/APIs from a challenge page is how
+	// the run would invent findings about the vendor, not the target.
+	if r.isBlocked() {
+		r.finalize()
+		return
+	}
 	if r.ctx.Err() == nil && len(r.opts.Collections) > 0 && r.opts.harvestOn() {
 		r.stageCollections() // per-item views from select lists
 	}
@@ -162,6 +173,9 @@ func (r *Run) run() {
 				r.raiseExposureFindings()
 			}
 		}
+		// Bundle/config secrets are mined independently of the API walk:
+		// a key in a client asset must surface even when no API responds.
+		r.raiseSecretFindings()
 	}
 	r.fetchManifests(manifests)
 	r.finalize()
@@ -226,6 +240,14 @@ func (r *Run) baseHeaders() map[string]string {
 	}
 	if r.bearer != "" {
 		h["Authorization"] = "Bearer " + r.bearer
+	}
+	for k, v := range r.headers {
+		if k == "" || strings.EqualFold(k, "Host") {
+			continue
+		}
+		if _, ok := h[k]; !ok {
+			h[k] = v
+		}
 	}
 	return h
 }
@@ -303,7 +325,7 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 				continue
 			}
 			r.setCurrent(u.String())
-			probe, err := r.client.Get(r.ctx, u.String(), r.baseHeaders())
+			probe, err := r.fetchPage(u.String())
 			if err != nil {
 				if first {
 					// the target itself unreachable: nothing to dump
@@ -321,6 +343,11 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 			page := extractPage(body, u)
 			page.Code = probe.Status
 			page.Kind = classifyPage(probe.Status, probe.Headers.Get("Content-Type"), body, page)
+			// Header evidence is stronger than body shape: a Vercel
+			// challenge served as 403 would otherwise read as a login page.
+			if v := detectChallenge(probe.Status, probe.Headers, body); v != "" {
+				page.Kind = kindChallenge
+			}
 			r.addBytes(int64(len(body)))
 			r.sniff.observe(probe.Headers, body, page.Links)
 			r.noteFetched(u)

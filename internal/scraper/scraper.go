@@ -63,6 +63,10 @@ type Options struct {
 	DownloadFiles  bool             `json:"download_files"`      // opt-in document downloads (default off)
 	Collections    []CollectionSpec `json:"collections,omitempty"`
 	DictProbes     int              `json:"dict_probes"` // Stage A dictionary GETs (10..300, default 120)
+	// Browser is the optional rendered fallback for bot-mitigation walls.
+	// Nil keeps the run HTTP-only (CLI/tests); the console wires a real
+	// browser so a challenge page is retried with the app it hides.
+	Browser BrowserFetcher `json:"-"`
 }
 
 // normalize fills defaults and clamps extremes so a bad request cannot
@@ -268,6 +272,7 @@ type Status struct {
 	Started      *time.Time                `json:"started_at,omitempty"`
 	Elapsed      float64                   `json:"elapsed_seconds"`
 	StopWhy      string                    `json:"stop_why,omitempty"` // operator | budget | error
+	Blocked      string                    `json:"blocked,omitempty"`  // bot-mitigation vendor (vercel/cloudflare/…)
 	Coverage     map[string]PrefixCoverage `json:"coverage,omitempty"` // per top-level prefix (C7)
 }
 
@@ -340,31 +345,35 @@ func (m *Manager) Stop() Status {
 // Run is one scrape execution. All mutable state lives behind mu; the
 // stage goroutines only touch it through the small helpers below.
 type Run struct {
-	id            string
-	target        string // normalized base URL
-	host          string // lowercase hostname — the same-host boundary
-	wsID          string
-	opts          Options
-	store         *storage.Store
-	client        *httpclient.Client         // carries the operator's session (cookie), if any
-	anonClient    *httpclient.Client         // never carries the session — the anonymous walk
-	authCookie    string                     // present? drives the permission-map re-walk
-	bearer        string                     // optional Authorization: Bearer value (memory-only)
-	sniff         stackSniffer               // stack fingerprints from crawled responses (dict order)
-	headIDs       []string                   // app ids mined from page heads + inline state (reconn)
-	headPrefixes  []string                   // API prefixes mined from page heads (beacons, reconn)
-	configLeaks   []ConfigLeak               // client config/secret values mined (reconn A)
-	configOrigins []string                   // vendor origins mined from configs (fingerprint feed)
-	seenConfig    map[string]bool            // config leak dedupe (key+value)
-	appID         string                     // resolved BaaS app id (bundle anchor > head intel)
-	findingScanID string                     // scan id exposure findings land under (default: scrape id)
-	router        map[string]bool            // SPA routes mined from page markup (C7)
-	coverage      map[string]*PrefixCoverage // per top-level prefix (C7)
-	lastSHA       map[string]string          // pagination early-stop: chain key → last page SHA (C7)
-	pagUsed       int                        // pagination requests spent (C7)
-	pagBudget     int                        // = MaxPages / paginationShare (C7)
-	cancel        context.CancelFunc
-	ctx           context.Context
+	id              string
+	target          string // normalized base URL
+	host            string // lowercase hostname — the same-host boundary
+	wsID            string
+	opts            Options
+	store           *storage.Store
+	client          *httpclient.Client         // carries the operator's session (cookie), if any
+	anonClient      *httpclient.Client         // never carries the session — the anonymous walk
+	authCookie      string                     // present? drives the permission-map re-walk
+	bearer          string                     // optional Authorization: Bearer value (memory-only)
+	headers         map[string]string          // extra operator session headers (memory-only)
+	browser         BrowserFetcher             // rendered fallback for bot-mitigation walls
+	challengeStreak int                        // consecutive challenged responses
+	blockedBy       string                     // vendor of the wall that stopped us, if any
+	sniff           stackSniffer               // stack fingerprints from crawled responses (dict order)
+	headIDs         []string                   // app ids mined from page heads + inline state (reconn)
+	headPrefixes    []string                   // API prefixes mined from page heads (beacons, reconn)
+	configLeaks     []ConfigLeak               // client config/secret values mined (reconn A)
+	configOrigins   []string                   // vendor origins mined from configs (fingerprint feed)
+	seenConfig      map[string]bool            // config leak dedupe (key+value)
+	appID           string                     // resolved BaaS app id (bundle anchor > head intel)
+	findingScanID   string                     // scan id exposure findings land under (default: scrape id)
+	router          map[string]bool            // SPA routes mined from page markup (C7)
+	coverage        map[string]*PrefixCoverage // per top-level prefix (C7)
+	lastSHA         map[string]string          // pagination early-stop: chain key → last page SHA (C7)
+	pagUsed         int                        // pagination requests spent (C7)
+	pagBudget       int                        // = MaxPages / paginationShare (C7)
+	cancel          context.CancelFunc
+	ctx             context.Context
 
 	mu   sync.Mutex
 	stat Status
@@ -437,6 +446,20 @@ func (r *Run) stop(why string) {
 	r.mu.Lock()
 	if r.stat.Status == "running" {
 		r.stat.StopWhy = why
+	}
+	r.mu.Unlock()
+	r.cancel()
+}
+
+// block records a bot-mitigation wall as its own terminal state. It is not
+// an "error" (nothing broke) and not "finished" (nothing was scanned): the
+// campaign is blind and must say so.
+func (r *Run) block(vendor string) {
+	r.mu.Lock()
+	if r.stat.Status == "running" {
+		r.stat.Status = "blocked"
+		r.stat.Blocked = vendor
+		r.stat.StopWhy = "bot-mitigation (" + vendor + ")"
 	}
 	r.mu.Unlock()
 	r.cancel()
