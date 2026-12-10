@@ -17,10 +17,9 @@ package orchestrator
 import (
 	"context"
 	"fmt"
-	"net/url"
-	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/brain"
+	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/detection"
 	"github.com/IloveSinigang666/zerqon/internal/engine"
@@ -186,28 +185,10 @@ func (w *ModuleWorker) warmBrowserSession(ctx context.Context, target string) st
 		return ""
 	}
 	br, err := w.Browser.Fetch(ctx, target, nil)
-	if err != nil || br == nil || len(br.Cookies) == 0 {
+	if err != nil || br == nil {
 		return ""
 	}
-	u, err := url.Parse(target)
-	if err != nil {
-		return ""
-	}
-	host := strings.ToLower(u.Hostname())
-	var parts []string
-	seen := map[string]bool{}
-	for _, c := range br.Cookies {
-		if c == nil || c.Name == "" || seen[c.Name] {
-			continue
-		}
-		d := strings.ToLower(strings.TrimPrefix(c.Domain, "."))
-		if d != "" && d != host && !strings.HasSuffix(host, "."+d) {
-			continue
-		}
-		seen[c.Name] = true
-		parts = append(parts, c.Name+"="+c.Value)
-	}
-	return strings.Join(parts, "; ")
+	return browserfetch.CookieHeader(br, target)
 }
 
 // runReconn executes one bounded scrape against the campaign target. Caps

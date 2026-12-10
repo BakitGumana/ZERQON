@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -143,6 +144,46 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]s
 		Cookies:     toHTTPCookies(cookies),
 		FinalURL:    finalURL,
 	}, nil
+}
+
+// WarmSession renders the target once through a throwaway browser and
+// returns the solved session. Scan runners probe their target first and call
+// this only when the plain-HTTP answer was a wall; the returned cookies are
+// then handed to the scan's HTTP client.
+func WarmSession(ctx context.Context, target string) (*scraper.BrowserResponse, error) {
+	f, err := New()
+	if err != nil {
+		return nil, err
+	}
+	return f.Fetch(ctx, target, nil)
+}
+
+// CookieHeader serializes the response's cookies for the target's host into
+// a raw Cookie header (parent-domain cookies included, foreign IdP cookies
+// dropped).
+func CookieHeader(br *scraper.BrowserResponse, target string) string {
+	if br == nil || len(br.Cookies) == 0 {
+		return ""
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	var parts []string
+	seen := map[string]bool{}
+	for _, c := range br.Cookies {
+		if c == nil || c.Name == "" || seen[c.Name] {
+			continue
+		}
+		d := strings.ToLower(strings.TrimPrefix(c.Domain, "."))
+		if d != "" && d != host && !strings.HasSuffix(host, "."+d) {
+			continue
+		}
+		seen[c.Name] = true
+		parts = append(parts, c.Name+"="+c.Value)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // isChallengeDOM reports whether the rendered DOM still looks like a bot

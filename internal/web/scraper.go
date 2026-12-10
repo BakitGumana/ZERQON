@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
 	"github.com/IloveSinigang666/zerqon/internal/scraper"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
@@ -52,7 +53,7 @@ func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 	for _, c := range body.Collections {
 		collections = append(collections, scraper.CollectionSpec{Select: c.Select, Views: c.Views})
 	}
-	st, err := s.Scrapes.Start(body.Target, body.WorkspaceID, scraper.Options{
+	opts := scraper.Options{
 		MaxPages:       body.MaxPages,
 		MaxTotalMB:     body.MaxTotalMB,
 		PagesPerPrefix: body.PagesPerPrefix,
@@ -66,7 +67,14 @@ func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 		DownloadFiles:  body.DownloadFiles,
 		Collections:    collections,
 		DictProbes:     body.DictProbes,
-	}, &scraper.ScrapeSettings{
+	}
+	// Browser fallback (best-effort): a challenged host gets one rendered
+	// load and the solved cookies, instead of a scrape of checkpoint pages.
+	// No installed browser keeps the scrape HTTP-only.
+	if bf, berr := browserfetch.New(); berr == nil {
+		opts.Browser = bf
+	}
+	st, err := s.Scrapes.Start(body.Target, body.WorkspaceID, opts, &scraper.ScrapeSettings{
 		Rate:    body.Rate,
 		Timeout: body.Timeout,
 		Cookie:  body.Cookie,

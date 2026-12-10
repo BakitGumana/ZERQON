@@ -23,6 +23,7 @@ import (
 
 	"github.com/IloveSinigang666/zerqon/internal/brain"
 	"github.com/IloveSinigang666/zerqon/internal/browserauth"
+	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/detection"
 	"github.com/IloveSinigang666/zerqon/internal/engine"
@@ -1127,6 +1128,49 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 	writeJSON(w, http.StatusAccepted, resp)
 }
 
+// warmTargetSession unblinds the scan against a bot-mitigated host: a plain
+// GET to the target decides, and a wall is solved once through a real
+// browser so the engine's modules see the app, not the checkpoint. It is
+// best-effort — no browser installed, or a wall the browser cannot solve,
+// leaves the scan HTTP-only and every module honestly blind. Runs for every
+// v1 mission (recon/analyst/pentester/auditor) and every mode.
+func (s *Server) warmTargetSession(ctx context.Context, bus *core.EventBus, client *httpclient.Client, settings *core.ScanSettings, scanID string) {
+	if settings.AuthCookie != "" {
+		// the operator supplied their own session: trust it over a render
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	probe, err := client.Get(probeCtx, settings.Target, nil)
+	cancel()
+	if err != nil {
+		return // unreachable/dead target: the engine reports it its own way
+	}
+	vendor := scraper.DetectChallenge(probe.Status, probe.Headers, []byte(probe.Body))
+	if vendor == "" {
+		return
+	}
+	bus.Publish(core.Event{Kind: core.EventReasoning, Module: "auth", ScanID: scanID,
+		Message: fmt.Sprintf("bot mitigation (%s): target is walled for plain HTTP clients — rendering once through a browser", vendor)})
+
+	brCtx, brCancel := context.WithTimeout(ctx, 60*time.Second)
+	br, berr := browserfetch.WarmSession(brCtx, settings.Target)
+	brCancel()
+	if berr != nil || br == nil {
+		msg := "browser fallback failed"
+		if berr != nil {
+			msg += ": " + berr.Error()
+		}
+		bus.Publish(core.Event{Kind: core.EventScanError, ScanID: scanID, Message: msg + " — the scan will see the checkpoint, not the app"})
+		return
+	}
+	if u, uerr := url.Parse(settings.Target); uerr == nil {
+		client.SetCookies(u, br.Cookies)
+	}
+	n := len(br.Cookies)
+	bus.Publish(core.Event{Kind: core.EventReasoning, Module: "auth", ScanID: scanID,
+		Message: fmt.Sprintf("browser solved the %s challenge: %d session cookie(s) shared with the scan", vendor, n)})
+}
+
 // runScan executes one scan and cleans up its live bus when done.
 // The scan outlives the originating HTTP request, so it uses its own context.
 func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclient.Client, settings *core.ScanSettings, scanID string, llmReq *llmToggle) {
@@ -1145,6 +1189,8 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	if sc, serr := core.NewScope(settings.Target, false, settings.EnforceScope); serr == nil {
 		client.SetScope(sc)
 	}
+
+	s.warmTargetSession(context.Background(), bus, client, settings, scanID)
 
 	registry := engine.DefaultRegistry()
 	if s.Registry != nil {

@@ -83,6 +83,13 @@ func detectChallenge(status int, h http.Header, body []byte) string {
 	return ""
 }
 
+// DetectChallenge is the exported form of detectChallenge, for callers
+// outside the scraper package (the v1 scan runner probes its target before
+// the engine runs and needs the same verdict).
+func DetectChallenge(status int, h http.Header, body []byte) string {
+	return detectChallenge(status, h, body)
+}
+
 // retryAfter reads Retry-After (seconds or HTTP date). Capped so a hostile
 // header cannot stall the run; zero means "no instruction".
 func retryAfter(h http.Header) time.Duration {
