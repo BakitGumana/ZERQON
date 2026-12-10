@@ -65,8 +65,11 @@ func (e *BadJSONError) Error() string {
 // Unwrap exposes the underlying decode error.
 func (e *BadJSONError) Unwrap() error { return e.Err }
 
-// New builds a client for the configured provider.
-func New(c Config) (Client, error) {
+// New builds a client for the configured provider. The concrete clients
+// implement the full ChatClient (advisory passes + the multi-turn tool
+// loop); callers that only need the advisory surface can keep treating the
+// result as a Client.
+func New(c Config) (ChatClient, error) {
 	c.Normalize()
 	if err := c.Validate(); err != nil {
 		return nil, err

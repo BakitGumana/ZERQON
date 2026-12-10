@@ -50,6 +50,7 @@ func (s *Server) v2() *V2Deps { return s.V2 }
 func (s *Server) registerV2(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/tasks", s.v2CreateTask)
 	mux.HandleFunc("GET /api/v2/tasks", s.v2ListTasks)
+	mux.HandleFunc("DELETE /api/v2/tasks/{id}", s.v2DeleteTask)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/overview", s.v2Overview)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/traces", s.v2Traces)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/findings", s.v2Findings)
@@ -112,6 +113,50 @@ func (s *Server) v2ListTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
+}
+
+// v2DeleteTask clears one task: the engine task row (everything engine-scoped
+// cascades in Postgres) plus the run-job entry, and the relational scan row
+// that shares the task id. An active campaign must be stopped first — a
+// running worker would keep writing into deleted rows.
+func (s *Server) v2DeleteTask(w http.ResponseWriter, r *http.Request) {
+	deps := s.v2()
+	if deps == nil {
+		s.v2Unavailable(w)
+		return
+	}
+	id := r.PathValue("id")
+
+	jobs := s.v2RunState()
+	s.analysisMu.Lock()
+	job := jobs[id]
+	active := job != nil && (job.State == "queued" || job.State == "running")
+	if !active {
+		delete(jobs, id) // a finished job record must not outlive its task
+	}
+	s.analysisMu.Unlock()
+	if active {
+		writeErr(w, http.StatusConflict, "a v2 run is active for this task - stop it before clearing")
+		return
+	}
+
+	if err := deps.Graph.DeleteTask(r.Context(), id); err != nil {
+		if errors.Is(err, graph.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "no such task")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// The relational side (scan row, findings, evidence, assets, scraper
+	// items) shares the id; a queued task has none, so a miss is fine.
+	if s.Store != nil {
+		if err := s.Store.DeleteScan(id); err != nil {
+			writeErr(w, http.StatusInternalServerError, "engine task cleared, scan row: "+err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 
 // v2Overview returns the planner's read model for one task.

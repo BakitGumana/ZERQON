@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -230,10 +231,25 @@ type Engine struct {
 	doneOnce sync.Once
 	cancel   context.CancelFunc
 	wake     chan struct{}
-	running  bool
-	stagnant int
+	// pendingWake makes the wake LEVEL-triggered: a wake that lands while
+	// the planner is mid-decision sets the flag instead of relying on the
+	// cap-1 channel (whose token a burst of writes can overwrite). The
+	// planner never sleeps with an unconsumed wake — without this, the
+	// final state change of a burst (e.g. Queue.Complete) could be dropped
+	// and the planner would sleep forever with no work claimable.
+	pendingWake bool
+	running     bool
+	stagnant    int
 
 	gate *discoveryGate
+	// drainReason carries the planner's finish reason through a drain: a
+	// DecisionFinish with intents still queued/running must let the
+	// workers finish (discarding queued intents would silently drop the
+	// planner's own plan), then close with THAT reason — not
+	// operator_stopped.
+	drainReason core.TerminalReason
+	// planTraces buffers planner decisions for the graph (see planTrace).
+	planTraces []core.Trace
 }
 
 // New validates the config and returns an engine without dependencies. It is
@@ -307,11 +323,34 @@ func (e *Engine) Configure(deps Deps) error {
 func Available() bool { return false }
 
 // wakePlanner coalesces all graph/queue writes into one pending wake.
+// Level-triggered: the token parks in the channel OR the flag is set, so a
+// burst of writes can never lose the last one.
 func (e *Engine) wakePlanner() {
+	e.mu.Lock()
+	e.pendingWake = true
+	e.mu.Unlock()
 	select {
 	case e.wake <- struct{}{}:
 	default:
 	}
+}
+
+// takeWake consumes one pending wake, preferring the channel token and
+// falling back to the flag. false = nothing pending (the planner may
+// sleep).
+func (e *Engine) takeWake() bool {
+	select {
+	case <-e.wake:
+		return true
+	default:
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.pendingWake {
+		e.pendingWake = false
+		return true
+	}
+	return false
 }
 
 // Run starts the planner and worker loops for one task and blocks until the
@@ -474,10 +513,12 @@ func (e *Engine) TerminalReason() core.TerminalReason {
 
 func (e *Engine) plannerLoop(ctx context.Context) {
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-e.wake:
+		if !e.takeWake() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-e.wake:
+			}
 		}
 		if !e.waitIfPaused(ctx) {
 			return
@@ -487,11 +528,19 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			return
 		}
 		// Draining: no new direction, wait for the queue to empty. Worker
-		// completions wake this loop, so no polling is needed.
+		// completions wake this loop, so no polling is needed. The close
+		// reason is the one the planner's finish carried (drainReason),
+		// falling back to operator_stopped for operator-initiated drains.
 		if e.currentStatus() == core.TaskDraining {
 			pending, claimed, _ := e.deps.Queue.Counts(ctx, e.task.ID)
 			if pending == 0 && claimed == 0 {
-				e.finish(core.ReasonOperator, core.TaskDone)
+				e.mu.Lock()
+				reason := e.drainReason
+				e.mu.Unlock()
+				if reason == "" {
+					reason = core.ReasonOperator
+				}
+				e.finish(reason, core.TaskDone)
 				return
 			}
 			continue
@@ -512,6 +561,26 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			return
 		}
 		e.charge(0, 1)
+
+		// Trace every planner decision: the traces panel is the only
+		// window into WHY the campaign did what it did (added an intent,
+		// noop'd, finished) — without this a failing planner is invisible.
+		decisionPayload := map[string]any{
+			"action":    string(decision.Kind),
+			"stagnant":  e.stagnant,
+			"intents":   len(view.Intents),
+			"tokens_left": view.TokensLeft,
+		}
+		if decision.Intent != nil {
+			decisionPayload["objective"] = decision.Intent.Objective
+		}
+		if decision.Hint != "" {
+			decisionPayload["hint"] = decision.Hint
+		}
+		if decision.Reason != "" {
+			decisionPayload["reason"] = string(decision.Reason)
+		}
+		e.planTrace("plan", decisionPayload)
 
 		switch decision.Kind {
 		case DecisionAddGoal:
@@ -563,6 +632,18 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			if reason == "" {
 				reason = core.ReasonGoalProved
 			}
+			// Work still queued or running: drain it first. Finishing now
+			// would silently discard the very intents the planner queued —
+			// the workers complete them and the task then closes with the
+			// planner's reason (drainReason, carried through the draining
+			// branch of this loop).
+			if pending, claimed, _ := e.deps.Queue.Counts(ctx, view.Task.ID); pending > 0 || claimed > 0 {
+				e.mu.Lock()
+				e.drainReason = reason
+				e.mu.Unlock()
+				e.Drain()
+				continue
+			}
 			e.finish(reason, core.TaskDone)
 			return
 
@@ -577,7 +658,37 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			e.finish(reason, core.TaskDone)
 			return
 		}
+
+		// Stale-view liveness (v2-runtime fix): a Noop decided on a STALE
+		// snapshot (an intent completed while the planner was mid-decision
+		// — its wake lands inside the decision and the state moves under
+		// the view) must not put the engine to sleep: re-Decide on fresh
+		// state when the queue's intent signature differs from the view
+		// the Noop was based on. When the signature matches, the state is
+		// genuinely static and the engine sleeps — external graph writes
+		// (console facts, pins) wake it, which is the event-driven
+		// contract. Without the signature check the engine starves:
+		// planner asleep, worker blocked in Claim, nothing pending.
+		if decision.Kind == DecisionNoop {
+			if pending, claimed, _ := e.deps.Queue.Counts(ctx, e.task.ID); pending == 0 && claimed == 0 {
+				fresh, ferr := e.deps.Queue.Pending(ctx, e.task.ID)
+				if ferr == nil && intentSignature(fresh) != intentSignature(view.Intents) {
+					continue // the view was stale: decide again on fresh state
+				}
+			}
+		}
 	}
+}
+
+// intentSignature is a comparable summary of the intent set's kinds and
+// states — the staleness test for the planner's Noop liveness check.
+func intentSignature(intents []core.Intent) string {
+	parts := make([]string, 0, len(intents))
+	for _, in := range intents {
+		parts = append(parts, kindOf(in)+":"+string(in.State))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "|")
 }
 
 func (e *Engine) addGoal(ctx context.Context, goal *core.Goal) error {
@@ -646,6 +757,7 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		if state == core.IntentDone {
 			_ = e.deps.Graph.SetStatus(ctx, e.task.ID, core.TaskRunning, "")
 		}
+		e.flushPlanTraces(ctx) // planner decisions ride worker completions
 		e.wakePlanner()
 	}
 }
@@ -794,6 +906,37 @@ func (e *Engine) appendTrace(ctx context.Context, in *core.Intent, step int, own
 	})
 }
 
+// planTrace buffers one planner decision for the graph. BUFFERED, not
+// written inline: a planner-loop graph write fires the graph's wake
+// callback, which re-wakes the planner mid-decision-cycle — each decision
+// then re-Decides on an unchanged view, Noops, traces again… a self-wake
+// spiral that burns the stagnation budget in milliseconds (a 4B model's
+// noop ladder killed a 15-second recon ladder this exact way). The buffer
+// flushes on worker completions and at finish — the console sees every
+// decision, just one worker-event behind.
+func (e *Engine) planTrace(kind string, payload map[string]any) {
+	raw, _ := json.Marshal(payload)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.planTraces = append(e.planTraces, core.Trace{
+		TaskID: e.task.ID, Role: "planner", Kind: kind, Payload: raw,
+	})
+}
+
+// flushPlanTraces writes buffered planner decisions to the graph. Called
+// from the worker loop after completions and at finish.
+func (e *Engine) flushPlanTraces(ctx context.Context) {
+	e.mu.Lock()
+	buf := e.planTraces
+	e.planTraces = nil
+	e.mu.Unlock()
+	for i := range buf {
+		_ = e.deps.Graph.AddTrace(ctx, &buf[i])
+	}
+}
+
+
+
 func (e *Engine) workView(ctx context.Context, in *core.Intent, step int) (*WorkContext, error) {
 	task, err := e.deps.Graph.Task(ctx, in.TaskID)
 	if err != nil {
@@ -898,6 +1041,9 @@ func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
 		}
 		cancel := e.cancel
 		e.mu.Unlock()
+		// Flush buffered planner decisions: the final noops/finish are
+		// exactly what the operator needs to see in the traces panel.
+		e.flushPlanTraces(context.Background())
 		if taskID != "" {
 			_ = e.deps.Graph.SetStatus(context.Background(), taskID, status, reason)
 		}

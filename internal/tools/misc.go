@@ -73,10 +73,16 @@ func (w *WebFetch) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Res
 // Files reads, writes and lists INSIDE the task directory. The boundary is
 // enforced here even though the pipeline also gates the call: a tool that
 // cannot escape cannot be argued into escaping.
+//
+// Risk grade (phase 3 correction): RiskRead, not RiskWrite. The Risk axis
+// grades what a tool can do to the TARGET and the world beyond the task
+// directory — a confined file tool does neither, and the exploiter's
+// write gate must not strip read-only runs of their own evidence ("read it
+// back with files"). Execution tools (bash) carry the real risk.
 type Files struct{}
 
 func (f *Files) Name() string { return "files" }
-func (f *Files) Risk() Risk   { return RiskWrite }
+func (f *Files) Risk() Risk   { return RiskRead }
 
 func (f *Files) Describe() json.RawMessage {
 	return json.RawMessage(`{

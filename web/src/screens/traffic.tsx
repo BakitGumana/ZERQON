@@ -100,17 +100,17 @@ export function TrafficScreen() {
         <div className="panel">
           {rows === null && <p className="muted small">loading…</p>}
           {rows !== null && rows.length === 0 && (
-            <p className="muted small">No traffic captured yet - run an autonomous task or a scan; every sandboxed HTTP call lands here.</p>
+            <p className="empty-note pane-empty">No traffic captured yet - run an autonomous task or a scan; every sandboxed HTTP call lands here.</p>
           )}
           {rows !== null && rows.length > 0 && (
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%" }}>
                 <thead>
-                  <tr><th>time</th><th></th><th>target</th><th></th><th style={{ textAlign: "right" }}>ms</th></tr>
+                  <tr><th>time</th><th></th><th>target</th><th></th><th className="num">ms</th></tr>
                 </thead>
                 <tbody>
                   {rows.map((r) => (
-                    <tr key={r.id} onClick={() => void open(r.id)} style={{ cursor: "pointer" }} className={selected?.id === r.id ? "active" : ""}>
+                    <tr key={r.id} onClick={() => void open(r.id)} className={`clickable${selected?.id === r.id ? " selected" : ""}`}>
                       <td className="muted small" style={{ whiteSpace: "nowrap" }}>{new Date(r.started_at).toLocaleTimeString()}</td>
                       <td><span className="chip">{r.method}</span></td>
                       <td style={{ maxWidth: 340 }}>
@@ -118,7 +118,7 @@ export function TrafficScreen() {
                         <div className="muted small mono" style={{ wordBreak: "break-all" }}>{pathOf(r.url)}</div>
                       </td>
                       <td><span className={statusChip(r.status)}>{r.status}</span></td>
-                      <td className="muted small" style={{ textAlign: "right" }}>{r.duration_ms}</td>
+                      <td className="muted small num">{r.duration_ms}</td>
                     </tr>
                   ))}
                 </tbody>

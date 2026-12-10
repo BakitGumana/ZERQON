@@ -8,8 +8,9 @@
 //     emitted as a probe PLAN for the operator to fire in the Repeater;
 //     the scraper itself never mutates target state. The phase-gate test
 //     asserts zero non-GET requests leave the process.
-//   - Same-host only. BaaS/vendor hosts are fingerprinted and recorded,
-//     but never contacted.
+//   - Same-site only. Same-host pages plus same registrable-domain scripts
+//     (a hosted platform's CDN bundle) are fetched; foreign hosts are
+//     fingerprinted and recorded, but never contacted.
 //   - One active scrape per console (singleton manager, like session
 //     capture); cancellable; partial results survive a stop because pages
 //     and items are persisted as they are captured.
@@ -49,19 +50,19 @@ type CollectionSpec struct {
 }
 
 type Options struct {
-	MaxPages      int              `json:"max_pages"`         // 1..500, default 50
-	MaxTotalMB    int              `json:"max_total_mb"`      // hard byte ceiling, default 200
-	PagesPerPrefix int             `json:"pages_per_prefix"`  // per-prefix page cap (1..100, default 20)
-	RawHTML       bool             `json:"raw_html"`          // store gzip'd HTML per page (default on)
-	ProbeAPIs     bool             `json:"probe_apis"`        // Stage C: same-host API walk (default on)
-	ProbeParams   bool             `json:"probe_params"`      // limit/skip/fields variants on 200 paths
-	ProbeOpts     bool             `json:"probe_options"`     // opt-in OPTIONS Allow probe (default off)
-	DumpAPIs      *bool            `json:"dump_apis,omitempty"` // dump openly readable collections (default on)
-	DumpCap       int              `json:"dump_cap"`          // max rows per entity (100..20000, default 2000)
-	Harvest       *bool            `json:"harvest,omitempty"` // harvest pass (default on)
-	DownloadFiles bool             `json:"download_files"`    // opt-in document downloads (default off)
-	Collections   []CollectionSpec `json:"collections,omitempty"`
-	DictProbes    int              `json:"dict_probes"` // Stage A dictionary GETs (10..300, default 120)
+	MaxPages       int              `json:"max_pages"`           // 1..500, default 50
+	MaxTotalMB     int              `json:"max_total_mb"`        // hard byte ceiling, default 200
+	PagesPerPrefix int              `json:"pages_per_prefix"`    // per-prefix page cap (1..100, default 20)
+	RawHTML        bool             `json:"raw_html"`            // store gzip'd HTML per page (default on)
+	ProbeAPIs      bool             `json:"probe_apis"`          // Stage C: same-host API walk (default on)
+	ProbeParams    bool             `json:"probe_params"`        // limit/skip/fields variants on 200 paths
+	ProbeOpts      bool             `json:"probe_options"`       // opt-in OPTIONS Allow probe (default off)
+	DumpAPIs       *bool            `json:"dump_apis,omitempty"` // dump openly readable collections (default on)
+	DumpCap        int              `json:"dump_cap"`            // max rows per entity (100..20000, default 2000)
+	Harvest        *bool            `json:"harvest,omitempty"`   // harvest pass (default on)
+	DownloadFiles  bool             `json:"download_files"`      // opt-in document downloads (default off)
+	Collections    []CollectionSpec `json:"collections,omitempty"`
+	DictProbes     int              `json:"dict_probes"` // Stage A dictionary GETs (10..300, default 120)
 }
 
 // normalize fills defaults and clamps extremes so a bad request cannot
@@ -116,19 +117,20 @@ func (o Options) dumpOn() bool { return o.DumpAPIs == nil || *o.DumpAPIs }
 // caps are the safety story, and the tests assert them.
 const (
 	// Stage A
-	defaultMaxPages = 50
-	maxPagesHardCap = 500
-	pagesPerPrefix  = 20      // per path-prefix, stops calendar/search explosions (option up to 100)
+	defaultMaxPages   = 50
+	maxPagesHardCap   = 500
+	pagesPerPrefix    = 20 // per path-prefix, stops calendar/search explosions (option up to 100)
 	pagesPerPrefixMax = 100
-	paginationShare = 4       // pagination may spend 1/4 of the page budget (C7)
-	maxHTMLPerPage  = 2 << 20 // 2 MB of raw HTML stored per page
-	shellMaxBody    = 8 << 10 // a body under 8 KB can still be content; shells need the markers below
-	wafEmptyText    = 512     // "200 with no text" = WAF/bot page, not an empty site
-	maxRouterPaths  = 40      // SPA routes mined per run (C7)
+	paginationShare   = 4        // pagination may spend 1/4 of the page budget (C7)
+	maxHTMLPerPage    = 2 << 20  // 2 MB of raw HTML stored per page
+	shellMaxBody      = 64 << 10 // hosted SPA shells carry large inline config/analytics; the marker+text checks do the real work
+	wafEmptyText      = 512      // "200 with no text" = WAF/bot page, not an empty site
+	maxRouterPaths    = 40       // SPA routes mined per run (C7)
 	// Stage B
 	maxBundles     = 20      // entry + discovered chunks
 	maxMapProbes   = 20      // .map attempts
-	maxBundleBytes = 2 << 20 // read cap per bundle
+	maxBundleBytes = 4 << 20 // read cap per bundle (hosted SPA bundles routinely exceed 2 MB)
+	maxConfigLeaks = 200     // client config/secret records per run (A)
 	// Stage C
 	maxAPIPaths     = 25 // one GET per candidate path
 	maxParamsPerPth = 4  // param variants per responding path
@@ -251,20 +253,21 @@ func (s *stackSniffer) detected() []string {
 }
 
 // Status is a live snapshot of the active (or last) scrape. The UI polls it.
-type Status struct {	Status       string     `json:"status"`          // none | running | finished | stopped | failed
-	Stage        string     `json:"stage,omitempty"` // crawl | bundles | apis
-	ScrapeID     string     `json:"scrape_id,omitempty"`
-	Target       string     `json:"target,omitempty"`
-	PagesFound   int        `json:"pages_found"`
-	PagesDone    int        `json:"pages_done"`
-	BundlesDone  int        `json:"bundles_done"`
-	APIPathsDone int        `json:"api_paths_done"`
-	RowsDumped   int64      `json:"rows_dumped"`
-	Bytes        int64      `json:"bytes"`
-	Current      string     `json:"current,omitempty"` // URL in flight
-	Started      *time.Time `json:"started_at,omitempty"`
-	Elapsed      float64    `json:"elapsed_seconds"`
-	StopWhy      string     `json:"stop_why,omitempty"` // operator | budget | error
+type Status struct {
+	Status       string                    `json:"status"`          // none | running | finished | stopped | failed
+	Stage        string                    `json:"stage,omitempty"` // crawl | bundles | apis
+	ScrapeID     string                    `json:"scrape_id,omitempty"`
+	Target       string                    `json:"target,omitempty"`
+	PagesFound   int                       `json:"pages_found"`
+	PagesDone    int                       `json:"pages_done"`
+	BundlesDone  int                       `json:"bundles_done"`
+	APIPathsDone int                       `json:"api_paths_done"`
+	RowsDumped   int64                     `json:"rows_dumped"`
+	Bytes        int64                     `json:"bytes"`
+	Current      string                    `json:"current,omitempty"` // URL in flight
+	Started      *time.Time                `json:"started_at,omitempty"`
+	Elapsed      float64                   `json:"elapsed_seconds"`
+	StopWhy      string                    `json:"stop_why,omitempty"` // operator | budget | error
 	Coverage     map[string]PrefixCoverage `json:"coverage,omitempty"` // per top-level prefix (C7)
 }
 
@@ -337,27 +340,31 @@ func (m *Manager) Stop() Status {
 // Run is one scrape execution. All mutable state lives behind mu; the
 // stage goroutines only touch it through the small helpers below.
 type Run struct {
-	id         string
-	target     string // normalized base URL
-	host       string // lowercase hostname — the same-host boundary
-	wsID       string
-	opts       Options
-	store      *storage.Store
-	client     *httpclient.Client // carries the operator's session (cookie), if any
-	anonClient *httpclient.Client // never carries the session — the anonymous walk
-	authCookie string             // present? drives the permission-map re-walk
-	bearer     string             // optional Authorization: Bearer value (memory-only)
-	sniff      stackSniffer       // stack fingerprints from crawled responses (dict order)
-	headIDs    []string           // app ids mined from page heads + inline state (reconn)
-	headPrefixes []string         // API prefixes mined from page heads (beacons, reconn)
-	appID      string             // resolved BaaS app id (bundle anchor > head intel)
-	router     map[string]bool    // SPA routes mined from page markup (C7)
-	coverage   map[string]*PrefixCoverage // per top-level prefix (C7)
-	lastSHA    map[string]string  // pagination early-stop: chain key → last page SHA (C7)
-	pagUsed    int                // pagination requests spent (C7)
-	pagBudget  int                // = MaxPages / paginationShare (C7)
-	cancel     context.CancelFunc
-	ctx        context.Context
+	id            string
+	target        string // normalized base URL
+	host          string // lowercase hostname — the same-host boundary
+	wsID          string
+	opts          Options
+	store         *storage.Store
+	client        *httpclient.Client         // carries the operator's session (cookie), if any
+	anonClient    *httpclient.Client         // never carries the session — the anonymous walk
+	authCookie    string                     // present? drives the permission-map re-walk
+	bearer        string                     // optional Authorization: Bearer value (memory-only)
+	sniff         stackSniffer               // stack fingerprints from crawled responses (dict order)
+	headIDs       []string                   // app ids mined from page heads + inline state (reconn)
+	headPrefixes  []string                   // API prefixes mined from page heads (beacons, reconn)
+	configLeaks   []ConfigLeak               // client config/secret values mined (reconn A)
+	configOrigins []string                   // vendor origins mined from configs (fingerprint feed)
+	seenConfig    map[string]bool            // config leak dedupe (key+value)
+	appID         string                     // resolved BaaS app id (bundle anchor > head intel)
+	findingScanID string                     // scan id exposure findings land under (default: scrape id)
+	router        map[string]bool            // SPA routes mined from page markup (C7)
+	coverage      map[string]*PrefixCoverage // per top-level prefix (C7)
+	lastSHA       map[string]string          // pagination early-stop: chain key → last page SHA (C7)
+	pagUsed       int                        // pagination requests spent (C7)
+	pagBudget     int                        // = MaxPages / paginationShare (C7)
+	cancel        context.CancelFunc
+	ctx           context.Context
 
 	mu   sync.Mutex
 	stat Status

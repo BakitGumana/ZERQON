@@ -43,17 +43,19 @@ export function DashboardScreen(props: {
 
   return (
     <>
-      <div className="dash-hero">
+      <header className="page-head">
         <div>
           <h2>Dashboard</h2>
           {stats?.target && (
-            <p className="muted small mono" style={{ marginTop: 5 }}>
+            <p className="muted small mono">
               latest scan: {stats.target} · {stats.mode} · <StatusWord s={stats.status} />
             </p>
           )}
         </div>
-        <button className="btn-primary" onClick={props.onGoScan}>New scan</button>
-      </div>
+        <div className="page-actions">
+          <button className="btn-primary" onClick={props.onGoScan}>New scan</button>
+        </div>
+      </header>
 
       {ws && (
         <div className="panel ws-panel">
@@ -168,7 +170,7 @@ export function DashboardScreen(props: {
               </tr>
             ))}
             {wsScans.length === 0 && (
-              <tr><td colSpan={6} className="muted">No scans in this workspace yet - start one from the Scan tab.</td></tr>
+              <tr><td colSpan={6}><span className="empty-note">No scans in this workspace yet - start one from the Scan tab.</span></td></tr>
             )}
           </tbody>
         </table>

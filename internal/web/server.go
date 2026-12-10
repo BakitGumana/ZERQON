@@ -59,6 +59,14 @@ type Server struct {
 	analyses    map[string]*analysisJob
 	scrapeJobs  map[string]*annotateJob // phase 2: scrape annotation runs
 	agentRuns   map[string]*agentRunJob // phase 6a: AI agent runs (networked, capped)
+
+	// exploiterRuns (roadmap phase 2): multi-turn tool-calling runs, one
+	// per scan, sharing the AI semaphore with agentRuns.
+	exploiterRuns map[string]*exploiterRunJob
+
+	// v2Runs (roadmap v2-runtime stage 4): orchestrator campaigns, one per
+	// task, sharing the same AI semaphore.
+	v2Runs map[string]*v2RunJob
 	crawlJobs   map[string]*crawlJob    // phase 6a-2: AI crawl runs (scrape mode)
 	analysisSem chan struct{}
 
@@ -86,6 +94,7 @@ func NewWithToken(st *storage.Store, staticDir, token string) *Server {
 		live: map[string]*core.EventBus{}, cancels: map[string]context.CancelFunc{},
 		analyses: map[string]*analysisJob{}, scrapeJobs: map[string]*annotateJob{},
 		agentRuns: map[string]*agentRunJob{}, crawlJobs: map[string]*crawlJob{},
+		exploiterRuns: map[string]*exploiterRunJob{}, v2Runs: map[string]*v2RunJob{},
 		hammerCancels: map[string]context.CancelFunc{},
 		analysisSem:   make(chan struct{}, 1),
 		agentHub:      newAgentHub(),
@@ -126,11 +135,13 @@ func (s *Server) Handler() http.Handler {
 
 	// v2 autonomous engine (phase 7): task queue + dual-graph read surface
 	s.registerV2(mux)
+	s.registerV2Run(mux)
 	s.registerLogs(mux)
 
 	// AI agent (phase 6a/6b): GET-only exploration loop; tier 2 adds write
 	// methods behind the allow_writes switch + optional per-step approval
 	mux.HandleFunc("POST /api/scans/{id}/agent", s.postScanAgent)
+	s.registerExploiter(mux)
 	mux.HandleFunc("GET /api/scans/{id}/agent", s.getScanAgent)
 	// live transcript fan-out for the Mission Control terminals (v3 C3)
 	mux.HandleFunc("GET /api/agents/stream", s.agentStream)

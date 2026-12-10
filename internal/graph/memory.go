@@ -97,6 +97,28 @@ func (m *MemoryStore) SetTaskStatus(ctx context.Context, id string, status core.
 	return nil
 }
 
+// DeleteTask drops the task and every per-task collection. Anchor entries
+// for the task's nodes go too (they hang off node ids); shared assets stay.
+func (m *MemoryStore) DeleteTask(ctx context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.tasks[id]; !ok {
+		return ErrNotFound
+	}
+	delete(m.tasks, id)
+	delete(m.goals, id)
+	delete(m.edges, id)
+	delete(m.coverage, id)
+	delete(m.traces, id)
+	delete(m.hypotheses, id)
+	delete(m.events, id)
+	for _, n := range m.nodes[id] {
+		delete(m.anchors, n.ID)
+	}
+	delete(m.nodes, id)
+	return nil
+}
+
 // ---- goals ---------------------------------------------------------------
 
 func (m *MemoryStore) AddGoal(ctx context.Context, goal *core.Goal) error {

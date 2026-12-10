@@ -58,27 +58,33 @@ export function ReconScreen(props: { scanId: string | null; target?: string }) {
     return out;
   }, [shown]);
 
+  const head = <header className="page-head"><div><h2>Recon</h2></div></header>;
+
   if (!props.scanId) {
     return (
       <>
-        <h2 className="sect">Recon</h2>
+        {head}
         <div className="panel soon"><p><b>No scan selected.</b></p>
           <p className="muted">Pick a scan in History - its recon assets (subdomains, tech, ports, endpoints) are stored per scan.</p></div>
       </>
     );
   }
   if (assets === null) {
-    return <><h2 className="sect">Recon</h2><Skeleton lines={5} /></>;
+    return <>{head}<Skeleton lines={5} /></>;
   }
 
   return (
     <>
-      <h2 className="sect">Recon</h2>
-      <p className="muted small" style={{ marginBottom: 14 }}>
-        {assets.length} asset{assets.length === 1 ? "" : "s"} mapped{props.target ? <> for <span className="mono">{props.target}</span></> : null} ·
-        what the recon modules (dns, subdomains, tech, ports, crawl, js_analysis, wayback, ct) discovered.
-        Groups are collapsed - click one to expand. Sources that found nothing now say why in the scan log.
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Recon</h2>
+          <p className="muted small">
+            {assets.length} asset{assets.length === 1 ? "" : "s"} mapped{props.target ? <> for <span className="mono">{props.target}</span></> : null} ·
+            what the recon modules (dns, subdomains, tech, ports, crawl, js_analysis, wayback, ct) discovered.
+            Groups are collapsed - click one to expand. Sources that found nothing now say why in the scan log.
+          </p>
+        </div>
+      </header>
 
       <div className="panel rfilter">
         <Select value={typeFilter} onChange={setTypeFilter}

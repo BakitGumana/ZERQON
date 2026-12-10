@@ -29,14 +29,61 @@ type Overview = {
   goals?: Array<{ id: string; title: string; status: string }>;
 };
 
-type Trace = { id: string; role: string; kind: string; tool: string; payload?: string };
+type Trace = { id: string; role: string; kind: string; tool: string; payload?: unknown };
+
+// payloadText renders a trace payload: the API embeds it as a JSON object
+// (RawMessage), so stringify objects instead of "[object Object]".
+function payloadText(p: unknown): string {
+  if (p === undefined || p === null) return "";
+  if (typeof p === "string") return p;
+  try {
+    return JSON.stringify(p, null, 1);
+  } catch {
+    return String(p);
+  }
+}
 type Finding = { id: string; title: string; severity: string; verdict: string; url?: string };
 type TrafficRow = { id: string; method: string; url: string; status: number };
+type V2RunJob = {
+  task_id: string;
+  target: string;
+  state: string; // queued | running | done | error | cancelled
+  planner: string;
+  started_at?: string;
+  finished_at?: string;
+  terminal?: string; // goal_proved | no_intents | budget_exhausted | …
+  error?: string;
+};
 
 async function v2<T>(path: string): Promise<T> {
   const res = await fetch(authedURL(`/api/v2/${path}`), { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`v2 ${path}: HTTP ${res.status}`);
   return res.json() as Promise<T>;
+}
+
+async function v2Post<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(authedURL(`/api/v2/${path}`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`v2 ${path}: HTTP ${res.status}: ${await res.text()}`);
+  return res.json() as Promise<T>;
+}
+
+async function v2Delete<T>(path: string): Promise<T> {
+  const res = await fetch(authedURL(`/api/v2/${path}`), { method: "DELETE", headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`v2 ${path}: HTTP ${res.status}: ${await res.text()}`);
+  return res.json() as Promise<T>;
+}
+
+// runStateTone maps the campaign job state to chip tones.
+function runStateTone(state: string): string {
+  if (state === "running") return "ok";
+  if (state === "queued") return "warn";
+  if (state === "error") return "err";
+  if (state === "cancelled") return "warn";
+  return "low";
 }
 
 function statusTone(status: string): string {
@@ -56,6 +103,9 @@ export function AutonomousScreen() {
   const [traffic, setTraffic] = useState<TrafficRow[]>([]);
   const [target, setTarget] = useState("");
   const [goal, setGoal] = useState("");
+  const [planner, setPlanner] = useState("auto");
+  const [budget, setBudget] = useState("0");
+  const [run, setRun] = useState<V2RunJob | null>(null);
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
 
@@ -64,19 +114,48 @@ export function AutonomousScreen() {
       const list = await v2<{ tasks: V2Task[] }>("tasks?limit=50");
       setTasks(list.tasks ?? []);
       setUnavailable(false);
-      const id = selected || list.tasks?.[0]?.id || "";
-      if (!id) return;
+      // A cleared task must not pin the selection: fall back to the most
+      // recent task when the selected id no longer exists — and when NO
+      // tasks exist, drop the selection entirely (a stale id here used to
+      // render a "Run campaign" panel for a ghost task, and running it
+      // failed with "no target").
+      const ids = new Set((list.tasks ?? []).map((t) => t.id));
+      const id = selected && ids.has(selected) ? selected : list.tasks?.[0]?.id || "";
+      if (!id) {
+        if (selected !== "") setSelected("");
+        setOverview(null);
+        setTraces([]);
+        setFindings([]);
+        setTraffic([]);
+        setRun(null);
+        return;
+      }
+      if (id !== selected) {
+        // switching tasks: never show the previous task's panes under the
+        // new selection, even for the moment before the fetches resolve
+        setOverview(null);
+        setTraces([]);
+        setFindings([]);
+        setTraffic([]);
+        setRun(null);
+      }
       setSelected(id);
-      const [ov, tr, fd, tf] = await Promise.all([
+      const [ov, tr, fd, tf, runRes] = await Promise.allSettled([
         v2<Overview>(`tasks/${id}/overview`),
         v2<{ traces: Trace[] }>(`tasks/${id}/traces?limit=25`),
         v2<{ findings: Finding[] }>(`tasks/${id}/findings`),
         v2<{ traffic: TrafficRow[] }>(`tasks/${id}/traffic?limit=25`),
+        fetch(authedURL(`/api/v2/tasks/${id}/run`), { headers: { Accept: "application/json" } }),
       ]);
-      setOverview(ov);
-      setTraces(tr.traces ?? []);
-      setFindings(fd.findings ?? []);
-      setTraffic(tf.traffic ?? []);
+      if (ov.status === "fulfilled") setOverview(ov.value);
+      if (tr.status === "fulfilled") setTraces(tr.value.traces ?? []);
+      if (fd.status === "fulfilled") setFindings(fd.value.findings ?? []);
+      if (tf.status === "fulfilled") setTraffic(tf.value.traffic ?? []);
+      if (runRes.status === "fulfilled" && runRes.value.ok) {
+        setRun((await runRes.value.json()) as V2RunJob);
+      } else {
+        setRun(null); // 404: no run for this task yet
+      }
     } catch (e) {
       if (String(e).includes("503")) setUnavailable(true);
       else setError(String(e));
@@ -99,6 +178,9 @@ export function AutonomousScreen() {
         body: JSON.stringify({ target: target.trim(), goal, mode: "safe" }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+      // Select the fresh task so the Run panel below targets it.
+      const created = await res.json() as { id?: string };
+      if (created.id) setSelected(created.id);
       setTarget("");
       setGoal("");
       await refresh();
@@ -107,13 +189,98 @@ export function AutonomousScreen() {
     }
   };
 
+  const startRun = async (id: string) => {
+    setError("");
+    // Never fire a run for a task the list no longer knows: the server
+    // would 400 with "no target" (that was the ghost-task bug).
+    const t = tasks.find((x) => x.id === id);
+    if (!t) {
+      setError("that task no longer exists — queue a task, then run it");
+      return;
+    }
+    try {
+      // The task row carries the target/goal (the run endpoint reads the
+      // body first, then the scan row, then needs these).
+      const budgetNum = Number(budget) || 0;
+      await v2Post<{ task_id: string }>(`tasks/${id}/run`, {
+        target: t.target,
+        goal: t.goal,
+        planner,
+        budget: budgetNum,
+      });
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const stopRun = async (id: string) => {
+    setError("");
+    try {
+      await v2Post<{ status: string }>(`tasks/${id}/run/stop`);
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const clearTask = async (id: string) => {
+    setError("");
+    if (!window.confirm("Clear this task? The campaign, its graph/traces/evidence and the linked scan are deleted. This cannot be undone.")) return;
+    try {
+      await v2Delete<{ deleted: string }>(`tasks/${id}`);
+      if (selected === id) {
+        // drop the cleared task's panes immediately; refresh re-selects
+        setOverview(null);
+        setTraces([]);
+        setFindings([]);
+        setTraffic([]);
+        setRun(null);
+      }
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  // Queue the form's target/goal as a new task and immediately start its
+  // campaign — the Run path when nothing is selected (after clearing every
+  // task, the run controls must not disappear).
+  const queueAndRun = async () => {
+    setError("");
+    if (!target.trim()) return;
+    try {
+      const res = await fetch(authedURL("/api/v2/tasks"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: target.trim(), goal, mode: "safe" }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+      const created = await res.json() as { id?: string };
+      setTarget("");
+      setGoal("");
+      if (!created.id) throw new Error("task created without an id");
+      setSelected(created.id);
+      const budgetNum = Number(budget) || 0;
+      await v2Post<{ task_id: string }>(`tasks/${created.id}/run`, { planner, budget: budgetNum });
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const runActive = run && (run.state === "queued" || run.state === "running");
+  const selectedTask = tasks.find((t) => t.id === selected) ?? null;
+  const campaignShown = !!run && run.task_id === selected;
+
   const header = (
     <header className="page-head">
       <div>
         <h2>Autonomous</h2>
         <p className="muted small">
-          Queue a task for the v2 engine, then watch the planner's graph, worker traces,
-          evidence-grade findings and captured traffic in one place.
+          Queue a task for the v2 engine, run the campaign (planner → workers → sandbox),
+          then watch the planner's graph, worker traces, evidence-grade findings and
+          captured traffic in one place. Needs a model under Settings → Local AI.
         </p>
       </div>
     </header>
@@ -140,9 +307,9 @@ export function AutonomousScreen() {
     <>
       {header}
 
-      {error && <div className="panel err mono small" style={{ marginBottom: 14 }}>{error}</div>}
+      {error && <div className="panel err mono small">{error}</div>}
 
-      <div className="panel panel-pad" style={{ marginBottom: 16 }}>
+      <div className="panel panel-pad">
         <div className="form-2" style={{ alignItems: "end" }}>
           <label className="set-card-label">
             Target
@@ -155,7 +322,7 @@ export function AutonomousScreen() {
             />
           </label>
           <label className="set-card-label">
-            Goal <span className="muted">(optional)</span>
+            <span>Goal <span className="muted">(optional)</span></span>
             <input
               type="text"
               placeholder="e.g. prove admin panel exposure"
@@ -167,8 +334,9 @@ export function AutonomousScreen() {
         </div>
         <div className="queue-foot">
           <p className="muted small">
-            The planner owns the todolist; leased workers execute inside the sandbox and write
-            every fact, trace and finding back to the graph.
+            Queue the task, then hit Run: the planner decomposes the goal into intents
+            (recon → exploitation), leased workers execute inside the sandbox, and every
+            fact, trace and finding is written back to the graph.
           </p>
           <button className="btn-primary" onClick={() => void create()} disabled={!target.trim()}>
             Queue task
@@ -176,29 +344,131 @@ export function AutonomousScreen() {
         </div>
       </div>
 
+      {run && run.task_id === selected && (
+        <div className="panel panel-pad">
+          <div className="panel-head">
+            <h3>Campaign</h3>
+            <div className="row-actions">
+              <span className={`chip ${runStateTone(run.state)}`}>{run.state}</span>
+              <span className="chip info">{run.planner}</span>
+              {run.terminal && <span className="chip low mono">{run.terminal}</span>}
+            </div>
+          </div>
+          {run.error && <p className="err mono small">{run.error}</p>}
+          <p className="muted small" style={{ marginTop: 6 }}>
+            task <span className="mono">{run.task_id.slice(0, 8)}</span> →{" "}
+            <span className="mono">{run.target}</span>
+            <br />
+            started {new Date(run.started_at || "").toLocaleString()}
+            {run.finished_at && ` · finished ${new Date(run.finished_at).toLocaleString()}`}
+          </p>
+          <div className="row-actions" style={{ marginTop: 8 }}>
+            <button
+              className="btn-primary"
+              onClick={() => void startRun(selected)}
+              disabled={!!runActive}
+            >
+              {runActive ? "Running…" : "Run campaign"}
+            </button>
+            <button className="btn-back" onClick={() => void stopRun(selected)} disabled={!runActive}>
+              Stop
+            </button>
+          </div>
+        </div>
+      )}
+      {!campaignShown && (
+        <div className="panel panel-pad">
+          <div style={{ display: "flex", gap: 8, alignItems: "end", flexWrap: "wrap" }}>
+            <label className="set-card-label">
+              Planner
+              <select value={planner} onChange={(e) => setPlanner(e.target.value)}>
+                <option value="auto">auto (LLM, falls back to heuristic)</option>
+                <option value="heuristic">heuristic (deterministic ladder, no model)</option>
+                <option value="llm">llm (model decides the intents)</option>
+              </select>
+            </label>
+            <label className="set-card-label">
+              <span>Token budget <span className="muted">(0 = default 2M)</span></span>
+              <input
+                type="number"
+                min={0}
+                step={100_000}
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+              />
+            </label>
+            {selectedTask ? (
+              <>
+                <button
+                  className="btn-primary"
+                  onClick={() => void startRun(selectedTask.id)}
+                  disabled={!!runActive && run?.task_id === selectedTask.id}
+                >
+                  {runActive && run?.task_id === selectedTask.id ? "Running…" : "Run campaign"}
+                </button>
+                <span className="muted small">
+                  runs task {selectedTask.id.slice(0, 8)} → {selectedTask.target}
+                </span>
+              </>
+            ) : (
+              <>
+                <button className="btn-primary" onClick={() => void queueAndRun()} disabled={!target.trim()}>
+                  Queue &amp; run
+                </button>
+                <span className="muted small">queues a task from Target/Goal above, then starts the campaign</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       <h2 className="sect">Tasks</h2>
-      <div className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel">
         <table>
           <thead>
-            <tr><th>Task</th><th>Target</th><th>Mode</th><th>Status</th><th>Created</th></tr>
+            <tr><th>Task</th><th>Target</th><th>Mode</th><th>Status</th><th>Created</th><th></th></tr>
           </thead>
           <tbody>
-            {tasks.map((t) => (
-              <tr
-                key={t.id}
-                className={`clickable${t.id === selected ? " selected" : ""}`}
-                onClick={() => setSelected(t.id)}
-              >
-                <td className="mono small">{t.id.slice(0, 8)}</td>
-                <td className="mono wrap-anywhere">{t.target}</td>
-                <td><span className="chip info">{t.mode}</span></td>
-                <td><span className={`chip ${statusTone(t.status)}`}>{t.status}</span></td>
-                <td className="muted small">{new Date(t.created_at).toLocaleString()}</td>
-              </tr>
-            ))}
+            {tasks.map((t) => {
+              const runningThis = run && run.task_id === t.id && (run.state === "queued" || run.state === "running");
+              return (
+                <tr
+                  key={t.id}
+                  className={`clickable${t.id === selected ? " selected" : ""}`}
+                  onClick={() => setSelected(t.id)}
+                >
+                  <td className="mono small">{t.id.slice(0, 8)}</td>
+                  <td className="mono wrap-anywhere">{t.target}</td>
+                  <td><span className="chip info">{t.mode}</span></td>
+                  <td><span className={`chip ${statusTone(t.status)}`}>{t.status}</span></td>
+                  <td className="muted small">{new Date(t.created_at).toLocaleString()}</td>
+                  <td>
+                    <div className="row-actions">
+                      {runningThis ? (
+                        <button className="btn-back small" onClick={(e) => { e.stopPropagation(); void stopRun(t.id); }}>
+                          Stop
+                        </button>
+                      ) : (
+                        <button className="btn-back small" onClick={(e) => { e.stopPropagation(); setSelected(t.id); void startRun(t.id); }}>
+                          Run
+                        </button>
+                      )}
+                      <button
+                        className="btn-back small danger"
+                        title="delete the task, its run history and evidence"
+                        onClick={(e) => { e.stopPropagation(); void clearTask(t.id); }}
+                        disabled={!!runningThis}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
             {tasks.length === 0 && (
               <tr>
-                <td colSpan={5}>
+                <td colSpan={6}>
                   <span className="empty-note">No v2 tasks yet - queue one above.</span>
                 </td>
               </tr>
@@ -221,7 +491,7 @@ export function AutonomousScreen() {
 
           <div className="split-2" style={{ marginTop: 16 }}>
             <div className="panel">
-              <div className="panel-pad" style={{ paddingBottom: 0 }}>
+              <div className="panel-head-bar">
                 <div className="panel-head">
                   <h3>Worker traces</h3>
                   <span className="mono muted small">{traces.length}</span>
@@ -234,19 +504,19 @@ export function AutonomousScreen() {
                     <span className="chip info">{t.kind}</span>
                     {t.tool && <span className="mono small">{t.tool}</span>}
                   </div>
-                  {t.payload && (
-                    <div className="muted small mono" style={{ marginTop: 4, maxHeight: 48, overflow: "hidden" }}>
-                      {String(t.payload).slice(0, 220)}
+                  {t.payload !== undefined && payloadText(t.payload) !== "" && (
+                    <div className="muted small mono" style={{ marginTop: 4, maxHeight: 96, overflow: "hidden", whiteSpace: "pre-wrap" }}>
+                      {payloadText(t.payload).slice(0, 400)}
                     </div>
                   )}
                 </div>
               ))}
-              {traces.length === 0 && <p className="empty-note" style={{ padding: "0 16px 16px" }}>No traces yet.</p>}
+              {traces.length === 0 && <p className="empty-note pane-empty">No traces yet.</p>}
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div className="panel">
-                <div className="panel-pad" style={{ paddingBottom: 0 }}>
+                <div className="panel-head-bar">
                   <div className="panel-head">
                     <h3>Findings</h3>
                     <span className="mono muted small">{findings.length}</span>
@@ -264,11 +534,11 @@ export function AutonomousScreen() {
                     {f.url && <div className="mono small muted" style={{ marginTop: 3 }}>{f.url}</div>}
                   </div>
                 ))}
-                {findings.length === 0 && <p className="empty-note" style={{ padding: "0 16px 16px" }}>No findings yet.</p>}
+                {findings.length === 0 && <p className="empty-note pane-empty">No findings yet.</p>}
               </div>
 
               <div className="panel">
-                <div className="panel-pad" style={{ paddingBottom: 0 }}>
+                <div className="panel-head-bar">
                   <div className="panel-head">
                     <h3>Captured traffic</h3>
                     <span className="mono muted small">{traffic.length}</span>
@@ -283,14 +553,14 @@ export function AutonomousScreen() {
                     </div>
                   </div>
                 ))}
-                {traffic.length === 0 && <p className="empty-note" style={{ padding: "0 16px 16px" }}>No traffic captured yet.</p>}
+                {traffic.length === 0 && <p className="empty-note pane-empty">No traffic captured yet.</p>}
               </div>
             </div>
           </div>
         </>
       )}
 
-      {selected && !overview && <p className="muted small">Loading the task read model…</p>}
+      {selectedTask && !overview && <p className="muted small">Loading the task read model…</p>}
     </>
   );
 }

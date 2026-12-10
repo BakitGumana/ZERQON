@@ -1,0 +1,255 @@
+package tools
+
+// The browser tool (roadmap phase 1): the exploiter tier's eyes on JS-heavy
+// targets — rendered content, JS evaluation, clicks, form fills, and
+// screenshots as evidence. In-process like http/files: it is request
+// execution, not process execution, and it reaches here only after the
+// pipeline's gates, with the output framed afterwards (invariant 9).
+//
+// The same honesty rules as the scan modules apply: without an installed
+// Chrome-family browser the tool fails closed with a plain message — it
+// never fakes a result. Each call runs in a fresh headless tab (stateless
+// tool calls; persistent login flows belong to the exploiter tier's session
+// machinery). Navigation URLs go through the pipeline's target gate via
+// GateURL — the browser may not leave the task's target any more than http
+// may.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/chromedp"
+)
+
+// Browser is the in-process browser tool.
+type Browser struct {
+	// ExecPath overrides browser discovery (tests, custom builds). Empty =
+	// auto-detect Chrome/Edge exactly like the scan modules do.
+	ExecPath string
+}
+
+func (b *Browser) Name() string { return "browser" }
+func (b *Browser) Risk() Risk   { return RiskNetwork }
+
+func (b *Browser) Describe() json.RawMessage {
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "action":   {"type": "string", "enum": ["navigate","content","eval","click","fill","screenshot"]},
+    "url":      {"type": "string", "description": "navigate/screenshot: the URL to open"},
+    "selector": {"type": "string", "description": "click/fill: CSS selector"},
+    "text":     {"type": "string", "description": "fill: the text to type"},
+    "js":       {"type": "string", "description": "eval: JavaScript expression"}
+  },
+  "required": ["action"]
+}`)
+}
+
+type browserArgs struct {
+	Action   string `json:"action"`
+	URL      string `json:"url,omitempty"`
+	Selector string `json:"selector,omitempty"`
+	Text     string `json:"text,omitempty"`
+	JS       string `json:"js,omitempty"`
+}
+
+const browserTimeout = 30 * time.Second
+
+func (b *Browser) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	var a browserArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, fmt.Errorf("browser: args: %w", err)
+	}
+	// Scheme gate: the browser never opens file://, chrome://, data: —
+	// even though the pipeline already gated the URL, the tool fails
+	// closed on its own too (a tool that cannot escape is not argued out
+	// of escaping, same rule as files).
+	if a.URL != "" {
+		u, err := url.Parse(a.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return nil, fmt.Errorf("browser: url %q must be http(s)", a.URL)
+		}
+	}
+	// Capture the run's session before ctx plumbing: cookies are injected
+	// into the fresh tab via CDP (the session never touches argv).
+	var session *SessionCreds
+	if env != nil {
+		session = env.Session
+	}
+	execPath := b.ExecPath
+	if execPath == "" {
+		found, ok := browserPath()
+		if !ok {
+			return &Result{Summary: "no browser installed",
+				Output: []byte("No Chrome-family browser found; install Chrome or Edge. The browser tool never fakes results.")}, nil
+		}
+		execPath = found
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, browserTimeout)
+	defer cancel()
+	tabCtx, teardown := newToolBrowser(ctx, execPath)
+	defer teardown()
+
+	// Session cookies into the fresh tab before any navigation (phase:
+	// authed exploitation). Cookie header pairs are parsed with the same
+	// helper the http tool's contract uses.
+	if session != nil && !session.Empty() && a.URL != "" {
+		u, _ := url.Parse(a.URL)
+		for _, pair := range ParseCookieHeader(session.CookieA) {
+			p := pair
+			if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Func(func(c context.Context, tt *chromedp.Target) error {
+				_, err := cdp.Call(c, tt, network.SetCookie, network.SetCookieParams{
+					Name: p[0], Value: p[1], Domain: u.Hostname(), Path: "/",
+				})
+				return err
+			})); err != nil {
+				return nil, fmt.Errorf("browser: session cookie %q: %w", p[0], err)
+			}
+		}
+	}
+
+	switch a.Action {
+	case "navigate":
+		if a.URL == "" {
+			return nil, fmt.Errorf("browser: navigate needs url")
+		}
+		if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Navigate(a.URL)); err != nil {
+			return nil, fmt.Errorf("browser: navigate: %w", err)
+		}
+		title, _ := chromedp.Run[string](tabCtx, chromedp.Title())
+		return &Result{Summary: fmt.Sprintf("navigated to %s (title %q)", a.URL, title),
+			Output: []byte(title)}, nil
+	case "content":
+		html, err := chromedp.Run[string](tabCtx, chromedp.OuterHTML("html"))
+		if err != nil {
+			return nil, fmt.Errorf("browser: content: %w", err)
+		}
+		if len(html) > 512*1024 {
+			html = html[:512*1024] + "\n…(truncated at 512 KiB)"
+		}
+		return &Result{Summary: fmt.Sprintf("rendered %d chars", len(html)), Output: []byte(html)}, nil
+	case "eval":
+		if strings.TrimSpace(a.JS) == "" {
+			return nil, fmt.Errorf("browser: eval needs js")
+		}
+		out, err := chromedp.Run[string](tabCtx, chromedp.Evaluate[string](a.JS))
+		if err != nil {
+			return nil, fmt.Errorf("browser: eval: %w", err)
+		}
+		return &Result{Summary: fmt.Sprintf("eval -> %d chars", len(out)), Output: []byte(out)}, nil
+	case "click":
+		if a.Selector == "" {
+			return nil, fmt.Errorf("browser: click needs selector")
+		}
+		if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Click(a.Selector)); err != nil {
+			return nil, fmt.Errorf("browser: click: %w", err)
+		}
+		return &Result{Summary: "clicked " + a.Selector, Output: []byte("ok")}, nil
+	case "fill":
+		if a.Selector == "" || a.Text == "" {
+			return nil, fmt.Errorf("browser: fill needs selector and text")
+		}
+		if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.SendKeys(a.Selector, a.Text)); err != nil {
+			return nil, fmt.Errorf("browser: fill: %w", err)
+		}
+		return &Result{Summary: fmt.Sprintf("filled %s (%d chars)", a.Selector, len(a.Text)), Output: []byte("ok")}, nil
+	case "screenshot":
+		if a.URL == "" {
+			return nil, fmt.Errorf("browser: screenshot needs url")
+		}
+		if env.TaskDir == "" {
+			return nil, fmt.Errorf("browser: no task directory wired for screenshots")
+		}
+		if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Navigate(a.URL)); err != nil {
+			return nil, fmt.Errorf("browser: navigate: %w", err)
+		}
+		shot, err := chromedp.Run[[]byte](tabCtx, chromedp.FullScreenshot(100))
+		if err != nil {
+			return nil, fmt.Errorf("browser: screenshot: %w", err)
+		}
+		dir := filepath.Join(env.TaskDir, "screenshots")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		name := fmt.Sprintf("shot-%d.png", time.Now().UnixNano())
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, shot, 0o600); err != nil {
+			return nil, fmt.Errorf("browser: write screenshot: %w", err)
+		}
+		return &Result{Summary: fmt.Sprintf("screenshot %s -> %s", a.URL, name), Output: []byte(path)}, nil
+	default:
+		return nil, fmt.Errorf("browser: unknown action %q", a.Action)
+	}
+}
+
+// browserPath mirrors the scan modules' discovery without importing them
+// (modules import core; tools must stay core-free).
+func browserPath() (string, bool) {
+	for _, p := range browserCandidates() {
+		if _, err := os.Stat(p); err == nil {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+func browserCandidates() []string {
+	switch runtime.GOOS {
+	case "windows":
+		return []string{
+			`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
+			`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
+			`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+			`C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`,
+		}
+	case "darwin":
+		return []string{
+			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+		}
+	default:
+		return []string{
+			"/usr/bin/chromium", "/usr/bin/chromium-browser",
+			"/usr/bin/google-chrome", "/usr/bin/google-chrome-stable",
+		}
+	}
+}
+
+// newToolBrowser allocates one guarded headless tab. The v0.23 poisoned-
+// context lessons from the scan modules apply: a failed allocation must
+// never be reused, and teardown is bounded so a wedged reaper cannot stall
+// the caller.
+func newToolBrowser(parent context.Context, execPath string) (context.Context, context.CancelFunc) {
+	opts := append(chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.ExecPath(execPath),
+		chromedp.Flag("headless", true),
+		chromedp.Flag("disable-gpu", true),
+		chromedp.Flag("no-first-run", true),
+		chromedp.Flag("disable-extensions", true),
+		chromedp.WSURLReadTimeout(45*time.Second),
+	)
+	allocCtx, allocCancel := chromedp.NewExecAllocator(parent, opts...)
+	ctx, cancel := chromedp.NewContext(allocCtx)
+	return ctx, func() {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			cancel()
+			allocCancel()
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	}
+}

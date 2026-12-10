@@ -174,7 +174,6 @@ func TestV2DecideWakesBlockedPipelineCall(t *testing.T) {
 
 	sb := &blockingStub{}
 	pipe, err := policy.New(policy.Options{
-		TargetHost: "example.com",
 		Rules: policy.NewRules([]policy.Rule{
 			{ID: "r1", Kind: policy.RuleString, Pattern: "danger", Action: policy.ActionAsk},
 		}, nil),

@@ -98,7 +98,10 @@ func (d *Docker) Exec(ctx context.Context, spec *Spec) (*Result, error) {
 			"-e", "HTTPS_PROXY="+spec.ProxyAddr,
 			"-e", "NO_PROXY=localhost,127.0.0.1")
 	case NetOpen:
-		return nil, fmt.Errorf("sandbox: network mode open is not permitted in this build")
+		// Operator decision (2026-12): workers ride the default Docker
+		// bridge — no network flags. The egress allowlist proxy remains
+		// available (NetAllowlist + cmd/zerqon-egress-proxy) for operators
+		// who want it back.
 	}
 	for k, v := range spec.Env {
 		args = append(args, "-e", k+"="+v)

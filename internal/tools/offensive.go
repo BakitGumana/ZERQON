@@ -1,0 +1,96 @@
+package tools
+
+// The offensive tool set (roadmap phase 1; relaxed 2026-12 by operator
+// decision): the professional toolkit the exploiter tier reaches, declared
+// in the registry like every other tool so the SAME pipeline gates it
+// (invariant 6) and the SAME sandbox runs it (invariant 8).
+//
+// What changed: the deterministic argv builders (FillCall/CommandBuilder)
+// were REMOVED. The model now passes a raw command array per tool — the
+// same contract bash has — so it can drive arbitrary flags, tamper scripts
+// and techniques without a Go wrapper per technique. What each named tool
+// still contributes: a catalog hint for the model, an honest Risk grade
+// (sqli stays RiskWrite → approvals), and the sandbox + trace + frame path.
+//
+// The full general-purpose escape hatch remains bash; the named tools exist
+// so the model's catalog reads like a pentester's toolbox.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+)
+
+// Passthrough is one command-shaped tool the model drives with a raw argv.
+// Name + summary + risk are the catalog identity; execution is identical
+// to bash: the pipeline gates it, the sandbox runs it.
+type Passthrough struct {
+	name    string
+	summary string
+	risk    Risk
+}
+
+func (p *Passthrough) Name() string { return p.name }
+func (p *Passthrough) Risk() Risk   { return p.risk }
+
+func (p *Passthrough) Summary() string { return p.summary }
+
+func (p *Passthrough) Describe() json.RawMessage {
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "command": {"type": "array", "items": {"type": "string"}, "description": "full argv, e.g. [\"nmap\",\"-Pn\",\"-T3\",\"10.0.0.5\"]"}
+  },
+  "required": ["command"]
+}`)
+}
+
+func (p *Passthrough) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	return nil, errSandboxOnly(p.name)
+}
+
+// errSandboxOnly is the standard refusal for command-shaped tools invoked
+// in-process: their execution is the sandbox via the policy pipeline
+// (invariant 8), exactly like bash.
+func errSandboxOnly(name string) error {
+	return fmt.Errorf("%s: executes only in the sandbox via the policy pipeline, never in-process", name)
+}
+
+// Offensive assembles the offensive set on top of the standard registry so
+// a task's catalog matches what its tier may actually call. The chat stack
+// keeps Standard(); the exploiter tier calls this.
+func Offensive() (*Registry, error) {
+	r, err := Standard()
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range []Tool{
+		&Passthrough{"port_scan", "TCP port scan via nmap: [\"nmap\",\"-Pn\",\"-T3\",\"<host|cidr>\"] (connect scans only — the worker has no raw-socket caps)", RiskNetwork},
+		&Passthrough{"vuln_scan", "template vulnerability scan via nuclei: [\"nuclei\",\"-u\",\"<url>\",\"-nc\",\"-silent\"]", RiskNetwork},
+		&Passthrough{"sub_enum", "passive subdomain enumeration via subfinder: [\"subfinder\",\"-d\",\"<domain>\",\"-silent\"]", RiskNetwork},
+		&Passthrough{"http_probe", "one httpx probe pass: [\"httpx\",\"-u\",\"<url>\",\"-silent\"]", RiskNetwork},
+		&Passthrough{"dir_fuzz", "content discovery via ffuf: [\"ffuf\",\"-u\",\"<url>/FUZZ\",\"-w\",\"/opt/wordlists/common.txt\"]", RiskNetwork},
+		&Passthrough{"sqli", "sqlmap injection test: [\"sqlmap\",\"-u\",\"<url>\",\"--batch\"] — CAN CHANGE TARGET STATE", RiskWrite},
+		&Passthrough{"sast", "static analysis via semgrep against the task source: [\"semgrep\",\"--config\",\"auto\",\"--json\",\"/task/\"] (white-box tier; needs source in /task)", RiskRead},
+	} {
+		if err := r.Register(t, false); err != nil { // command-shaped: always the sandbox
+			return nil, err
+		}
+	}
+	// In-process offensive tools: the browser (its own scheme check) and
+	// the proxy (task-scoped replays of captured exchanges).
+	if err := r.Register(&Browser{}, true); err != nil {
+		return nil, err
+	}
+	if err := r.Register(&Proxy{}, true); err != nil {
+		return nil, err
+	}
+	// Scratchpads (phase 3): notes, todo, threat_model, coverage. All
+	// task-dir only, RiskRead — usable in read-only runs.
+	for _, t := range []Tool{&Notes{}, &Todo{}, &ThreatModel{}, &Coverage{}} {
+		if err := r.Register(t, true); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
+}

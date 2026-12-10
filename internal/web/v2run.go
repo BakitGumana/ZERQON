@@ -1,0 +1,289 @@
+package web
+
+// The v2 run endpoint (roadmap v2-runtime stage 4): the console drives one
+// orchestrator campaign per task. Job registry mirrors the exploiter's
+// (queued/running/done + cancel + the shared AI semaphore); the engine's
+// traces/findings/overview endpoints read the same stores, so observation
+// already exists — this file adds START and STOP.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
+	"github.com/IloveSinigang666/zerqon/internal/tools"
+)
+
+type v2RunJob struct {
+	TaskID     string             `json:"task_id"`
+	Target     string             `json:"target"`
+	State      string             `json:"state"` // queued | running | done | error | cancelled
+	Planner    string             `json:"planner"`
+	StartedAt  time.Time          `json:"started_at"`
+	// Pointer so a live run omits the field entirely: `omitempty` is a no-op
+	// on a time.Time struct, and a zero value rendered "finished 12/31/1".
+	FinishedAt *time.Time         `json:"finished_at,omitempty"`
+	Terminal   string             `json:"terminal,omitempty"` // core.TerminalReason
+	Error      string             `json:"error,omitempty"`
+	cancel     context.CancelFunc `json:"-"`
+}
+
+// v2RunStartBody is the POST /api/v2/tasks/{id}/run payload. The task row
+// must already exist (POST /api/v2/tasks) or target/goal are given inline.
+type v2RunStartBody struct {
+	Target         string            `json:"target,omitempty"`
+	Goal           string            `json:"goal,omitempty"`
+	Mode           string            `json:"mode,omitempty"`
+	Planner        string            `json:"planner,omitempty"` // heuristic|llm|auto
+	Budget         int64             `json:"budget,omitempty"`  // task token budget; 0 = v2 default
+	SessionCookie  string            `json:"session_cookie"`    // memory-only
+	Bearer         string            `json:"bearer"`
+	SessionHeaders map[string]string `json:"session_headers"`
+}
+
+func (s *Server) registerV2Run(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v2/tasks/{id}/run", s.postV2Run)
+	mux.HandleFunc("GET /api/v2/tasks/{id}/run", s.getV2Run)
+	mux.HandleFunc("POST /api/v2/tasks/{id}/run/stop", s.postV2RunStop)
+}
+
+func (s *Server) v2RunState() map[string]*v2RunJob {
+	s.analysisMu.Lock()
+	defer s.analysisMu.Unlock()
+	if s.v2Runs == nil {
+		s.v2Runs = map[string]*v2RunJob{}
+	}
+	return s.v2Runs
+}
+
+func (s *Server) postV2Run(w http.ResponseWriter, r *http.Request) {
+	var body v2RunStartBody
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+			return
+		}
+	}
+	job, err := s.launchV2Run(r.Context(), r.PathValue("id"), body)
+	if err != nil {
+		var aerr *analysisError
+		if errors.As(err, &aerr) {
+			writeErr(w, aerr.status, aerr.msg)
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, job)
+}
+
+func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStartBody) (*v2RunJob, error) {
+	cfg, err := llm.Resolve()
+	if err != nil {
+		return nil, &analysisError{http.StatusInternalServerError, err.Error()}
+	}
+	if !cfg.Enabled {
+		return nil, &analysisError{http.StatusConflict, "engine v2 needs a model — enable it under Settings → Local AI"}
+	}
+	cfg.Normalize()
+	model, err := llm.New(cfg)
+	if err != nil {
+		return nil, &analysisError{http.StatusBadRequest, err.Error()}
+	}
+
+	// Target resolution: the body first, then the relational scan row, then
+	// the engine task row — a console-queued task lives ONLY in the graph
+	// (engine.tasks), and "Run" must work from that row alone.
+	target, goal, mode := strings.TrimSpace(body.Target), strings.TrimSpace(body.Goal), body.Mode
+	if s.Store != nil {
+		if scan, gerr := s.Store.GetScan(taskID); gerr == nil && scan != nil {
+			if target == "" {
+				target = scan.Target
+			}
+		}
+	}
+	if t, terr := s.v2GraphTask(ctx, taskID); terr == nil && t != nil {
+		if target == "" {
+			target = t.Target
+		}
+		if goal == "" {
+			goal = t.Goal
+		}
+		if mode == "" {
+			mode = t.Mode
+		}
+	}
+	if target == "" {
+		return nil, &analysisError{http.StatusBadRequest, "no target: give body.target, an existing scan row, or a queued task"}
+	}
+
+	// Lock ordering: agentState() takes analysisMu itself, so it must run
+	// OUTSIDE this function's critical section (sync.Mutex is not
+	// reentrant — nesting them here deadlocked the duplicate-start check).
+	_, sem := s.agentState()
+	jobs := s.v2RunState()
+	s.analysisMu.Lock()
+	if job, busy := jobs[taskID]; busy && (job.State == "queued" || job.State == "running") {
+		s.analysisMu.Unlock()
+		return nil, &analysisError{http.StatusConflict, "a v2 run is already active for this task"}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	planner := strings.TrimSpace(body.Planner)
+	if planner == "" {
+		planner = "auto"
+	}
+	job := &v2RunJob{
+		TaskID: taskID, Target: target, State: "queued", Planner: planner,
+		StartedAt: time.Now(), cancel: cancel,
+	}
+	jobs[taskID] = job
+	s.analysisMu.Unlock()
+
+	go func() {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			s.finishV2Run(job, "cancelled", "")
+			return
+		}
+		defer func() { <-sem }()
+		s.analysisMu.Lock()
+		job.State = "running"
+		s.analysisMu.Unlock()
+
+		session := &tools.SessionCreds{
+			CookieA: strings.TrimSpace(body.SessionCookie),
+			Bearer:  strings.TrimSpace(body.Bearer),
+			Headers: body.SessionHeaders,
+		}
+		if session.Empty() {
+			session = nil
+		}
+		// Console wiring: the campaign writes intents/traces into the
+		// console's Postgres graph (the Autonomous screen reads the same
+		// store) and reports findings through the evidence verifier, so
+		// they land verified in the v2 evidence store.
+		deps := s.v2()
+		var findings orchestrator.FindingSink
+		if deps != nil && deps.Evidence != nil {
+			findings = evidenceSinkAdapter{v: evidence.NewVerifier(deps.Evidence, deps.Traffic, deps.Graph)}
+		}
+		eng, task, rerr := orchestrator.BuildRuntime(ctx, orchestrator.RuntimeConfig{
+			Target: target, Goal: goal, Mode: mode,
+			Store: s.Store, Model: model, Session: session,
+			TaskID: taskID, PlannerMode: planner, Budget: body.Budget,
+			Graph:    depsGraph(deps),
+			Findings: findings,
+		})
+		if rerr != nil {
+			s.finishV2Run(job, "error", rerr.Error())
+			return
+		}
+		task.ID = taskID
+		if rerr := eng.Run(ctx, task); rerr != nil {
+			s.finishV2Run(job, "error", rerr.Error())
+			return
+		}
+		// The engine's real terminal reason (goal_proved | no_intents |
+		// budget_exhausted | …) — never a hardcoded success.
+		s.finishV2Run(job, "done", "", eng.TerminalReason())
+	}()
+
+	return job, nil
+}
+
+// v2GraphTask reads the engine task row (nil-safe: no v2 deps → no row).
+func (s *Server) v2GraphTask(ctx context.Context, id string) (*core.Task, error) {
+	deps := s.v2()
+	if deps == nil || deps.Graph == nil {
+		return nil, nil
+	}
+	return deps.Graph.Task(ctx, id)
+}
+
+func (s *Server) finishV2Run(job *v2RunJob, state, errMsg string, terminal ...core.TerminalReason) {
+	s.analysisMu.Lock()
+	defer s.analysisMu.Unlock()
+	now := time.Now()
+	job.FinishedAt = &now
+	if errMsg != "" {
+		job.State = "error"
+		job.Error = errMsg
+		return
+	}
+	if len(terminal) > 0 && terminal[0] != "" {
+		job.Terminal = string(terminal[0])
+	}
+	job.State = state
+}
+
+func (s *Server) getV2Run(w http.ResponseWriter, r *http.Request) {
+	jobs := s.v2RunState()
+	s.analysisMu.Lock()
+	job := jobs[r.PathValue("id")]
+	s.analysisMu.Unlock()
+	if job == nil {
+		writeErr(w, http.StatusNotFound, "no v2 run for this task")
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (s *Server) postV2RunStop(w http.ResponseWriter, r *http.Request) {
+	jobs := s.v2RunState()
+	s.analysisMu.Lock()
+	job := jobs[r.PathValue("id")]
+	busy := job != nil && (job.State == "queued" || job.State == "running")
+	if busy && job.cancel != nil {
+		job.cancel()
+	}
+	s.analysisMu.Unlock()
+	if !busy {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": job.TaskID, "status": "stopping"})
+}
+
+// depsGraph narrows the v2 deps to the engine's graph service � the
+// campaign writes intents/traces into the SAME Postgres graph the
+// Autonomous screen reads. Nil deps = in-memory graph (unobservable).
+func depsGraph(deps *V2Deps) *graph.Service {
+	if deps == nil {
+		return nil
+	}
+	return deps.Graph
+}
+
+// evidenceSinkAdapter adapts the evidence verifier to the engine's
+// FindingSink: campaign findings land VERIFIED in the v2 evidence store,
+// which is what the Autonomous screen's findings panel reads.
+type evidenceSinkAdapter struct{ v *evidence.Verifier }
+
+func (a evidenceSinkAdapter) Report(ctx context.Context, in *core.Intent, r *orchestrator.FindingReport) (string, bool, error) {
+	id := in.ID
+	if len(id) > 8 {
+		id = id[:8]
+	}
+	severity := evidence.Severity(strings.TrimSpace(r.Severity))
+	if severity == "" {
+		severity = evidence.SevMedium
+	}
+	finding, verified, err := a.v.Report(ctx, &evidence.ReportSpec{
+		TaskID: in.TaskID, IntentID: in.ID, Module: "v2-worker-" + id,
+		Title: r.Title, Severity: severity, Detail: r.Detail,
+		URL: r.URL, TrafficID: r.TrafficID, Quote: r.Quote,
+	})
+	if err != nil || finding == nil {
+		return "", verified, err
+	}
+	return finding.ID, verified, nil
+}

@@ -30,6 +30,7 @@ const (
 	ReasonError        TerminalReason = "error"
 	ReasonNoIntents    TerminalReason = "no_intents"
 	ReasonInterception TerminalReason = "interception_denied"
+	ReasonModelFinish  TerminalReason = "model_finish"
 )
 
 // Task is one autonomous engagement against one target.

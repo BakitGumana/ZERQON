@@ -1,0 +1,198 @@
+package orchestrator
+
+// The module worker (roadmap v2-runtime stage 2): deterministic v1 modules
+// as recon intents. The bridge that makes "v2 drives v1" real — a recon
+// intent runs the passive module ladder (DNS, subdomains, CT, crawl, tech,
+// ports, secrets) through the SAME engine the CLI uses, writing findings
+// and assets into the same store. It then runs the standalone reconn chain
+// (app-id/config harvest, exposed API walk, bounded dumps, exposure
+// findings) so a campaign finds the "login wall is cosmetic" class of
+// exposure the manual scraper finds. The heuristic planner then seeds the
+// exploitation intent with what the modules found.
+//
+// Mode discipline: recon intents run with ModePassive — read-only, cheap,
+// and exactly what the planner's "map the attack surface" objective means.
+// Heavier modes stay the operator's CLI choice (`zerqon scan --mode ...`).
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/IloveSinigang666/zerqon/internal/brain"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/detection"
+	"github.com/IloveSinigang666/zerqon/internal/engine"
+	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/scraper"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/tools"
+)
+
+// ModuleWorker runs the deterministic recon ladder + reconn chain for one
+// intent.
+type ModuleWorker struct {
+	Store *storage.Store
+	// Session optionally carries the operator's cookie/bearer into the
+	// scraper's authed second pass (anon exposure is still the finding).
+	Session *tools.SessionCreds
+	// Scrape runs the reconn chain. Nil disables it (module-only tests).
+	// Injected so tests can stub the network-heavy stage.
+	Scrape func(ctx context.Context, st *storage.Store, target, workspaceID, scanID string, opts scraper.Options, ss *scraper.ScrapeSettings) (scraper.Status, error)
+	// Findings is the engine's evidence sink (the console wires the v2
+	// verifier here). When set, the reconn chain's exposure findings are
+	// ALSO reported through it, so they appear on the Autonomous screen's
+	// findings panel — not only in the relational scan the CLI reads.
+	// Nil (CLI runs) leaves them in the relational store only.
+	Findings FindingSink
+}
+
+// storeAssetSink persists module assets (the cli package's equivalent is
+// unexported there; this one is orchestrator-owned).
+type storeAssetSink struct {
+	store  *storage.Store
+	scanID string
+}
+
+func (s *storeAssetSink) AddAsset(ctx context.Context, mc *core.ModuleContext, a core.Asset) error {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	return s.store.AddAsset(s.scanID, a)
+}
+
+// Act implements Worker. One turn = the full passive ladder.
+func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, error) {
+	if work.Turn > 0 {
+		return Action{Kind: ActionFinish, Summary: "already delegated"}, nil
+	}
+	if w.Store == nil {
+		return Action{}, fmt.Errorf("module worker: no store wired")
+	}
+	target := work.Task.Target
+	scanID := work.Intent.TaskID
+
+	settings := core.DefaultSettings()
+	settings.Target = target
+	settings.Mode = core.ModePassive // the recon ladder, read-only
+	settings.Runner = "v2-module-worker"
+
+	httpClient, err := httpclient.New(&settings)
+	if err != nil {
+		return Action{Kind: ActionFinish, Summary: "module worker: http client: " + err.Error()}, nil
+	}
+
+	bus := &core.EventBus{}
+	eng := &core.Engine{
+		Registry:     engine.DefaultRegistry(),
+		Bus:          bus,
+		Client:       httpClient,
+		Brain:        brain.Profiler{},
+		ProfileStore: w.Store,
+		ReasonStore:  w.Store,
+		Finder: &detection.Sink{
+			Store:  w.Store,
+			ScanID: scanID,
+			Bus:    bus,
+		},
+		Assets: &storeAssetSink{store: w.Store, scanID: scanID},
+	}
+	eng.ScanID = scanID
+
+	result, err := eng.Run(ctx, &settings)
+	if err != nil {
+		// The ladder failed (dead target, transport): complete the intent
+		// honestly so the campaign continues rather than dying.
+		_ = w.Store.FinishScan(scanID, "failed")
+		return Action{Kind: ActionFinish, Summary: "module ladder failed: " + err.Error()}, nil
+	}
+	summary := fmt.Sprintf("requests=%d", result.Requests)
+	if result.Requests == 0 {
+		summary = "modules ran with no requests recorded"
+	}
+	// Reconn chain: the deterministic scrapes that turn a login wall into
+	// evidence (app id → config oracle → entity walk → bounded dumps).
+	// Runs BEFORE FinishScan so the findings exist when the scan's
+	// finished_at is stamped (a report must not predate its own evidence).
+	if rs := w.runReconn(ctx, target, scanID); rs != "" {
+		summary += " · " + rs
+	}
+	// Bridge the reconn chain's exposure findings into the engine's
+	// evidence sink, so the campaign's dashboard shows them (the relational
+	// copy stays for the v1 report/History view).
+	if n := w.bridgeExposureFindings(ctx, work.Intent, scanID); n > 0 {
+		summary += fmt.Sprintf(" · %d exposure finding(s) reported to evidence", n)
+	}
+	_ = w.Store.FinishScan(scanID, "completed")
+	return Action{Kind: ActionFinish, Summary: summary}, nil
+}
+
+// bridgeExposureFindings re-reports the relational scraper_exposure findings
+// through the engine's FindingSink. The verifier dedups by fingerprint, so
+// re-runs update instead of duplicate. Returns how many landed.
+func (w *ModuleWorker) bridgeExposureFindings(ctx context.Context, intent *core.Intent, scanID string) int {
+	if w.Findings == nil || intent == nil {
+		return 0
+	}
+	finds, err := w.Store.ListFindings(scanID)
+	if err != nil {
+		return 0
+	}
+	reported := 0
+	for _, f := range finds {
+		if f.Module != "scraper_exposure" {
+			continue
+		}
+		_, _, err := w.Findings.Report(ctx, intent, &FindingReport{
+			Title:    f.Title,
+			Severity: string(f.Severity),
+			Detail:   f.Description,
+			URL:      f.Asset,
+		})
+		if err == nil {
+			reported++
+		}
+	}
+	return reported
+}
+
+// runReconn executes one bounded scrape against the campaign target. Caps
+// are deliberately small: the campaign wants evidence and a sample, not a
+// full archive (the Scraper screen is the deep-dump path). Errors are
+// reported in the summary, never fatal to the campaign.
+func (w *ModuleWorker) runReconn(ctx context.Context, target, scanID string) string {
+	if w.Scrape == nil || w.Store == nil {
+		return ""
+	}
+	ss := &scraper.ScrapeSettings{Rate: 5, Timeout: 15}
+	if w.Session != nil {
+		ss.Cookie = w.Session.CookieA
+		ss.Bearer = w.Session.Bearer
+	}
+	// the scrape joins the campaign's workspace so it appears in the same
+	// console filter as the scan it belongs to.
+	ws := ""
+	if row, err := w.Store.GetScan(scanID); err == nil && row != nil {
+		ws = row.WorkspaceID
+	}
+	st, err := w.Scrape(ctx, w.Store, target, ws, scanID, scraper.Options{
+		MaxPages:       15,
+		MaxTotalMB:     40,
+		PagesPerPrefix: 3,
+		DictProbes:     20,
+		ProbeAPIs:      true,
+		DumpCap:        200,
+	}, ss)
+	if err != nil {
+		return "reconn scraper error: " + err.Error()
+	}
+	exposures := 0
+	if finds, ferr := w.Store.ListFindings(scanID); ferr == nil {
+		for _, f := range finds {
+			if f.Module == "scraper_exposure" {
+				exposures++
+			}
+		}
+	}
+	return fmt.Sprintf("reconn: scrape=%s pages=%d bundles=%d api_paths=%d rows=%d exposures=%d",
+		st.Status, st.PagesDone, st.BundlesDone, st.APIPathsDone, st.RowsDumped, exposures)
+}

@@ -1,0 +1,492 @@
+package orchestrator
+
+// Stage 1 tests: heuristic planner ladder, exploiter worker delegation, and
+// one end-to-end engine run with the REAL planner + worker (fake model, fake
+// executor — no Docker in unit tests).
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/scraper"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/tools"
+)
+
+func TestHeuristicPlannerLadder(t *testing.T) {
+	p := &HeuristicPlanner{}
+	ctx := context.Background()
+
+	// 1. empty view → recon intent.
+	d, err := p.Decide(ctx, &PlanView{TokensLeft: 100_000})
+	if err != nil || d.Kind != DecisionAddIntent || d.Intent == nil {
+		t.Fatalf("step 1: %v %+v", err, d)
+	}
+	if k := kindOf(*d.Intent); k != IntentKindRecon {
+		t.Fatalf("first intent kind: %q", k)
+	}
+
+	// 2. recon done, no exploit → exploit seeded with the recon summary.
+	d, err = p.Decide(ctx, &PlanView{
+		TokensLeft: 100_000,
+		Intents: []core.Intent{
+			{Objective: IntentObjective(IntentKindRecon, "map"), State: core.IntentDone,
+				ResultSummary: "12 assets, 3 secrets"},
+		},
+	})
+	if err != nil || d.Kind != DecisionAddIntent {
+		t.Fatalf("step 2: %v %+v", err, d)
+	}
+	if k := kindOf(*d.Intent); k != IntentKindExploit {
+		t.Fatalf("second intent kind: %q", k)
+	}
+	if !strings.Contains(d.Intent.Objective, "12 assets, 3 secrets") {
+		t.Fatalf("exploit objective not seeded by recon: %q", d.Intent.Objective)
+	}
+
+	// 3. exploit done → finish, goal proved.
+	d, err = p.Decide(ctx, &PlanView{
+		TokensLeft: 100_000,
+		Intents: []core.Intent{
+			{Objective: IntentObjective(IntentKindRecon, "map"), State: core.IntentDone, ResultSummary: "ok"},
+			{Objective: IntentObjective(IntentKindExploit, "prove"), State: core.IntentDone, ResultSummary: "1 finding"},
+		},
+	})
+	if err != nil || d.Kind != DecisionFinish || d.Reason != core.ReasonGoalProved {
+		t.Fatalf("step 3: %v %+v", err, d)
+	}
+
+	// 4. work still claimed → noop.
+	d, err = p.Decide(ctx, &PlanView{
+		TokensLeft: 100_000,
+		Intents: []core.Intent{
+			{Objective: IntentObjective(IntentKindExploit, "prove"), State: core.IntentClaimed},
+		},
+	})
+	if err != nil || d.Kind != DecisionNoop {
+		t.Fatalf("step 4: %v %+v", err, d)
+	}
+}
+
+func TestHeuristicPlannerBudgetGuard(t *testing.T) {
+	p := &HeuristicPlanner{}
+	d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100})
+	if err != nil || d.Kind != DecisionFinish || d.Reason != core.ReasonBudget {
+		t.Fatalf("budget guard: %v %+v", err, d)
+	}
+}
+
+// fatFakeModel satisfies the full llm.ChatClient for BuildRuntime; the Chat
+// script drives the exploiter passes. Requests are recorded for assertions.
+type fatFakeModel struct {
+	script   []llm.ChatReply
+	requests []*llm.ChatRequest
+	i        int
+	promptTk int
+}
+
+func (f *fatFakeModel) Chat(_ context.Context, req *llm.ChatRequest) (*llm.ChatReply, llm.Usage, error) {
+	f.requests = append(f.requests, req)
+	var reply llm.ChatReply
+	if f.i < len(f.script) {
+		reply = f.script[f.i]
+		f.i++
+	} else {
+		reply = llm.ChatReply{Content: "(done)", FinishReason: llm.FinishStop}
+	}
+	return &reply, llm.Usage{PromptTokens: f.promptTk, CompletionTokens: 3}, nil
+}
+func (f *fatFakeModel) Model() string                    { return "fake-v2-model" }
+func (f *fatFakeModel) Health(ctx context.Context) error { return nil }
+func (f *fatFakeModel) Tags(ctx context.Context) ([]string, error) {
+	return nil, nil
+}
+func (f *fatFakeModel) ChatJSON(ctx context.Context, system, user string, out any) (llm.Usage, error) {
+	return llm.Usage{}, nil
+}
+func (f *fatFakeModel) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return make([][]float32, len(texts)), nil
+}
+
+// fakeExec answers every gated call with a canned ok.
+type fakeExec struct{}
+
+func (fakeExec) Execute(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+	return &policy.Result{Output: []byte("ok"), ExitCode: 0, Status: 200, Framed: "ok"}, nil
+}
+
+// v2TestRegistry builds the offensive registry for worker tests.
+func v2TestRegistry() *tools.Registry {
+	reg, err := tools.Offensive()
+	if err != nil {
+		panic(err)
+	}
+	return reg
+}
+
+func TestExploiterWorkerDelegates(t *testing.T) {
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "v2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateScan(&core.ScanResult{ID: "scan-w1", Target: "https://t.example", Mode: "v2", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+
+	model := &fatFakeModel{script: []llm.ChatReply{
+		{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "report_finding",
+			Args: json.RawMessage(`{"title":"Open admin panel","severity":"high","description":"/admin unauthenticated"}`)}}, FinishReason: llm.FinishToolCalls},
+		{ToolCalls: []llm.ToolCall{{ID: "c2", Name: "finish",
+			Args: json.RawMessage(`{"summary":"admin panel open"}`)}}, FinishReason: llm.FinishToolCalls},
+	}}
+	w := &ExploiterWorker{
+		Model: model, Exec: fakeExec{},
+		Registry: v2TestRegistry(), Store: st, Target: "https://t.example",
+	}
+	act, err := w.Act(context.Background(), &WorkContext{
+		Turn: 0,
+		Task: &core.Task{ID: "scan-w1", Target: "https://t.example"},
+		Intent: &core.Intent{TaskID: "scan-w1",
+			Objective: IntentObjective(IntentKindExploit, "prove impact")},
+	})
+	if err != nil {
+		t.Fatalf("act: %v", err)
+	}
+	if act.Kind != ActionFinish {
+		t.Fatalf("kind: %v", act.Kind)
+	}
+	if !strings.Contains(act.Summary, "findings=1") || !strings.Contains(act.Summary, "admin panel open") {
+		t.Fatalf("summary: %q", act.Summary)
+	}
+	if act.Tokens <= 0 {
+		t.Fatal("real token cost must be charged to the intent")
+	}
+	// The finding landed in the shared store under the task id.
+	finds, err := st.ListFindings("scan-w1")
+	if err != nil || len(finds) != 1 {
+		t.Fatalf("findings: %v %d", err, len(finds))
+	}
+	if finds[0].Verdict != "suspected" {
+		t.Fatalf("verdict: %q", finds[0].Verdict)
+	}
+}
+
+func TestEngineV2EndToEnd(t *testing.T) {
+	// Reachable target: the recon ladder must complete (and fast) so the
+	// campaign sequencing — recon intent → exploit intent → finish — is
+	// what's under test, not DNS failure timing.
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><head><title>e2e</title></head><body>ok</body></html>`))
+	}))
+	defer target.Close()
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "e2e.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// Model script (stage 2+): the RECON pass is the ModuleWorker — no
+	// model calls — so the script serves only the EXPLOIT pass:
+	// report one finding, then finish.
+	model := &fatFakeModel{script: []llm.ChatReply{
+		{ToolCalls: []llm.ToolCall{{ID: "e1", Name: "report_finding",
+			Args: json.RawMessage(`{"title":"SQLi on /api/items","severity":"critical","description":"union-based"}`)}}, FinishReason: llm.FinishToolCalls},
+		{ToolCalls: []llm.ToolCall{{ID: "e2", Name: "finish",
+			Args: json.RawMessage(`{"summary":"sqli proven"}`)}}, FinishReason: llm.FinishToolCalls},
+	}}
+
+	eng, task, err := BuildRuntime(context.Background(), RuntimeConfig{
+		Target: target.URL, Mode: "v2", Store: st, Model: model,
+		PlannerMode: "heuristic", // this test pins the deterministic ladder
+	})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if err := eng.Run(context.Background(), task); err != nil {
+		t.Fatalf("engine run: %v", err)
+	}
+	// The exploit pass ran under the task id (its finish line lands in
+	// the shared transcript; report_finding is a meta tool and does not
+	// log a line of its own).
+	if log, lerr := st.ListAgentLog(task.ID, 100); lerr != nil || len(log) == 0 {
+		t.Fatalf("exploiter transcript missing: %v %d", lerr, len(log))
+	}
+
+	// Both intents ran and both findings exist (recon + exploit passes).
+	finds, err := st.ListFindings(task.ID)
+	if err != nil || len(finds) != 1 {
+		t.Fatalf("findings: %v %d", err, len(finds))
+	}
+	if finds[0].Module != "exploiter" || finds[0].Verdict != "suspected" {
+		t.Fatalf("finding grade: %+v", finds[0])
+	}
+	// The scan row BuildRuntime created carries the task id (one id rule).
+	scan, err := st.GetScan(task.ID)
+	if err != nil || scan == nil {
+		t.Fatalf("scan row: %v %v", scan, err)
+	}
+}
+
+func TestModuleWorkerRunsPassiveLadder(t *testing.T) {
+	// A live target: the passive recon ladder runs REAL modules against it
+	// (crawl, tech, secrets) and assets land in the shared store.
+	var hits int
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(`<html><head><title>v2 recon</title></head><body>hello</body></html>`))
+	}))
+	defer target.Close()
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "mod.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateScan(&core.ScanResult{ID: "scan-mod", Target: target.URL, Mode: "v2", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &ModuleWorker{Store: st}
+	act, err := w.Act(context.Background(), &WorkContext{
+		Turn: 0,
+		Task: &core.Task{ID: "scan-mod", Target: target.URL},
+		Intent: &core.Intent{TaskID: "scan-mod",
+			Objective: IntentObjective(IntentKindRecon, "map the attack surface")},
+	})
+	if err != nil {
+		t.Fatalf("act: %v", err)
+	}
+	if act.Kind != ActionFinish {
+		t.Fatalf("kind: %v", act.Kind)
+	}
+	if hits == 0 {
+		t.Fatal("the module ladder never touched the target")
+	}
+	assets, aerr := st.ListAssets("scan-mod")
+	if aerr != nil || len(assets) == 0 {
+		t.Fatalf("no assets recorded: %v %d", aerr, len(assets))
+	}
+}
+
+// TestModuleWorkerRunsReconnChain pins the campaign integration: a recon
+// intent runs the reconn/scraper chain with the campaign scan id and reports
+// its output in the intent summary.
+func TestModuleWorkerRunsReconnChain(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><head><title>reconn</title></head><body>ok</body></html>`))
+	}))
+	defer target.Close()
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "reconn-intent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateScan(&core.ScanResult{ID: "scan-reconn", Target: target.URL, Mode: "v2", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var called bool
+	var gotScan, gotTarget, gotWS, statusDuringReconn string
+	var gotOpts scraper.Options
+	w := &ModuleWorker{
+		Store: st,
+		Scrape: func(ctx context.Context, s *storage.Store, tgt, ws, scanID string, opts scraper.Options, ss *scraper.ScrapeSettings) (scraper.Status, error) {
+			called = true
+			gotScan, gotTarget, gotWS, gotOpts = scanID, tgt, ws, opts
+			if row, err := s.GetScan(scanID); err == nil && row != nil {
+				statusDuringReconn = row.Status
+			}
+			return scraper.Status{Status: "finished", PagesDone: 3, BundlesDone: 1, APIPathsDone: 7, RowsDumped: 42}, nil
+		},
+	}
+	act, err := w.Act(context.Background(), &WorkContext{
+		Turn:   0,
+		Task:   &core.Task{ID: "scan-reconn", Target: target.URL},
+		Intent: &core.Intent{TaskID: "scan-reconn", Objective: IntentObjective(IntentKindRecon, "map")},
+	})
+	if err != nil {
+		t.Fatalf("act: %v", err)
+	}
+	if !called {
+		t.Fatal("reconn chain was not invoked by the recon worker")
+	}
+	if gotScan != "scan-reconn" {
+		t.Fatalf("scrape findings scan id = %q, want scan-reconn", gotScan)
+	}
+	if gotTarget != target.URL {
+		t.Fatalf("scrape target = %q, want %q", gotTarget, target.URL)
+	}
+	if gotWS == "" {
+		t.Fatal("campaign scrape must inherit the scan's workspace")
+	}
+	// reconn writes its findings while the scan is still running, so
+	// finished_at can never predate the evidence it cites.
+	if statusDuringReconn != "running" {
+		t.Fatalf("scan status during reconn = %q, want running", statusDuringReconn)
+	}
+	if row, _ := st.GetScan("scan-reconn"); row == nil || row.Status != "completed" {
+		t.Fatalf("scan finalization: %+v", row)
+	}
+	if gotOpts.DumpCap != 200 || gotOpts.MaxPages != 15 {
+		t.Fatalf("campaign scrape caps not applied: %+v", gotOpts)
+	}
+	for _, want := range []string{"reconn:", "rows=42", "api_paths=7"} {
+		if !strings.Contains(act.Summary, want) {
+			t.Fatalf("summary %q missing %q", act.Summary, want)
+		}
+	}
+}
+
+// recordingSink captures FindingReports for the bridge test.
+type recordingSink struct{ got []FindingReport }
+
+func (s *recordingSink) Report(_ context.Context, _ *core.Intent, r *FindingReport) (string, bool, error) {
+	s.got = append(s.got, *r)
+	return "fid-" + r.Title, false, nil
+}
+
+// TestModuleWorkerBridgesExposuresToEvidence pins the dashboard fix: the
+// reconn chain's relational exposure findings are re-reported through the
+// engine's FindingSink (the v2 verifier in the console), so the Autonomous
+// screen's findings panel shows them. Non-scraper findings are not bridged.
+func TestModuleWorkerBridgesExposuresToEvidence(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><head><title>bridge</title></head><body>ok</body></html>`))
+	}))
+	defer target.Close()
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "bridge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const scan = "scan-bridge"
+	if err := st.CreateScan(&core.ScanResult{ID: scan, Target: target.URL, Mode: "v2", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	// What the reconn chain leaves behind: two exposures + one unrelated.
+	for _, f := range []*core.Finding{
+		{ID: "e1", ScanID: scan, Title: "Anonymous data exposure: Student (200 records)", Severity: core.SevHigh, Module: "scraper_exposure", Asset: target.URL + "/api/apps/x/entities/Student", Description: "200 Student records served anonymously"},
+		{ID: "e2", ScanID: scan, Title: "Anonymous data exposure: Program (5 records)", Severity: core.SevHigh, Module: "scraper_exposure", Asset: target.URL + "/api/apps/x/entities/Program", Description: "5 Program records served anonymously"},
+		{ID: "o1", ScanID: scan, Title: "Unrelated module finding", Severity: core.SevLow, Module: "tech", Asset: target.URL},
+	} {
+		if err := st.AddFinding(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sink := &recordingSink{}
+	// Scrape stub nil → the reconn chain itself is skipped; the bridge must
+	// still report what earlier stages (or a previous run) left behind.
+	w := &ModuleWorker{Store: st, Findings: sink}
+	act, err := w.Act(context.Background(), &WorkContext{
+		Turn:   0,
+		Task:   &core.Task{ID: scan, Target: target.URL},
+		Intent: &core.Intent{TaskID: scan, Objective: IntentObjective(IntentKindRecon, "map")},
+	})
+	if err != nil {
+		t.Fatalf("act: %v", err)
+	}
+	if len(sink.got) != 2 {
+		t.Fatalf("bridged %d findings, want 2 (scraper exposures only): %+v", len(sink.got), sink.got)
+	}
+	if sink.got[0].Title != "Anonymous data exposure: Student (200 records)" || sink.got[0].Severity != string(core.SevHigh) {
+		t.Fatalf("bridged report: %+v", sink.got[0])
+	}
+	if !strings.Contains(sink.got[0].URL, "/entities/Student") {
+		t.Fatalf("bridged URL: %q", sink.got[0].URL)
+	}
+	if !strings.Contains(act.Summary, "2 exposure finding(s) reported to evidence") {
+		t.Fatalf("summary: %q", act.Summary)
+	}
+}
+
+func TestDispatchRoutesByKind(t *testing.T) {
+	var moduleCalled, exploitCalled bool
+	moduleW := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
+		moduleCalled = true
+		return Action{Kind: ActionFinish, Summary: "module"}, nil
+	})
+	exploitW := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
+		exploitCalled = true
+		return Action{Kind: ActionFinish, Summary: "exploit"}, nil
+	})
+	d := &dispatchWorker{byKind: map[string]Worker{
+		IntentKindRecon: moduleW, IntentKindExploit: exploitW,
+	}, fallback: exploitW}
+
+	_, err := d.Act(context.Background(), &WorkContext{Turn: 0,
+		Intent: &core.Intent{Objective: IntentObjective(IntentKindRecon, "x")}})
+	if err != nil || !moduleCalled || exploitCalled {
+		t.Fatalf("recon routing: %v %v %v", err, moduleCalled, exploitCalled)
+	}
+	// Reset before the second call: the assertion is which worker the
+	// EXPLOIT intent routes to.
+	moduleCalled, exploitCalled = false, false
+	_, err = d.Act(context.Background(), &WorkContext{Turn: 0,
+		Intent: &core.Intent{Objective: IntentObjective(IntentKindExploit, "x")}})
+	if err != nil || !exploitCalled || moduleCalled {
+		t.Fatalf("exploit routing: %v module=%v exploit=%v", err, moduleCalled, exploitCalled)
+	}
+}
+
+func TestEngineV2ModuleThenExploit(t *testing.T) {
+	// The full stage-2 story: heuristic planner adds a recon intent →
+	// ModuleWorker runs the real passive ladder → planner adds the exploit
+	// intent (seeded) → exploiter pass reports a finding → finish.
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><head><title>e2e</title></head><body>ok</body></html>`))
+	}))
+	defer target.Close()
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "stage2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	model := &fatFakeModel{script: []llm.ChatReply{
+		// The exploit pass (the recon pass is a ModuleWorker — no model calls).
+		{ToolCalls: []llm.ToolCall{{ID: "e1", Name: "report_finding",
+			Args: json.RawMessage(`{"title":"Login form without lockout","severity":"low","description":"recon found /login"}`)}}, FinishReason: llm.FinishToolCalls},
+		{ToolCalls: []llm.ToolCall{{ID: "e2", Name: "finish",
+			Args: json.RawMessage(`{"summary":"exploit pass done"}`)}}, FinishReason: llm.FinishToolCalls},
+		// Guard: if the planner ever adds a THIRD intent, the model finishes it.
+		{Content: "(no more work)", FinishReason: llm.FinishStop},
+	}}
+
+	eng, task, err := BuildRuntime(context.Background(), RuntimeConfig{
+		Target: target.URL, Mode: "v2", Store: st, Model: model,
+		PlannerMode: "heuristic", // deterministic ladder under test
+	})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if err := eng.Run(context.Background(), task); err != nil {
+		t.Fatalf("engine run: %v", err)
+	}
+
+	// Both passes ran under one task id: module assets + an agent finding.
+	assets, aerr := st.ListAssets(task.ID)
+	if aerr != nil || len(assets) == 0 {
+		t.Fatalf("recon pass left no assets: %v %d", aerr, len(assets))
+	}
+	finds, ferr := st.ListFindings(task.ID)
+	if ferr != nil || len(finds) != 1 {
+		t.Fatalf("findings: %v %d", ferr, len(finds))
+	}
+	if finds[0].Module != "exploiter" {
+		t.Fatalf("finding source: %q", finds[0].Module)
+	}
+}

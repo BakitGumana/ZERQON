@@ -56,10 +56,12 @@ export function ExtractedScreen(props: { workspaceId: string | null; scanId: str
       .finally(() => setLoading(false));
   }, [props.workspaceId, props.scanId]);
 
+  const head = <header className="page-head"><div><h2>Extracted</h2></div></header>;
+
   if (!props.workspaceId) {
     return (
       <>
-        <h2 className="sect">Extracted</h2>
+        {head}
         <div className="panel soon"><p><b>No workspace active.</b></p>
           <p className="muted">Pick a workspace in the sidebar - the extracted inventory aggregates across its scans.</p></div>
       </>
@@ -69,7 +71,7 @@ export function ExtractedScreen(props: { workspaceId: string | null; scanId: str
   if (extractedErr && !data) {
     return (
       <>
-        <h2 className="sect">Extracted</h2>
+        {head}
         <div className="panel err mono small">
           couldn't load extracted inventory -
           <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => { window.location.reload(); }}>retry</button>
@@ -91,11 +93,15 @@ export function ExtractedScreen(props: { workspaceId: string | null; scanId: str
 
   return (
     <>
-      <h2 className="sect">Extracted</h2>
-      <p className="muted small" style={{ marginBottom: 14 }}>
-        the loot inventory for workspace <span className="mono">{data?.workspace.name ?? props.workspaceId}</span>
-        {" · "}{data?.scans ?? 0} scan{data?.scans === 1 ? "" : "s"} aggregated · {props.scanId ? "filtered to the open scan" : "entire workspace"}
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Extracted</h2>
+          <p className="muted small">
+            the loot inventory for workspace <span className="mono">{data?.workspace.name ?? props.workspaceId}</span>
+            {" · "}{data?.scans ?? 0} scan{data?.scans === 1 ? "" : "s"} aggregated · {props.scanId ? "filtered to the open scan" : "entire workspace"}
+          </p>
+        </div>
+      </header>
       <div className="tabs" style={{ marginBottom: 16 }}>
         {TAB_DEFS.map(([k, label, hint]) => (
           <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)} title={hint}>{label}</div>

@@ -56,6 +56,13 @@ var literalRes = []struct {
 	{regexp.MustCompile("\\bpath(?:name)?\\s*:\\s*[\"'`](/[^\"'`]+)"), "route"},
 	// entity registries: Be.entities.Student, entities.Student.list(
 	{regexp.MustCompile(`entities\.([A-Z][A-Za-z0-9_]+)`), "entity"},
+	// collection idioms across BaaS SDKs — the name matters, not the
+	// library: supabase/firebase .from("students"), firestore
+	// .collection("students"), and the path-shaped platforms.
+	{regexp.MustCompile("\\bfrom\\(\\s*[\"'`]([A-Za-z_][A-Za-z0-9_]*)[\"'`]"), "entity"},
+	{regexp.MustCompile("\\bcollection\\(\\s*[\"'`]([A-Za-z_][A-Za-z0-9_]*)[\"'`]"), "entity"},
+	{regexp.MustCompile(`/(?:rest/v1|items|collections)/([A-Za-z_][A-Za-z0-9_-]*)`), "entity"},
+	{regexp.MustCompile(`/wp-json/wp/v2/([A-Za-z_][A-Za-z0-9_-]*)`), "entity"},
 	// dynamic imports + chunk names → sibling bundle discovery
 	{regexp.MustCompile("import\\(\\s*[\"'`]([^\"'`]+\\.js)[\"'`]\\)"), "chunk"},
 	{regexp.MustCompile("[\"'`](chunk-[A-Za-z0-9]+\\.js)[\"'`]"), "chunk"},
@@ -149,6 +156,10 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 			hexID = appIDFromHex(string(body))
 		}
 		b.Secrets = harvestSecrets(string(body))
+		// platform-agnostic client config harvest: app ids, API keys,
+		// project URLs and other runtime config ride bundles as literal
+		// strings even when the app id never appears as its own literal.
+		r.mineConfig(string(body), u, "bundle")
 
 		// source map: one GET per bundle, capped — a 200 with a JSON body
 		// means original source shipped (the methodology's "whole job in
@@ -198,7 +209,10 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 	}
 	r.appID = appID
 
-	fingerprint = detectFingerprint(origins, allPaths)
+	fingerprint = detectFingerprint(append(origins, r.configOriginsSnapshot()...), allPaths)
+	if fingerprint == "" {
+		fingerprint = r.guessFingerprint()
+	}
 	// candidates: adapter-derived entity paths + RESOLVED templates +
 	// concrete path-shaped literals. Raw `${...}` templates are never
 	// probed as-is (25 garbage GETs on target.example taught that):
@@ -235,7 +249,7 @@ func headPrefixesMountAPI(prefixes []string) bool {
 func harvestLiterals(bundleURL, body string, literals []Ctx, seenEntity map[string]bool, entityNames, origins []string) ([]Ctx, []string, []string, []string) {
 	var paths []string
 	for _, lr := range literalRes {
-		for _, loc := range lr.re.FindAllStringSubmatchIndex(body, 60) {
+		for _, loc := range lr.re.FindAllStringSubmatchIndex(body, 300) {
 			if len(loc) < 4 {
 				continue
 			}

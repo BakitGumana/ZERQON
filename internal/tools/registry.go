@@ -43,6 +43,10 @@ type Env struct {
 	TaskDir  string // the same dir containers mount at /task
 	Traffic  traffic.Store
 	Operator policy.Approvals // human-in-the-loop channel
+	// Session is the run's authenticated view (memory-only, never
+	// persisted). In-process request tools apply it; command-shaped tools
+	// never see it (secrets must not ride argv).
+	Session *SessionCreds
 }
 
 // Result is a tool's raw outcome (the pipeline frames it).
@@ -50,6 +54,7 @@ type Result struct {
 	Summary   string
 	Output    []byte
 	TrafficID string
+	Status    int // HTTP status when the tool made a request (0 otherwise)
 	Tokens    int64
 }
 

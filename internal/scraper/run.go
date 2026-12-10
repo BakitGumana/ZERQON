@@ -116,7 +116,30 @@ func newRun(st *storage.Store, target, workspaceID string, opts Options, ss *Scr
 		ctx:        ctx,
 	}
 	r.stat = Status{Status: "running", ScrapeID: id, Target: u.String(), Started: &now}
+	r.findingScanID = id
 	return r, nil
+}
+
+// RunOnce executes one complete scrape synchronously on the caller's
+// context and returns its terminal status. Unlike Manager (one active
+// console scrape), this is the headless entry point autonomous workers use:
+// runs are independent and cancellable by the campaign, while pages/items
+// stay under the scrape's own id. When scanID is set, exposure findings land
+// in THAT scan (the campaign's id) so the report and overview see them.
+func RunOnce(ctx context.Context, st *storage.Store, target, workspaceID, scanID string, opts Options, settings *ScrapeSettings) (Status, error) {
+	r, err := newRun(st, target, workspaceID, opts.normalize(), settings)
+	if err != nil {
+		return Status{}, err
+	}
+	if scanID != "" {
+		r.findingScanID = scanID
+	}
+	// replace the detached context with the caller's so a campaign stop
+	// cancels the network work; partial results are still persisted.
+	r.cancel()
+	r.ctx, r.cancel = context.WithCancel(ctx)
+	r.run()
+	return r.snapshotLocked(), nil
 }
 
 // run executes the stages and finalizes the record. All stage
@@ -304,9 +327,13 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 			r.mineRoutes(string(body))
 			// head intel (reconn): app ids + API prefixes ride the page head
 			// and inline state - the analytics beacon names the live /api/
-			// mount even when no bundle yields it
-			if page.Kind == kindShell || page.Kind == kindContent || page.Kind == kindLogin {
+			// mount even when no bundle yields it. Runs on EVERY HTML page
+			// (waf-empty included): a hosted SPA's login shell is often
+			// mislabeled, and gating this on the kind silently dropped the
+			// app id that drives the whole reconn chain.
+			if isHTMLKind(page.Kind) {
 				r.mineHeadIntel(string(body))
+				r.mineConfig(string(body), u.String(), "page")
 			}
 
 			htmlGz := []byte(nil)
@@ -332,6 +359,17 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 				if !seenScript[s] {
 					seenScript[s] = true
 					scripts = append(scripts, s)
+				}
+			}
+			// same-site CDN bundles: fetched like same-host scripts; foreign
+			// origins stay recorded in the digest and are never contacted.
+			for _, s := range page.ExternalScripts {
+				if seenScript[s] {
+					continue
+				}
+				if u := sameSiteURL(base, s); u != nil {
+					seenScript[u.String()] = true
+					scripts = append(scripts, u.String())
 				}
 			}
 			if page.Manifest != "" && !seenManifest[page.Manifest] {

@@ -178,11 +178,11 @@ function DefaultsTab({ opts, setOpt }: { opts: ScanOptions; setOpt: SetOpt }) {
           <div>≈ <b className="mono">{opts.max_requests.toLocaleString()}</b> request budget (hard cap)</div>
           <div>≈ <b className="mono">{opts.max_pages}</b> pages crawled</div>
         </div>
-        <label style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 12, fontSize: 12, color: "var(--muted)" }}>
+        <label className="set-card-label" style={{ marginTop: 12 }}>
           Max requests
           <input type="number" min={1} className="mono" value={opts.max_requests} onChange={(e) => setOpt("max_requests", Number(e.target.value))} />
         </label>
-        <label style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 4, fontSize: 12, color: "var(--muted)" }}>
+        <label className="set-card-label" style={{ marginTop: 4 }}>
           Max pages
           <input type="number" min={1} className="mono" value={opts.max_pages} onChange={(e) => setOpt("max_pages", Number(e.target.value))} />
         </label>
@@ -367,7 +367,7 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
                     browser open · <b>{capStatus?.cookie_count ?? 0}</b> cookies captured{capStatus?.user_agent ? " · UA seen" : ""}
                   </p>
                   <div className="pill-row" style={{ flexWrap: "wrap", gap: 8 }}>
-                    <button className="btn-primary" style={{ padding: "7px 16px", fontSize: 12 }} disabled={capBusy} onClick={() => void finishCapture()}>
+                    <button className="btn-primary" disabled={capBusy} onClick={() => void finishCapture()}>
                       Use these cookies
                     </button>
                     <button className="btn-back" disabled={capBusy} onClick={() => void abortCapture()}>Cancel</button>
@@ -693,7 +693,7 @@ function LocalAITab() {
 
       <Card title="Connection">
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-          <button className="btn-primary" style={{ padding: "7px 16px", fontSize: 12 }} disabled={testing}
+          <button className="btn-primary" disabled={testing}
             onClick={() => void runTest()}>
             {testing ? "testing…" : "Test connection"}
           </button>

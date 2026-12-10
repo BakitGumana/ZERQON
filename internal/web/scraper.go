@@ -124,20 +124,22 @@ func (s *Server) getScrape(w http.ResponseWriter, r *http.Request) {
 	manifests, _ := s.Store.ListScrapeItems(id, "manifest")
 	configs, _ := s.Store.ListScrapeItems(id, "config")
 	exposures, _ := s.Store.ListScrapeItems(id, "exposure")
-	for _, lst := range []*[]storage.ScrapeItem{&bundles, &apis, &manifests, &configs, &exposures} {
+	configleaks, _ := s.Store.ListScrapeItems(id, "configleak")
+	for _, lst := range []*[]storage.ScrapeItem{&bundles, &apis, &manifests, &configs, &exposures, &configleaks} {
 		if *lst == nil {
 			*lst = []storage.ScrapeItem{}
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"scrape":    row,
-		"pages":     pages,
-		"bundles":   bundles,
-		"apis":      apis,
-		"manifests": manifests,
-		"configs":   configs,
-		"exposures": exposures,
-		"dumps":     dumpAllEntities(s.Store, id),
+		"scrape":      row,
+		"pages":       pages,
+		"bundles":     bundles,
+		"apis":        apis,
+		"manifests":   manifests,
+		"configs":     configs,
+		"exposures":   exposures,
+		"configleaks": configleaks,
+		"dumps":       dumpAllEntities(s.Store, id),
 	})
 }
 

@@ -40,25 +40,31 @@ export function ReasoningScreen(props: { scanId: string | null }) {
     return out;
   }, [filtered]);
 
+  const head = <header className="page-head"><div><h2>Reasoning</h2></div></header>;
+
   if (!props.scanId) {
     return (
       <>
-        <h2 className="sect">Reasoning</h2>
+        {head}
         <div className="panel soon"><p><b>No scan selected.</b></p>
           <p className="muted">Pick a scan in History - its reasoning log is persisted for post-scan review.</p></div>
       </>
     );
   }
   if (rows === null) {
-    return <><h2 className="sect">Reasoning</h2><Skeleton lines={5} /></>;
+    return <>{head}<Skeleton lines={5} /></>;
   }
 
   return (
     <>
-      <h2 className="sect">Reasoning</h2>
-      <p className="muted small" style={{ marginBottom: 14 }}>
-        {filtered.length} of {rows.length} reasoning steps · what the scanner hypothesized, probed, and concluded.
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Reasoning</h2>
+          <p className="muted small">
+            {filtered.length} of {rows.length} reasoning steps · what the scanner hypothesized, probed, and concluded.
+          </p>
+        </div>
+      </header>
       <div className="panel rfilter">
         <Select value={moduleFilter} onChange={setModuleFilter}
           options={[{ value: "", label: "All modules" }, ...modules.map((m) => ({ value: m, label: m }))]} />

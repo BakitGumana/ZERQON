@@ -51,7 +51,7 @@ export function HistoryScreen(props: {
               </tr>
             ))}
             {props.scans.length === 0 && (
-              <tr><td colSpan={7} className="muted">No scans yet - start one from the Scan tab.</td></tr>
+              <tr><td colSpan={7}><span className="empty-note">No scans yet - start one from the Scan tab.</span></td></tr>
             )}
           </tbody>
         </table>

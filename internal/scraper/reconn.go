@@ -22,12 +22,12 @@ import (
 // answers "can an anonymous client read this, does the route exist, or is
 // it a router swallowing paths?"
 const (
-	vOpen       = "OPEN"
-	vGated      = "GATED"
-	vAbsent     = "ABSENT"
-	vSoft404    = "SOFT_404"
-	vThrottled  = "THROTTLED"
-	vError      = "ERROR"
+	vOpen      = "OPEN"
+	vGated     = "GATED"
+	vAbsent    = "ABSENT"
+	vSoft404   = "SOFT_404"
+	vThrottled = "THROTTLED"
+	vError     = "ERROR"
 )
 
 // verdict maps the status taxonomy word (+ content type for not-json) onto
@@ -61,6 +61,8 @@ var (
 	// (/api/app-logs/{appId}/... names the live /api/ mount). No quote
 	// anchor: the beacon rides template literals and concatenations too.
 	apiPrefixRe = regexp.MustCompile(`/api/[A-Za-z0-9_\-./]{2,60}`)
+	// beaconIDRe: the analytics beacon names the live app id directly.
+	beaconIDRe = regexp.MustCompile(`/api/app-logs/([0-9a-fA-F]{16,40})/`)
 )
 
 // mineHeadIntel records app ids and API prefixes found in page HTML (the
@@ -70,6 +72,11 @@ var (
 func (r *Run) mineHeadIntel(body string) {
 	if id := appIDFromContext(body); id != "" {
 		r.addHeadID(id)
+	}
+	// the beacon is the strongest base44 signal: it names the id even when
+	// the SDK config is injected at runtime and absent from the bundle.
+	for _, m := range beaconIDRe.FindAllStringSubmatch(body, 4) {
+		r.addHeadID(m[1])
 	}
 	for _, m := range apiPrefixRe.FindAllString(body, 8) {
 		p := strings.TrimSuffix(m, "/")
@@ -143,6 +150,11 @@ func (r *Run) resolveAppID() string {
 // one request that announces whether the whole dataset is readable without
 // login.
 func (r *Run) stageConfig(fingerprint, appID string) {
+	if fingerprint == "" {
+		// no bundle-derived stack: fall back to the host/config tells so a
+		// hosted SPA still gets its one config oracle request.
+		fingerprint = r.guessFingerprint()
+	}
 	g := grammarFor(fingerprint)
 	if g == nil || g.configPath == nil || appID == "" || r.ctx.Err() != nil {
 		return
@@ -165,10 +177,10 @@ func (r *Run) stageConfig(fingerprint, appID string) {
 		}
 	}
 	rec := map[string]any{
-		"app_id":     appID,
-		"url":        u.String(),
+		"app_id":      appID,
+		"url":         u.String(),
 		g.configField: settings,
-		"body":       truncate(probe.Body, 400),
+		"body":        truncate(probe.Body, 400),
 	}
 	if settings == g.configOpenV {
 		rec["verdict"] = "OPEN: the API serves data without login; the UI wall is cosmetic"
@@ -270,6 +282,16 @@ func (r *Run) dumpOne(cl *httpclient.Client, g *Grammar, entitiesURL, entity str
 		}
 		prevSHA = sha
 
+		// the row cap bounds ROWS, not pages: a 200-row page must be
+		// trimmed to the remaining allowance or the dump blows past the
+		// operator's cap (and the truncation note lies).
+		if remaining := int64(cap) - stored; int64(len(rows)) > remaining {
+			rows = rows[:remaining]
+		}
+		if len(rows) == 0 {
+			break
+		}
+
 		for _, row := range rows {
 			for _, k := range piiKeys {
 				if _, ok := row[k]; ok {
@@ -299,7 +321,7 @@ func (r *Run) dumpOne(cl *httpclient.Client, g *Grammar, entitiesURL, entity str
 // session client. The two passes are kept separate: anon exposure is the
 // finding; authed dumps are the operator's own data.
 func (r *Run) stageDump(apis []*APIPath, fingerprint string) {
-	if !r.opts.dumpOn() || fingerprint == "" {
+	if !r.opts.dumpOn() {
 		return
 	}
 	r.setStage("dump")
@@ -327,19 +349,27 @@ func (r *Run) stageDump(apis []*APIPath, fingerprint string) {
 		if authedReadable && !anonReadable {
 			cl = r.client
 		}
-		if n, ok := countFor(cl, grammarFor(fingerprint), entitiesURL); ok {
-			ap.Count = &n
-			if n > int64(r.opts.DumpCap) {
-				_ = r.store.SaveScrapeItem(r.id, "dump:"+entity, "sizing", mustJSON(map[string]any{
-					"entity": entity, "count": n, "dumped": false,
-					"note": fmt.Sprintf("count %d above the dump cap %d - use the export cap to pull it", n, r.opts.DumpCap),
-				}))
-				continue
-			}
-		}
+		// resolve to an absolute URL first: countFor/dumpOne both take a
+		// URL string and a relative path silently fails as a transport
+		// error (the count oracle never fired before this).
 		u := sameHostURL(mustURL(r.target), entitiesURL)
 		if u == nil {
 			continue
+		}
+		var sized int64
+		sizedOK := false
+		if n, ok := countFor(cl, grammarFor(fingerprint), u.String()); ok {
+			ap.Count = &n
+			sized, sizedOK = n, true
+			if n > int64(r.opts.DumpCap) {
+				// do NOT skip the collection: dump up to the cap and say
+				// so. Skipping a 20k-row AttendanceLog silently is the
+				// "the dump is empty" bug the operator cannot explain.
+				_ = r.store.SaveScrapeItem(r.id, "dump:"+entity, "sizing", mustJSON(map[string]any{
+					"entity": entity, "count": n, "dumped": true,
+					"note": fmt.Sprintf("count %d above the dump cap %d - dumping the first %d rows (raise the cap to pull more)", n, r.opts.DumpCap, r.opts.DumpCap),
+				}))
+			}
 		}
 		stored, pii, stopped := r.dumpOne(cl, grammarFor(fingerprint), u.String(), entity, r.opts.DumpCap)
 		if stored == 0 {
@@ -351,6 +381,12 @@ func (r *Run) stageDump(apis []*APIPath, fingerprint string) {
 		if stopped != "" {
 			_ = r.store.SaveScrapeItem(r.id, "dump:"+entity, "note", mustJSON(map[string]any{
 				"entity": entity, "note": stopped,
+			}))
+		}
+		if sizedOK && sized > stored {
+			_ = r.store.SaveScrapeItem(r.id, "dump:"+entity, "truncated", mustJSON(map[string]any{
+				"entity": entity, "count": sized, "dumped_rows": stored,
+				"note": fmt.Sprintf("truncated: %d of %d rows stored (dump cap %d)", stored, sized, r.opts.DumpCap),
 			}))
 		}
 		if len(pii) > 0 && anonReadable {
@@ -365,6 +401,15 @@ func (r *Run) stageDump(apis []*APIPath, fingerprint string) {
 			_ = r.store.SaveScrapeItem(r.id, "exposure", ap.Path, mustJSON(rec))
 		}
 	}
+}
+
+// endpointURL resolves an API path against the target's origin (never its
+// path). Findings must quote the URL an operator can paste into a client.
+func (r *Run) endpointURL(path string) string {
+	if u := sameHostURL(mustURL(r.target), path); u != nil {
+		return u.String()
+	}
+	return r.target + path
 }
 
 // ---- exposure findings ----------------------------------------------------
@@ -404,19 +449,26 @@ func (r *Run) raiseExposureFindings() {
 			}
 		}
 		title := fmt.Sprintf("Anonymous data exposure: %s (%d records) via %s", entity, int64(rows), path)
+		// the proof URL is the endpoint itself, not the landing page + path:
+		// a target of .../login must not render .../login/api/...
+		endpoint := r.endpointURL(path)
+		scanID := r.id
+		if r.findingScanID != "" {
+			scanID = r.findingScanID
+		}
 		f := &core.Finding{
 			ID:          uuid.NewString(),
-			ScanID:      r.id,
+			ScanID:      scanID,
 			Title:       truncate(title, 160),
 			Severity:    core.SevHigh,
 			Verdict:     core.VerdictVulnerable,
 			Confidence:  0.9,
-			Asset:       truncate(r.target+path, 200),
+			Asset:       truncate(endpoint, 200),
 			Module:      "scraper_exposure",
 			Description: fmt.Sprintf("The endpoint %s served %d %s records to an anonymous client (no session). Exposed fields include: %s. The login wall is UI-only for this API surface.", path, int64(rows), entity, strings.Join(fields, ", ")),
 			Tags:        []string{"scraper", "exposure", "anon-access"},
 			Evidence: []core.Evidence{
-				{Kind: "request", Content: "GET " + r.target + path, Metadata: map[string]string{"format": "http"}},
+				{Kind: "request", Content: "GET " + endpoint, Metadata: map[string]string{"format": "http"}},
 				{Kind: "note", Content: "anonymous client (no cookie, no bearer) received record data; fields: " + strings.Join(fields, ", ")},
 			},
 		}

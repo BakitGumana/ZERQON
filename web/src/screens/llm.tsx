@@ -114,9 +114,9 @@ export function LLMScreen() {
             profile takes over (A/B rotation spreads workers). Keys are sealed at rest - only a hint is shown.
           </p>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button onClick={() => void probe()} disabled={probing}>{probing ? "probing…" : "Probe all"}</button>
-          <button className="primary" onClick={() => setDraft({ ...emptyDraft })}>+ Add profile</button>
+        <div className="row-actions">
+          <button className="btn-back" onClick={() => void probe()} disabled={probing}>{probing ? "probing…" : "Probe all"}</button>
+          <button className="btn-primary small" onClick={() => setDraft({ ...emptyDraft })}>+ Add profile</button>
         </div>
       </header>
 
@@ -180,7 +180,7 @@ export function LLMScreen() {
                     <tr key={p.id}>
                       <td>
                         <div>
-                          <button title="set as active" onClick={() => void activate(p.id)} style={{ background: "none", border: "none", cursor: "pointer", padding: 0 }}>
+                          <button className="btn-icon" title="set as active" onClick={() => void activate(p.id)}>
                             {p.active ? "★" : "☆"}
                           </button>{" "}
                           <b>{p.name}</b> <span className="chip">{p.format}</span>
@@ -200,8 +200,8 @@ export function LLMScreen() {
                             : <span className="chip err" title={h.error}>tripped</span>}
                       </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                        <button onClick={() => setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: p.model, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0 })}>edit</button>{" "}
-                        <button className="danger" onClick={() => void remove(p.id)}>delete</button>
+                        <button className="btn-back small" onClick={() => setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: p.model, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0 })}>edit</button>{" "}
+                        <button className="btn-back small danger" onClick={() => void remove(p.id)}>delete</button>
                       </td>
                     </tr>
                   );

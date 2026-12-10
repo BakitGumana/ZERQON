@@ -9,7 +9,9 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/policy"
@@ -21,7 +23,7 @@ type PolicyRunner struct {
 	Image     string        // worker image
 	TaskRoot  string        // data/sandbox/tasks; per-task dir is mounted at /task
 	ProxyAddr string        // egress proxy for NetAllowlist
-	Net       NetMode       // default NetNone
+	Net       NetMode       // default NetOpen (operator decision 2026-12)
 	Timeout   time.Duration // default 5m
 }
 
@@ -35,7 +37,7 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 	}
 	net := r.Net
 	if net == "" {
-		net = NetNone
+		net = NetOpen
 	}
 	timeout := r.Timeout
 	if timeout <= 0 {
@@ -68,11 +70,44 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 // PolicyRunnerFromEnv builds the pipeline's command runner from
 // ZERQON_SANDBOX: "required" (default) wires the Docker backend, "off" is
 // the loud dev escape hatch (every Exec fails with ErrDisabled, deny
-// closed). The docker default keeps chat/engine tools honest on a machine
-// with the daemon up and failing loudly where it is not.
+// closed). The worker image comes from ZERQON_WORKER_IMAGE (default
+// zerqon-worker:dev — the offensive tool tier's image, see
+// containers/worker/Dockerfile). The docker default keeps chat/engine tools
+// honest on a machine with the daemon up and failing loudly where it is not.
 func PolicyRunnerFromEnv() *PolicyRunner {
 	if ModeFromEnv() == ModeOff {
 		return &PolicyRunner{}
 	}
-	return &PolicyRunner{Backend: NewDocker(), TaskRoot: "data/sandbox/tasks"}
+	return &PolicyRunner{
+		Backend:  NewDocker(),
+		TaskRoot: "data/sandbox/tasks",
+		Image:    WorkerImageFromEnv(),
+		Net:      WorkerNetFromEnv(),
+	}
+}
+
+// WorkerImageFromEnv resolves the sandbox image name: ZERQON_WORKER_IMAGE,
+// falling back to zerqon-worker:dev (the same default zerqon-runner and the
+// selftest command carry).
+func WorkerImageFromEnv() string {
+	if img := strings.TrimSpace(os.Getenv("ZERQON_WORKER_IMAGE")); img != "" {
+		return img
+	}
+	return "zerqon-worker:dev"
+}
+
+// WorkerNetFromEnv resolves the worker network posture: ZERQON_WORKER_NET
+// ("none" | "allowlist" | "open"). Default is open (operator decision
+// 2026-12): workers ride the Docker bridge. "none" restores the old
+// air-gapped posture; "allowlist" requires ProxyAddr to be wired by the
+// caller alongside egress.Proxy (cmd/zerqon-egress-proxy).
+func WorkerNetFromEnv() NetMode {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZERQON_WORKER_NET"))) {
+	case "none":
+		return NetNone
+	case "allowlist":
+		return NetAllowlist
+	default:
+		return NetOpen
+	}
 }

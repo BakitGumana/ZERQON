@@ -150,7 +150,7 @@ function OnboardingCard(props: { done: Record<string, boolean>; onDismiss: () =>
   const allDone = steps.every(([key]) => props.done[key]);
   return (
     <div className="panel onboarding">
-      <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <div className="panel-head">
         <b>{allDone ? "You're set - every guide step completed." : "Getting started"}</b>
         <button className="btn-back" onClick={props.onDismiss}>dismiss</button>
       </div>
@@ -483,7 +483,7 @@ function EvidenceDrawer({
                 </pre>
               ))}
               {t === "request" && (
-                <div style={{ display: "flex", gap: 8 }}>
+                <div className="row-actions">
                   <button
                     className="btn-curl"
                     onClick={() => void copyAsCurl(finding).then(() => setCopied(true))}
@@ -1230,8 +1230,8 @@ export default function App() {
                 <input type="checkbox" checked={opts.llm_analysis} onChange={(e) => setOpt("llm_analysis", e.target.checked)} />
                 Analyze findings with local AI after the scan
               </label>
-              <details className="disc" style={{ margin: "0 0 0 auto", border: "none", background: "none" }}>
-                <summary style={{ padding: "2px 4px", fontSize: 12, color: "var(--muted)" }}>Advanced ▾</summary>
+              <details className="disc">
+                <summary>Advanced ▾</summary>
                 <div className="disc-body">
                   <p className="muted small" style={{ margin: "4px 0 0" }}>
                     Advisory only: a local model reviews the stored evidence and suggests priority and manual
@@ -1247,9 +1247,9 @@ export default function App() {
               </details>
             </div>
 
-            <details className="panel" style={{ marginBottom: 12, padding: "10px 14px" }}>
-              <summary className="muted small" style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
-                <b style={{ color: "var(--text)" }}>Overview & recent scans</b>
+            <details className="panel subpanel">
+              <summary className="muted small">
+                <b>Overview & recent scans</b>
                 <span className="count">{stats?.requests ?? 0} req · {stats?.assets ?? 0} assets · {stats?.findings ?? 0} findings · risk {stats?.risk_score ?? 0}/100</span>
               </summary>
               <div className="stats" style={{ marginTop: 10 }}>
@@ -1393,15 +1393,15 @@ export default function App() {
         {screen === "findings" && openScan && (
           <div className={`ev ${selected ? "" : "no-drawer"}`}>
             <div className="ev-table-wrap">
-              <div className="detail-head" style={{ flexWrap: "wrap", rowGap: 8 }}>
+              <div className="detail-head">
                 <button className="btn-back" onClick={() => setScreen("scan")}>← Back</button>
                 <span className="mono">{openScan.target}</span>
                 <span className={`badge status-${openScan.status}`}>{openScan.status}</span>
-                <div style={{ marginLeft: "auto", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+                <div className="detail-side">
                   <span className="muted small mono">
                     {openScan.mode} · {openScan.requests.toLocaleString()} req · {fmtDuration(openScan.duration_seconds)}
                   </span>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center" }}>
+                  <div className="row-actions">
                     {/* v4 H: one Export dropdown replaces five links + the AI link */}
                     <ExportDropdown
                       scanID={openScan.id}
@@ -1409,8 +1409,8 @@ export default function App() {
                       onExported={() => { setFlag("exported"); }}
                       onOpenAnalyst={() => setScreen("ai")}
                     />
-                    <span style={{ width: 1, height: 18, background: "var(--glass-border, #273449)", margin: "0 4px" }} />
-                    <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }}
+                    <span className="vdiv" />
+                    <button className="btn-back small"
                       title="select every vulnerable + suspected finding for the pentester handoff" onClick={() => {
                         const next: Record<string, boolean> = {};
                         findings.forEach((f) => { if (f.verdict === "vulnerable" || f.verdict === "suspected") next[f.id] = true; });
@@ -1431,22 +1431,22 @@ export default function App() {
               <ScanTrust scan={openScan} />
 
               {suppressed.length > 0 && (
-                <details className="panel" style={{ marginBottom: 12, padding: "10px 14px" }}
+                <details className="panel subpanel"
                   open={suppressedOpen} onToggle={(e) => setSuppressedOpen((e.target as HTMLDetailsElement).open)}>
-                  <summary className="muted small" style={{ cursor: "pointer" }}>
+                  <summary className="muted small">
                     Suppressed by the verify pipeline ({suppressed.length}) - reviewed, never hidden
                   </summary>
-                  <p className="muted small" style={{ margin: "6px 0 8px" }}>
+                  <p className="muted small">
                     These candidates were declined (soft-404 / WAF-blocked / triage memory / below threshold).
                     Un-suppressing drops the record: the scanner re-evaluates the candidate on the next run.
                   </p>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div className="meta-stack">
                     {suppressed.map((c) => (
-                      <div key={c.id} style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+                      <div key={c.id} className="meta-row">
                         <span className="chip info mono">{c.module}</span>
-                        <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{c.title}</span>
+                        <span className="wrap-anywhere">{c.title}</span>
                         <span className="muted small mono" title={c.candidate_json}>reason: {c.reason}</span>
-                        <button className="btn-back" style={{ padding: "2px 8px", fontSize: 11, marginLeft: "auto", flex: "none" }}
+                        <button className="btn-back small push"
                           title="drop this suppression record - re-evaluated next run"
                           onClick={() => void unSuppress(c)}>Un-suppress</button>
                       </div>
@@ -1455,24 +1455,24 @@ export default function App() {
                 </details>
               )}
               {plan && (
-                <details className="panel" style={{ marginBottom: 12, padding: "10px 14px", borderColor: "rgba(91,155,213,0.4)" }}>
-                  <summary className="muted small" style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}>
-                    <b style={{ color: "var(--text)" }}>✦ AI next-step plan</b>
+                <details className="panel subpanel ai">
+                  <summary className="muted small">
+                    <b>✦ AI next-step plan</b>
                     <span className="count">{plan.steps.length} steps</span>
-                    <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-                      <button className="btn-back small" style={{ padding: "2px 8px" }} onClick={(e) => { e.stopPropagation(); void removePlan(); }}>Clear plan</button>
+                    <span className="push-row">
+                      <button className="btn-back small" onClick={(e) => { e.stopPropagation(); void removePlan(); }}>Clear plan</button>
                     </span>
                   </summary>
-                  <p className="muted small" style={{ margin: "4px 0 8px" }}>
+                  <p className="muted small">
                     Advisory suggestions from a local model ({plan?.model}, prompt v{plan?.prompt_version}) - the planner
                     cannot run anything; every step is a manual check you choose to do.
                   </p>
                   {plan && (
                     <>
-                      {plan.summary && <p style={{ marginTop: 0 }}>{plan.summary}</p>}
-                      <ol style={{ margin: "6px 0 0", paddingLeft: 20 }}>
+                      {plan.summary && <p>{plan.summary}</p>}
+                      <ol className="plan-steps">
                         {[...plan.steps].sort((a, b) => b.priority - a.priority).map((s, i) => (
-                          <li key={i} style={{ marginBottom: 8 }}>
+                          <li key={i}>
                             <b>{s.title}</b> <span className={`chip ${s.priority >= 4 ? "high" : s.priority >= 3 ? "med" : "low"}`}>p{s.priority}</span>
                             {s.focus && <span className="mono muted small" style={{ marginLeft: 6 }}>{s.focus}</span>}
                             {s.why && <div className="muted small">why: {s.why}</div>}
@@ -1528,7 +1528,7 @@ export default function App() {
                           title="suppress for 90 days, then re-evaluate (v4 TTL)">Mark FP 90d</button>
                         <button className="btn-tri ignore" onClick={() => void bulkTriage("ignored")}>Ignore</button>
                         <button className="btn-tri confirm" onClick={() => void bulkTriage("confirmed")}>Confirm</button>
-                        <button className="btn-primary" style={{ padding: "6px 14px", fontSize: 12 }} title="launch a pentester child run for these findings - inherits this scan's target model, no re-profiling" onClick={() => void pentestSelected()}>
+                        <button className="btn-primary small" title="launch a pentester child run for these findings - inherits this scan's target model, no re-profiling" onClick={() => void pentestSelected()}>
                           ⛓ Pentest this
                         </button>
                         <button className="btn-back" onClick={() => setBulkSel({})}>Clear</button>
@@ -1626,9 +1626,9 @@ export default function App() {
           </div>
         )}
         {payloadDraft && (
-          <div className="panel soon" style={{ position: "fixed", inset: 0, zIndex: 100, margin: 0, borderRadius: 0, overflowY: "auto" }}>
-            <div style={{ maxWidth: 820, margin: "40px auto", background: "var(--glass-soft)", border: "1px solid var(--glass-border)", borderRadius: 12, padding: 20 }}>
-              <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div className="panel soon overlay">
+            <div className="overlay-card">
+              <div className="panel-head">
                 <b>✦ Payload draft - advisory only, nothing is sent</b>
                 <button className="btn-back" onClick={() => setPayloadDraft(null)}>close</button>
               </div>
@@ -1643,12 +1643,12 @@ export default function App() {
               )}
               <div className="set-card-label">
                 Request line
-                <pre className="evpre" style={{ margin: "4px 0 10px" }}>{payloadDraft.method} {payloadDraft.url}</pre>
+                <pre className="evpre">{payloadDraft.method} {payloadDraft.url}</pre>
               </div>
               {(payloadDraft.headers ?? []).length > 0 && (
                 <div className="set-card-label">
                   Headers
-                  <pre className="evpre" style={{ margin: "4px 0 10px" }}>
+                  <pre className="evpre">
                     {(payloadDraft.headers ?? []).map(([k, v]) => `${k}: ${v}`).join("\n")}
                   </pre>
                 </div>
@@ -1656,19 +1656,19 @@ export default function App() {
               {payloadDraft.body && (
                 <div className="set-card-label">
                   Body
-                  <pre className="evpre" style={{ margin: "4px 0 10px" }}>{payloadDraft.body}</pre>
+                  <pre className="evpre">{payloadDraft.body}</pre>
                 </div>
               )}
               {payloadDraft.explanation && (
                 <div className="set-card-label">
                   Why this request
-                  <p className="desc" style={{ marginTop: 4 }}>{payloadDraft.explanation}</p>
+                  <p className="desc">{payloadDraft.explanation}</p>
                 </div>
               )}
               {payloadDraft.variation && (
                 <div className="set-card-label">
                   What's different from the recorded request
-                  <p className="desc" style={{ marginTop: 4 }}>{payloadDraft.variation}</p>
+                  <p className="desc">{payloadDraft.variation}</p>
                 </div>
               )}
               {payloadDraft.expect_true && (

@@ -83,6 +83,17 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	for k, v := range args.Headers {
 		req.Header.Set(k, v)
 	}
+	// Session fill-in (never overrides explicit headers above): the run's
+	// authenticated view rides every request unless the model set its own.
+	if env != nil && !env.Session.Empty() {
+		sess := map[string]string{}
+		env.Session.Apply(sess)
+		for k, v := range sess {
+			if !hasHeader(args.Headers, k) {
+				req.Header.Set(k, v)
+			}
+		}
+	}
 	client := h.Client
 	if client == nil {
 		client = http.DefaultClient
@@ -159,5 +170,6 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 		Summary:   summary,
 		Output:    decoded,
 		TrafficID: rec.ID,
+		Status:    resp.StatusCode, // structured status: loop-owned diagnostics (session canary)
 	}, nil
 }

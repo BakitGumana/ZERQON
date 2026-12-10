@@ -23,10 +23,12 @@ export function TargetScreen(props: { scanId: string | null; target: string }) {
       .catch(() => setMissing(true));
   }, [props.scanId]);
 
+  const head = <header className="page-head"><div><h2>Target</h2></div></header>;
+
   if (!props.scanId) {
     return (
       <>
-        <h2 className="sect">Target</h2>
+        {head}
         <div className="panel soon"><p><b>No scan selected.</b></p>
           <p className="muted">Run a scan - the brain builds the target model between discovery and attack phases.</p></div>
       </>
@@ -35,24 +37,28 @@ export function TargetScreen(props: { scanId: string | null; target: string }) {
   if (missing) {
     return (
       <>
-        <h2 className="sect">Target</h2>
+        {head}
         <div className="panel soon"><p><b>No target model for this scan.</b></p>
           <p className="muted">This scan ran before the reasoning layer, or the target was unreachable during profiling.</p></div>
       </>
     );
   }
   if (!model) {
-    return <><h2 className="sect">Target</h2><Skeleton lines={4} /></>;
+    return <>{head}<Skeleton lines={4} /></>;
   }
 
   const tech = model.tech ?? [];
 
   return (
     <>
-      <h2 className="sect">Target</h2>
-      <p className="muted small" style={{ marginBottom: 16 }}>
-        recon picture for <span className="mono">{model.target}</span> · what the stack and the auth flow look like from outside
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Target</h2>
+          <p className="muted small">
+            recon picture for <span className="mono">{model.target}</span> · what the stack and the auth flow look like from outside
+          </p>
+        </div>
+      </header>
 
       <h2 className="sect">Technology</h2>
       {tech.length === 0 ? (

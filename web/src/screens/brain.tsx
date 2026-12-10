@@ -24,10 +24,12 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
       .catch(() => setMissing(true));
   }, [props.scanId]);
 
+  const head = <header className="page-head"><div><h2>Brain</h2></div></header>;
+
   if (!props.scanId) {
     return (
       <>
-        <h2 className="sect">Brain</h2>
+        {head}
         <div className="panel soon"><p><b>No scan selected.</b></p>
           <p className="muted">Run a scan - the brain builds the target model between discovery and attack phases.</p></div>
       </>
@@ -36,14 +38,14 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
   if (missing) {
     return (
       <>
-        <h2 className="sect">Brain</h2>
+        {head}
         <div className="panel soon"><p><b>No target model for this scan.</b></p>
           <p className="muted">This scan ran before the reasoning layer, or the target was unreachable during profiling.</p></div>
       </>
     );
   }
   if (!model) {
-    return <><h2 className="sect">Brain</h2><Skeleton lines={4} /></>;
+    return <>{head}<Skeleton lines={4} /></>;
   }
 
   const checks = model.checks ?? [];
@@ -53,13 +55,17 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
 
   return (
     <>
-      <h2 className="sect">Brain</h2>
-      <p className="muted small" style={{ marginBottom: 16 }}>
-        what the engine learned about <span className="mono">{model.target}</span> · {model.noise.samples} profiling requests
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Brain</h2>
+          <p className="muted small">
+            what the engine learned about <span className="mono">{model.target}</span> · {model.noise.samples} profiling requests
+          </p>
+        </div>
+      </header>
 
       {props.mission && (
-        <div className="panel" style={{ padding: "12px 16px", marginBottom: 16, borderColor: "rgba(123, 123, 123, 0.4)" }}>
+        <div className="panel panel-pad">
           <div className="row1">
             <span className="chip info mono">mission · {props.mission}</span>
             <span className="muted small">this run's orders - the ladder, budget and module emphasis derive from it</span>

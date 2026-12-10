@@ -41,6 +41,7 @@ type Store interface {
 	GetTask(ctx context.Context, id string) (*core.Task, error)
 	ListTasks(ctx context.Context, limit int) ([]core.Task, error)
 	SetTaskStatus(ctx context.Context, id string, status core.TaskStatus, reason core.TerminalReason) error
+	DeleteTask(ctx context.Context, id string) error
 
 	AddGoal(ctx context.Context, goal *core.Goal) error
 	ProveGoal(ctx context.Context, taskID, goalID string) error
@@ -114,6 +115,13 @@ func (s *Service) CreateTask(ctx context.Context, task *core.Task) error {
 
 func (s *Service) Task(ctx context.Context, id string) (*core.Task, error) {
 	return s.store.GetTask(ctx, id)
+}
+
+// DeleteTask removes a task and everything scoped to it (goals, intents,
+// nodes, traces, hypotheses, events, coverage). Shared company assets are
+// kept: they belong to the operator's asset map, not to one run.
+func (s *Service) DeleteTask(ctx context.Context, id string) error {
+	return s.store.DeleteTask(ctx, id)
 }
 
 func (s *Service) SetStatus(ctx context.Context, taskID string, status core.TaskStatus, reason core.TerminalReason) error {

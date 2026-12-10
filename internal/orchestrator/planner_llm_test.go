@@ -1,0 +1,191 @@
+package orchestrator
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/llm"
+)
+
+// scriptedPlannerModel serves ChatJSON replies to the LLM planner.
+type scriptedPlannerModel struct {
+	replies []string // raw JSON bodies
+	i       int
+}
+
+func (m *scriptedPlannerModel) ChatJSON(_ context.Context, _, _ string, out any) (llm.Usage, error) {
+	var reply string
+	if m.i < len(m.replies) {
+		reply = m.replies[m.i]
+		m.i++
+	} else {
+		reply = `{"action":"noop"}`
+	}
+	if err := json.Unmarshal([]byte(reply), out); err != nil {
+		// The planner treats undecodable replies as noop; surface the same
+		// shape a real server would (decode into out fails there).
+		return llm.Usage{PromptTokens: 5, CompletionTokens: 1}, nil
+	}
+	return llm.Usage{PromptTokens: 5, CompletionTokens: 1}, nil
+}
+func (m *scriptedPlannerModel) Model() string                    { return "fake-planner" }
+func (m *scriptedPlannerModel) Health(ctx context.Context) error { return nil }
+func (m *scriptedPlannerModel) Tags(ctx context.Context) ([]string, error) {
+	return nil, nil
+}
+func (m *scriptedPlannerModel) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return make([][]float32, len(texts)), nil
+}
+func (m *scriptedPlannerModel) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatReply, llm.Usage, error) {
+	return &llm.ChatReply{Content: "(unused)", FinishReason: llm.FinishStop}, llm.Usage{}, nil
+}
+
+func TestLLMPlannerAddsIntent(t *testing.T) {
+	m := &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove SSRF in the import feature"}],"reason":"recon found an import form"}`,
+	}}
+	p := &LLMPlanner{Model: m}
+	d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != DecisionAddIntent || d.Intent == nil {
+		t.Fatalf("decision: %+v", d)
+	}
+	if k := kindOf(*d.Intent); k != IntentKindExploit {
+		t.Fatalf("kind: %q", k)
+	}
+	if !strings.Contains(d.Intent.Objective, "SSRF") {
+		t.Fatalf("objective: %q", d.Intent.Objective)
+	}
+	if d.Intent.MaxTurns != 1 {
+		t.Fatalf("delegated intents complete in one turn: %d", d.Intent.MaxTurns)
+	}
+}
+
+func TestLLMPlannerFinishAndNoopFallsBack(t *testing.T) {
+	p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"finish","reason":"goal proved"}`,
+	}}}
+	d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+	if err != nil || d.Kind != DecisionFinish || d.Reason != core.ReasonGoalProved {
+		t.Fatalf("finish: %v %+v", err, d)
+	}
+
+	// A model finish whose reason mentions "budget" must NOT claim budget
+	// exhaustion: the budget guard runs before the model, so tokens remain.
+	// The run ends as model_finish (the model chose to stop).
+	p2 := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"finish","reason":"budget nearly spent"}`,
+	}}}
+	d2, err := p2.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+	if err != nil || d2.Kind != DecisionFinish || d2.Reason != core.ReasonModelFinish {
+		t.Fatalf("model finish must be honest: %v %+v", err, d2)
+	}
+
+	// A model noop does NOT stall the campaign: the heuristic ladder
+	// decides instead (with an empty view, that means "start recon").
+	p3 := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"noop"}`,
+	}}}
+	d3, err := p3.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+	if err != nil || d3.Kind != DecisionAddIntent || d3.Intent == nil {
+		t.Fatalf("noop falls back to the ladder: %v %+v", err, d3)
+	}
+	if !strings.Contains(d3.Hint, "heuristic ladder") {
+		t.Fatalf("fallback hint missing: %q", d3.Hint)
+	}
+}
+
+func TestLLMPlannerFailsOpenToLadder(t *testing.T) {
+	// Garbage output never kills the run and never half-parses an intent:
+	// the heuristic ladder decides instead (fail-OPEN to the deterministic
+	// campaign — the no_intents dead-run a 4B model produced).
+	for _, body := range []string{
+		`not json at all`,
+		`{"action":"add_intents","intents":[{"kind":"DANCE","objective":"x"}]}`,
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":""}]}`,
+		`{"action":"unknown_action"}`,
+	} {
+		p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{body}}}
+		d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+		if err != nil {
+			t.Fatalf("%q: %v", body, err)
+		}
+		if d.Kind != DecisionAddIntent || d.Intent == nil {
+			t.Fatalf("%q: want the ladder's first intent, got %+v", body, d)
+		}
+		if k := kindOf(*d.Intent); k != IntentKindRecon {
+			t.Fatalf("%q: fallback kind %q, want recon", body, k)
+		}
+		if !strings.Contains(d.Hint, "llm planner bypassed") {
+			t.Fatalf("%q: bypass hint missing: %q", body, d.Hint)
+		}
+	}
+}
+
+func TestLLMPlannerDedupeFallsBackToLadder(t *testing.T) {
+	// The model re-lists an intent that already exists: the dedupe skips
+	// it and the HEURISTIC fallback decides — with recon done, the ladder
+	// adds the exploit intent (the campaign continues instead of noop-
+	// spiraling into stagnation).
+	m := &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface"}]}`,
+	}}
+	p := &LLMPlanner{Model: m}
+	d, err := p.Decide(context.Background(), &PlanView{
+		TokensLeft: 100_000,
+		Intents: []core.Intent{
+			{Objective: IntentObjective(IntentKindRecon, "map the attack surface"), State: core.IntentDone,
+				ResultSummary: "3 assets"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != DecisionAddIntent || d.Intent == nil {
+		t.Fatalf("fallback ladder must continue the campaign: %+v", d)
+	}
+	if k := kindOf(*d.Intent); k != IntentKindExploit {
+		t.Fatalf("fallback kind: %q", k)
+	}
+	if !strings.Contains(d.Intent.Objective, "3 assets") {
+		t.Fatalf("fallback objective not seeded: %q", d.Intent.Objective)
+	}
+	if !strings.Contains(d.Hint, "heuristic ladder") {
+		t.Fatalf("fallback hint missing: %q", d.Hint)
+	}
+}
+
+func TestLLMPlannerBudgetGuard(t *testing.T) {
+	// The model says add intents; the budget floor says finish. The floor
+	// is code, not a suggestion.
+	m := &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"x"}]}`,
+	}}
+	p := &LLMPlanner{Model: m}
+	d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100})
+	if err != nil || d.Kind != DecisionFinish || d.Reason != core.ReasonBudget {
+		t.Fatalf("budget guard: %v %+v", err, d)
+	}
+}
+
+func TestPlannerCaseFileCarriesEvidence(t *testing.T) {
+	view := &PlanView{
+		TokensLeft: 42_000,
+		Intents: []core.Intent{
+			{Objective: IntentObjective(IntentKindRecon, "map"), State: core.IntentDone,
+				ResultSummary: "3 assets"},
+		},
+	}
+	cf := plannerCaseFile(view)
+	if !strings.Contains(cf, "42_000") && !strings.Contains(cf, "42000") {
+		t.Fatalf("budget missing: %s", cf)
+	}
+	if !strings.Contains(cf, "[recon]") || !strings.Contains(cf, "3 assets") {
+		t.Fatalf("intents missing: %s", cf)
+	}
+}

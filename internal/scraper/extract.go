@@ -52,6 +52,7 @@ func extractPage(body []byte, base *url.URL) *Page {
 	seenLink := map[string]bool{}
 	seenImg := map[string]bool{}
 	seenScript := map[string]bool{}
+	seenExternalScript := map[string]bool{}
 	seenSocial := map[string]bool{}
 
 	// walk processes one node; formCtx is non-nil while inside a <form>,
@@ -77,9 +78,17 @@ func extractPage(body []byte, base *url.URL) *Page {
 				// record script srcs, but never walk into skip-tags for text
 				if tag == "script" {
 					if src := attr(n, "src"); src != "" {
-						if u := sameHostURL(base, src); u != nil && !seenScript[u.String()] {
-							seenScript[u.String()] = true
-							p.Scripts = append(p.Scripts, u.String())
+						if u := sameHostURL(base, src); u != nil {
+							if !seenScript[u.String()] {
+								seenScript[u.String()] = true
+								p.Scripts = append(p.Scripts, u.String())
+							}
+						} else if a := absoluteURL(base, src); a != nil && !seenExternalScript[a.String()] {
+							// off-host: recorded for provenance; the bundle
+							// walk fetches it only when it shares the
+							// registrable domain (CDN case).
+							seenExternalScript[a.String()] = true
+							p.ExternalScripts = append(p.ExternalScripts, a.String())
 						}
 					}
 				}

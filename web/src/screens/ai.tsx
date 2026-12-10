@@ -267,11 +267,15 @@ export function AIScreen(props: {
 
   return (
     <>
-      <h2 className="sect">AI analyst</h2>
-      <p className="muted small" style={{ marginBottom: 14 }}>
-        Advisory passes over stored evidence. The engine's verdict, severity and confidence are
-        never modified - configure the models under <b>Settings → Local AI</b>.
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>AI analyst</h2>
+          <p className="muted small">
+            Advisory passes over stored evidence. The engine's verdict, severity and confidence are
+            never modified - configure the models under <b>Settings → Local AI</b>.
+          </p>
+        </div>
+      </header>
 
       {/* scan picker */}
       <div className="panel" style={{ padding: "10px 14px", marginBottom: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>

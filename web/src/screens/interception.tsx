@@ -147,8 +147,8 @@ export function InterceptRulesScreen() {
                     <td><RuleBadges rule={r} /></td>
                     <td className="mono" style={{ wordBreak: "break-all" }}>{r.pattern}</td>
                     <td>
-                      <button onClick={() => toggle(r)}>{r.enabled ? "disable" : "enable"}</button>{" "}
-                      <button className="danger" onClick={() => remove(r.id)}>delete</button>
+                      <button className="btn-back small" onClick={() => toggle(r)}>{r.enabled ? "disable" : "enable"}</button>{" "}
+                      <button className="btn-back small danger" onClick={() => remove(r.id)}>delete</button>
                     </td>
                     <td className="muted small" style={{ textAlign: "right" }}>{r.created_at ? new Date(r.created_at).toLocaleString() : ""}</td>
                   </tr>

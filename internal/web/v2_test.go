@@ -7,14 +7,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
 
@@ -173,5 +176,100 @@ func TestV2UnavailableWithoutDeps(t *testing.T) {
 		map[string]string{"target": "https://example.com"})
 	if res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("create status = %d, want 503", res.StatusCode)
+	}
+}
+
+// TestV2TaskDeleteOverAPI pins the Clear-task button's contract: the engine
+// task and everything scoped to it disappear, the finished run-job record is
+// dropped, and the relational scan row that shares the id goes too. An
+// ACTIVE run refuses (409) instead of deleting under a live worker.
+func TestV2TaskDeleteOverAPI(t *testing.T) {
+	ctx := context.Background()
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "v2-delete.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	srv, gs, _, _ := newV2Server(t)
+	srv.Store = st
+
+	res, out := v2Request(t, srv, http.MethodPost, "/api/v2/tasks",
+		map[string]string{"target": "https://example.com", "goal": "prove it", "mode": "safe"})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create = %d (%v)", res.StatusCode, out)
+	}
+	id, _ := out["id"].(string)
+
+	// Engine activity + a relational scan row with the same id (the
+	// campaign's findings land there).
+	if err := gs.SetStatus(ctx, id, core.TaskRunning, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := gs.AddGoal(ctx, &core.Goal{TaskID: id, Title: "map the surface"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gs.RecordFact(ctx, id, "", "observed", "nginx detected", "worker-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateScan(&core.ScanResult{ID: id, Target: "https://example.com", Mode: "v2", Status: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddFinding(&core.Finding{ID: "f1", ScanID: id, Title: "exposure", Module: "scraper_exposure"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A finished run job is cleared along with the task; an active one blocks.
+	jobs := srv.v2RunState()
+	srv.analysisMu.Lock()
+	jobs[id] = &v2RunJob{TaskID: id, State: "done"}
+	srv.analysisMu.Unlock()
+
+	res, out = v2Request(t, srv, http.MethodDelete, "/api/v2/tasks/"+id, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("delete = %d (%v)", res.StatusCode, out)
+	}
+	srv.analysisMu.Lock()
+	_, jobLeft := jobs[id]
+	srv.analysisMu.Unlock()
+	if jobLeft {
+		t.Fatal("finished run-job record survived the clear")
+	}
+	if _, err := gs.Task(ctx, id); !errors.Is(err, graph.ErrNotFound) {
+		t.Fatalf("task after delete: %v, want ErrNotFound", err)
+	}
+	if tasks, _ := gs.Store().ListTasks(ctx, 10); len(tasks) != 0 {
+		t.Fatalf("tasks after delete = %d", len(tasks))
+	}
+	if scan, _ := st.GetScan(id); scan != nil {
+		t.Fatalf("scan row survived the clear: %+v", scan)
+	}
+	if finds, _ := st.ListFindings(id); len(finds) != 0 {
+		t.Fatalf("findings survived the clear: %d", len(finds))
+	}
+	res, _ = v2Request(t, srv, http.MethodGet, "/api/v2/tasks/"+id+"/overview", nil)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("overview after delete = %d, want 404", res.StatusCode)
+	}
+
+	// An active run must not be deleted under a live worker.
+	res, out2 := v2Request(t, srv, http.MethodPost, "/api/v2/tasks",
+		map[string]string{"target": "https://example.com"})
+	id2, _ := out2["id"].(string)
+	srv.analysisMu.Lock()
+	jobs[id2] = &v2RunJob{TaskID: id2, State: "running"}
+	srv.analysisMu.Unlock()
+	res, _ = v2Request(t, srv, http.MethodDelete, "/api/v2/tasks/"+id2, nil)
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("delete while running = %d, want 409", res.StatusCode)
+	}
+	if _, err := gs.Task(ctx, id2); err != nil {
+		t.Fatalf("active task was deleted: %v", err)
+	}
+
+	// Unknown id → 404, not a silent 200.
+	res, _ = v2Request(t, srv, http.MethodDelete, "/api/v2/tasks/00000000-0000-0000-0000-000000000000", nil)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("delete unknown = %d, want 404", res.StatusCode)
 	}
 }

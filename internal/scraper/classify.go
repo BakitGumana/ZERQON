@@ -3,6 +3,8 @@ package scraper
 import (
 	"net/url"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // classifyPage labels a fetched response honestly (methodology Step 2: a
@@ -33,12 +35,15 @@ func classifyPage(code int, contentType string, body []byte, page *Page) string 
 	textLen := page.TextLen
 
 	switch {
-	case len(body) <= shellMaxBody && markers && textLen < 1024:
-		// short page + root div + module scripts = SPA shell
+	case markers && textLen < 1024 && len(body) <= shellMaxBody:
+		// mount div + module scripts + no rendered text = SPA shell. The
+		// body cap is generous because hosted platforms inject large
+		// inline config/analytics blocks (a 10 KB Base44 login shell is
+		// still a shell, not a WAF page).
 		return kindShell
 	case hasPasswordForm(page):
 		return kindLogin
-	case textLen < wafEmptyText && len(page.Links) == 0 && len(page.Images) == 0:
+	case !markers && textLen < wafEmptyText && len(page.Links) == 0 && len(page.Images) == 0:
 		return kindWAFEmpty
 	default:
 		return kindContent
@@ -106,5 +111,42 @@ func sameHostURL(base *url.URL, ref string) *url.URL {
 	// Rewrite to the origin that demonstrably works.
 	u.Scheme = base.Scheme
 	u.Fragment = ""
+	return u
+}
+
+// absoluteURL resolves ref against base and returns it when it is an
+// absolute http(s) URL (same host or not). Nil for non-navigable refs.
+func absoluteURL(base *url.URL, ref string) *url.URL {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.HasPrefix(ref, "#") ||
+		strings.HasPrefix(ref, "javascript:") || strings.HasPrefix(ref, "data:") ||
+		strings.HasPrefix(ref, "mailto:") || strings.HasPrefix(ref, "tel:") {
+		return nil
+	}
+	u, err := base.Parse(ref)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil
+	}
+	u.Fragment = ""
+	return u
+}
+
+// sameSiteURL resolves ref and returns it when it shares the base's
+// registrable domain (app.example.com ↔ cdn.example.com). This is how a
+// hosted platform's asset/CDN bundle is fetched without opening the run to
+// arbitrary foreign hosts. Same host is always same-site.
+func sameSiteURL(base *url.URL, ref string) *url.URL {
+	u := absoluteURL(base, ref)
+	if u == nil {
+		return nil
+	}
+	if u.Host == base.Host {
+		return u
+	}
+	baseSite, berr := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(base.Hostname()))
+	refSite, rerr := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(u.Hostname()))
+	if berr != nil || rerr != nil || baseSite != refSite {
+		return nil
+	}
 	return u
 }

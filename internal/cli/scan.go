@@ -29,7 +29,7 @@ import (
 
 type scanOptions struct {
 	mode             string
-	engine           string // v1 (classic scanner) | v2 (autonomous; stubbed in Phase 0)
+	engine           string // v1 (classic scanner) | v2 (autonomous campaign)
 	rate             float64
 	concurrency      int
 	timeout          float64
@@ -131,6 +131,13 @@ func runScan(cmd *cobra.Command, args []string) error {
 func executeScan(target string, opts *scanOptions) error {
 	if err := checkEngine(opts.engine); err != nil {
 		return err
+	}
+	// v2 runtime (roadmap v2-runtime stage 1): the orchestrator drives the
+	// campaign — heuristic planner, exploiter worker, same pipeline and
+	// sandbox as every other tier. Model config is required; findings and
+	// the report flow through the normal store.
+	if strings.EqualFold(strings.TrimSpace(opts.engine), "v2") {
+		return runEngineV2(target, opts)
 	}
 	settings := core.DefaultSettings()
 	settings.Target = target

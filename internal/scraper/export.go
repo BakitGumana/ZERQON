@@ -54,6 +54,10 @@ func BuildExport(st *storage.Store, scrapeID, format string) (*Export, error) {
 	if err != nil {
 		return nil, err
 	}
+	configLeaks, err := st.ListScrapeItems(scrapeID, "configleak")
+	if err != nil {
+		return nil, err
+	}
 	harvest, err := BuildHarvestReport(st, scrapeID)
 	if err != nil {
 		return nil, err
@@ -99,30 +103,46 @@ func BuildExport(st *storage.Store, scrapeID, format string) (*Export, error) {
 			exposureRecs = append(exposureRecs, e)
 		}
 	}
+	// config leaks are masked in exports exactly like secrets: the context
+	// window is dropped because it embeds the unmasked value.
+	var leakRecs []map[string]any
+	for _, it := range configLeaks {
+		var l ConfigLeak
+		if json.Unmarshal([]byte(it.Data), &l) == nil {
+			leakRecs = append(leakRecs, map[string]any{
+				"key":    l.Key,
+				"value":  MaskSecret(l.Value),
+				"kind":   l.Kind,
+				"source": l.Source,
+				"from":   l.From,
+			})
+		}
+	}
 
 	base := fmt.Sprintf("scrape-%s", scrapeID[:8])
 	switch strings.ToLower(format) {
 	case "json":
-		return exportJSON(row, redactedPages, redactedBundles, redactedAPIs, harvest, base)
+		return exportJSON(row, redactedPages, redactedBundles, redactedAPIs, harvest, leakRecs, base)
 	case "md", "markdown":
-		return exportMarkdown(row, redactedPages, redactedBundles, redactedAPIs, harvest, configRecs, exposureRecs, base)
+		return exportMarkdown(row, redactedPages, redactedBundles, redactedAPIs, harvest, configRecs, exposureRecs, leakRecs, base)
 	case "csv":
 		return exportCSV(row, redactedPages, base)
 	case "zip":
-		return exportZip(st, scrapeID, row, redactedPages, redactedBundles, redactedAPIs, harvest, base)
+		return exportZip(st, scrapeID, row, redactedPages, redactedBundles, redactedAPIs, harvest, leakRecs, base)
 	default:
 		return nil, fmt.Errorf("unknown format %q (json|md|csv|zip)", format)
 	}
 }
 
-func exportJSON(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, base string) (*Export, error) {
+func exportJSON(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, configleaks []map[string]any, base string) (*Export, error) {
 	doc := map[string]any{
-		"scrape":  row,
-		"pages":   pages,
-		"bundles": bundles,
-		"apis":    apis,
-		"harvest": harvest,
-		"notice":  "PII and secrets are redacted in this export (full values are console-only)",
+		"scrape":      row,
+		"pages":       pages,
+		"bundles":     bundles,
+		"apis":        apis,
+		"harvest":     harvest,
+		"configleaks": configleaks,
+		"notice":      "PII and secrets are redacted in this export (full values are console-only)",
 	}
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -131,7 +151,7 @@ func exportJSON(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []
 	return &Export{Filename: base + ".json", ContentType: "application/json", Body: b}, nil
 }
 
-func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, configs []map[string]any, exposures []map[string]any, base string) (*Export, error) {
+func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, configs []map[string]any, exposures []map[string]any, configleaks []map[string]any, base string) (*Export, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Scrape — %s\n\n", row.Target)
 	fmt.Fprintf(&b, "- status: %s (%s)\n", row.Status, row.StopWhy)
@@ -203,6 +223,17 @@ func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, api
 	}
 
 	// reconn sections: stack config verdicts + exposure records
+	if len(configleaks) > 0 {
+		b.WriteString("\n## Client config / secrets (redacted)\n\n| Kind | Key | Value | Source |\n|---|---|---|---|\n")
+		for _, c := range configleaks {
+			key, _ := c["key"].(string)
+			val, _ := c["value"].(string)
+			kind, _ := c["kind"].(string)
+			src, _ := c["source"].(string)
+			fmt.Fprintf(&b, "| %s | %s | `%s` | `%s` |\n", kind, mdCell(key), mdCell(val), mdCell(src))
+		}
+		b.WriteString("\n")
+	}
 	if len(configs) > 0 {
 		b.WriteString("\n## Stack config probes\n\n| App id | public_settings | Verdict |\n|---|---|---|\n")
 		for _, c := range configs {
@@ -301,8 +332,8 @@ func exportCSV(row *storage.ScrapeRow, pages []Page, base string) (*Export, erro
 
 // exportZip bundles the redacted JSON dump, a flat harvest.csv, and every
 // stored raw HTML page for offline replay.
-func exportZip(st *storage.Store, scrapeID string, row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, base string) (*Export, error) {
-	jsonPart, err := exportJSON(row, pages, bundles, apis, harvest, base)
+func exportZip(st *storage.Store, scrapeID string, row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, configleaks []map[string]any, base string) (*Export, error) {
+	jsonPart, err := exportJSON(row, pages, bundles, apis, harvest, configleaks, base)
 	if err != nil {
 		return nil, err
 	}

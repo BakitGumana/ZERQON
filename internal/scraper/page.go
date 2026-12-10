@@ -8,28 +8,29 @@ import "time"
 // extracted item carries its source URL by construction (the page it came
 // from), and free-text context where it matters (emails, phones, comments).
 type Page struct {
-	URL       string            `json:"url"`
-	Kind      string            `json:"kind"` // content | spa-shell | login | json | waf-empty | error | asset
-	Code      int               `json:"code"`
-	Title     string            `json:"title,omitempty"`
-	MetaDesc  string            `json:"meta_description,omitempty"`
-	OG        map[string]string `json:"og,omitempty"`
-	Headings  []Heading         `json:"headings,omitempty"`
-	TextLen   int               `json:"text_length"`
-	TextSHA   string            `json:"text_sha256,omitempty"`
-	Links     []Link            `json:"links,omitempty"`
-	Images    []string          `json:"images,omitempty"`
-	Forms     []Form            `json:"forms,omitempty"`
-	Selects   []Field           `json:"selects,omitempty"` // page-level selects: JS-driven pages have no <form>
-	Tables    []Table           `json:"tables,omitempty"`
-	Comments  []string          `json:"comments,omitempty"`
-	Emails    []PII             `json:"emails,omitempty"`
-	Phones    []PII             `json:"phones,omitempty"`
-	Socials   []string          `json:"socials,omitempty"`
-	Scripts   []string          `json:"scripts,omitempty"`  // same-host JS found on the page
-	Manifest  string            `json:"manifest,omitempty"` // rel=manifest URL if present
-	HTMLLen   int               `json:"html_length"`
-	FetchedAt time.Time         `json:"fetched_at"`
+	URL             string            `json:"url"`
+	Kind            string            `json:"kind"` // content | spa-shell | login | json | waf-empty | error | asset
+	Code            int               `json:"code"`
+	Title           string            `json:"title,omitempty"`
+	MetaDesc        string            `json:"meta_description,omitempty"`
+	OG              map[string]string `json:"og,omitempty"`
+	Headings        []Heading         `json:"headings,omitempty"`
+	TextLen         int               `json:"text_length"`
+	TextSHA         string            `json:"text_sha256,omitempty"`
+	Links           []Link            `json:"links,omitempty"`
+	Images          []string          `json:"images,omitempty"`
+	Forms           []Form            `json:"forms,omitempty"`
+	Selects         []Field           `json:"selects,omitempty"` // page-level selects: JS-driven pages have no <form>
+	Tables          []Table           `json:"tables,omitempty"`
+	Comments        []string          `json:"comments,omitempty"`
+	Emails          []PII             `json:"emails,omitempty"`
+	Phones          []PII             `json:"phones,omitempty"`
+	Socials         []string          `json:"socials,omitempty"`
+	Scripts         []string          `json:"scripts,omitempty"`          // same-host JS found on the page
+	ExternalScripts []string          `json:"external_scripts,omitempty"` // off-host <script src>: recorded, fetched only when same-site
+	Manifest        string            `json:"manifest,omitempty"`         // rel=manifest URL if present
+	HTMLLen         int               `json:"html_length"`
+	FetchedAt       time.Time         `json:"fetched_at"`
 }
 
 // Table is one HTML table's shape: the first row's cells become the

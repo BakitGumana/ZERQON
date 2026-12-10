@@ -92,6 +92,15 @@ func init() {
 			if m := countRe.FindStringSubmatch(body); m != nil {
 				return parseCount(m[1]), true
 			}
+			// live base44 returns the envelope {"count":N}, not a bare
+			// number; accepting both keeps sizing (and the cap decision)
+			// working against the real API.
+			var r struct {
+				Count int64 `json:"count"`
+			}
+			if json.Unmarshal([]byte(body), &r) == nil && r.Count > 0 {
+				return r.Count, true
+			}
 			return 0, false
 		},
 		pageQuery: func(skip, limit int) url.Values {
@@ -222,10 +231,10 @@ func init() {
 	})
 	// firebase: whole-path pulls from harvested literals, nothing to derive
 	registerGrammar("firebase", &Grammar{
-		tells:      []string{"firebaseio.com", "firebasedatabase.app"},
-		derive:     func(appID string, entities, bundlePaths, headPrefixes []string) []string { return nil },
-		pageQuery:  func(skip, limit int) url.Values { return url.Values{} },
-		countBody:  func(body string) (int64, bool) { return 0, false },
+		tells:     []string{"firebaseio.com", "firebasedatabase.app"},
+		derive:    func(appID string, entities, bundlePaths, headPrefixes []string) []string { return nil },
+		pageQuery: func(skip, limit int) url.Values { return url.Values{} },
+		countBody: func(body string) (int64, bool) { return 0, false },
 	})
 	// hasura: GET-only ceiling - GraphQL needs POST, so this stays a stub
 	registerGrammar("hasura", &Grammar{

@@ -13,6 +13,7 @@
 !.gitattributes
 !LICENSE
 !README.md
+!DESIGN.md
 !run-sqlite.cmd
 
 # --- Repository directories that must stay -----------------------------------

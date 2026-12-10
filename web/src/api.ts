@@ -1121,6 +1121,7 @@ export const api = {
       manifests: ScrapeItem[];
       configs?: ScrapeItem[];
       exposures?: ScrapeItem[];
+      configleaks?: ScrapeItem[];
       dumps?: ScrapeItem[];
     }>(`/api/scrapes/${id}`),
   getScrapePage: (id: string, pageID: number) =>

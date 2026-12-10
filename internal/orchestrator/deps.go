@@ -1,0 +1,253 @@
+package orchestrator
+
+// The runtime assembler (roadmap v2-runtime stage 1): one constructor that
+// turns configuration into a wired Engine + Task. Used by `--engine v2`
+// (CLI) and the console's v2 run endpoint, so both drive the exact same
+// stack and neither can quietly build a different one.
+//
+// Identity contract: the task ID equals the scan id in the findings store —
+// one id for task/scan, so exploiter findings, `zerqon report`, and the v2
+// overview all line up without a join table.
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/exploiter"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/sandbox"
+	"github.com/IloveSinigang666/zerqon/internal/scraper"
+	"github.com/IloveSinigang666/zerqon/internal/skills"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/tools"
+	"github.com/IloveSinigang666/zerqon/internal/traffic"
+)
+
+// RuntimeConfig is everything BuildRuntime needs.
+type RuntimeConfig struct {
+	Target string
+	Goal   string
+	Mode   string // v1 mode string, reused as the task mode
+
+	Store *storage.Store // findings + scan row (required)
+	Model llm.ChatClient // the exploiter workers' model (required)
+
+	Session     *tools.SessionCreds // optional: authed runs
+	Skills      []string            // optional: pack names for the briefing
+	MaxSteps    int                 // optional: exploiter steps per pass
+	Traffic     traffic.Store       // optional: nil = in-memory
+	Planner     Planner             // optional: default HeuristicPlanner
+	PlannerMode string              // optional: heuristic|llm|auto (auto = llm; BuildRuntime has already checked the model exists)
+	// Graph and Findings override the engine's graph service and finding
+	// sink — the console passes its Postgres-backed ones so campaigns are
+	// observable in the v2 endpoints and findings land in the evidence
+	// store (verified). Nil = in-memory graph, no sink.
+	Graph    *graph.Service
+	Findings FindingSink
+	TaskID   string        // optional: reuse an existing scan id
+	Budget   int64         // optional: task token budget (0 = default)
+	Lease    time.Duration // optional: intent lease (0 = 2h — a full pass outlives the 2m default)
+	NoSpawn  bool          // optional: refuse child agents in passes
+	Role     string        // optional: mission flavor for passes
+}
+
+// V2LeaseDefault covers a full exploitation pass: the 2m phase-1 default
+// would requeue an intent mid-run and duplicate real work.
+const V2LeaseDefault = 2 * time.Hour
+
+// BuildRuntime wires the engine. It creates the scan row (task id = scan
+// id) and the task directory; it does NOT start the run.
+func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, error) {
+	if rc.Store == nil {
+		return nil, nil, fmt.Errorf("orchestrator: no findings store wired")
+	}
+	if rc.Model == nil {
+		return nil, nil, fmt.Errorf("orchestrator: no model wired (v2 passes need one)")
+	}
+	if strings.TrimSpace(rc.Target) == "" {
+		return nil, nil, fmt.Errorf("orchestrator: empty target")
+	}
+
+	taskID := rc.TaskID
+	if taskID == "" {
+		taskID = uuid.NewString()
+	}
+	// One id for task + scan: findings, report and overview line up.
+	// Existing rows (console tasks, reused scans) are honored, not
+	// re-inserted.
+	if existing, gerr := rc.Store.GetScan(taskID); gerr != nil || existing == nil {
+		if err := rc.Store.CreateScan(&core.ScanResult{
+			ID: taskID, Target: rc.Target, Mode: orDefault(rc.Mode, "v2"), Status: "running",
+		}); err != nil {
+			return nil, nil, fmt.Errorf("orchestrator: create scan row: %w", err)
+		}
+	}
+
+	// Tool stack: the offensive registry behind the same pipeline every
+	// other tier uses. Traffic defaults to in-memory for CLI runs; the
+	// console passes its shared store.
+	trafficStore := rc.Traffic
+	if trafficStore == nil {
+		trafficStore = traffic.NewMemoryStore()
+	}
+	reg, err := tools.Offensive()
+	if err != nil {
+		return nil, nil, fmt.Errorf("orchestrator: tool registry: %w", err)
+	}
+	skStore, err := skills.Load(skills.DirFromEnv())
+	if err != nil {
+		return nil, nil, fmt.Errorf("orchestrator: skills: %w", err)
+	}
+	skillNames := skStore.Names()
+	if skStore.Count() > 0 {
+		if err := skStore.Enrich(ctx, rc.Model); err != nil {
+			// embeddings unavailable: keyword retrieval still works
+		}
+		if err := reg.Register(&tools.SkillTool{Store: skStore, Embed: rc.Model.Embed}, true); err != nil {
+			return nil, nil, fmt.Errorf("orchestrator: load_skill: %w", err)
+		}
+	}
+
+	taskDir := "data/sandbox/tasks/" + sanitizeTaskID(taskID)
+	env := &tools.Env{
+		TaskID: taskID, TaskDir: taskDir, Traffic: trafficStore,
+		Session: rc.Session,
+	}
+	runner := &sandbox.PolicyRunner{
+		Backend:  sandbox.NewDocker(),
+		TaskRoot: "data/sandbox/tasks",
+		Image:    sandbox.WorkerImageFromEnv(),
+		Net:      sandbox.WorkerNetFromEnv(),
+	}
+	pipe, err := policy.New(policy.Options{
+		Sandbox:   runner,
+		InProcess: &tools.InProcessRunner{Reg: reg, Env: env},
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("orchestrator: pipeline: %w", err)
+	}
+
+	planner := rc.Planner
+	if planner == nil {
+		switch strings.ToLower(strings.TrimSpace(rc.PlannerMode)) {
+		case "llm", "auto", "":
+			// The runtime already requires a model: auto = the LLM
+			// planner, whose fail-closed Noop keeps runs alive when the
+			// model misbehaves.
+			planner = &LLMPlanner{Model: rc.Model}
+		default:
+			planner = &HeuristicPlanner{}
+		}
+	}
+	exploitWorker := &ExploiterWorker{
+		Model:     rc.Model,
+		Exec:      &exploiter.PipelineExecutor{Pipe: pipe},
+		Registry:  reg,
+		Store:     rc.Store,
+		Target:    rc.Target,
+		Role:      exploiter.Role(strings.TrimSpace(rc.Role)),
+		OutputDir: taskDir,
+		Skills:    skillNames,
+		MaxSteps:  rc.MaxSteps,
+	}
+	// Dispatch by intent kind (stage 2): recon intents run the passive v1
+	// module ladder; exploit/audit intents delegate to the exploiter pass.
+	// The engine round-robins workers WITHIN one intent, so a single
+	// dispatch worker is the honest selection point.
+	moduleWorker := &ModuleWorker{Store: rc.Store, Session: rc.Session, Scrape: scraper.RunOnce, Findings: rc.Findings}
+	worker := &dispatchWorker{byKind: map[string]Worker{
+		IntentKindRecon:   moduleWorker,
+		IntentKindExploit: exploitWorker,
+		IntentKindAudit:   exploitWorker,
+	}, fallback: exploitWorker}
+
+	cfg := DefaultConfig()
+	cfg.Workers = 1 // delegation: one worker role, one pass per intent
+	cfg.Lease = orDur(rc.Lease, V2LeaseDefault)
+	cfg.IntentTurns = 1 // a delegated pass completes in one turn
+	// v2 budget defaults sized for LOCAL model accounting: Ollama counts
+	// the re-sent transcript as prompt tokens on every turn, so one
+	// exploitation pass legitimately reports hundreds of thousands of
+	// "tokens" — the v1-derived 500k default truncated campaigns mid-pass
+	// (budget_exhausted with zero findings).
+	cfg.TaskBudget = 2_000_000
+	cfg.IntentBudget = 600_000
+	cfg.WrapUpReserve = 50_000
+	if rc.Budget > 0 {
+		cfg.TaskBudget = rc.Budget
+	}
+	campaignGraph := rc.Graph
+	if campaignGraph == nil {
+		campaignGraph = graph.New(graph.NewMemoryStore())
+	}
+	eng, err := NewWithDeps(cfg, Deps{
+		Graph:    campaignGraph,
+		Queue:    NewMemoryQueue(),
+		Planner:  planner,
+		Workers:  []Worker{worker},
+		Findings: rc.Findings,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	task := &core.Task{
+		ID: taskID, Target: rc.Target,
+		Goal:   orDefault(rc.Goal, "assess "+rc.Target),
+		Mode:   orDefault(rc.Mode, "v2"),
+		Status: core.TaskRunning,
+	}
+	return eng, task, nil
+}
+
+func orDefault(s, def string) string {
+	if strings.TrimSpace(s) == "" {
+		return def
+	}
+	return s
+}
+
+// dispatchWorker routes one intent to its kind's worker. The engine's
+// round-robin is per-turn, not per-intent — this is the per-intent
+// selection point.
+type dispatchWorker struct {
+	byKind   map[string]Worker
+	fallback Worker
+}
+
+func (d *dispatchWorker) Act(ctx context.Context, work *WorkContext) (Action, error) {
+	if w, ok := d.byKind[kindOf(*work.Intent)]; ok {
+		return w.Act(ctx, work)
+	}
+	return d.fallback.Act(ctx, work)
+}
+
+func orDur(d, def time.Duration) time.Duration {
+	if d <= 0 {
+		return def
+	}
+	return d
+}
+
+func sanitizeTaskID(id string) string {
+	var b []rune
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b = append(b, r)
+		default:
+			b = append(b, '_')
+		}
+	}
+	return string(b)
+}
+
+// compile-time check: the runtime model satisfies the exploiter's chat
+// transport (llm.ChatClient does).
+var _ exploiter.ChatModel = (llm.ChatClient)(nil)

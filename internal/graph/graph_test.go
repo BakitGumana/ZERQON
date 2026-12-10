@@ -7,6 +7,112 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
+// TestDeleteTaskClearsTaskScopedData pins the Clear-task contract at the
+// store level: goals, nodes, edges, traces, hypotheses, coverage, events and
+// the task row all go; shared company assets stay.
+func TestDeleteTaskClearsTaskScopedData(t *testing.T) {
+	ctx := context.Background()
+	st := NewMemoryStore()
+	svc := New(st)
+
+	if err := svc.CreateTask(ctx, &core.Task{ID: "t1", Target: "https://x.test", Status: core.TaskDone}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddGoal(ctx, &core.Goal{TaskID: "t1", Title: "map"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RecordFact(ctx, "t1", "", "observed", "nginx", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddTrace(ctx, &core.Trace{TaskID: "t1", Role: "w1", Kind: "tool"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddHypothesis(ctx, &core.Hypothesis{TaskID: "t1", Statement: "admin is exposed"}); err != nil {
+		t.Fatal(err)
+	}
+	// An observed asset anchors a node: the anchor is task-node-scoped, the
+	// asset itself is company-shared and must survive.
+	asset, _, err := svc.Observe(ctx, "t1", "co-1", "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := svc.Nodes(ctx, "t1")
+	if err != nil || len(nodes) == 0 {
+		t.Fatalf("nodes = %v %d", err, len(nodes))
+	}
+	if err := svc.LinkAnchor(ctx, "t1", nodes[0].ID, asset.ID); err != nil {
+		t.Fatal(err)
+	}
+	anchors, err := st.ListAnchors(ctx, "t1")
+	if err != nil || len(anchors[nodes[0].ID]) == 0 {
+		t.Fatalf("anchors before delete = %v (%v)", anchors, err)
+	}
+
+	if err := svc.DeleteTask(ctx, "t1"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := st.GetTask(ctx, "t1"); err == nil {
+		t.Fatal("task survived DeleteTask")
+	}
+	if tasks, _ := st.ListTasks(ctx, 10); len(tasks) != 0 {
+		t.Fatalf("tasks after delete = %d", len(tasks))
+	}
+	for name, n := range map[string]int{
+		"goals": len(mustGoals(t, st, "t1")), "nodes": len(mustNodes(t, st, "t1")),
+		"traces": len(mustTraces(t, st, "t1")), "hypotheses": len(mustHyps(t, st, "t1")),
+	} {
+		if n != 0 {
+			t.Fatalf("%s survived DeleteTask: %d", name, n)
+		}
+	}
+	if anchorsAfter, _ := st.ListAnchors(ctx, "t1"); len(anchorsAfter) != 0 {
+		t.Fatalf("anchors survived DeleteTask: %v", anchorsAfter)
+	}
+	assets, err := st.ListAssets(ctx, "co-1")
+	if err != nil || len(assets) == 0 {
+		t.Fatalf("shared assets must survive DeleteTask: %d (%v)", len(assets), err)
+	}
+	if err := svc.DeleteTask(ctx, "t1"); err == nil {
+		t.Fatal("second delete must report not-found")
+	}
+}
+
+func mustGoals(t *testing.T, st *MemoryStore, taskID string) []core.Goal {
+	t.Helper()
+	gs, err := st.ListGoals(context.Background(), taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gs
+}
+
+func mustNodes(t *testing.T, st *MemoryStore, taskID string) []core.ExplorationNode {
+	t.Helper()
+	ns, err := st.ListNodes(context.Background(), taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ns
+}
+
+func mustTraces(t *testing.T, st *MemoryStore, taskID string) []core.Trace {
+	t.Helper()
+	ts, err := st.ListTraces(context.Background(), taskID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ts
+}
+
+func mustHyps(t *testing.T, st *MemoryStore, taskID string) []core.Hypothesis {
+	t.Helper()
+	hs, err := st.ListHypotheses(context.Background(), taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hs
+}
+
 func TestComputeAssetParentChain(t *testing.T) {
 	chain, err := ComputeAsset("co-1", "https://API.Example.com:8443/v1/users?x=1")
 	if err != nil {

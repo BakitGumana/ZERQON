@@ -74,6 +74,7 @@ export function ScraperScreen(props: {
     apis: ScrapeItem[];
     configs?: ScrapeItem[];
     exposures?: ScrapeItem[];
+    configleaks?: ScrapeItem[];
     dumps?: ScrapeItem[];
   } | null>(null);
   const [harvestRep, setHarvestRep] = useState<HarvestReport | null>(null);
@@ -171,6 +172,7 @@ export function ScraperScreen(props: {
         apis: d.apis,
         configs: d.configs ?? [],
         exposures: d.exposures ?? [],
+        configleaks: d.configleaks ?? [],
         dumps: d.dumps ?? [],
       });
       api.scrapeHarvest(id).then(setHarvestRep).catch(() => setHarvestRep(null));
@@ -202,15 +204,19 @@ export function ScraperScreen(props: {
 
   return (
     <>
-      <h2 className="sect">Scraper</h2>
-      <p className="muted small" style={{ margin: "0 0 16px" }}>
-        Standalone website dump - pages, raw HTML, JS bundles, same-host API surface. Read-only
-        (GET only): write tests are <b>planned</b> for the Repeater, never fired automatically.
-        Full values visible here; exports are redacted.
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Scraper</h2>
+          <p className="muted small">
+            Standalone website dump - pages, raw HTML, JS bundles, same-host API surface. Read-only
+            (GET only): write tests are <b>planned</b> for the Repeater, never fired automatically.
+            Full values visible here; exports are redacted.
+          </p>
+        </div>
+      </header>
 
       {/* launch form */}
-      <div className="panel panel-pad" style={{ marginBottom: 16 }}>
+      <div className="panel panel-pad">
         <div className="scanbar" style={{ marginBottom: 14, padding: 0 }}>
           <input
             type="text"
@@ -356,7 +362,7 @@ export function ScraperScreen(props: {
         ) : (
           <table>
             <thead>
-              <tr><th>Target</th><th>Status</th><th>Pages</th><th>Bundles</th><th>API</th><th>Size</th><th>When</th><th></th></tr>
+              <tr><th>Target</th><th>Status</th><th className="num">Pages</th><th className="num">Bundles</th><th className="num">API</th><th className="num">Size</th><th className="num">When</th><th></th></tr>
             </thead>
             <tbody>
               {rows.map((r) => (
@@ -370,13 +376,13 @@ export function ScraperScreen(props: {
                       </span>
                     )}
                   </td>
-                  <td className="mono" style={{ whiteSpace: "nowrap" }}>{r.page_count}</td>
-                  <td className="mono" style={{ whiteSpace: "nowrap" }}>{r.bundle_count}</td>
-                  <td className="mono" style={{ whiteSpace: "nowrap" }}>{r.api_count}</td>
-                  <td className="mono" style={{ whiteSpace: "nowrap" }}>{fmtBytes(r.total_bytes)}</td>
-                  <td className="mono muted" style={{ whiteSpace: "nowrap" }}>{r.started_at ? new Date(r.started_at).toLocaleString() : "-"}</td>
-                  <td style={{ whiteSpace: "nowrap" }}>
-                    <button className="btn-back small" style={{ padding: "2px 8px", fontSize: 11, whiteSpace: "nowrap" }}
+                  <td className="mono num">{r.page_count}</td>
+                  <td className="mono num">{r.bundle_count}</td>
+                  <td className="mono num">{r.api_count}</td>
+                  <td className="mono num">{fmtBytes(r.total_bytes)}</td>
+                  <td className="mono muted num">{r.started_at ? new Date(r.started_at).toLocaleString() : "-"}</td>
+                  <td>
+                    <button className="btn-back small"
                       onClick={(e) => { e.stopPropagation(); void remove(r.id); }}>Delete</button>
                   </td>
                 </tr>
@@ -420,6 +426,7 @@ function ScrapeDetail(props: {
     apis: ScrapeItem[];
     configs?: ScrapeItem[];
     exposures?: ScrapeItem[];
+    configleaks?: ScrapeItem[];
     dumps?: ScrapeItem[];
   };
   openID: string;
@@ -429,7 +436,7 @@ function ScrapeDetail(props: {
   onSendToRepeater?: (seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string }) => void;
   onOpenAgents?: () => void;
 }) {
-  const { scrape, pages, bundles, apis, configs, exposures, dumps } = props.detail;
+  const { scrape, pages, bundles, apis, configs, exposures, configleaks, dumps } = props.detail;
   const { harvest } = props;
   const [fKind, setFKind] = useState("");
   const [fText, setFText] = useState("");
@@ -647,27 +654,27 @@ function ScrapeDetail(props: {
 
   return (
     <>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, margin: "16px 0 4px", flexWrap: "wrap" }}>
-        <h3 style={{ margin: 0 }} className="mono small wrap-anywhere">{scrape.target}</h3>
+      <div className="sect-bar">
+        <h3 className="mono small wrap-anywhere">{scrape.target}</h3>
           <div className="pill-row">
-            <button className="btn-primary" style={{ padding: "4px 12px", fontSize: 12 }} disabled={annBusy}
+            <button className="btn-primary" disabled={annBusy}
               title="advisory local-AI labels for pages, bundles and API paths (enable under Settings → Local AI)"
               onClick={() => void annotate(false)}>
               {annBusy ? "annotating…" : "✦ Annotate"}
             </button>
-            <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }} disabled={crawlActive}
+            <button className="btn-back" disabled={crawlActive}
               title="the AI picks which same-host pages to fetch next (GET-only, capped, logged)"
               onClick={() => setCrawlOpen((v) => !v)}>🤖 AI crawl</button>
-            <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }} disabled={annBusy}
+            <button className="btn-back" disabled={annBusy}
               title="delete every AI label + the semantic index - the scrape itself is untouched"
               onClick={() => void clearAnnotations()}>Clear AI</button>
-            <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
+            <a className="btn-curl"
               href={authedURL(`/api/scrapes/${props.openID}/export?format=md`)} download>MD</a>
-            <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
+            <a className="btn-curl"
               href={authedURL(`/api/scrapes/${props.openID}/export?format=json`)} download>JSON</a>
-            <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
+            <a className="btn-curl"
               href={authedURL(`/api/scrapes/${props.openID}/export?format=csv`)} download>CSV</a>
-            <a className="btn-curl" style={{ textDecoration: "none", padding: "4px 10px", fontSize: 12 }}
+            <a className="btn-curl"
               href={authedURL(`/api/scrapes/${props.openID}/export?format=zip`)} download>ZIP</a>
             <button className="btn-back" onClick={props.onClose}>Close</button>
           </div>
@@ -675,7 +682,7 @@ function ScrapeDetail(props: {
 
       {/* AI annotation status + semantic search */}
       {(annJob || indexed > 0) && (
-        <div className="panel panel-pad" style={{ marginBottom: 10, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <div className="panel panel-pad row1">
           <span className="muted small">
             {annJob && (annJob.state === "queued" || annJob.state === "running") ? (
               <>✦ annotating with <span className="mono">{annJob.model}</span>…</>
@@ -686,9 +693,9 @@ function ScrapeDetail(props: {
             </>
           )}
           </span>
-          <span style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
+          <span className="push-row">
             {annJob && (annJob.state === "queued" || annJob.state === "running") && (
-              <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }}
+              <button className="btn-back"
                 title="cancel the annotation pass - labels made so far are kept"
                 onClick={() => void stopAnnotate()}>■ Stop</button>
             )}
@@ -696,7 +703,7 @@ function ScrapeDetail(props: {
               className="mono" style={{ maxWidth: 260, padding: "3px 8px", fontSize: 12 }}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void runSearch()} />
-            <button className="btn-curl" style={{ padding: "4px 10px", fontSize: 12 }} disabled={searching || !query.trim()}
+            <button className="btn-curl" disabled={searching || !query.trim()}
               title="semantic search over the indexed pages/bundles/API paths (needs the semantic index enabled)"
               onClick={() => void runSearch()}>{searching ? "…" : "Find"}</button>
           </span>
@@ -705,13 +712,13 @@ function ScrapeDetail(props: {
 
       {/* crawl agent (phase 6a-2) */}
       {(crawlOpen || crawlJob || crawlLog.length > 0) && (
-        <div className="panel" style={{ marginBottom: 10, padding: "12px 14px", borderColor: "rgba(91,155,213,0.4)" }}>
-          <div className="row1" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <div className="panel panel-pad ai">
+          <div className="row1 between">
             <b className="small">🤖 AI crawl agent</b>
             <span className="muted small">
               GET-only · same host · every fetch logged · Stop anytime
               {props.onOpenAgents && (
-                <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11, marginLeft: 8 }} onClick={props.onOpenAgents}>
+                <button className="btn-curl small" style={{ marginLeft: 8 }} onClick={props.onOpenAgents}>
                   ◉ Mission Control
                 </button>
               )}
@@ -721,7 +728,7 @@ function ScrapeDetail(props: {
           {crawlActive ? (
             <p className="muted small" style={{ margin: "8px 0" }}>
               ✦ {crawlJob?.state} - the model is picking the next pages…
-              <button className="btn-back small" style={{ padding: "3px 10px", marginLeft: 8 }} onClick={() => void stopCrawl()}>■ Stop</button>
+              <button className="btn-back small" style={{ marginLeft: 8 }} onClick={() => void stopCrawl()}>■ Stop</button>
             </p>
           ) : crawlOpen ? (
             <div style={{ marginTop: 8 }}>
@@ -730,10 +737,10 @@ function ScrapeDetail(props: {
                 <input id="crawl-steps" type="number" min={1} max={60} value={crawlSteps}
                   onChange={(e) => setCrawlSteps(Number(e.target.value))}
                   style={{ width: 80 }} />
-                <button className="btn-primary" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => void startCrawl()}>
+                <button className="btn-primary" onClick={() => void startCrawl()}>
                   🤖 Start crawl
                 </button>
-                <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} onClick={() => setCrawlOpen(false)}>Cancel</button>
+                <button className="btn-back" onClick={() => setCrawlOpen(false)}>Cancel</button>
               </div>
             </div>
           ) : (
@@ -757,15 +764,15 @@ function ScrapeDetail(props: {
                   {crawlLog.map((r) => (
                     <tr key={r.step}>
                       <td className="mono muted">{r.step}</td>
-                      <td className="mono" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.url}</td>
+                      <td className="mono clamp" style={{ maxWidth: 320 }}>{r.url}</td>
                       <td className="mono">{r.error ? <span className="chip err" title={r.error}>refused</span> : <span className={`chip ${r.status >= 200 && r.status < 400 ? "ok" : r.status >= 500 ? "err" : "info"}`}>{r.status || "-"}</span>}</td>
-                      <td className="muted small" style={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.why}</td>
+                      <td className="muted small clamp" style={{ maxWidth: 240 }}>{r.why}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
               <div className="pill-row" style={{ padding: "8px 14px" }}>
-                <button className="btn-back small" style={{ padding: "3px 10px" }} onClick={() => void clearCrawl()}>Clear transcript</button>
+                <button className="btn-back small" onClick={() => void clearCrawl()}>Clear transcript</button>
               </div>
             </div>
           )}
@@ -773,22 +780,24 @@ function ScrapeDetail(props: {
       )}
 
       {hits && (
-        <div className="panel" style={{ marginBottom: 10 }}>
-          <div className="row1" style={{ display: "flex", justifyContent: "space-between", padding: "10px 14px 4px" }}>
-            <b className="small">Semantic hits ({hits.length})</b>
-            <button className="btn-back small" style={{ padding: "2px 8px" }} onClick={() => setHits(null)}>close</button>
+        <div className="panel">
+          <div className="panel-head-bar">
+            <div className="panel-head">
+              <b className="small">Semantic hits ({hits.length})</b>
+              <button className="btn-back small" onClick={() => setHits(null)}>close</button>
+            </div>
           </div>
           {hits.length === 0 ? (
-            <p className="muted small" style={{ padding: "0 14px 10px", margin: 0 }}>No matches - index more material or rephrase.</p>
+            <p className="empty-note pane-empty">No matches - index more material or rephrase.</p>
           ) : (
             <table>
-              <thead><tr><th>Score</th><th>Kind</th><th>Ref</th><th>AI label</th></tr></thead>
+              <thead><tr><th className="num">Score</th><th>Kind</th><th>Ref</th><th>AI label</th></tr></thead>
               <tbody>
                 {hits.map((h) => (
                   <tr key={`${h.kind}|${h.ref}`}>
-                    <td className="mono">{h.score.toFixed(3)}</td>
+                    <td className="mono num">{h.score.toFixed(3)}</td>
                     <td><span className="chip info">{h.kind}</span></td>
-                    <td className="mono" style={{ maxWidth: 340, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{h.ref}</td>
+                    <td className="mono clamp" style={{ maxWidth: 340 }}>{h.ref}</td>
                     <td><AIBadge kind={h.kind} ref={h.ref} /></td>
                   </tr>
                 ))}
@@ -800,7 +809,7 @@ function ScrapeDetail(props: {
 
       <h3 className="sect">Pages ({filtered.length}/{pages.length})</h3>
       {allShell && (
-        <div className="panel panel-pad" style={{ marginBottom: 10, borderColor: "rgba(91,155,213,0.4)" }}>
+        <div className="panel panel-pad ai">
           <p className="muted small" style={{ margin: 0 }}>
             <b>Single-page app detected.</b> The server returns one HTML shell for every URL and
             renders content client-side - the crawl cannot follow JavaScript routes. The real
@@ -827,10 +836,10 @@ function ScrapeDetail(props: {
             <tbody>
               {filtered.map(({ meta, d }) => (
                 <tr key={meta.id} className="clickable" onClick={() => props.onOpenPage(meta)}>
-                  <td className="mono" style={{ maxWidth: 300, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.url}</td>
+                  <td className="mono clamp" style={{ maxWidth: 300 }}>{d.url}</td>
                   <td><span className={kindChip(d.kind)}>{d.kind}</span></td>
                   <td className="mono">{d.code || "-"}</td>
-                  <td className="muted" style={{ maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.title || "-"}</td>
+                  <td className="muted clamp" style={{ maxWidth: 200 }}>{d.title || "-"}</td>
                   <td className="mono">{fmtBytes(d.text_length)}</td>
                   <td className="mono">{d.emails?.length ?? 0}</td>
                   <td className="mono">{d.forms?.length ?? 0}</td>
@@ -855,7 +864,7 @@ function ScrapeDetail(props: {
                 if (!b) return null;
                 return (
                   <tr key={it.id}>
-                    <td className="mono" style={{ maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.url}</td>
+                    <td className="mono clamp" style={{ maxWidth: 280 }}>{b.url}</td>
                     <td className="mono muted small">{(b.sha256 || "").slice(0, 12)}…</td>
                     <td>{b.sourcemap_found ? <span className="chip high">shipped</span> : <span className="muted small">-</span>}</td>
                     <td className="mono">{b.literals?.length ?? 0}</td>
@@ -884,7 +893,7 @@ function ScrapeDetail(props: {
                 if (!ap) return null;
                 return (
                   <tr key={it.id}>
-                    <td className="mono" style={{ maxWidth: 300, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ap.path}</td>
+                    <td className="mono clamp" style={{ maxWidth: 300 }}>{ap.path}</td>
                     <td><span className="chip">{ap.verdict || "-"}</span></td>
                     <td><StatusWord word={ap.anon} /></td>
                     <td className="mono small">{ap.count ?? "-"}</td>
@@ -901,6 +910,36 @@ function ScrapeDetail(props: {
             200 [] proves the route exists but row-level security hides rows; the flip 401→200 with
             your session is the permission map.
           </p>
+          </div>
+        </>
+      )}
+
+      {/* reconn A: client config / secrets harvested from pages + bundles */}
+      {(configleaks?.length ?? 0) > 0 && (
+        <>
+          <h3 className="sect">Client config / secrets ({configleaks!.length})</h3>
+          <div className="panel">
+            <table>
+              <thead><tr><th>Kind</th><th>Key</th><th>Value</th><th>Source</th></tr></thead>
+              <tbody>
+                {configleaks!.map((it) => {
+                  const c = safeParse<{ key?: string; value?: string; kind?: string; from?: string; source?: string }>(it.data);
+                  if (!c) return null;
+                  return (
+                    <tr key={it.id}>
+                      <td><span className={`chip ${c.kind === "apikey" || c.kind === "jwt" ? "warn" : "info"}`}>{c.kind ?? "config"}</span></td>
+                      <td className="mono small">{c.key ?? "-"}</td>
+                      <td className="mono small" style={{ maxWidth: 360, overflowWrap: "anywhere" }}>{c.value ?? "-"}</td>
+                      <td className="mono small clamp" style={{ maxWidth: 260 }} title={c.source ?? it.url}>{c.source ?? it.url}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <p className="muted small" style={{ margin: "8px 14px 10px" }}>
+              App ids, API keys and client origins mined from the page and its bundles — the platform-agnostic
+              first step of the reconn methodology. Full values are console-only; exports redact them.
+            </p>
           </div>
         </>
       )}
@@ -945,7 +984,7 @@ function ScrapeDetail(props: {
                   return (
                     <tr key={it.id}>
                       <td>{String(e.entity ?? "-")}</td>
-                      <td className="mono small" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis" }}>{String(e.path ?? "-")}</td>
+                      <td className="mono small clamp" style={{ maxWidth: 320 }}>{String(e.path ?? "-")}</td>
                       <td className="mono small">{String(e.rows ?? "0")}</td>
                       <td className="mono small">{fRaw.join(", ") || "-"}</td>
                     </tr>
@@ -964,7 +1003,7 @@ function ScrapeDetail(props: {
       {(dumps?.length ?? 0) > 0 && (
         <>
           <h3 className="sect">Dumped collections</h3>
-          <div className="panel" style={{ marginBottom: 12, padding: "10px 14px", display: "flex", gap: 10, alignItems: "center" }}>
+          <div className="panel panel-pad row1">
             <span className="small muted">Full-values dataset (the dump is the point - these are not redacted):</span>
             <a className="btn-secondary small" href={authedURL(`/api/scrapes/${scrape.id}/dump?format=csv`)}>Download CSV (zip)</a>
             <a className="btn-secondary small" href={authedURL(`/api/scrapes/${scrape.id}/dump?format=jsonl`)}>Download JSONL</a>
@@ -1001,7 +1040,7 @@ function ScrapeDetail(props: {
             {(harvest.views?.length ?? 0) > 0 && <> · {harvest.views!.length} captured views</>}
           </p>
           {(harvest.contacts?.length ?? 0) > 0 && (
-            <div className="panel" style={{ marginBottom: 10 }}>
+            <div className="panel">
               <table>
                 <thead><tr><th>Type</th><th>Value</th><th>Context</th><th>Seen on</th></tr></thead>
                 <tbody>
@@ -1018,13 +1057,13 @@ function ScrapeDetail(props: {
             </div>
           )}
           {(harvest.files?.length ?? 0) > 0 && (
-            <div className="panel" style={{ marginBottom: 10 }}>
+            <div className="panel">
               <table>
                 <thead><tr><th>Document</th><th>Size</th><th>Last modified</th><th>Metadata</th></tr></thead>
                 <tbody>
                   {(harvest.files ?? []).map((f, i) => (
                     <tr key={`f${i}`}>
-                      <td className="mono" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.url}</td>
+                      <td className="mono clamp" style={{ maxWidth: 320 }}>{f.url}</td>
                       <td className="mono">{f.size_bytes ? fmtBytes(f.size_bytes) : "-"}</td>
                       <td className="mono muted small">{f.last_modified || "-"}</td>
                       <td className="muted small wrap-anywhere">{f.mined || "-"}</td>
@@ -1035,7 +1074,7 @@ function ScrapeDetail(props: {
             </div>
           )}
           {(harvest.kv?.length ?? 0) > 0 && (
-            <div className="panel" style={{ marginBottom: 10 }}>
+            <div className="panel">
               <table>
                 <thead><tr><th>Label</th><th>Value</th><th>Source</th></tr></thead>
                 <tbody>
@@ -1043,7 +1082,7 @@ function ScrapeDetail(props: {
                     <tr key={`k${i}`}>
                       <td><span className="chip warn">{k.label}</span></td>
                       <td className="mono wrap-anywhere" style={{ maxWidth: 300 }}>{k.value}</td>
-                      <td className="mono muted small" style={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{k.source}</td>
+                      <td className="mono muted small clamp" style={{ maxWidth: 240 }}>{k.source}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1051,7 +1090,7 @@ function ScrapeDetail(props: {
             </div>
           )}
           {(harvest.lists?.length ?? 0) > 0 && (
-            <div className="panel" style={{ marginBottom: 10 }}>
+            <div className="panel">
               <table>
                 <thead><tr><th>List</th><th>Item id</th><th>Label</th></tr></thead>
                 <tbody>
@@ -1072,7 +1111,7 @@ function ScrapeDetail(props: {
             </div>
           )}
           {(harvest.views?.length ?? 0) > 0 && (
-            <div className="panel" style={{ marginBottom: 10 }}>
+            <div className="panel">
               <table>
                 <thead><tr><th>Item</th><th>Label</th><th>View URL</th><th>Code</th></tr></thead>
                 <tbody>
@@ -1080,7 +1119,7 @@ function ScrapeDetail(props: {
                     <tr key={`v${i}`}>
                       <td className="mono">{v.list}:{v.id}</td>
                       <td className="muted small wrap-anywhere" style={{ maxWidth: 260 }}>{v.label || "-"}</td>
-                      <td className="mono" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.url}</td>
+                      <td className="mono clamp" style={{ maxWidth: 320 }}>{v.url}</td>
                       <td className="mono">{v.code || "err"}</td>
                     </tr>
                   ))}
@@ -1104,7 +1143,7 @@ function ScrapeDetail(props: {
                         <td className="mono small wrap-anywhere" style={{ maxWidth: 520 }}>
                           {(r.fields ?? []).map((f) => `${f.name}: ${f.value}`).join(" · ")}
                         </td>
-                        <td className="mono muted small" style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.source}</td>
+                        <td className="mono muted small clamp" style={{ maxWidth: 220 }}>{r.source}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1123,8 +1162,8 @@ function ScrapeDetail(props: {
       {/* probe plan: operator-executed only */}
       {withProbePlan.length > 0 && (
         <>
-          <h3 className="sect" style={{ color: "var(--med)" }}>Write-probe plan - operator-executed</h3>
-          <div className="panel panel-pad" style={{ borderColor: "rgba(214,166,79,0.4)" }}>
+          <h3 className="sect warn">Write-probe plan - operator-executed</h3>
+          <div className="panel panel-pad warn">
           <p className="muted small" style={{ margin: "0 0 10px" }}>
             The scraper never sends state-changing requests. Each plan below is the exact empty-POST
             the schema oracle needs: fire it yourself in the Repeater.
@@ -1262,7 +1301,7 @@ function PageDrawer(props: { data: { meta: ScrapePageMeta; page: ScrapeDigest; h
                 {(page.links ?? []).map((l, i) => (
                   <tr key={i}>
                     <td><span className={`chip ${l.internal ? "ok" : ""}`}>{l.kind}</span></td>
-                    <td className="mono" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis" }}>{l.href}</td>
+                    <td className="mono clamp" style={{ maxWidth: 320 }}>{l.href}</td>
                     <td className="muted small">{l.text || "-"}</td>
                   </tr>
                 ))}

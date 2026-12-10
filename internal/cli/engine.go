@@ -1,28 +1,106 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
+	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
+	"github.com/IloveSinigang666/zerqon/internal/sandbox"
+	"github.com/IloveSinigang666/zerqon/internal/tools"
 )
 
-// checkEngine validates --engine. v2 is intentionally a safe no-op in Phase 0:
-// selecting it warns and the v1 scanner runs, so scripts written against the
-// future flag do not fail while the autonomous engine is being built.
+// checkEngine validates --engine. v2 is live since the v2-runtime stage 1:
+// the orchestrator drives a campaign (heuristic planner + exploiter worker)
+// with the same pipeline and sandbox as every other tier.
 func checkEngine(raw string) error {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "v1":
-		return nil
-	case "v2":
-		if orchestrator.Available() {
-			return nil
-		}
-		fmt.Fprintln(os.Stderr,
-			"note: --engine=v2 is not wired yet in this build; running the v1 scanner (Phase 0 no-op)")
+	case "", "v1", "v2":
 		return nil
 	default:
 		return fmt.Errorf("unknown --engine %q (want v1 or v2)", raw)
 	}
 }
+
+func init() {
+	scanCmd.Flags().StringVar(&v2Opts.planner, "planner", "auto", "v2 engine planner: heuristic|llm|auto (auto = llm; falls back to heuristic only via --planner heuristic)")
+	scanCmd.Flags().Int64Var(&v2Opts.budget, "v2-budget", 0, "v2 task token budget (0 = 2M default; local models re-count prompts per turn, so raise this for long campaigns)")
+}
+
+// v2Opts holds the v2-runtime flags (separate from scanOptions so the v1
+// flag set stays untouched).
+var v2Opts struct {
+	planner string
+	budget  int64
+}
+
+// runEngineV2 runs one autonomous campaign through the orchestrator.
+func runEngineV2(target string, opts *scanOptions) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	cfg, err := llm.Resolve()
+	if err != nil {
+		return err
+	}
+	cfg.Normalize()
+	if !cfg.Enabled {
+		return fmt.Errorf("engine v2 needs a model — enable it in Settings → Local AI, or set ZERQON_LLM_ENABLED=1")
+	}
+	model, err := llm.New(cfg)
+	if err != nil {
+		return fmt.Errorf("llm: %w", err)
+	}
+	if err := model.Health(ctx); err != nil {
+		return fmt.Errorf("llm health: %w", err)
+	}
+
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	var session *tools.SessionCreds
+	if strings.TrimSpace(opts.authCookie) != "" {
+		// v1 scan flags double as session flags for v2 runs.
+		s := &tools.SessionCreds{CookieA: strings.TrimSpace(opts.authCookie)}
+		if strings.TrimSpace(opts.authCookieB) != "" {
+			s.CookieB = strings.TrimSpace(opts.authCookieB)
+		}
+		session = s
+	}
+
+	eng, task, err := orchestrator.BuildRuntime(ctx, orchestrator.RuntimeConfig{
+		Target:      target,
+		Goal:        "assess " + target,
+		Mode:        opts.mode,
+		Store:       st,
+		Model:       model,
+		Session:     session,
+		PlannerMode: strings.TrimSpace(v2Opts.planner),
+		Budget:      v2Opts.budget,
+	})
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("engine v2: task=%s target=%s planner=heuristic worker=exploiter net=%s\n",
+		task.ID, task.Target, sandbox.WorkerNetFromEnv())
+	if err := eng.Run(ctx, task); err != nil {
+		return err
+	}
+
+	// Findings summary + report pointer (same store as v1).
+	finds, ferr := st.ListFindings(task.ID)
+	if ferr == nil {
+		fmt.Printf("\nengine v2 complete: %d finding(s) for task %s\n", len(finds), task.ID)
+	}
+	fmt.Printf("report: zerqon report --scan-id %s --format html\n", task.ID)
+	return nil
+}
+

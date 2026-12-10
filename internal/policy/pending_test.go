@@ -61,7 +61,6 @@ func askPipeline(t *testing.T, sink PendingSink, timeout time.Duration) (*Pipeli
 	t.Helper()
 	sb := &fakeSandbox{out: []byte("ran")}
 	pipe, err := New(Options{
-		TargetHost: "example.com",
 		Rules:      NewRules([]Rule{{ID: "r1", Kind: RuleString, Pattern: "danger", Action: ActionAsk}}, nil),
 		Approvals:  NewConsoleApprovals(sink, timeout),
 		Sandbox:    sb,

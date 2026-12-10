@@ -427,13 +427,17 @@ export function HammerScreen(props: { scans: Scan[] }) {
 
   return (
     <>
-      <h2 className="sect">Hammer</h2>
-      <p className="muted small hammer-intro">
-        ffuf-style content discovery, the operator owns the throttle.
-        Results are records - promote a hit to make it a finding.{" "}
-        <span className="mono muted">FUZZ</span> marks the injection point;
-        it can appear anywhere in the URL.
-      </p>
+      <header className="page-head">
+        <div>
+          <h2>Hammer</h2>
+          <p className="muted small hammer-intro">
+            ffuf-style content discovery, the operator owns the throttle.
+            Results are records - promote a hit to make it a finding.{" "}
+            <span className="mono muted">FUZZ</span> marks the injection point;
+            it can appear anywhere in the URL.
+          </p>
+        </div>
+      </header>
 
       <div className="hammer-split">
         {/* ---- launch form ---- */}
@@ -725,28 +729,28 @@ export function HammerScreen(props: { scans: Scan[] }) {
               <table>
                 <thead>
                   <tr>
-                    <th style={{ textAlign: "right" }}>#</th>
+                    <th className="num">#</th>
                     <th>URL</th>
-                    <th style={{ textAlign: "right" }}>Status</th>
-                    <th style={{ textAlign: "right" }}>Size</th>
-                    <th style={{ textAlign: "right" }}>Words</th>
-                    <th style={{ textAlign: "right" }}>ms</th>
-                    <th style={{ textAlign: "right" }} />
+                    <th className="num">Status</th>
+                    <th className="num">Size</th>
+                    <th className="num">Words</th>
+                    <th className="num">ms</th>
+                    <th className="num" />
                   </tr>
                 </thead>
                 <tbody>
                   {visible.map((r) => (
                     <tr key={r.id} className={r.matched ? "row-hit" : ""}
                       title={r.excerpt || r.location || ""}>
-                      <td className="mono muted" style={{ textAlign: "right" }}>{r.position}</td>
+                      <td className="mono muted num">{r.position}</td>
                       <td className="mono hammer-url">{r.url}</td>
-                      <td className="mono" style={{ textAlign: "right" }}>
+                      <td className="mono num">
                         {r.status === 0 ? <span className="chip err">ERR</span> : r.status}
                       </td>
-                      <td className="mono" style={{ textAlign: "right" }}>{r.size}</td>
-                      <td className="mono" style={{ textAlign: "right" }}>{r.words}</td>
-                      <td className="mono muted" style={{ textAlign: "right" }}>{r.time_ms}</td>
-                      <td style={{ textAlign: "right" }}>
+                      <td className="mono num">{r.size}</td>
+                      <td className="mono num">{r.words}</td>
+                      <td className="mono muted num">{r.time_ms}</td>
+                      <td className="num">
                         {r.matched && selectedJob.scan_id && (
                           <button className="btn-ghost small" onClick={() => void promote(r)}>Promote</button>
                         )}
