@@ -1,0 +1,90 @@
+package orchestrator
+
+// Governance wiring (gap-closure A1): BuildRuntime used to hand policy.New
+// only a sandbox and an in-process runner, so the v2 pipeline ran with an
+// empty rule set, no budget gate, no audit sink and no approver — the
+// sandbox and the untrusted frame were the only gates left.
+//
+// This file supplies the four missing seams from what the caller already
+// owns: the console's interception rows become policy.Rules, the console's
+// approval queue becomes policy.Approvals, campaign tokens become a
+// policy.BudgetGate, and every pipeline decision lands in the same
+// engine.traces feed the console renders.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
+)
+
+// TraceAppender is the trace seam the wiring needs — *graph.Service and the
+// in-memory test twin both satisfy it.
+type TraceAppender interface {
+	AddTrace(ctx context.Context, trace *core.Trace) error
+}
+
+// GraphTraceSink routes policy decisions (tool_exec, tool_denied) into the
+// campaign graph. Role is fixed to "policy" so the traces panel can separate
+// gate decisions from planner/worker steps.
+type GraphTraceSink struct {
+	G TraceAppender
+}
+
+// Append implements policy.TraceSink. Trace failures are swallowed: an audit
+// write must never fail the tool call that produced it.
+func (s GraphTraceSink) Append(ctx context.Context, taskID, intentID, kind, tool string, payload map[string]any) {
+	if s.G == nil {
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		raw = []byte(`{}`)
+	}
+	_ = s.G.AddTrace(ctx, &core.Trace{
+		TaskID: taskID, IntentID: intentID,
+		Role: "policy", Kind: kind, Tool: tool, Payload: raw,
+	})
+}
+
+var _ policy.TraceSink = GraphTraceSink{}
+
+// RulesFromIntercept converts the console's enabled rule rows into the
+// pipeline evaluator. The code-owned denylist always rides along: an
+// operator's always-allow rule can never override it.
+//
+// A storage failure is returned, not swallowed — running a campaign without
+// the operator's deny rules would be a silent posture downgrade.
+func RulesFromIntercept(ctx context.Context, st storage.InterceptStore) (*policy.Rules, error) {
+	if st == nil {
+		return policy.NewRules(nil, policy.DefaultDenylist()), nil
+	}
+	rows, err := st.ListRules(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("orchestrator: load interception rules: %w", err)
+	}
+	rules := make([]policy.Rule, 0, len(rows))
+	for _, r := range rows {
+		if !r.Enabled {
+			continue
+		}
+		rules = append(rules, policy.Rule{
+			ID:      r.ID,
+			Kind:    policy.RuleKind(r.Kind),
+			Pattern: r.Pattern,
+			Action:  policy.RuleAction(r.Action),
+		})
+	}
+	return policy.NewRules(rules, policy.DefaultDenylist()), nil
+}
+
+// BudgetsFor seeds the pipeline's budget gate from the campaign config, so
+// tool spend counts against the same task budget the engine enforces.
+func BudgetsFor(taskID string, cfg Config) *policy.BudgetGate {
+	b := policy.NewBudgetGate()
+	b.Set(taskID, cfg.TaskBudget, int64(cfg.TaskTurns), cfg.WrapUpReserve)
+	return b
+}

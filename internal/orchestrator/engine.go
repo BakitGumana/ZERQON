@@ -317,11 +317,6 @@ func (e *Engine) Configure(deps Deps) error {
 	return nil
 }
 
-// Available reports whether this build can run the v2 engine. CLI wiring is
-// still Phase 0/1 work, so it stays false; the mechanics are exercised by the
-// parity tests and by NewWithDeps callers.
-func Available() bool { return false }
-
 // wakePlanner coalesces all graph/queue writes into one pending wake.
 // Level-triggered: the token parks in the channel OR the flag is set, so a
 // burst of writes can never lose the last one.
@@ -566,9 +561,9 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 		// window into WHY the campaign did what it did (added an intent,
 		// noop'd, finished) — without this a failing planner is invisible.
 		decisionPayload := map[string]any{
-			"action":    string(decision.Kind),
-			"stagnant":  e.stagnant,
-			"intents":   len(view.Intents),
+			"action":      string(decision.Kind),
+			"stagnant":    e.stagnant,
+			"intents":     len(view.Intents),
 			"tokens_left": view.TokensLeft,
 		}
 		if decision.Intent != nil {
@@ -934,8 +929,6 @@ func (e *Engine) flushPlanTraces(ctx context.Context) {
 		_ = e.deps.Graph.AddTrace(ctx, &buf[i])
 	}
 }
-
-
 
 func (e *Engine) workView(ctx context.Context, in *core.Intent, step int) (*WorkContext, error) {
 	task, err := e.deps.Graph.Task(ctx, in.TaskID)

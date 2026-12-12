@@ -56,6 +56,16 @@ type RuntimeConfig struct {
 	Lease    time.Duration // optional: intent lease (0 = 2h — a full pass outlives the 2m default)
 	NoSpawn  bool          // optional: refuse child agents in passes
 	Role     string        // optional: mission flavor for passes
+
+	// Governance (gap-closure A1). Rules come from the console's
+	// interception store when Intercept is wired; Approvals overrides the
+	// default approver (deny-closed, or turbo when Turbo is set). Traces
+	// overrides the graph-backed decision sink.
+	Intercept storage.InterceptStore
+	Rules     *policy.Rules
+	Approvals policy.Approvals
+	Traces    policy.TraceSink
+	Turbo     bool // auto-accept ask-rules, attributed "turbo"; deny rules still deny
 }
 
 // V2LeaseDefault covers a full exploitation pass: the 2m phase-1 default
@@ -120,6 +130,55 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		TaskID: taskID, TaskDir: taskDir, Traffic: trafficStore,
 		Session: rc.Session,
 	}
+
+	// Campaign shape comes first: the pipeline's budget gate and audit sink
+	// are seeded from it, and both are constructed before the pipeline is.
+	cfg := DefaultConfig()
+	cfg.Workers = 1 // delegation: one worker role, one pass per intent
+	cfg.Lease = orDur(rc.Lease, V2LeaseDefault)
+	cfg.IntentTurns = 1 // a delegated pass completes in one turn
+	// v2 budget defaults sized for LOCAL model accounting: Ollama counts
+	// the re-sent transcript as prompt tokens on every turn, so one
+	// exploitation pass legitimately reports hundreds of thousands of
+	// "tokens" — the v1-derived 500k default truncated campaigns mid-pass
+	// (budget_exhausted with zero findings).
+	cfg.TaskBudget = 2_000_000
+	cfg.IntentBudget = 600_000
+	cfg.WrapUpReserve = 50_000
+	if rc.Budget > 0 {
+		cfg.TaskBudget = rc.Budget
+	}
+	campaignGraph := rc.Graph
+	if campaignGraph == nil {
+		campaignGraph = graph.New(graph.NewMemoryStore())
+	}
+
+	// Governance (A1): rules, approvals, budget gate and the decision trace
+	// sink. Before this wiring the pipeline ran with an empty rule set, no
+	// budget and no audit — sandbox + frame were the only gates left.
+	rules := rc.Rules
+	if rules == nil {
+		loaded, rerr := RulesFromIntercept(ctx, rc.Intercept)
+		if rerr != nil {
+			return nil, nil, rerr
+		}
+		rules = loaded
+	}
+	approvals := rc.Approvals
+	if approvals == nil {
+		if rc.Turbo {
+			approvals = policy.NewTurboApprovals()
+		} else {
+			// Headless default: an ask rule is DECLINED, never silently
+			// allowed. The console passes its pending-approval queue.
+			approvals = policy.NewMemoryApprovals(nil)
+		}
+	}
+	traces := rc.Traces
+	if traces == nil {
+		traces = GraphTraceSink{G: campaignGraph}
+	}
+
 	runner := &sandbox.PolicyRunner{
 		Backend:  sandbox.NewDocker(),
 		TaskRoot: "data/sandbox/tasks",
@@ -127,8 +186,13 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Net:      sandbox.WorkerNetFromEnv(),
 	}
 	pipe, err := policy.New(policy.Options{
-		Sandbox:   runner,
-		InProcess: &tools.InProcessRunner{Reg: reg, Env: env},
+		Sandbox:       runner,
+		InProcess:     &tools.InProcessRunner{Reg: reg, Env: env},
+		Rules:         rules,
+		Approvals:     approvals,
+		Budgets:       BudgetsFor(taskID, cfg),
+		Traces:        traces,
+		WrapUpReserve: cfg.WrapUpReserve,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("orchestrator: pipeline: %w", err)
@@ -173,25 +237,6 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		IntentKindAudit:   exploitWorker,
 	}, fallback: exploitWorker}
 
-	cfg := DefaultConfig()
-	cfg.Workers = 1 // delegation: one worker role, one pass per intent
-	cfg.Lease = orDur(rc.Lease, V2LeaseDefault)
-	cfg.IntentTurns = 1 // a delegated pass completes in one turn
-	// v2 budget defaults sized for LOCAL model accounting: Ollama counts
-	// the re-sent transcript as prompt tokens on every turn, so one
-	// exploitation pass legitimately reports hundreds of thousands of
-	// "tokens" — the v1-derived 500k default truncated campaigns mid-pass
-	// (budget_exhausted with zero findings).
-	cfg.TaskBudget = 2_000_000
-	cfg.IntentBudget = 600_000
-	cfg.WrapUpReserve = 50_000
-	if rc.Budget > 0 {
-		cfg.TaskBudget = rc.Budget
-	}
-	campaignGraph := rc.Graph
-	if campaignGraph == nil {
-		campaignGraph = graph.New(graph.NewMemoryStore())
-	}
 	eng, err := NewWithDeps(cfg, Deps{
 		Graph:    campaignGraph,
 		Queue:    NewMemoryQueue(),

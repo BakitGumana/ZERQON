@@ -29,6 +29,7 @@ func checkEngine(raw string) error {
 func init() {
 	scanCmd.Flags().StringVar(&v2Opts.planner, "planner", "auto", "v2 engine planner: heuristic|llm|auto (auto = llm; falls back to heuristic only via --planner heuristic)")
 	scanCmd.Flags().Int64Var(&v2Opts.budget, "v2-budget", 0, "v2 task token budget (0 = 2M default; local models re-count prompts per turn, so raise this for long campaigns)")
+	scanCmd.Flags().BoolVar(&v2Opts.turbo, "turbo", false, "v2: auto-accept interaction ask-rules (recorded as decided_by=turbo; deny rules still deny)")
 }
 
 // v2Opts holds the v2-runtime flags (separate from scanOptions so the v1
@@ -36,6 +37,7 @@ func init() {
 var v2Opts struct {
 	planner string
 	budget  int64
+	turbo   bool
 }
 
 // runEngineV2 runs one autonomous campaign through the orchestrator.
@@ -84,13 +86,14 @@ func runEngineV2(target string, opts *scanOptions) error {
 		Session:     session,
 		PlannerMode: strings.TrimSpace(v2Opts.planner),
 		Budget:      v2Opts.budget,
+		Turbo:       v2Opts.turbo,
 	})
 	if err != nil {
 		return err
 	}
 
-	fmt.Printf("engine v2: task=%s target=%s planner=heuristic worker=exploiter net=%s\n",
-		task.ID, task.Target, sandbox.WorkerNetFromEnv())
+	fmt.Printf("engine v2: task=%s target=%s planner=heuristic worker=exploiter net=%s turbo=%v\n",
+		task.ID, task.Target, sandbox.WorkerNetFromEnv(), v2Opts.turbo)
 	if err := eng.Run(ctx, task); err != nil {
 		return err
 	}
@@ -103,4 +106,3 @@ func runEngineV2(target string, opts *scanOptions) error {
 	fmt.Printf("report: zerqon report --scan-id %s --format html\n", task.ID)
 	return nil
 }
-

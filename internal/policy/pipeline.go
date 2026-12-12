@@ -70,11 +70,15 @@ type Result struct {
 	Summary    string // the tool's one-line summary
 	Framed     string // invariant 9: nonce-framed rendering for the model
 	ExitCode   int
-	Status     int    // HTTP status when the tool made a request (loop-owned diagnostics)
+	Status     int // HTTP status when the tool made a request (loop-owned diagnostics)
 	TrafficID  string
 	Tokens     int64
 	DeclinedBy string // who refused the call: "target"|"scope"|"budget"|"rule:<id>"|"<approver>"; empty = ran
-	Reason     string
+	// DecidedBy attributes an allowed call: "" when no rule matched,
+	// "rule:<id>" for an explicit allow rule, otherwise the approver's
+	// attribution ("operator"|"turbo"|…). Every outcome is attributable.
+	DecidedBy string
+	Reason    string
 }
 
 // Pipeline is the single gate sequence for one task.
@@ -140,10 +144,13 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 		}
 	}
 	// 2. approval: interception rules, denylist first.
+	decidedBy := ""
 	if m := p.rules.Match(call); m != nil {
 		switch m.Action {
 		case ActionDeny:
 			return p.decline(ctx, req, "rule:"+m.RuleID, m.Reason), nil
+		case ActionAllow:
+			decidedBy = "rule:" + m.RuleID
 		case ActionAsk:
 			if p.approvals == nil {
 				return p.decline(ctx, req, "rule:"+m.RuleID, "ask rule but no approver wired (deny-closed)"), nil
@@ -158,6 +165,7 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 			if !approved {
 				return p.decline(ctx, req, who, "approval denied: "+m.Reason), nil
 			}
+			decidedBy = who
 		}
 	}
 	// 3. execution boundary: commands go to the sandbox (invariant 8);
@@ -180,6 +188,7 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 		"traffic_id": outcome.TrafficID,
 		"tokens":     outcome.Tokens,
 		"bytes":      len(outcome.Output),
+		"decided_by": decidedBy,
 	})
 	// 5. untrusted frame: the model sees data, not instructions (invariant 9).
 	return &Result{
@@ -190,6 +199,7 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 		Status:    outcome.Status,
 		TrafficID: outcome.TrafficID,
 		Tokens:    outcome.Tokens,
+		DecidedBy: decidedBy,
 	}, nil
 }
 

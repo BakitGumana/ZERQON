@@ -19,15 +19,17 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
+	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
 )
 
 type v2RunJob struct {
-	TaskID     string             `json:"task_id"`
-	Target     string             `json:"target"`
-	State      string             `json:"state"` // queued | running | done | error | cancelled
-	Planner    string             `json:"planner"`
-	StartedAt  time.Time          `json:"started_at"`
+	TaskID    string    `json:"task_id"`
+	Target    string    `json:"target"`
+	State     string    `json:"state"` // queued | running | done | error | cancelled
+	Planner   string    `json:"planner"`
+	StartedAt time.Time `json:"started_at"`
 	// Pointer so a live run omits the field entirely: `omitempty` is a no-op
 	// on a time.Time struct, and a zero value rendered "finished 12/31/1".
 	FinishedAt *time.Time         `json:"finished_at,omitempty"`
@@ -44,6 +46,7 @@ type v2RunStartBody struct {
 	Mode           string            `json:"mode,omitempty"`
 	Planner        string            `json:"planner,omitempty"` // heuristic|llm|auto
 	Budget         int64             `json:"budget,omitempty"`  // task token budget; 0 = v2 default
+	Turbo          bool              `json:"turbo,omitempty"`   // auto-accept ask-rules (deny rules still deny)
 	SessionCookie  string            `json:"session_cookie"`    // memory-only
 	Bearer         string            `json:"bearer"`
 	SessionHeaders map[string]string `json:"session_headers"`
@@ -182,6 +185,11 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			TaskID: taskID, PlannerMode: planner, Budget: body.Budget,
 			Graph:    depsGraph(deps),
 			Findings: findings,
+			// Governance (A1): the console's rule rows, its pending-approval
+			// queue and the turbo switch reach the campaign's pipeline.
+			Intercept: depsIntercept(deps),
+			Approvals: depsApprovals(deps),
+			Turbo:     body.Turbo,
 		})
 		if rerr != nil {
 			s.finishV2Run(job, "error", rerr.Error())
@@ -261,6 +269,25 @@ func depsGraph(deps *V2Deps) *graph.Service {
 		return nil
 	}
 	return deps.Graph
+}
+
+// depsIntercept exposes the console's interception rows to the campaign
+// pipeline (A1): the orchestrator converts them into policy.Rules.
+func depsIntercept(deps *V2Deps) storage.InterceptStore {
+	if deps == nil {
+		return nil
+	}
+	return deps.Intercept
+}
+
+// depsApprovals exposes the console's pending-approval queue, so a campaign
+// blocking on an ask-rule wakes on the same operator decision as the chat
+// agent (one queue, one attribution).
+func depsApprovals(deps *V2Deps) policy.Approvals {
+	if deps == nil || deps.Approvals == nil {
+		return nil
+	}
+	return deps.Approvals
 }
 
 // evidenceSinkAdapter adapts the evidence verifier to the engine's
