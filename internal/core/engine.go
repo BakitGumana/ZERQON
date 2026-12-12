@@ -379,6 +379,10 @@ type Engine struct {
 	OOB      OOBRecorder     // optional out-of-band callback listener for all modules
 	ScanID   string
 
+	// lastRequests carries the most recent Run's scan-wide request count
+	// (TotalRequests); the bench rig reads it for requests-per-finding.
+	lastRequests int64
+
 	// Reasoning layer hooks (all optional; runners wire them in).
 	// Brain builds the per-scan target model between the discovery and
 	// attack waves (implemented by internal/brain to avoid an import
@@ -733,9 +737,15 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 		result.Status = "completed"
 	}
 	result.FinishedAt = now()
+	result.Requests = shared.TotalRequests()
+	e.lastRequests = shared.TotalRequests()
 	e.Bus.Publish(Event{Kind: EventScanFinish, ScanID: id, Message: result.Status})
 	return result, nil
 }
+
+// TotalRequests reports the request count of the most recent Run (0 before
+// the first run). The bench rig uses it for requests-per-finding.
+func (e *Engine) TotalRequests() int64 { return e.lastRequests }
 
 // queryHas reports whether the URL's query string carries the param name.
 func queryHas(rawURL, name string) bool {

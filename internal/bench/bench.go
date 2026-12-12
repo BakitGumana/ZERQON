@@ -54,25 +54,35 @@ type Case struct {
 
 // ClassScore is the measured outcome for one class.
 type ClassScore struct {
-	Class     string   `json:"class"`
-	Positive  int      `json:"positive"`  // labeled expectations
-	Recalled  int      `json:"recalled"`  // expectations the scan met
-	Missed    []Planted `json:"missed"`   // FN work order: what the scan failed to find
+	Class    string    `json:"class"`
+	Positive int       `json:"positive"` // labeled expectations
+	Recalled int       `json:"recalled"` // expectations the scan met
+	Missed   []Planted `json:"missed"`   // FN work order: what the scan failed to find
+}
+
+// NegativeScore is the measured outcome for one negative label.
+type NegativeScore struct {
+	Path    string `json:"path"`
+	Hit     bool   `json:"hit"` // a finding fired at this path (hard FP)
+	Module  string `json:"module,omitempty"`
+	Finding string `json:"finding,omitempty"`
 }
 
 // Report is the bench outcome for one case.
 type Report struct {
-	Case        string                 `json:"case"`
-	Target      string                 `json:"target"`
-	Mode        string                 `json:"mode"`
-	DurationSec float64                `json:"duration_seconds"`
-	Classes     []ClassScore           `json:"classes"`
-	Recall      float64                `json:"recall"`      // recalled / positives
-	Precision   float64                `json:"precision"`   // matched findings / total findings
-	Findings    int                    `json:"findings"`    // total findings reported
-	FN          []Planted              `json:"fn_work_order"`
-	Kills       map[string]int64       `json:"kill_counters"` // stage waterfall (H-16)
-	FPFindings  []map[string]string    `json:"fp_findings"`   // findings matching no positive label
+	Case        string              `json:"case"`
+	Target      string              `json:"target"`
+	Mode        string              `json:"mode"`
+	DurationSec float64             `json:"duration_seconds"`
+	Requests    int64               `json:"requests"`
+	Classes     []ClassScore        `json:"classes"`
+	Negatives   []NegativeScore     `json:"negatives"`
+	Recall      float64             `json:"recall"`    // recalled / positives
+	Precision   float64             `json:"precision"` // matched findings / total findings
+	Findings    int                 `json:"findings"`  // total findings reported
+	FN          []Planted           `json:"fn_work_order"`
+	Kills       map[string]int64    `json:"kill_counters"` // stage waterfall (H-16)
+	FPFindings  []map[string]string `json:"fp_findings"`   // findings matching no positive label
 }
 
 // LoadCases reads every *.json file in the corpus dir.
@@ -165,6 +175,7 @@ func RunCase(ctx context.Context, c Case, recallMode bool, timeout time.Duration
 		Target:      c.Target,
 		Mode:        string(settings.Mode),
 		DurationSec: time.Since(start).Seconds(),
+		Requests:    eng.TotalRequests(),
 		Findings:    len(findings),
 		Kills:       sink.KillCounters(),
 	}
@@ -210,12 +221,30 @@ func RunCase(ctx context.Context, c Case, recallMode bool, timeout time.Duration
 	for _, f := range findings {
 		if !matchesAnyPositive(findings, c.Planted, f) {
 			rep.FPFindings = append(rep.FPFindings, map[string]string{
-				"module": f.Module, "kind": kindOf(f), "asset": f.Asset, "title": f.Title,
+				"module": f.Module, "kind": kindOf(f), "asset": f.Asset,
+				"title": f.Title, "verdict": string(f.Verdict),
 			})
 		}
 	}
 	if len(findings) > 0 {
 		rep.Precision = float64(len(findings)-len(rep.FPFindings)) / float64(len(findings))
+	}
+	// Negatives: a hit is a finding whose probe URL lands on the negative
+	// path — the hard FP signal (a verifier that "kept silent" scores 0).
+	for _, p := range c.Planted {
+		if !p.Negative || p.Path == "" {
+			continue
+		}
+		ns := NegativeScore{Path: p.Path}
+		for _, f := range findings {
+			if strings.Contains(f.Asset, p.Path) || strings.Contains(probeURLOf(f), p.Path) {
+				ns.Hit = true
+				ns.Module = f.Module
+				ns.Finding = f.Title
+				break
+			}
+		}
+		rep.Negatives = append(rep.Negatives, ns)
 	}
 	return rep, nil
 }
@@ -290,9 +319,22 @@ func probeURLOf(f core.Finding) string {
 	return f.Asset
 }
 
+// BenchOutput is what WriteReport persists: per-case reports plus the
+// aggregate with its Wilson bounds.
+type BenchOutput struct {
+	GeneratedAt string    `json:"generated_at"`
+	Aggregate   Aggregate `json:"aggregate"`
+	Reports     []Report  `json:"reports"`
+}
+
 // WriteReport persists the JSON report.
-func WriteReport(path string, reports []Report) error {
-	b, err := json.MarshalIndent(reports, "", "  ")
+func WriteReport(path string, reports []Report, agg Aggregate) error {
+	out := BenchOutput{
+		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		Aggregate:   agg,
+		Reports:     reports,
+	}
+	b, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return err
 	}
