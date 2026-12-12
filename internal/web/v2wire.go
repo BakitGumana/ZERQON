@@ -53,6 +53,7 @@ func (s *Server) AttachV2(st *storage.Store, blobDir string) {
 		Traffic:   traffic.NewPostgresStore(db, traffic.NewBlobStore(blobDir)),
 		Intercept: interceptStore,
 		Approvals: policy.NewConsoleApprovals(approvalsSink{interceptStore}, approvalTimeout()),
+		Rewrites:  storage.NewRewritePostgresStore(db),
 		LLM:       llmStore,
 		Chat:      storage.NewChatPostgresStore(db),
 	}

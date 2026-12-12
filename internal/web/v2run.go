@@ -196,6 +196,9 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			// Governance (C): the campaign's browser tool rides the
 			// console's shared tab — the take-over acts on the SAME tab.
 			SharedBrowser: s.exposeSharedBrowser(),
+			// Governance (D3/D4): the operator's replay rewrite rules ride
+			// the workers' traffic_replay tool.
+			Rewrites: depsRewrites(deps),
 		})
 		if rerr != nil {
 			s.finishV2Run(job, "error", rerr.Error())
@@ -303,6 +306,14 @@ func depsEvidenceStore(deps *V2Deps) evidence.Store {
 		return nil
 	}
 	return deps.Evidence
+}
+
+// depsRewrites exposes the operator's rewrite-rule store to the campaign.
+func depsRewrites(deps *V2Deps) storage.RewriteStore {
+	if deps == nil {
+		return nil
+	}
+	return deps.Rewrites
 }
 
 // evidenceSinkAdapter adapts the evidence verifier to the engine's

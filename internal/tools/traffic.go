@@ -10,6 +10,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -168,13 +169,43 @@ func (t TrafficReplay) Run(ctx context.Context, env *Env, raw json.RawMessage) (
 	if gerr != nil {
 		return nil, gerr
 	}
-	respRaw, status, _, rerr := traffic.Replay(ctx, reqRaw)
-	if rerr != nil {
-		return nil, rerr
+
+	// Operator rewrite rules (D3/D4): applied here, at the worker's replay
+	// path. Without a loader the replay stays verbatim.
+	var rules []traffic.RewriteRule
+	var appliedNote string
+	if env.Rewrites != nil {
+		loaded, lerr := env.Rewrites(ctx)
+		if lerr != nil {
+			return nil, fmt.Errorf("traffic_replay: load rewrite rules: %w", lerr)
+		}
+		rules = loaded
 	}
+	var outcome *traffic.RewriteOutcome
+	var respRaw []byte
+	var status int
+	var rerr error
+	if len(rules) == 0 {
+		respRaw, status, _, rerr = traffic.Replay(ctx, reqRaw)
+	} else {
+		respRaw, status, _, outcome, rerr = traffic.ReplayWithRules(ctx, reqRaw, rules)
+		if errors.Is(rerr, traffic.ErrRewriteDropped) {
+			return &Result{
+				Summary: "replay refused: a drop rule matched",
+				Output:  []byte(strings.Join(outcome.Applied, "\n")),
+			}, nil
+		}
+		if rerr != nil {
+			return nil, rerr
+		}
+		if len(outcome.Applied) > 0 {
+			appliedNote = "\nrewrite rules applied:\n  " + strings.Join(outcome.Applied, "\n  ")
+		}
+	}
+
 	rec := &traffic.Record{ID: a.ID, Status: status}
 	out, _, summary := renderExchange(rec, nil, respRaw)
-	res := &Result{Summary: summary, Output: out, Status: status}
+	res := &Result{Summary: summary + appliedNote, Output: append([]byte(appliedNote+"\n"), out...), Status: status}
 	// The replayed exchange is recorded so diff_identity and evidence can
 	// cite it later.
 	if env.Traffic != nil {

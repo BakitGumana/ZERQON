@@ -77,6 +77,9 @@ type RuntimeConfig struct {
 	// console's take-over acts on the SAME tab the agent works in. Nil =
 	// per-call headless tabs (classic behavior).
 	SharedBrowser *browserfetch.SharedBrowser
+	// Rewrites (governance D3/D4): the operator's replay rewrite rules.
+	// Nil = the workers' replays stay verbatim.
+	Rewrites storage.RewriteStore
 }
 
 // V2LeaseDefault covers a full exploitation pass: the 2m phase-1 default
@@ -167,6 +170,24 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// The worker's proof + trace tools (B1/B2) ride the same stores the
 	// console and the engine read.
 	env.Graph = campaignGraph
+	if rc.Rewrites != nil {
+		rw := rc.Rewrites
+		env.Rewrites = func(ctx context.Context) ([]traffic.RewriteRule, error) {
+			rules, err := rw.ListRewrites(ctx)
+			if err != nil {
+				return nil, err
+			}
+			// Only enabled rules reach the tool; the store keeps the rest
+			// for the operator's CRUD.
+			enabled := make([]traffic.RewriteRule, 0, len(rules))
+			for _, r := range rules {
+				if r.Enabled {
+					enabled = append(enabled, r)
+				}
+			}
+			return enabled, nil
+		}
+	}
 	if rc.EvidenceStore != nil {
 		env.Evidence = evidence.NewVerifier(rc.EvidenceStore, trafficStore, campaignGraph)
 		// B3: ingest_scan_output proposes findings through the same

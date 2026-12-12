@@ -34,6 +34,9 @@ type V2Deps struct {
 	// (G1.1); Approvals is the pipeline-side approver sharing the same queue.
 	Intercept storage.InterceptStore
 	Approvals *policy.ConsoleApprovals
+	// Rewrites holds the operator's replay rewrite rules (D3/D4): applied
+	// by the traffic_replay tool, never by agents directly.
+	Rewrites storage.RewriteStore
 	// LLM holds the profile registry (G2.1): named provider endpoints with
 	// sealed keys, an active star and health probes.
 	LLM storage.LLMProfileStore

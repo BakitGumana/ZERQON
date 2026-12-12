@@ -64,6 +64,9 @@ type Env struct {
 	// lease. Nil = the tool launches per-call headless tabs (the classic
 	// stateless behavior).
 	SharedBrowser *browserfetch.SharedBrowser
+	// Rewrites (D3/D4) loads the operator's enabled replay rewrite rules
+	// for the traffic_replay tool. Nil = replays stay verbatim.
+	Rewrites func(ctx context.Context) ([]traffic.RewriteRule, error)
 }
 
 // Result is a tool's raw outcome (the pipeline frames it).

@@ -140,6 +140,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV2Retest(mux)
 	s.registerBrowser(mux)
 	s.registerHARImport(mux)
+	s.registerRewrites(mux)
 	s.registerLogs(mux)
 
 	// AI agent (phase 6a/6b): GET-only exploration loop; tier 2 adds write
