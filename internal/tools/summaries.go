@@ -10,8 +10,12 @@ type Summarizer interface {
 	Summary() string
 }
 
-func (h *HTTP) Summary() string        { return "send one raw HTTP request (any method, custom headers/body) to the gated target" }
+func (h *HTTP) Summary() string {
+	return "send one raw HTTP request (any method, custom headers/body) to the gated target"
+}
 func (w *WebFetch) Summary() string    { return "fetch a URL and return readable text (tags stripped)" }
 func (f *Files) Summary() string       { return "read, write and list files inside this task's directory" }
 func (a *AskOperator) Summary() string { return "ask the operator a question and wait for the answer" }
-func (b *Bash) Summary() string        { return "run a command array in the disposable worker container (sandboxed, no shell wrapping)" }
+func (b *Bash) Summary() string {
+	return "run a command array in the disposable worker container (sandboxed, no shell wrapping)"
+}

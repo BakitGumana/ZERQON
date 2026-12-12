@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
@@ -47,6 +49,11 @@ type Env struct {
 	// persisted). In-process request tools apply it; command-shaped tools
 	// never see it (secrets must not ride argv).
 	Session *SessionCreds
+	// Evidence (B1) lets the worker bind proof to its findings; Graph (B2)
+	// gives the worker trace memory over its peers. Both may be nil — the
+	// traffic tools report honestly when their store is absent.
+	Evidence *evidence.Verifier
+	Graph    *graph.Service
 }
 
 // Result is a tool's raw outcome (the pipeline frames it).
@@ -131,7 +138,7 @@ func (r *Registry) Count() int { return len(r.order) }
 // matches what a task can actually call.
 func Standard() (*Registry, error) {
 	r := New()
-	for _, t := range []Tool{NewHTTP(), &WebFetch{}, &Files{}, &AskOperator{}, &Bash{}} {
+	for _, t := range []Tool{NewHTTP(), &WebFetch{}, &Files{}, &AskOperator{}, &WebSearch{}, &Bash{}} {
 		inProcess := true
 		if _, isBash := t.(*Bash); isBash {
 			inProcess = false // command-shaped: always the sandbox (invariant 8)

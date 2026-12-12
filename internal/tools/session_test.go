@@ -37,7 +37,7 @@ func TestSessionInjectsIntoHTTP(t *testing.T) {
 	}}
 	h := &HTTP{}
 	res, err := h.Run(context.Background(), env, json.RawMessage(
-		`{"method":"GET","url":"` + srv.URL + `"}`))
+		`{"method":"GET","url":"`+srv.URL+`"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestSessionNeverOverridesExplicitHeaders(t *testing.T) {
 	env := &Env{Session: &SessionCreds{CookieA: "sid=primary", Bearer: "primary-tok"}}
 	h := &HTTP{}
 	_, err := h.Run(context.Background(), env, json.RawMessage(
-		`{"method":"GET","url":"` + srv.URL + `","headers":{"Cookie":"sid=role-b"}}`))
+		`{"method":"GET","url":"`+srv.URL+`","headers":{"Cookie":"sid=role-b"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

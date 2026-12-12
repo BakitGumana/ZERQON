@@ -50,9 +50,9 @@ type webSearchArgs struct {
 // result extraction: DDG's html endpoint renders results as
 // <a class="result__a" href="...">title</a>. One bounded regex, capped.
 var (
-	ddgLinkRE = regexp.MustCompile(`(?s)<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>`)
-	ddgJunkRE = regexp.MustCompile(`<[^>]+>`)
-	maxResults = 8
+	ddgLinkRE     = regexp.MustCompile(`(?s)<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>`)
+	ddgJunkRE     = regexp.MustCompile(`<[^>]+>`)
+	maxResults    = 8
 	searchTimeout = 15 * time.Second
 )
 

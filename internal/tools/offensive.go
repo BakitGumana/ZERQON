@@ -85,6 +85,19 @@ func Offensive() (*Registry, error) {
 	if err := r.Register(&Proxy{}, true); err != nil {
 		return nil, err
 	}
+	// Traffic + evidence + trace memory (B1/B2): the worker can read what
+	// the task captured, replay it, bind proof to findings, diff exchanges
+	// and search its peers' traces. Each tool declares its own risk
+	// (replay = network, binding = write, the rest read).
+	for _, t := range []Tool{
+		TrafficSearch{}, TrafficGet{}, TrafficBlob{}, TrafficReplay{},
+		BindFindingTraffic{}, GetFindingTraffic{}, DiffIdentity{},
+		ListWorkerTraces{}, SearchWorkerTraces{},
+	} {
+		if err := r.Register(t, true); err != nil {
+			return nil, err
+		}
+	}
 	// Scratchpads (phase 3): notes, todo, threat_model, coverage. All
 	// task-dir only, RiskRead — usable in read-only runs.
 	for _, t := range []Tool{&Notes{}, &Todo{}, &ThreatModel{}, &Coverage{}} {

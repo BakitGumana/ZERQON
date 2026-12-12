@@ -19,6 +19,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/egress"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/exploiter"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
@@ -52,11 +53,15 @@ type RuntimeConfig struct {
 	// store (verified). Nil = in-memory graph, no sink.
 	Graph    *graph.Service
 	Findings FindingSink
-	TaskID   string        // optional: reuse an existing scan id
-	Budget   int64         // optional: task token budget (0 = default)
-	Lease    time.Duration // optional: intent lease (0 = 2h — a full pass outlives the 2m default)
-	NoSpawn  bool          // optional: refuse child agents in passes
-	Role     string        // optional: mission flavor for passes
+	// EvidenceStore (optional) lets the workers' tools bind proof to
+	// findings and read the finding-evidence rows. The console passes its
+	// Postgres-backed store; nil = the bind/get tools report honestly.
+	EvidenceStore evidence.Store
+	TaskID        string        // optional: reuse an existing scan id
+	Budget        int64         // optional: task token budget (0 = default)
+	Lease         time.Duration // optional: intent lease (0 = 2h — a full pass outlives the 2m default)
+	NoSpawn       bool          // optional: refuse child agents in passes
+	Role          string        // optional: mission flavor for passes
 
 	// Governance (gap-closure A1). Rules come from the console's
 	// interception store when Intercept is wired; Approvals overrides the
@@ -152,6 +157,12 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	campaignGraph := rc.Graph
 	if campaignGraph == nil {
 		campaignGraph = graph.New(graph.NewMemoryStore())
+	}
+	// The worker's proof + trace tools (B1/B2) ride the same stores the
+	// console and the engine read.
+	env.Graph = campaignGraph
+	if rc.EvidenceStore != nil {
+		env.Evidence = evidence.NewVerifier(rc.EvidenceStore, trafficStore, campaignGraph)
 	}
 
 	// Governance (A1): rules, approvals, budget gate and the decision trace

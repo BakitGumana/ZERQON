@@ -190,6 +190,9 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			Intercept: depsIntercept(deps),
 			Approvals: depsApprovals(deps),
 			Turbo:     body.Turbo,
+			// The workers' proof tools (B1) bind to the same evidence store
+			// the console reads.
+			EvidenceStore: depsEvidenceStore(deps),
 		})
 		if rerr != nil {
 			s.finishV2Run(job, "error", rerr.Error())
@@ -288,6 +291,15 @@ func depsApprovals(deps *V2Deps) policy.Approvals {
 		return nil
 	}
 	return deps.Approvals
+}
+
+// depsEvidenceStore exposes the console's evidence store so the workers'
+// bind/get tools operate on the same proof the findings panel reads.
+func depsEvidenceStore(deps *V2Deps) evidence.Store {
+	if deps == nil {
+		return nil
+	}
+	return deps.Evidence
 }
 
 // evidenceSinkAdapter adapts the evidence verifier to the engine's

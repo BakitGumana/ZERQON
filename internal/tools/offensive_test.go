@@ -13,9 +13,10 @@ func TestOffensiveRegistryShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("offensive: %v", err)
 	}
-	// standard set (5) + 7 passthrough offensive + browser + proxy + 4 scratchpads
-	if reg.Count() != 18 {
-		t.Fatalf("registry has %d tools, want 18", reg.Count())
+	// standard set (6, web_search included) + 7 passthrough offensive +
+	// browser + proxy + 4 scratchpads + 9 traffic/evidence/trace tools
+	if reg.Count() != 28 {
+		t.Fatalf("registry has %d tools, want 28", reg.Count())
 	}
 	for _, name := range []string{"port_scan", "vuln_scan", "sub_enum", "http_probe", "dir_fuzz", "sqli", "sast"} {
 		entry, ok := reg.Get(name)
@@ -86,7 +87,9 @@ func TestPassthroughIsNotAnArgvBuilder(t *testing.T) {
 	// the model writes its own argv now; the tools just carry catalog
 	// identity and risk grades.
 	var t2 Tool = &Passthrough{name: "x"}
-	if _, ok := t2.(interface{ BuildCommand(json.RawMessage) ([]string, string, error) }); ok {
+	if _, ok := t2.(interface {
+		BuildCommand(json.RawMessage) ([]string, string, error)
+	}); ok {
 		t.Fatal("passthrough must not build argv")
 	}
 }
@@ -105,7 +108,7 @@ func TestPassthroughRiskGradesStayHonest(t *testing.T) {
 
 func TestOffensiveIncludesStandardTools(t *testing.T) {
 	reg, _ := Offensive()
-	for _, name := range []string{"http", "webfetch", "files", "ask_operator", "bash"} {
+	for _, name := range []string{"http", "webfetch", "files", "ask_operator", "web_search", "bash"} {
 		if _, ok := reg.Get(name); !ok {
 			t.Fatalf("standard tool %s missing from the offensive registry", name)
 		}

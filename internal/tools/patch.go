@@ -118,7 +118,7 @@ func taskPath(dir, rel string) (string, error) {
 
 type hunk struct {
 	oldStart, oldCount int
-	lines []string // ' ' context, '-' old, '+' new
+	lines              []string // ' ' context, '-' old, '+' new
 }
 
 type filePatch struct {
@@ -201,7 +201,7 @@ func parseHunkHeader(line string) (hunk, error) {
 	if len(fields) < 2 {
 		return hn, fmt.Errorf("bad hunk header %q", truncateStr(line, 40))
 	}
-	 parseCounts := func(s string) (int, int, error) {
+	parseCounts := func(s string) (int, int, error) {
 		s = strings.TrimPrefix(s, "-")
 		s = strings.TrimPrefix(s, "+")
 		if s == "" {
