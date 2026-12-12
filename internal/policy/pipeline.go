@@ -5,8 +5,10 @@ package policy
 // Execute; there is deliberately no other entry point to the sandbox.
 //
 // Operator decision (2026-12): the target and scope gates were REMOVED by
-// request — the exploiter tier runs without host restrictions, and worker
-// egress is the Docker bridge (see sandbox.PolicyRunner). What still gates
+// request — the exploiter tier runs without host restrictions. Governance
+// A2 restored enforced egress differently: workers ride a task-internal
+// docker network whose only exit is the allowlisted, DNS-pinning, audited
+// proxy sidecar (see sandbox.PolicyRunner.EnforceEgress). What still gates
 // every call: budget, interception rules + approvals (deny-closed), the
 // sandbox boundary, the audit trace, and the untrusted frame. Git history
 // (this comment's parent) holds the removed gates if posture changes back.

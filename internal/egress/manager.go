@@ -1,0 +1,340 @@
+package egress
+
+// The manager turns the proxy into a per-task boundary (governance A2): an
+// internal Docker network that has NO route to the outside, plus a proxy
+// sidecar attached to that network AND to the default bridge. The worker can
+// only reach the proxy; the proxy dials only allowlisted hosts with DNS
+// pinned. Every decision lands in the task's audit file.
+//
+// Unlike the env-var proxy of the old NetAllowlist case, this cannot be
+// walked around: the worker's network has no external gateway at all, so a
+// tool that ignores HTTP_PROXY has nothing to ignore it with.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Default image / naming. The sidecar image is built once from
+// containers/egress (see EnsureImage).
+const (
+	DefaultImage    = "zerqon-egress-proxy:dev"
+	defaultPort     = "8790"
+	networkPrefix   = "zerqon-task-"
+	proxyPrefix     = "zerqon-egress-"
+	containerPrefix = "zerqon"
+)
+
+// ErrNoImage is returned when the sidecar image is missing and could not be
+// built. The caller decides the posture (fail or fall back with a warning).
+var ErrNoImage = errors.New("egress: sidecar image missing (docker build -t " + DefaultImage + " -f containers/egress/Dockerfile .) or set ZERQON_WORKER_NET=open")
+
+// CLIRunner is the docker-command seam (tests fake it).
+type CLIRunner interface {
+	// Output runs the docker CLI and returns combined output.
+	Output(ctx context.Context, args ...string) ([]byte, error)
+}
+
+type cliRunner struct{ bin string }
+
+func (c cliRunner) Output(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, c.bin, args...)
+	return cmd.CombinedOutput()
+}
+
+// NewCLIRunner returns the docker-CLI runner ("docker").
+func NewCLIRunner() CLIRunner { return cliRunner{bin: "docker"} }
+
+// Manager owns per-task egress boundaries.
+type Manager struct {
+	Bin     string // docker binary override (tests)
+	Image   string // default zerqon-egress-proxy:dev
+	Runner  CLIRunner
+	AuditFn func(taskID string) (string, error) // audit file path; default data/sandbox/audit/<id>/egress.jsonl
+
+	mu    sync.Mutex
+	live  map[string]*Task
+	image bool // image verified this process
+}
+
+// NewManager builds a manager with docker-CLI defaults.
+func NewManager() *Manager {
+	return &Manager{Image: DefaultImage, Runner: NewCLIRunner()}
+}
+
+// Task is one live egress boundary.
+type Task struct {
+	ID      string
+	Network string // docker network name
+	Proxy   string // sidecar container name
+	Addr    string // worker-visible proxy URL
+	audit   *Audit
+	mgr     *Manager
+}
+
+// AllowlistForTarget seeds the task's allowlist: the target host itself and
+// its subdomains. Everything else is denied and audited until an operator
+// widens it.
+func AllowlistForTarget(target string) []string {
+	host := strings.ToLower(strings.TrimSpace(target))
+	host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
+	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+		host = host[:i]
+	}
+	if i := strings.LastIndex(host, "@"); i >= 0 { // strip user@host
+		host = host[i+1:]
+	}
+	if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host[i:], "]") { // strip port
+		host = host[:i]
+	}
+	if host == "" {
+		return nil
+	}
+	return []string{host, "*." + host}
+}
+
+// Start brings up the task's boundary: internal network + proxy sidecar.
+// It is idempotent per task — a second Start returns the live Task.
+func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) (*Task, error) {
+	m.mu.Lock()
+	if m.live == nil {
+		m.live = map[string]*Task{}
+	}
+	if t, ok := m.live[taskID]; ok {
+		m.mu.Unlock()
+		return t, nil
+	}
+	runner := m.Runner
+	if runner == nil {
+		runner = NewCLIRunner()
+	}
+	image := m.Image
+	if image == "" {
+		image = DefaultImage
+	}
+	m.mu.Unlock()
+
+	if err := m.EnsureImage(ctx); err != nil {
+		return nil, err
+	}
+
+	short := shortID(taskID)
+	network := networkPrefix + short
+	proxy := proxyPrefix + short
+
+	// Internal network: create if missing (idempotent across resumes).
+	if _, err := runner.Output(ctx, "network", "inspect", network); err != nil {
+		if _, cerr := runner.Output(ctx, "network", "create",
+			"--internal",
+			"--label", "zerqon.task="+taskID,
+			network); cerr != nil {
+			return nil, fmt.Errorf("egress: create internal network %s: %v", network, cerr)
+		}
+	}
+
+	auditPath, err := m.auditPath(taskID)
+	if err != nil {
+		return nil, err
+	}
+	audit, err := OpenAudit(auditPath)
+	if err != nil {
+		return nil, fmt.Errorf("egress: open audit file: %w", err)
+	}
+
+	// A stale sidecar from a crashed run must not block the port binding.
+	_, _ = runner.Output(ctx, "rm", "-f", proxy)
+	if out, err := runner.Output(ctx, "run", "-d",
+		"--name", proxy,
+		"--label", "zerqon.task="+taskID,
+		"--network", network,
+		"-v", auditDir(auditPath)+":/audit",
+		"-e", "ZERQON_EGRESS_ALLOW="+strings.Join(allowlist, ","),
+		image,
+		"-addr", ":"+defaultPort,
+		"-audit", "/audit/egress.jsonl",
+	); err != nil {
+		audit.Close()
+		return nil, fmt.Errorf("egress: start proxy sidecar: %v: %s", err, tail(out))
+	}
+	// Dual-attach: the sidecar ALSO rides the default bridge, giving it a
+	// default route and working upstream DNS (an internal-only network has
+	// neither — observed live: "lookup ... server misbehaving"). The worker
+	// stays internal-only; every proxy dial is still allowlist-gated and
+	// DNS-pinned, so the bridge route belongs to the proxy, not the task.
+	if _, err := runner.Output(ctx, "network", "connect", "bridge", proxy); err != nil {
+		_, _ = runner.Output(ctx, "rm", "-f", proxy)
+		audit.Close()
+		return nil, fmt.Errorf("egress: attach sidecar to the bridge: %v", err)
+	}
+
+	// Readiness: the proxy answers /healthz inside its own container.
+	deadline := time.Now().Add(15 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		if _, err := runner.Output(ctx, "exec", proxy, "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:"+defaultPort+"/healthz"); err == nil {
+			ready = true
+			break
+		}
+		select {
+		case <-ctx.Done():
+			_, _ = runner.Output(context.WithoutCancel(ctx), "rm", "-f", proxy)
+			audit.Close()
+			return nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	if !ready {
+		_, _ = runner.Output(context.WithoutCancel(ctx), "rm", "-f", proxy)
+		audit.Close()
+		return nil, fmt.Errorf("egress: proxy sidecar never became ready")
+	}
+
+	t := &Task{
+		ID: taskID, Network: network, Proxy: proxy,
+		Addr:  "http://" + proxy + ":" + defaultPort,
+		audit: audit, mgr: m,
+	}
+	m.mu.Lock()
+	if existing, ok := m.live[taskID]; ok { // a concurrent Start won
+		m.mu.Unlock()
+		t.close(runner, false)
+		return existing, nil
+	}
+	m.live[taskID] = t
+	m.mu.Unlock()
+	return t, nil
+}
+
+// Close tears the task's sidecar down and removes the network. Best effort:
+// every failure is reported but never panics.
+func (m *Manager) Close(taskID string) {
+	m.mu.Lock()
+	t := m.live[taskID]
+	delete(m.live, taskID)
+	runner := m.Runner
+	if runner == nil {
+		runner = NewCLIRunner()
+	}
+	m.mu.Unlock()
+	if t == nil {
+		return
+	}
+	t.close(runner, true)
+}
+
+// Sweep force-removes every container and network labeled for the task —
+// the kill switch for a crashed or refused run.
+func (m *Manager) Sweep(ctx context.Context, taskID string) []string {
+	runner := m.Runner
+	if runner == nil {
+		runner = NewCLIRunner()
+	}
+	var removed []string
+	if out, err := runner.Output(ctx, "ps", "-aq", "--filter", "label=zerqon.task="+taskID); err == nil {
+		for _, id := range strings.Fields(string(out)) {
+			_, _ = runner.Output(ctx, "rm", "-f", id)
+			removed = append(removed, id)
+		}
+	}
+	short := shortID(taskID)
+	if _, err := runner.Output(ctx, "network", "rm", networkPrefix+short); err == nil {
+		removed = append(removed, networkPrefix+short)
+	}
+	return removed
+}
+
+func (t *Task) close(runner CLIRunner, removeNetwork bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, _ = runner.Output(ctx, "rm", "-f", t.Proxy)
+	if removeNetwork {
+		_, _ = runner.Output(ctx, "network", "rm", t.Network)
+	}
+	_ = t.audit.Close()
+}
+
+// EnsureImage verifies the sidecar image exists, building it from
+// containers/egress once if it does not.
+func (m *Manager) EnsureImage(ctx context.Context) error {
+	m.mu.Lock()
+	if m.image {
+		m.mu.Unlock()
+		return nil
+	}
+	runner := m.Runner
+	if runner == nil {
+		runner = NewCLIRunner()
+	}
+	image := m.Image
+	if image == "" {
+		image = DefaultImage
+	}
+	m.mu.Unlock()
+
+	if _, err := runner.Output(ctx, "image", "inspect", image); err == nil {
+		m.mu.Lock()
+		m.image = true
+		m.mu.Unlock()
+		return nil
+	}
+	// Build from the repo root (the panel's working directory).
+	buildCtx := strings.TrimSpace(os.Getenv("ZERQON_EGRESS_BUILDCTX"))
+	if buildCtx == "" {
+		buildCtx = "."
+	}
+	out, err := runner.Output(ctx, "build", "-q", "-t", image, "-f", "containers/egress/Dockerfile", buildCtx)
+	if err != nil {
+		return ErrNoImage
+	}
+	_ = out
+	m.mu.Lock()
+	m.image = true
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Manager) auditPath(taskID string) (string, error) {
+	fn := m.AuditFn
+	if fn == nil {
+		fn = func(id string) (string, error) {
+			return filepath.Join("data", "sandbox", "audit", id, "egress.jsonl"), nil
+		}
+	}
+	return fn(taskID)
+}
+
+func auditDir(path string) string {
+	return filepath.Dir(path)
+}
+
+// shortID keeps docker names short and DNS-safe.
+func shortID(id string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(id) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+		if b.Len() >= 12 {
+			break
+		}
+	}
+	if b.Len() == 0 {
+		return "task"
+	}
+	return b.String()
+}
+
+func tail(out []byte) string {
+	s := strings.TrimSpace(string(out))
+	if len(s) > 200 {
+		return s[len(s)-200:]
+	}
+	return s
+}

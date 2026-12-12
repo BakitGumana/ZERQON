@@ -17,6 +17,7 @@ import (
 	"fmt"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
@@ -87,4 +88,25 @@ func BudgetsFor(taskID string, cfg Config) *policy.BudgetGate {
 	b := policy.NewBudgetGate()
 	b.Set(taskID, cfg.TaskBudget, int64(cfg.TaskTurns), cfg.WrapUpReserve)
 	return b
+}
+
+// campaignWarnings surfaces posture downgrades (e.g. the egress sidecar
+// being unavailable) as graph traces: a silently degraded run is not a
+// warning, it's a bug in the visibility.
+type campaignWarnings struct {
+	graph  *graph.Service
+	taskID string
+}
+
+func (w *campaignWarnings) warn(msg string) {
+	if w == nil || w.graph == nil {
+		return
+	}
+	payload, err := json.Marshal(map[string]string{"detail": msg})
+	if err != nil {
+		payload = []byte(`{}`)
+	}
+	_ = w.graph.AddTrace(context.Background(), &core.Trace{
+		TaskID: w.taskID, Role: "system", Kind: "posture_warning", Payload: payload,
+	})
 }

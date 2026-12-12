@@ -22,6 +22,9 @@ type Proxy struct {
 	Allowlist []string
 	// Resolver overrides DNS (tests). Default: net.DefaultResolver.
 	Resolver func(ctx context.Context, host string) ([]net.IP, error)
+	// Audit receives one line per decision (allow, deny, dial error).
+	// Nil = no audit file (tests); Violations still records denies.
+	Audit *Audit
 
 	mu         sync.Mutex
 	pinned     map[string][]net.IP // host -> the addresses we will ever dial
@@ -31,6 +34,23 @@ type Proxy struct {
 // NewProxy builds the proxy.
 func NewProxy(allowlist []string) *Proxy {
 	return &Proxy{Allowlist: allowlist, pinned: map[string][]net.IP{}}
+}
+
+// AddAllowed appends an allowlist entry at runtime (an operator approval
+// arriving mid-task). It never shrinks the list.
+func (p *Proxy) AddAllowed(entry string) {
+	entry = strings.ToLower(strings.TrimSpace(entry))
+	if entry == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, have := range p.Allowlist {
+		if strings.EqualFold(have, entry) {
+			return
+		}
+	}
+	p.Allowlist = append(p.Allowlist, entry)
 }
 
 // Violations returns recorded allowlist/pinning violations (audit trail).
@@ -44,6 +64,13 @@ func (p *Proxy) record(v string) {
 	p.mu.Lock()
 	p.violations = append(p.violations, v)
 	p.mu.Unlock()
+}
+
+// audit writes one decision line (nil-safe).
+func (p *Proxy) audit(e AuditEntry) {
+	if p.Audit != nil {
+		p.Audit.Log(e)
+	}
 }
 
 // Allowed reports whether host matches the allowlist.
@@ -147,10 +174,17 @@ func (p *Proxy) DialPinned(ctx context.Context, network, addr string) (net.Conn,
 }
 
 // ServeHTTP handles CONNECT (tunnel to allowed host:port) and absolute-form
-// plain HTTP, both through DialPinned.
+// plain HTTP, both through DialPinned. A direct request for /healthz (URL
+// without authority — i.e. TO the proxy, not THROUGH it) answers 200 so the
+// manager can wait for readiness.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodConnect {
 		p.handleConnect(w, r)
+		return
+	}
+	if r.URL.Host == "" && r.URL.Path == "/healthz" {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
 		return
 	}
 	p.handlePlain(w, r)
@@ -159,14 +193,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if !p.Allowed(r.Host) {
 		p.record("CONNECT to non-allowlisted host " + r.Host)
+		p.audit(AuditEntry{Kind: "deny", Host: r.Host, Detail: "not on allowlist"})
 		http.Error(w, "egress: host not allowed", http.StatusForbidden)
 		return
 	}
 	conn, err := p.DialPinned(r.Context(), "tcp", r.Host)
 	if err != nil {
+		p.audit(AuditEntry{Kind: "error", Host: r.Host, Detail: err.Error()})
 		http.Error(w, "egress: "+err.Error(), http.StatusForbidden)
 		return
 	}
+	p.audit(AuditEntry{Kind: "allow", Host: r.Host, Detail: "connect tunnel"})
 	defer conn.Close()
 	hj, ok := w.(http.Hijacker)
 	if !ok {
@@ -192,6 +229,12 @@ func (p *Proxy) handlePlain(w http.ResponseWriter, r *http.Request) {
 	}
 	if !p.Allowed(r.URL.Host) {
 		p.record("GET to non-allowlisted host " + r.URL.Host)
+		host, port, _ := net.SplitHostPort(r.URL.Host)
+		if port == "" {
+			host = r.URL.Host
+			port = "80"
+		}
+		p.audit(AuditEntry{Kind: "deny", Host: host, Port: port, Detail: "not on allowlist"})
 		http.Error(w, "egress: host not allowed", http.StatusForbidden)
 		return
 	}
@@ -205,9 +248,11 @@ func (p *Proxy) handlePlain(w http.ResponseWriter, r *http.Request) {
 	out.URL.Scheme = "http"
 	resp, err := (&http.Client{Transport: tr, Timeout: 60 * time.Second}).Do(out)
 	if err != nil {
+		p.audit(AuditEntry{Kind: "error", Host: r.URL.Host, Detail: err.Error()})
 		http.Error(w, "egress: "+err.Error(), http.StatusBadGateway)
 		return
 	}
+	p.audit(AuditEntry{Kind: "allow", Host: r.URL.Host, Detail: "plain http"})
 	defer resp.Body.Close()
 	for k, vv := range resp.Header {
 		for _, v := range vv {

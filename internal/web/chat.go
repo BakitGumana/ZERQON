@@ -305,12 +305,17 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		}
 	}
 
+	chatRunner := sandbox.PolicyRunnerFromEnv()
+	// Chat has no fixed target, so no allowlist can be derived (A2): the
+	// operator IS the boundary here, and the posture is explicit rather
+	// than an accident of the env default.
+	chatRunner.Net = sandbox.NetOpen
 	pipe, err := policy.New(policy.Options{
 		// chat has no fixed target: the empty host gate allows every host,
 		// the operator's scope rules and approvals stay in charge. TaskID
 		// stays empty too: chat traffic is recorded with a NULL task (0007),
 		// never attributed to a task that does not exist.
-		Sandbox:   sandbox.PolicyRunnerFromEnv(),
+		Sandbox:   chatRunner,
 		InProcess: &tools.InProcessRunner{Reg: reg, Env: &tools.Env{Traffic: deps.Traffic, Operator: deps.Approvals}},
 		Rules:     policy.NewRules(rules, nil),
 		Approvals: deps.Approvals,

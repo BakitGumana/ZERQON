@@ -50,8 +50,10 @@ type Spec struct {
 	Timeout   time.Duration
 	Net       NetMode
 	ProxyAddr string // egress proxy for NetAllowlist
+	Network   string // docker network for NetAllowlist (the task's internal network)
 	Mounts    []Mount
 	User      string // e.g. "65534:65534"; empty = backend default (non-root)
+	Labels    map[string]string
 }
 
 // Result is what a backend returns.

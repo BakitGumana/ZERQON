@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/egress"
 	"github.com/IloveSinigang666/zerqon/internal/exploiter"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
@@ -185,6 +186,16 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Image:    sandbox.WorkerImageFromEnv(),
 		Net:      sandbox.WorkerNetFromEnv(),
 	}
+	// Enforced egress (A2): the campaign's workers get a task-internal
+	// network whose only exit is the allowlisted, DNS-pinning, audited
+	// proxy sidecar. Target + its subdomains are seeded; anything else is
+	// denied, audited, and visible in the console's egress view.
+	egressAllowlist := egress.AllowlistForTarget(rc.Target)
+	if err := runner.EnforceEgress(ctx, taskID, egressAllowlist); err != nil {
+		return nil, nil, fmt.Errorf("orchestrator: egress boundary: %w", err)
+	}
+	warnSink := &campaignWarnings{graph: campaignGraph, taskID: taskID}
+	runner.Warn = warnSink.warn
 	pipe, err := policy.New(policy.Options{
 		Sandbox:       runner,
 		InProcess:     &tools.InProcessRunner{Reg: reg, Env: env},
@@ -243,6 +254,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Planner:  planner,
 		Workers:  []Worker{worker},
 		Findings: rc.Findings,
+		Cleanup:  runner.CloseEgress,
 	})
 	if err != nil {
 		return nil, nil, err

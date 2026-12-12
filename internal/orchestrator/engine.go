@@ -216,6 +216,10 @@ type Deps struct {
 	Workers  []Worker
 	Tools    ToolRunner
 	Findings FindingSink
+	// Cleanup runs exactly once when the engine reaches a terminal state,
+	// whatever the path (goal proved, budget, error, cancel). The runtime
+	// assembler uses it to tear down the task's egress boundary.
+	Cleanup func()
 }
 
 // Engine owns the planner/worker lifecycle for one task.
@@ -1042,6 +1046,9 @@ func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
 		}
 		if cancel != nil {
 			cancel()
+		}
+		if e.deps.Cleanup != nil {
+			e.deps.Cleanup()
 		}
 		close(e.done)
 	})

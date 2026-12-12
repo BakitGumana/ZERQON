@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+// (strings is used by runArgs/ProxyHost)
+
 // Docker runs specs with `docker run --rm`. The container is always
 // ephemeral, always capability-dropped, and gets only the sealed env.
 type Docker struct {
@@ -69,55 +71,7 @@ func (d *Docker) Exec(ctx context.Context, spec *Spec) (*Result, error) {
 		return nil, fmt.Errorf("sandbox: no image for exec")
 	}
 
-	args := []string{"run", "--rm",
-		"--cap-drop", "ALL",
-		"--security-opt", "no-new-privileges",
-		"--pids-limit", "256",
-		"--read-only",
-		"--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
-	}
-	if spec.User != "" {
-		args = append(args, "--user", spec.User)
-	}
-	if d.Memory != "" {
-		args = append(args, "--memory", d.Memory)
-	}
-	if d.CPUs != "" {
-		args = append(args, "--cpus", d.CPUs)
-	}
-	switch spec.Net {
-	case NetNone:
-		args = append(args, "--network", "none")
-	case NetAllowlist:
-		// Egress flows only through the task's egress proxy: the container
-		// gets the proxy injected as env and nothing else. The proxy itself
-		// enforces the allowlist + DNS pinning; if it is unreachable, egress
-		// fails closed.
-		args = append(args,
-			"-e", "HTTP_PROXY="+spec.ProxyAddr,
-			"-e", "HTTPS_PROXY="+spec.ProxyAddr,
-			"-e", "NO_PROXY=localhost,127.0.0.1")
-	case NetOpen:
-		// Operator decision (2026-12): workers ride the default Docker
-		// bridge — no network flags. The egress allowlist proxy remains
-		// available (NetAllowlist + cmd/zerqon-egress-proxy) for operators
-		// who want it back.
-	}
-	for k, v := range spec.Env {
-		args = append(args, "-e", k+"="+v)
-	}
-	for _, m := range spec.Mounts {
-		suffix := ""
-		if m.ReadOnly {
-			suffix = ":ro"
-		}
-		args = append(args, "-v", m.Host+":"+m.Container+suffix)
-	}
-	if spec.WorkDir != "" {
-		args = append(args, "-w", spec.WorkDir)
-	}
-	args = append(args, image)
-	args = append(args, spec.Argv...)
+	args := d.runArgs(spec, image)
 
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, d.bin(), args...)
@@ -143,6 +97,72 @@ func (d *Docker) Exec(ctx context.Context, spec *Spec) (*Result, error) {
 		return res, nil
 	}
 	return nil, fmt.Errorf("sandbox: docker run: %w", err)
+}
+
+// runArgs assembles the `docker run` argument vector. Pure, so the hardening
+// flags are unit-testable without a daemon.
+func (d *Docker) runArgs(spec *Spec, image string) []string {
+	args := []string{"run", "--rm",
+		"--cap-drop", "ALL",
+		"--security-opt", "no-new-privileges",
+		"--pids-limit", "256",
+		"--read-only",
+		"--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+	}
+	if spec.User != "" {
+		args = append(args, "--user", spec.User)
+	}
+	if d.Memory != "" {
+		args = append(args, "--memory", d.Memory)
+	}
+	if d.CPUs != "" {
+		args = append(args, "--cpus", d.CPUs)
+	}
+	switch spec.Net {
+	case NetNone:
+		args = append(args, "--network", "none")
+	case NetAllowlist:
+		// Enforced egress (A2): the worker rides the task's INTERNAL docker
+		// network — no gateway, no DNS to the outside — and reaches the
+		// outside world only through the proxy sidecar, which enforces the
+		// allowlist + DNS pinning and writes the audit file. A tool that
+		// ignores HTTP_PROXY still has no route out.
+		args = append(args, "--network", spec.Network)
+		args = append(args,
+			"-e", "HTTP_PROXY="+spec.ProxyAddr,
+			"-e", "HTTPS_PROXY="+spec.ProxyAddr,
+			"-e", "NO_PROXY=localhost,127.0.0.1,"+spec.ProxyHost())
+	case NetOpen:
+		// Dev escape hatch (ZERQON_WORKER_NET=open): the worker rides the
+		// default Docker bridge with no proxy. Loudly warned by the runner.
+	}
+	for k, v := range spec.Env {
+		args = append(args, "-e", k+"="+v)
+	}
+	for _, m := range spec.Mounts {
+		suffix := ""
+		if m.ReadOnly {
+			suffix = ":ro"
+		}
+		args = append(args, "-v", m.Host+":"+m.Container+suffix)
+	}
+	if spec.WorkDir != "" {
+		args = append(args, "-w", spec.WorkDir)
+	}
+	for k, v := range spec.Labels {
+		args = append(args, "--label", k+"="+v)
+	}
+	args = append(args, image)
+	args = append(args, spec.Argv...)
+	return args
+}
+
+// ProxyHost is the proxy address without the scheme (NO_PROXY form).
+func (s *Spec) ProxyHost() string {
+	addr := s.ProxyAddr
+	addr = strings.TrimPrefix(addr, "http://")
+	addr = strings.TrimPrefix(addr, "https://")
+	return addr
 }
 
 func asExit(err error, target **exec.ExitError) bool {
