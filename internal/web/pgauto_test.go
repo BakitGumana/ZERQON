@@ -55,9 +55,9 @@ func newTestAutor(run cmdRunner, out io.Writer) *PGAutor {
 
 func TestPGAutoEnvGates(t *testing.T) {
 	cases := []struct {
-		db, auto      string
-		wantWanted    bool
-		wantAutoOn    bool
+		db, auto   string
+		wantWanted bool
+		wantAutoOn bool
 	}{
 		{"", "", true, true},
 		{"postgres", "", true, true},

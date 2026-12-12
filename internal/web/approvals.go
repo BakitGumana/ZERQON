@@ -54,8 +54,17 @@ func (s *Server) registerApprovals(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/intercept/rules", s.v2CreateRule)
 	mux.HandleFunc("PATCH /api/v2/intercept/rules/{id}", s.v2UpdateRule)
 	mux.HandleFunc("DELETE /api/v2/intercept/rules/{id}", s.v2DeleteRule)
+	mux.HandleFunc("GET /api/v2/intercept/denylist", s.v2Denylist)
 	mux.HandleFunc("GET /api/v2/approvals", s.v2ListApprovals)
 	mux.HandleFunc("POST /api/v2/approvals/{id}/decide", s.v2DecideApproval)
+}
+
+// v2Denylist exposes the code-owned denylist. Read-only on purpose: these
+// rules are enforced in policy.NewRules regardless of any operator rule, and
+// the console should show what ALWAYS refuses without implying it can be
+// switched off here.
+func (s *Server) v2Denylist(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, policy.DefaultDenylist())
 }
 
 func (s *Server) intercept() storage.InterceptStore {

@@ -56,10 +56,10 @@ type Server struct {
 
 	// advisory analysis jobs (phase 1): one worker across the server —
 	// the local GPU is a shared resource
-	analysisMu  sync.Mutex
-	analyses    map[string]*analysisJob
-	scrapeJobs  map[string]*annotateJob // phase 2: scrape annotation runs
-	agentRuns   map[string]*agentRunJob // phase 6a: AI agent runs (networked, capped)
+	analysisMu sync.Mutex
+	analyses   map[string]*analysisJob
+	scrapeJobs map[string]*annotateJob // phase 2: scrape annotation runs
+	agentRuns  map[string]*agentRunJob // phase 6a: AI agent runs (networked, capped)
 
 	// exploiterRuns (roadmap phase 2): multi-turn tool-calling runs, one
 	// per scan, sharing the AI semaphore with agentRuns.
@@ -67,8 +67,8 @@ type Server struct {
 
 	// v2Runs (roadmap v2-runtime stage 4): orchestrator campaigns, one per
 	// task, sharing the same AI semaphore.
-	v2Runs map[string]*v2RunJob
-	crawlJobs   map[string]*crawlJob    // phase 6a-2: AI crawl runs (scrape mode)
+	v2Runs      map[string]*v2RunJob
+	crawlJobs   map[string]*crawlJob // phase 6a-2: AI crawl runs (scrape mode)
 	analysisSem chan struct{}
 
 	// agentHub (v3 C3): live fan-out of agent transcript events to the

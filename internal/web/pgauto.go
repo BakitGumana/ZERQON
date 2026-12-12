@@ -35,7 +35,7 @@ const (
 	pgContainerName = "zerqon-pg"
 	pgVolumeName    = "zerqon-pg-data"
 	pgImage         = "postgres:16-alpine" // matches docker-compose.yml
-	pgUser          = "zerqon" // must match storage.PostgresDSN defaults
+	pgUser          = "zerqon"             // must match storage.PostgresDSN defaults
 	pgPassword      = "zerqon"
 	pgDatabase      = "zerqon"
 	pgPort          = "5432"

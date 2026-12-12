@@ -34,13 +34,13 @@ func (s *Server) registerLLMProfiles(mux *http.ServeMux) {
 }
 
 type llmProfileBody struct {
-	Name     string `json:"name"`
-	Format   string `json:"format"`
-	BaseURL  string `json:"base_url"`
-	Model    string `json:"model"`
+	Name     string  `json:"name"`
+	Format   string  `json:"format"`
+	BaseURL  string  `json:"base_url"`
+	Model    string  `json:"model"`
 	APIKey   *string `json:"api_key,omitempty"`
-	Priority *int   `json:"priority,omitempty"`
-	RateRPM  *int   `json:"rate_rpm,omitempty"`
+	Priority *int    `json:"priority,omitempty"`
+	RateRPM  *int    `json:"rate_rpm,omitempty"`
 }
 
 func (s *Server) v2ListLLMProfiles(w http.ResponseWriter, r *http.Request) {

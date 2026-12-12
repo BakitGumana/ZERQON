@@ -37,10 +37,10 @@ const (
 
 // Rule is one interception rule.
 type Rule struct {
-	ID      string
-	Kind    RuleKind
-	Pattern string
-	Action  RuleAction
+	ID      string     `json:"id"`
+	Kind    RuleKind   `json:"kind"`
+	Pattern string     `json:"pattern"`
+	Action  RuleAction `json:"action"`
 }
 
 // Call describes one tool invocation for the gate.

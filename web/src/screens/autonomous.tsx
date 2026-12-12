@@ -105,6 +105,9 @@ export function AutonomousScreen() {
   const [goal, setGoal] = useState("");
   const [planner, setPlanner] = useState("auto");
   const [budget, setBudget] = useState("0");
+  // Turbo auto-accepts ask-rules (deny rules still refuse, decisions
+  // attributed "turbo"); off by default like every governed switch.
+  const [turbo, setTurbo] = useState(false);
   // Session credentials ride with the run only (memory-only, never stored).
   // A challenged host or a login wall needs the operator's own session.
   const [sessCookie, setSessCookie] = useState("");
@@ -211,6 +214,7 @@ export function AutonomousScreen() {
         goal: t.goal,
         planner,
         budget: budgetNum,
+        turbo,
         ...sessionBody(),
       });
       await refresh();
@@ -434,6 +438,17 @@ export function AutonomousScreen() {
                 value={budget}
                 onChange={(e) => setBudget(e.target.value)}
               />
+            </label>
+            <label className="set-card-label" title="Auto-accept ask-rules; deny rules still refuse. Every decision is recorded as decided_by=turbo.">
+              <span style={{ whiteSpace: "nowrap" }}>
+                <input
+                  type="checkbox"
+                  checked={turbo}
+                  onChange={(e) => setTurbo(e.target.checked)}
+                  style={{ marginRight: 6 }}
+                />
+                Turbo <span className="muted">(no approval waits)</span>
+              </span>
             </label>
             {selectedTask ? (
               <>
