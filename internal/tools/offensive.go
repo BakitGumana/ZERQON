@@ -92,7 +92,7 @@ func Offensive() (*Registry, error) {
 	for _, t := range []Tool{
 		TrafficSearch{}, TrafficGet{}, TrafficBlob{}, TrafficReplay{},
 		BindFindingTraffic{}, GetFindingTraffic{}, DiffIdentity{},
-		ListWorkerTraces{}, SearchWorkerTraces{},
+		ListWorkerTraces{}, SearchWorkerTraces{}, IngestScanOutput{},
 	} {
 		if err := r.Register(t, true); err != nil {
 			return nil, err

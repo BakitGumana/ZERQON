@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/mcp"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
@@ -112,6 +113,39 @@ func (w *campaignWarnings) warn(msg string) {
 	_ = w.graph.AddTrace(context.Background(), &core.Trace{
 		TaskID: w.taskID, Role: "system", Kind: "posture_warning", Payload: payload,
 	})
+}
+
+// evidenceFindingSink adapts the evidence verifier to the tools'
+// FindingSubmitter seam: scan-output ingest proposes findings through the
+// same program-owned path as agent reports (fingerprint, dedup, verdict are
+// computed here, never by the model).
+type evidenceFindingSink struct {
+	v        *evidence.Verifier
+	taskID   string
+	intentID string
+}
+
+func (s evidenceFindingSink) SubmitFinding(ctx context.Context, c tools.FindingCandidate) (string, error) {
+	severity := evidence.Severity(strings.TrimSpace(c.Severity))
+	if severity == "" {
+		severity = evidence.SevInfo
+	}
+	f, _, err := s.v.Report(ctx, &evidence.ReportSpec{
+		TaskID: s.taskID, IntentID: s.intentID,
+		Module: firstNonEmptyStr(c.Module, "v2-worker"), Title: c.Title,
+		Severity: severity, Detail: c.Detail, URL: c.URL,
+	})
+	if err != nil || f == nil {
+		return "", err
+	}
+	return f.ID, nil
+}
+
+func firstNonEmptyStr(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
 }
 
 // mcpAttach attaches configured remote MCP servers to the task's tool

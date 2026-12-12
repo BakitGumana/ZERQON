@@ -54,6 +54,10 @@ type Env struct {
 	// traffic tools report honestly when their store is absent.
 	Evidence *evidence.Verifier
 	Graph    *graph.Service
+	// Findings (B3) is the ingest path: scan-tool output becomes candidate
+	// findings through the same program-owned sink as agent reports. Nil =
+	// ingest records facts/assets only.
+	Findings FindingSubmitter
 }
 
 // Result is a tool's raw outcome (the pipeline frames it).

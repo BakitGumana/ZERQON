@@ -163,6 +163,11 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	env.Graph = campaignGraph
 	if rc.EvidenceStore != nil {
 		env.Evidence = evidence.NewVerifier(rc.EvidenceStore, trafficStore, campaignGraph)
+		// B3: ingest_scan_output proposes findings through the same
+		// program-owned verifier path (fingerprint, verdict, dedup).
+		env.Findings = evidenceFindingSink{
+			v: env.Evidence, taskID: taskID, intentID: env.IntentID,
+		}
 	}
 
 	// Governance (A1): rules, approvals, budget gate and the decision trace
