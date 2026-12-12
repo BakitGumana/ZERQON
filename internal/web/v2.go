@@ -37,6 +37,9 @@ type V2Deps struct {
 	// Rewrites holds the operator's replay rewrite rules (D3/D4): applied
 	// by the traffic_replay tool, never by agents directly.
 	Rewrites storage.RewriteStore
+	// Platform holds the engagement layer (F): categories, templates,
+	// relations, per-task labels.
+	Platform storage.TaskPlatformStore
 	// LLM holds the profile registry (G2.1): named provider endpoints with
 	// sealed keys, an active star and health probes.
 	LLM storage.LLMProfileStore
@@ -82,13 +85,27 @@ func (s *Server) v2CreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Target string `json:"target"`
-		Goal   string `json:"goal"`
-		Mode   string `json:"mode"`
+		Target     string `json:"target"`
+		Goal       string `json:"goal"`
+		Mode       string `json:"mode"`
+		CategoryID string `json:"category_id"`
+		TemplateID string `json:"template_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Target == "" {
 		writeErr(w, http.StatusBadRequest, "target is required")
 		return
+	}
+	// Template prefill (F): the template's goal/mode apply only where the
+	// caller left blanks, so an explicit body always wins.
+	if body.TemplateID != "" && deps.Platform != nil {
+		if t, terr := deps.Platform.GetTemplate(r.Context(), body.TemplateID); terr == nil && t != nil {
+			if body.Goal == "" {
+				body.Goal = t.Goal
+			}
+			if body.Mode == "" {
+				body.Mode = t.Mode
+			}
+		}
 	}
 	if body.Mode == "" {
 		body.Mode = "safe"
@@ -97,6 +114,18 @@ func (s *Server) v2CreateTask(w http.ResponseWriter, r *http.Request) {
 	if err := deps.Graph.CreateTask(r.Context(), task); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// Labels (F): the category/template attachment is engagement metadata,
+	// stored beside the task, never inside the engine's graph.
+	if deps.Platform != nil && (body.CategoryID != "" || body.TemplateID != "") {
+		if lerr := deps.Platform.SetTaskLabels(r.Context(), task.ID, body.CategoryID, body.TemplateID); lerr != nil {
+			// A label failure must not sink the created task.
+			writeJSON(w, http.StatusCreated, map[string]any{
+				"id": task.ID, "status": string(task.Status), "target": task.Target,
+				"labels_error": lerr.Error(),
+			})
+			return
+		}
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": task.ID, "status": string(task.Status), "target": task.Target,
