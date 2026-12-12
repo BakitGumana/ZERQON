@@ -126,6 +126,10 @@ type Store interface {
 	GetEvidence(ctx context.Context, id string) (*Evidence, error)
 	ListEvidence(ctx context.Context, findingID string) ([]Evidence, error)
 	SetEvidenceStatus(ctx context.Context, id string, status VerifyStatus, note string) error
+	// BoundTrafficIDs returns every traffic id an evidence row references
+	// — the retention sweeper's protection set (bound evidence never
+	// loses its exchange).
+	BoundTrafficIDs(ctx context.Context) (map[string]bool, error)
 }
 
 // Fingerprint is the program's dedup identity: module + normalized URL path

@@ -26,6 +26,10 @@ type Store interface {
 	// Query is the console's filtered listing (gap-closure G1.2): newest
 	// first, newest = last Put.
 	Query(ctx context.Context, f QueryFilter) ([]Record, error)
+	// Prune deletes records older than the cutoff, keeping the ids the
+	// keep func protects (bound evidence never loses its exchange).
+	// Returns the number of records deleted (D2, retention sweeper).
+	Prune(ctx context.Context, cutoff time.Time, keep func(id string) bool) (int, error)
 }
 
 // QueryFilter selects traffic rows for the console's traffic page. Zero
@@ -122,6 +126,31 @@ func (m *MemoryStore) Query(ctx context.Context, f QueryFilter) ([]Record, error
 	return out, nil
 }
 
+// Prune drops records older than the cutoff (except protected ids) from the
+// index and both blob maps.
+func (m *MemoryStore) Prune(_ context.Context, cutoff time.Time, keep func(id string) bool) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	removed := 0
+	kept := m.order[:0]
+	for _, id := range m.order {
+		rec, ok := m.byID[id]
+		if !ok {
+			continue
+		}
+		if rec.StartedAt.Before(cutoff) && (keep == nil || !keep(id)) {
+			delete(m.byID, id)
+			delete(m.rawReq, id)
+			delete(m.rawResp, id)
+			removed++
+			continue
+		}
+		kept = append(kept, id)
+	}
+	m.order = kept
+	return removed, nil
+}
+
 // BlobStore keeps raw bodies on disk under root (data/traffic/_blobs in
 // production). Keys are flat; files are written 0600 because captured traffic
 // can carry session cookies.
@@ -169,4 +198,16 @@ func (b *BlobStore) Get(key string) ([]byte, error) {
 
 func (b *BlobStore) path(key string) string {
 	return filepath.Join(b.root, filepath.Base(key)) // keys are flat, never paths
+}
+
+// Remove deletes one blob file (retention sweeper; best-effort by design).
+func (b *BlobStore) Remove(key string) error {
+	if key == "" {
+		return nil
+	}
+	err := os.Remove(b.path(key))
+	if err != nil && os.IsNotExist(err) {
+		return nil
+	}
+	return err
 }

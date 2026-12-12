@@ -172,6 +172,20 @@ func (m *MemoryStore) ListEvidence(ctx context.Context, findingID string) ([]Evi
 	return out, nil
 }
 
+// BoundTrafficIDs returns every traffic id an evidence row references (the
+// retention sweeper's protection set).
+func (m *MemoryStore) BoundTrafficIDs(context.Context) (map[string]bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := map[string]bool{}
+	for _, e := range m.byEvID {
+		if e.TrafficID != "" {
+			out[e.TrafficID] = true
+		}
+	}
+	return out, nil
+}
+
 func (m *MemoryStore) SetEvidenceStatus(ctx context.Context, id string, status VerifyStatus, note string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

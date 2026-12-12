@@ -23,6 +23,27 @@ type PostgresStore struct {
 // must already exist.
 func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db} }
 
+// BoundTrafficIDs returns every traffic id an evidence row references —
+// the retention sweeper's protection set (bound evidence never loses its
+// exchange).
+func (p *PostgresStore) BoundTrafficIDs(ctx context.Context) (map[string]bool, error) {
+	rows, err := p.db.QueryContext(ctx,
+		`SELECT DISTINCT traffic_id FROM engine.evidence WHERE traffic_id IS NOT NULL AND traffic_id <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 func (p *PostgresStore) AddFinding(ctx context.Context, f *Finding) (string, bool, error) {
 	if f.ID == "" {
 		f.ID = graph.NewID()

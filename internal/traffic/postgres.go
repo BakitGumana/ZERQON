@@ -138,6 +138,52 @@ ORDER BY started_at DESC, id DESC` + fmt.Sprintf(" LIMIT %d", f.Limit)
 	return out, rows.Err()
 }
 
+// Prune deletes index rows older than the cutoff (except protected ids) and
+// removes their blob files. Returns the number of records deleted.
+func (p *PostgresStore) Prune(ctx context.Context, cutoff time.Time, keep func(id string) bool) (int, error) {
+	rows, err := p.db.QueryContext(ctx, `
+SELECT id, req_blob, resp_blob FROM engine.traffic_index
+WHERE started_at < $1`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	type victim struct{ id, reqBlob, respBlob string }
+	var victims []victim
+	for rows.Next() {
+		var v victim
+		var reqBlob, respBlob sql.NullString
+		if err := rows.Scan(&v.id, &reqBlob, &respBlob); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		v.reqBlob, v.respBlob = reqBlob.String, respBlob.String
+		victims = append(victims, v)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	removed := 0
+	for _, v := range victims {
+		if keep != nil && keep(v.id) {
+			continue // bound evidence: the exchange stays
+		}
+		if _, err := p.db.ExecContext(ctx, `DELETE FROM engine.traffic_index WHERE id = $1`, v.id); err != nil {
+			return removed, err
+		}
+		// Blob files are best-effort: a missing file is not a prune failure.
+		if v.reqBlob != "" {
+			_ = p.blobs.Remove(v.reqBlob)
+		}
+		if v.respBlob != "" {
+			_ = p.blobs.Remove(v.respBlob)
+		}
+		removed++
+	}
+	return removed, nil
+}
+
 func textOrNull(s string) any {
 	if strings.TrimSpace(s) == "" {
 		return nil

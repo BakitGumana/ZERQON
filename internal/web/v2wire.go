@@ -56,4 +56,7 @@ func (s *Server) AttachV2(st *storage.Store, blobDir string) {
 		LLM:       llmStore,
 		Chat:      storage.NewChatPostgresStore(db),
 	}
+	// Governance D2: the hourly retention sweep (ZERQON_TRAFFIC_RETENTION_
+	// DAYS; 0 = keep forever). Bound evidence is never pruned.
+	s.StartRetentionSweeper()
 }
