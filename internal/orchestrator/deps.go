@@ -207,6 +207,11 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	}
 	warnSink := &campaignWarnings{graph: campaignGraph, taskID: taskID}
 	runner.Warn = warnSink.warn
+	// MCP servers (B5): remote tools attach to the SAME registry, behind the
+	// SAME pipeline (invariant 6 applies to them like every other tool).
+	// Config: ZERQON_MCP_CONFIG or ~/.zerqon/mcp-servers.json. A broken
+	// server degrades to a warning, never a failed campaign.
+	mcpAttach(ctx, reg, warnSink.warn)
 	pipe, err := policy.New(policy.Options{
 		Sandbox:       runner,
 		InProcess:     &tools.InProcessRunner{Reg: reg, Env: env},

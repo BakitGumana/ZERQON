@@ -15,11 +15,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/mcp"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/tools"
 )
 
 // TraceAppender is the trace seam the wiring needs — *graph.Service and the
@@ -109,4 +112,24 @@ func (w *campaignWarnings) warn(msg string) {
 	_ = w.graph.AddTrace(context.Background(), &core.Trace{
 		TaskID: w.taskID, Role: "system", Kind: "posture_warning", Payload: payload,
 	})
+}
+
+// mcpAttach attaches configured remote MCP servers to the task's tool
+// registry. Config failures and per-server failures degrade to warnings —
+// the campaign runs with the tools it has, and the operator sees why.
+func mcpAttach(ctx context.Context, reg *tools.Registry, warn func(string)) {
+	cfgs, err := mcp.LoadConfig()
+	if err != nil || len(cfgs) == 0 {
+		return // no MCP configured: nothing to do
+	}
+	n, names, err := mcp.Attach(ctx, reg, cfgs)
+	if err != nil {
+		if warn != nil {
+			warn("mcp: partial attach (" + strings.Join(names, ", ") + "): " + err.Error())
+		}
+		return
+	}
+	if n > 0 && warn != nil {
+		warn(fmt.Sprintf("mcp: %d remote tool(s) attached: %s", n, strings.Join(names, ", ")))
+	}
 }
