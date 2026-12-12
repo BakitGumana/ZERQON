@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type TrafficBody, type TrafficRecord } from "../api";
+import { TrafficOpsSection } from "./trafficops";
 
 // Traffic screen (gap-closure G1.2): every exchange the engine captured,
 // across tasks. A row opens the raw request/response pair; filters narrow
@@ -148,6 +149,8 @@ export function TrafficScreen() {
           </div>
         )}
       </div>
+
+      <TrafficOpsSection />
     </>
   );
 }

@@ -206,7 +206,10 @@ func (s *Server) v2SetTaskLabels(w http.ResponseWriter, r *http.Request) {
 		s.v2Unavailable(w)
 		return
 	}
-	var b struct{ CategoryID, TemplateID string }
+	var b struct {
+		CategoryID string `json:"category_id"`
+		TemplateID string `json:"template_id"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
@@ -247,7 +250,10 @@ func (s *Server) v2AddTaskRelation(w http.ResponseWriter, r *http.Request) {
 		s.v2Unavailable(w)
 		return
 	}
-	var b struct{ RelatedTaskID, Relation string }
+	var b struct {
+		RelatedTaskID string `json:"related_task_id"`
+		Relation      string `json:"relation"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return

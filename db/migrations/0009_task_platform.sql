@@ -15,3 +15,7 @@ CREATE TABLE IF NOT EXISTS engine.task_labels (
 );
 
 CREATE INDEX IF NOT EXISTS idx_engine_task_labels_cat ON engine.task_labels (category_id);
+
+-- Case-insensitive names: the stores' upserts use ON CONFLICT (lower(name)).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_engine_task_categories_lower ON engine.task_categories (lower(name));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_engine_task_templates_lower ON engine.task_templates (lower(name));

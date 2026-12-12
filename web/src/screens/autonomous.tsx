@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { authedURL } from "../api";
+import { api, authedURL, type Category, type EgressView, type TaskRelation, type Template } from "../api";
 
 // The Autonomous screen (phase 7): the v2 engine's task queue and its read
 // surface - overview counts, worker traces, findings and captured traffic.
@@ -110,6 +110,16 @@ export function AutonomousScreen() {
   // Turbo auto-accepts ask-rules (deny rules still refuse, decisions
   // attributed "turbo"); off by default like every governed switch.
   const [turbo, setTurbo] = useState(false);
+  // Engagement layer (F): templates/categories for the run, relations,
+  // egress posture, archive link.
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [templateID, setTemplateID] = useState("");
+  const [categoryID, setCategoryID] = useState("");
+  const [relations, setRelations] = useState<TaskRelation[]>([]);
+  const [relatedInput, setRelatedInput] = useState("");
+  const [relationKind, setRelationKind] = useState("related");
+  const [egress, setEgress] = useState<EgressView | null>(null);
   // Session credentials ride with the run only (memory-only, never stored).
   // A challenged host or a login wall needs the operator's own session.
   const [sessCookie, setSessCookie] = useState("");
@@ -239,6 +249,11 @@ export function AutonomousScreen() {
       // The task row carries the target/goal (the run endpoint reads the
       // body first, then the scan row, then needs these).
       const budgetNum = Number(budget) || 0;
+      // Engagement labels (F) ride the run: category/template attach to
+      // the task before the campaign starts.
+      if (categoryID || templateID) {
+        await api.setTaskLabels(id, categoryID, templateID).catch(() => undefined);
+      }
       await v2Post<{ task_id: string }>(`tasks/${id}/run`, {
         target: t.target,
         goal: t.goal,
@@ -251,6 +266,36 @@ export function AutonomousScreen() {
     } catch (e) {
       setError(String(e));
     }
+  };
+
+  // Engagement layer (F): templates/categories load once; relations +
+  // egress follow the selected task.
+  useEffect(() => {
+    void api.templates().then((t) => setTemplates(t ?? [])).catch(() => setTemplates([]));
+    void api.categories().then((c) => setCategories(c ?? [])).catch(() => setCategories([]));
+  }, []);
+  useEffect(() => {
+    if (!selected) return;
+    void api.taskRelations(selected).then((r) => setRelations(r ?? [])).catch(() => setRelations([]));
+    void api.taskEgress(selected).then(setEgress).catch(() => setEgress(null));
+    void api.taskLabels(selected).then((l) => {
+      setCategoryID(l.category_id ?? "");
+      setTemplateID(l.template_id ?? "");
+    }).catch(() => undefined);
+  }, [selected]);
+
+  const applyTemplate = (id: string) => {
+    setTemplateID(id);
+    const t = templates.find((x) => x.id === id);
+    if (t && t.goal) setGoal(t.goal);
+  };
+
+  const addRelation = async () => {
+    if (!selectedTask?.id || !relatedInput.trim()) return;
+    try {
+      setRelations(await api.addTaskRelation(selectedTask.id, relatedInput.trim(), relationKind));
+      setRelatedInput("");
+    } catch (e) { setError(String(e).replace(/^\d+: /, "")); }
   };
 
   const stopRun = async (id: string) => {
@@ -310,6 +355,8 @@ export function AutonomousScreen() {
 
   const runActive = run && (run.state === "queued" || run.state === "running");
   const selectedTask = tasks.find((t) => t.id === selected) ?? null;
+  // Stable id for the engagement panel (archive link, relations relay).
+  const selectedTaskID = selectedTask?.id ?? "";
   const campaignShown = !!run && run.task_id === selected;
 
   // sessionBody never persists: the values live in React state and are sent
@@ -480,6 +527,20 @@ export function AutonomousScreen() {
                 Turbo <span className="muted">(no approval waits)</span>
               </span>
             </label>
+            <label className="set-card-label">
+              <span>Template <span className="muted">(prefills goal)</span></span>
+              <select value={templateID} onChange={(e) => applyTemplate(e.target.value)}>
+                <option value="">— none —</option>
+                {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </label>
+            <label className="set-card-label">
+              <span>Category</span>
+              <select value={categoryID} onChange={(e) => setCategoryID(e.target.value)}>
+                <option value="">— none —</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
             {selectedTask ? (
               <>
                 <button
@@ -647,6 +708,64 @@ export function AutonomousScreen() {
                   </div>
                 ))}
                 {traffic.length === 0 && <p className="empty-note pane-empty">No traffic captured yet.</p>}
+              </div>
+
+              <div className="panel panel-pad">
+                <div className="panel-head">
+                  <h3>Engagement</h3>
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "end", flexWrap: "wrap", marginBottom: 8 }}>
+                  <a className="btn-back small" href={authedURL(`/api/v2/tasks/${selectedTaskID}/archive`)} download>
+                    ⤓ Download archive (.zip)
+                  </a>
+                </div>
+                <p className="muted small" style={{ marginBottom: 8 }}>
+                  <b>Egress:</b> {egress
+                    ? <>posture <span className="mono">{egress.net}</span> · denied {egress.denied} · allowed {egress.allowed}
+                      {egress.entries.filter((x) => x.kind === "deny").slice(0, 3).map((x, i) => (
+                        <div key={i} className="mono small" style={{ color: "var(--crit)" }}>✗ {x.host}{x.detail ? ` — ${x.detail}` : ""}</div>
+                      ))}</>
+                    : "…"}
+                </p>
+                <p className="muted small" style={{ margin: "4px 0" }}>
+                  <b>Relations:</b>
+                  {relations.length === 0 && <span className="muted"> none</span>}
+                </p>
+                {relations.map((r, i) => (
+                  <div key={i} className="mono small muted">
+                    {r.relation} → {r.related_task_id.slice(0, 8)}
+                    {selectedTaskID && (
+                      <button
+                        className="btn-back small"
+                        style={{ marginLeft: 6 }}
+                        onClick={() => {
+                          const params = new URLSearchParams({ related: r.related_task_id, relation: r.relation });
+                          void fetch(authedURL(`/api/v2/tasks/${selectedTaskID}/relations?${params}`), { method: "DELETE" })
+                            .then(() => api.taskRelations(selectedTaskID))
+                            .then((x) => setRelations(x ?? []))
+                            .catch(() => undefined);
+                        }}
+                      >
+                        remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 4 }}>
+                  <input
+                    className="mono small"
+                    style={{ width: 240 }}
+                    value={relatedInput}
+                    onChange={(e) => setRelatedInput(e.target.value)}
+                    placeholder="related task id…"
+                  />
+                  <select value={relationKind} onChange={(e) => setRelationKind(e.target.value)}>
+                    <option value="related">related</option>
+                    <option value="child-of">child-of</option>
+                    <option value="follow-up">follow-up</option>
+                  </select>
+                  <button className="btn-back small" disabled={!relatedInput.trim()} onClick={() => void addRelation()}>link</button>
+                </div>
               </div>
             </div>
           </div>

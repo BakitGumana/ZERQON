@@ -869,6 +869,50 @@ export type CodeOwnedRule = {
   action: "allow" | "deny" | "ask";
 };
 
+// ---- Governance D3/D4: replay rewrite rules ----
+
+export type RewriteRule = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  match_host?: string;
+  match_path?: string;
+  match_body?: string;
+  action: "set-header" | "remove-header" | "rewrite-path" | "replace-body" | "delay" | "drop";
+  header?: string;
+  value?: string;
+  find?: string;
+  replace?: string;
+  created_at?: string | null;
+};
+
+// ---- Governance F: engagement layer ----
+
+export type Category = { id: string; name: string; color?: string; created_at?: string | null };
+export type Template = {
+  id: string;
+  name: string;
+  description?: string;
+  goal?: string;
+  mode?: string;
+  skills?: string[];
+  created_at?: string | null;
+};
+export type TaskRelation = { task_id: string; related_task_id: string; relation: string };
+export type TaskLabels = { task_id: string; category_id?: string; template_id?: string };
+
+// ---- Governance A2: egress view ----
+
+export type EgressEntry = { ts?: string; kind: string; host?: string; port?: string; detail?: string };
+export type EgressView = {
+  net: string;
+  audit_path?: string;
+  audit_readable: boolean;
+  denied: number;
+  allowed: number;
+  entries: EgressEntry[];
+};
+
 // ---- Captured traffic (G1.2, v2 engine) ----
 
 export type TrafficRecord = {
@@ -1364,6 +1408,31 @@ export const api = {
   // ---- interception rules + approval queue (v2, PostgreSQL required) ----
   interceptRules: () => req<InterceptRule[]>("/api/v2/intercept/rules"),
   denylist: () => req<CodeOwnedRule[]>("/api/v2/intercept/denylist"),
+  // Governance D3/D4: replay rewrite rules.
+  rewrites: () => req<RewriteRule[]>("/api/v2/rewrites"),
+  createRewrite: (r: Partial<RewriteRule>) => req<RewriteRule>("/api/v2/rewrites", { method: "POST", body: JSON.stringify(r) }),
+  updateRewrite: (id: string, r: Partial<RewriteRule>) => req<{ ok: boolean }>(`/api/v2/rewrites/${id}`, { method: "PATCH", body: JSON.stringify(r) }),
+  deleteRewrite: (id: string) => req<{ ok: boolean }>(`/api/v2/rewrites/${id}`, { method: "DELETE" }),
+  // Governance D1/D2: HAR import + retention.
+  importHAR: (taskId: string, harText: string) =>
+    req<{ imported: number; skipped: number; errors?: string[] }>("/api/traffic/import", {
+      method: "POST",
+      body: JSON.stringify({ task_id: taskId, har: harText }),
+    }),
+  pruneTraffic: () => req<{ removed: number; retention_days: number }>("/api/v2/traffic/prune", { method: "POST" }),
+  // Governance F: engagement layer.
+  categories: () => req<Category[]>("/api/v2/categories"),
+  createCategory: (name: string, color?: string) => req<Category>("/api/v2/categories", { method: "POST", body: JSON.stringify({ name, color }) }),
+  templates: () => req<Template[]>("/api/v2/templates"),
+  template: (id: string) => req<Template>(`/api/v2/templates/${id}`),
+  setTaskLabels: (taskId: string, categoryID: string, templateID: string) =>
+    req<TaskLabels>(`/api/v2/tasks/${taskId}/labels`, { method: "PUT", body: JSON.stringify({ category_id: categoryID, template_id: templateID }) }),
+  taskLabels: (taskId: string) => req<TaskLabels>(`/api/v2/tasks/${taskId}/labels`),
+  taskRelations: (taskId: string) => req<TaskRelation[]>(`/api/v2/tasks/${taskId}/relations`),
+  addTaskRelation: (taskId: string, relatedTaskID: string, relation: string) =>
+    req<TaskRelation[]>(`/api/v2/tasks/${taskId}/relations`, { method: "POST", body: JSON.stringify({ related_task_id: relatedTaskID, relation }) }),
+  // Governance A2: egress posture + audit tail.
+  taskEgress: (taskId: string) => req<EgressView>(`/api/v2/tasks/${taskId}/egress`),
   createInterceptRule: (kind: InterceptRule["kind"], pattern: string, action: InterceptRule["action"]) =>
     req<InterceptRule>("/api/v2/intercept/rules", {
       method: "POST",
