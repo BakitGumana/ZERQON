@@ -100,6 +100,8 @@ export function AutonomousScreen() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [traces, setTraces] = useState<Trace[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
+  const [retesting, setRetesting] = useState("");
+  const [retestNote, setRetestNote] = useState<Record<string, string>>({});
   const [traffic, setTraffic] = useState<TrafficRow[]>([]);
   const [target, setTarget] = useState("");
   const [goal, setGoal] = useState("");
@@ -193,6 +195,34 @@ export function AutonomousScreen() {
       await refresh();
     } catch (e) {
       setError(String(e));
+    }
+  };
+
+    // Retest (B4): re-send the finding's captured request, check the quote
+  // against the FRESH response; the server applies the honest lifecycle.
+  const retest = async (findingId: string) => {
+    setRetesting(findingId);
+    setRetestNote((n) => ({ ...n, [findingId]: "" }));
+    try {
+      const res = await fetch(authedURL(`/api/v2/findings/${findingId}/retest`), { method: "POST" });
+      const body = (await res.json()) as { outcome?: string; error?: string };
+      if (!res.ok) {
+        setRetestNote((n) => ({ ...n, [findingId]: `retest failed: ${body.error ?? res.status}` }));
+      } else {
+        const o = body.outcome ?? "";
+        const note =
+          o === "still_reproducible"
+            ? "still reproduces — quote present in the fresh response"
+            : o === "fixed"
+              ? "no longer reproduces — closed as fixed (original evidence preserved)"
+              : "cannot confirm — not proof of a fix (denied target / transient error look the same)";
+        setRetestNote((n) => ({ ...n, [findingId]: note }));
+        await refresh();
+      }
+    } catch (e) {
+      setRetestNote((n) => ({ ...n, [findingId]: `retest failed: ${String(e)}` }));
+    } finally {
+      setRetesting("");
     }
   };
 
@@ -583,8 +613,18 @@ export function AutonomousScreen() {
                       </span>
                       <span className={`badge ${f.verdict}`}>{f.verdict}</span>
                       <span className="intel-value">{f.title}</span>
+                      <button
+                        className="btn-back small"
+                        style={{ marginLeft: 8 }}
+                        disabled={retesting === f.id}
+                        title="Re-send the finding's captured request and check its quote against the fresh response"
+                        onClick={() => void retest(f.id)}
+                      >
+                        {retesting === f.id ? "retesting…" : "retest"}
+                      </button>
                     </div>
                     {f.url && <div className="mono small muted" style={{ marginTop: 3 }}>{f.url}</div>}
+                    {retestNote[f.id] && <div className="small" style={{ marginTop: 3 }}>{retestNote[f.id]}</div>}
                   </div>
                 ))}
                 {findings.length === 0 && <p className="empty-note pane-empty">No findings yet.</p>}

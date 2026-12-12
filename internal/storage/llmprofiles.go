@@ -30,15 +30,15 @@ const (
 // LLMProfile is one named provider endpoint. APIKey is write-only: Create/
 // Update take it, List never returns it.
 type LLMProfile struct {
-	ID       string     `json:"id"`
-	Name     string     `json:"name"`
-	Format   string     `json:"format"`
-	BaseURL  string     `json:"base_url,omitempty"`
-	Model    string     `json:"model"`
-	Priority int        `json:"priority"`
-	RateRPM  int        `json:"rate_rpm,omitempty"`
-	Active   bool       `json:"active"`
-	KeyHint  string     `json:"key_hint,omitempty"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Format    string     `json:"format"`
+	BaseURL   string     `json:"base_url,omitempty"`
+	Model     string     `json:"model"`
+	Priority  int        `json:"priority"`
+	RateRPM   int        `json:"rate_rpm,omitempty"`
+	Active    bool       `json:"active"`
+	KeyHint   string     `json:"key_hint,omitempty"`
 	CreatedAt *time.Time `json:"created_at,omitempty"`
 }
 

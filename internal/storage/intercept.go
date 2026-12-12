@@ -20,7 +20,7 @@ import (
 // console fields).
 type InterceptRule struct {
 	ID        string     `json:"id"`
-	Kind      string     `json:"kind"`   // string | regex | argv
+	Kind      string     `json:"kind"` // string | regex | argv
 	Pattern   string     `json:"pattern"`
 	Action    string     `json:"action"` // allow | deny | ask
 	Enabled   bool       `json:"enabled"`
