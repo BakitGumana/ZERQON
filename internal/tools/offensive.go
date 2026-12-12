@@ -93,6 +93,10 @@ func Offensive() (*Registry, error) {
 		TrafficSearch{}, TrafficGet{}, TrafficBlob{}, TrafficReplay{},
 		BindFindingTraffic{}, GetFindingTraffic{}, DiffIdentity{},
 		ListWorkerTraces{}, SearchWorkerTraces{}, IngestScanOutput{},
+		// Ghidra sidecar tools (E): honest "not configured" without the
+		// sidecar; binaries are analyzed, never executed.
+		GhidraStatus{}, GhidraAnalyze{}, GhidraJob{}, GhidraFunctions{},
+		GhidraDecompile{}, GhidraStrings{}, GhidraAttackSurface{},
 	} {
 		if err := r.Register(t, true); err != nil {
 			return nil, err
