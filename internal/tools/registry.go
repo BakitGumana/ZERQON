@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
@@ -58,6 +59,11 @@ type Env struct {
 	// findings through the same program-owned sink as agent reports. Nil =
 	// ingest records facts/assets only.
 	Findings FindingSubmitter
+	// SharedBrowser (C) routes the browser tool through the console's
+	// shared browser: one tab the agent and the operator arbitrate by
+	// lease. Nil = the tool launches per-call headless tabs (the classic
+	// stateless behavior).
+	SharedBrowser *browserfetch.SharedBrowser
 }
 
 // Result is a tool's raw outcome (the pipeline frames it).

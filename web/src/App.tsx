@@ -25,6 +25,7 @@ import { AutonomousScreen } from "./screens/autonomous";
 import { AgentsScreen } from "./screens/agents";
 import { ApprovalsScreen, InterceptRulesScreen } from "./screens/interception";
 import { TrafficScreen } from "./screens/traffic";
+import { BrowserScreen } from "./screens/browser";
 import { LLMScreen } from "./screens/llm";
 import { LogsScreen } from "./screens/logs";
 import { AgentRegistryScreen } from "./screens/agentregistry";
@@ -1352,6 +1353,7 @@ export default function App() {
 
         {screen === "interceptrules" && <InterceptRulesScreen />}
         {screen === "approvals" && <ApprovalsScreen />}
+        {screen === "browser" && <BrowserScreen />}
         {screen === "traffic" && <TrafficScreen />}
         {screen === "llm" && <LLMScreen />}
         {screen === "coverage" && <GraphScreen />}

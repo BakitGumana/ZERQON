@@ -17,6 +17,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -28,6 +29,8 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+
+	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
 )
 
 // Browser is the in-process browser tool.
@@ -78,6 +81,11 @@ func (b *Browser) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Resu
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return nil, fmt.Errorf("browser: url %q must be http(s)", a.URL)
 		}
+	}
+	// The shared browser (governance C): when wired, every action rides
+	// the console's shared tab under the agent/operator lease.
+	if env != nil && env.SharedBrowser != nil {
+		return b.runShared(ctx, env, a)
 	}
 	// Capture the run's session before ctx plumbing: cookies are injected
 	// into the fresh tab via CDP (the session never touches argv).
@@ -189,6 +197,130 @@ func (b *Browser) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Resu
 		return &Result{Summary: fmt.Sprintf("screenshot %s -> %s", a.URL, name), Output: []byte(path)}, nil
 	default:
 		return nil, fmt.Errorf("browser: unknown action %q", a.Action)
+	}
+}
+
+// runShared executes the action on the console's shared tab (governance C).
+// While the operator's lease is active every agent action is refused as a
+// RESULT — the model reads the refusal and asks for the browser back via
+// ask_operator instead of retrying blind.
+func (b *Browser) runShared(ctx context.Context, env *Env, a browserArgs) (*Result, error) {
+	sb := env.SharedBrowser
+	if err := sb.AgentGuard(); err != nil {
+		return &Result{
+			Summary: "refused: the operator holds the shared browser",
+			Output: []byte("The operator has taken over the shared browser (live take-over, e.g. captcha or 2FA). " +
+				"Do not retry browser actions; continue other work or use ask_operator to ask for the browser back."),
+		}, nil
+	}
+	tabCtx, err := sb.TabContext()
+	if err != nil {
+		return nil, fmt.Errorf("browser: shared tab: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, browserTimeout)
+	defer cancel()
+
+	// Session cookies still apply on the shared tab (authed runs).
+	if env.Session != nil && !env.Session.Empty() && a.URL != "" {
+		u, _ := url.Parse(a.URL)
+		for _, pair := range ParseCookieHeader(env.Session.CookieA) {
+			p := pair
+			if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Func(func(c context.Context, tt *chromedp.Target) error {
+				_, err := cdp.Call(c, tt, network.SetCookie, network.SetCookieParams{
+					Name: p[0], Value: p[1], Domain: u.Hostname(), Path: "/",
+				})
+				return err
+			})); err != nil {
+				return nil, fmt.Errorf("browser: session cookie %q: %w", p[0], err)
+			}
+		}
+	}
+
+	switch a.Action {
+	case "navigate":
+		if a.URL == "" {
+			return nil, fmt.Errorf("browser: navigate needs url")
+		}
+		// RenderPage re-checks the lease and settles the DOM.
+		status, _, _, rerr := sb.RenderPage(ctx, a.URL)
+		if errors.Is(rerr, browserfetch.ErrOperatorHold) {
+			return b.runSharedRefused(), nil
+		}
+		if rerr != nil {
+			return nil, fmt.Errorf("browser: navigate: %w", rerr)
+		}
+		title, _ := chromedp.Run[string](tabCtx, chromedp.Title())
+		return &Result{Summary: fmt.Sprintf("navigated to %s (status %d, title %q)", a.URL, status, title),
+			Output: []byte(title)}, nil
+	case "content":
+		if a.URL != "" {
+			if _, _, _, rerr := sb.RenderPage(ctx, a.URL); rerr != nil {
+				return nil, fmt.Errorf("browser: navigate: %w", rerr)
+			}
+		}
+		html, err := chromedp.Run[string](tabCtx, chromedp.OuterHTML("html"))
+		if err != nil {
+			return nil, fmt.Errorf("browser: content: %w", err)
+		}
+		if len(html) > 512*1024 {
+			html = html[:512*1024] + "\n…(truncated at 512 KiB)"
+		}
+		return &Result{Summary: fmt.Sprintf("rendered %d chars", len(html)), Output: []byte(html)}, nil
+	case "eval":
+		if strings.TrimSpace(a.JS) == "" {
+			return nil, fmt.Errorf("browser: eval needs js")
+		}
+		out, err := chromedp.Run[string](tabCtx, chromedp.Evaluate[string](a.JS))
+		if err != nil {
+			return nil, fmt.Errorf("browser: eval: %w", err)
+		}
+		return &Result{Summary: fmt.Sprintf("eval -> %d chars", len(out)), Output: []byte(out)}, nil
+	case "click":
+		if a.Selector == "" {
+			return nil, fmt.Errorf("browser: click needs selector")
+		}
+		if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Click(a.Selector)); err != nil {
+			return nil, fmt.Errorf("browser: click: %w", err)
+		}
+		return &Result{Summary: "clicked " + a.Selector, Output: []byte("ok")}, nil
+	case "fill":
+		if a.Selector == "" || a.Text == "" {
+			return nil, fmt.Errorf("browser: fill needs selector and text")
+		}
+		if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.SendKeys(a.Selector, a.Text)); err != nil {
+			return nil, fmt.Errorf("browser: fill: %w", err)
+		}
+		return &Result{Summary: fmt.Sprintf("filled %s (%d chars)", a.Selector, len(a.Text)), Output: []byte("ok")}, nil
+	case "screenshot":
+		if a.URL != "" {
+			if _, _, _, rerr := sb.RenderPage(ctx, a.URL); rerr != nil {
+				return nil, fmt.Errorf("browser: navigate: %w", rerr)
+			}
+		}
+		shot, err := chromedp.Run[[]byte](tabCtx, chromedp.FullScreenshot(100))
+		if err != nil {
+			return nil, fmt.Errorf("browser: screenshot: %w", err)
+		}
+		dir := filepath.Join(env.TaskDir, "screenshots")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		name := fmt.Sprintf("shot-%d.png", time.Now().UnixNano())
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, shot, 0o600); err != nil {
+			return nil, fmt.Errorf("browser: write screenshot: %w", err)
+		}
+		return &Result{Summary: fmt.Sprintf("screenshot -> %s", name), Output: []byte(path)}, nil
+	default:
+		return nil, fmt.Errorf("browser: unknown action %q", a.Action)
+	}
+}
+
+func (b *Browser) runSharedRefused() *Result {
+	return &Result{
+		Summary: "refused: the operator holds the shared browser",
+		Output: []byte("The operator has taken over the shared browser mid-action. " +
+			"Do not retry browser actions; continue other work or use ask_operator to ask for the browser back."),
 	}
 }
 

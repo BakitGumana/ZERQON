@@ -72,6 +72,11 @@ type RuntimeConfig struct {
 	Approvals policy.Approvals
 	Traces    policy.TraceSink
 	Turbo     bool // auto-accept ask-rules, attributed "turbo"; deny rules still deny
+	// SharedBrowser (governance C): when wired, the workers' browser tool
+	// rides the console's shared tab under the agent/operator lease — the
+	// console's take-over acts on the SAME tab the agent works in. Nil =
+	// per-call headless tabs (classic behavior).
+	SharedBrowser *browserfetch.SharedBrowser
 }
 
 // V2LeaseDefault covers a full exploitation pass: the 2m phase-1 default
@@ -134,7 +139,8 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	taskDir := "data/sandbox/tasks/" + sanitizeTaskID(taskID)
 	env := &tools.Env{
 		TaskID: taskID, TaskDir: taskDir, Traffic: trafficStore,
-		Session: rc.Session,
+		Session:       rc.Session,
+		SharedBrowser: rc.SharedBrowser,
 	}
 
 	// Campaign shape comes first: the pipeline's budget gate and audit sink

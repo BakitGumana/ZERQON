@@ -172,6 +172,16 @@ func (s *Session) Close() {
 	s.started = false
 }
 
+// TabContext exposes the session's long-lived tab context for callers that
+// drive extra CDP actions (screenshots, input relay) outside RenderPage.
+// The context is the browser's lifetime context — actions on it live as
+// long as the session does.
+func (s *Session) TabContext() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tabCtx
+}
+
 // navigateAndSettle drives one navigation on the given tab context: UA tell
 // stripped once, optional extra headers, then navigate and poll until the
 // DOM stops looking like a checkpoint (the challenge runs its proof-of-work

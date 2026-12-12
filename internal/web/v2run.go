@@ -193,6 +193,9 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			// The workers' proof tools (B1) bind to the same evidence store
 			// the console reads.
 			EvidenceStore: depsEvidenceStore(deps),
+			// Governance (C): the campaign's browser tool rides the
+			// console's shared tab — the take-over acts on the SAME tab.
+			SharedBrowser: s.exposeSharedBrowser(),
 		})
 		if rerr != nil {
 			s.finishV2Run(job, "error", rerr.Error())
