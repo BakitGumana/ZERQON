@@ -161,7 +161,10 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
             setLiveEvents((e) => [...e, { kind: "result", text: `${ev.tool}: ${ev.body ?? ""}` }]);
             setStream({ phase: "streaming" });
           } else if (ev.type === "answer") {
-            setLiveEvents((e) => [...e, { kind: "answer", text: ev.body ?? "" }]);
+            const text = (ev.body ?? "").trim();
+            // never render a blank assistant bubble - an empty reply is an
+            // error event, not an answer
+            if (text) setLiveEvents((e) => [...e, { kind: "answer", text }]);
           } else if (ev.type === "error") {
             setLiveEvents((e) => [...e, { kind: "error", text: ev.body ?? "error" }]);
           }

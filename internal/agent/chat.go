@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
@@ -34,6 +35,9 @@ type ChatEvent struct {
 	Tool    string `json:"tool,omitempty"`
 	Summary string `json:"summary,omitempty"`
 	Body    string `json:"body,omitempty"`
+	// Detail is the model-facing tool output (larger than Body, persisted by
+	// the server so the next turn keeps the evidence). Never sent to the UI.
+	Detail string `json:"-"`
 	// Pending marks a call that is (still) blocked on an operator decision.
 	Pending bool `json:"pending,omitempty"`
 }
@@ -88,6 +92,15 @@ type ChatAgent struct {
 const (
 	chatDefaultMaxHistory = 24
 	chatMaxTokens         = 1024
+	// chatToolResultChars is how much of one tool result the model sees. The
+	// untrusted-data framing alone is ~250 chars, so the old 400-char cap left
+	// almost no evidence: a multi-MB openapi dump reached the model as little
+	// more than its wrapper line.
+	chatToolResultChars = 3000
+	// chatToolResultBudget caps the space all tool results may take in one
+	// prompt, newest first. 8k ctx (~32k chars) must also hold the system
+	// prompt, grounding and the conversation.
+	chatToolResultBudget = 9000
 	// chatPendingAfter is how long a tool call may run before the stream
 	// reports it as possibly waiting on an operator. In-process tools
 	// finish faster than this; an ask blocks until decided.
@@ -135,6 +148,8 @@ If the evidence does not cover the question, say so plainly.`
 // chatTranscript renders the grounding block, the (compacted) history and
 // the new user message as the completion prompt. Older rows collapse to one
 // honest summary line — the P1 traces-compaction approach, applied to chat.
+// Tool results share a newest-first character budget so real evidence
+// survives instead of being cut off inside the untrusted-data wrapper.
 func chatTranscript(grounding string, history []ChatTurnRecord, userMsg string) string {
 	const marker = "…%d earlier messages omitted…"
 	var b strings.Builder
@@ -147,17 +162,37 @@ func chatTranscript(grounding string, history []ChatTurnRecord, userMsg string) 
 		fmt.Fprintf(&b, marker+"\n", len(history)-chatDefaultMaxHistory)
 		history = history[len(history)-chatDefaultMaxHistory:]
 	}
-	for _, t := range history {
+	limits := make([]int, len(history))
+	budget := chatToolResultBudget
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role != "tool" {
+			continue
+		}
+		n := chatToolResultChars
+		if n > budget {
+			n = budget
+		}
+		if n < 0 {
+			n = 0
+		}
+		limits[i] = n
+		budget -= n
+	}
+	for i, t := range history {
 		switch t.Role {
 		case "user":
-			fmt.Fprintf(&b, "operator: %s\n", oneLine(t.Body))
+			fmt.Fprintf(&b, "operator: %s\n", clip(t.Body, 400))
 		case "assistant":
-			fmt.Fprintf(&b, "you: %s\n", oneLine(t.Body))
+			fmt.Fprintf(&b, "you: %s\n", clip(t.Body, 400))
 		case "tool":
-			fmt.Fprintf(&b, "tool result: %s\n", oneLine(t.Body))
+			if limits[i] <= 0 {
+				b.WriteString("tool result: (older output omitted)\n")
+				continue
+			}
+			fmt.Fprintf(&b, "tool result: %s\n", clip(t.Body, limits[i]))
 		}
 	}
-	fmt.Fprintf(&b, "\noperator: %s\n\nReply with exactly one JSON object now.", oneLine(userMsg))
+	fmt.Fprintf(&b, "\noperator: %s\n\nReply with exactly one JSON object now.", clip(userMsg, 400))
 	return b.String()
 }
 
@@ -166,13 +201,31 @@ type ChatTurnRecord struct {
 	Body string
 }
 
-func oneLine(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > 400 {
-		s = s[:397] + "…"
+// clip collapses whitespace and caps visible text. The pre-cut bounds the work
+// on multi-MB tool bodies the model would only ever see a slice of.
+func clip(s string, max int) string {
+	if max <= 0 {
+		return ""
 	}
-	return s
+	if len(s) > max*8 {
+		s = s[:max*8]
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	return cutRunes(s, max)
 }
+
+// cutRunes trims to n bytes without splitting a UTF-8 sequence.
+func cutRunes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+func oneLine(s string) string { return clip(s, 400) }
 
 // extractChatReply pulls the first JSON object out of the completion.
 func extractChatReply(text string) (json.RawMessage, bool) {
@@ -208,6 +261,58 @@ func extractChatReply(text string) (json.RawMessage, bool) {
 		}
 	}
 	return nil, false
+}
+
+// parseChatReply finds the first JSON object that actually looks like the
+// chat contract. Local models sometimes mention paths like {app_id} before
+// the envelope, and a first-brace parse would mistake that for the reply.
+func parseChatReply(text string) (chatReply, bool) {
+	for off := 0; off < len(text); {
+		i := strings.IndexByte(text[off:], '{')
+		if i < 0 {
+			return chatReply{}, false
+		}
+		start := off + i
+		if raw, ok := extractChatReply(text[start:]); ok {
+			var r chatReply
+			if json.Unmarshal(raw, &r) == nil && (r.Answer != "" || r.Tool != "") {
+				return r, true
+			}
+		}
+		off = start + 1
+	}
+	return chatReply{}, false
+}
+
+// unwrapChatAnswer peels accidental JSON wrapping and code fences. Local
+// models sometimes answer {"answer":"{\"answer\":\"...\"}"}: the outer
+// envelope parses, but the text the operator sees would otherwise be raw
+// JSON. One object per level, three levels max, then plain text.
+func unwrapChatAnswer(s string) string {
+	s = strings.TrimSpace(s)
+	for i := 0; i < 3; i++ {
+		if strings.HasPrefix(s, "```") {
+			if nl := strings.IndexByte(s, '\n'); nl >= 0 {
+				s = s[nl+1:]
+			}
+			s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "```"))
+		}
+		if !strings.HasPrefix(s, "{") {
+			break
+		}
+		// extractChatReply tolerates trailing junk (models like to append a
+		// closing backtick), unlike a strict unmarshal of the whole string.
+		raw, ok := extractChatReply(s)
+		if !ok {
+			break
+		}
+		var wrapped chatReply
+		if err := json.Unmarshal(raw, &wrapped); err != nil || wrapped.Answer == "" || wrapped.Tool != "" {
+			break
+		}
+		s = strings.TrimSpace(wrapped.Answer)
+	}
+	return s
 }
 
 // chatReply is the model's parsed decision.
@@ -260,14 +365,18 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			return "", err
 		}
 
-		var reply chatReply
-		if raw, ok := extractChatReply(resp.Text); ok {
-			_ = json.Unmarshal(raw, &reply)
-		}
+		reply, _ := parseChatReply(resp.Text)
 		if reply.Tool == "" {
 			ans := strings.TrimSpace(reply.Answer)
 			if ans == "" {
 				ans = strings.TrimSpace(resp.Text) // model drift: the raw text IS the answer
+			}
+			ans = unwrapChatAnswer(ans)
+			if ans == "" {
+				// An empty visible reply (reasoning-only or budget exhausted)
+				// must become a visible error: a blank bubble that ends the
+				// run is the worst outcome for the operator.
+				return "", fmt.Errorf("chat: the model returned an empty reply (it may have spent its tokens on hidden reasoning or hit the context limit)")
 			}
 			emit(ChatEvent{Type: "answer", Body: ans})
 			return ans, nil
@@ -310,11 +419,12 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 		if res.DeclinedBy != "" {
 			body = "declined by " + res.DeclinedBy + ": " + res.Reason
 		}
-		emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: oneLine(body), Summary: fmt.Sprintf("exit=%d bytes=%d", res.ExitCode, len(res.Output))})
+		detail := clip(body, chatToolResultChars)
+		emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: oneLine(body), Detail: detail, Summary: fmt.Sprintf("exit=%d bytes=%d", res.ExitCode, len(res.Output))})
 		lastCall = identity
 		conv = append(conv,
 			ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
-			ChatTurnRecord{Role: "tool", Body: oneLine(body)})
+			ChatTurnRecord{Role: "tool", Body: detail})
 	}
 	emit(ChatEvent{Type: "error", Body: fmt.Sprintf("gave up after %d turns without an answer", maxTurns)})
 	return "", fmt.Errorf("chat: no answer after %d turns", maxTurns)

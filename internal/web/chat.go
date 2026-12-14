@@ -224,7 +224,11 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 	emit := func(ev agent.ChatEvent) {
 		// persist tool results so refresh keeps the full transcript
 		if ev.Type == "tool_result" {
-			tool := &storage.ChatMessage{SessionID: sessionID, Role: storage.ChatRoleTool, Body: ev.Tool + ": " + ev.Summary + "\n" + ev.Body}
+			body := ev.Detail
+			if body == "" {
+				body = ev.Body
+			}
+			tool := &storage.ChatMessage{SessionID: sessionID, Role: storage.ChatRoleTool, Body: ev.Tool + ": " + ev.Summary + "\n" + body}
 			_ = st.AppendMessage(context.WithoutCancel(r.Context()), tool)
 		}
 		data, _ := json.Marshal(ev)

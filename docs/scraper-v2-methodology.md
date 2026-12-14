@@ -68,6 +68,9 @@ client; exposure findings remain anonymous-only by definition.
 
 - `ZERQON_CHAT_MAX_TURNS` — chat agent turn budget (default 10, cap 50)
 - `ZERQON_LLM_TIMEOUT` — per-completion HTTP timeout (default 10m)
+- `ZERQON_OLLAMA_THINK` — set `1`/`true` to keep a thinking model's hidden
+  reasoning on; off by default because the JSON contracts need the visible
+  reply, and reasoning-only output used to surface as a silent empty answer
 
 ## Non-negotiables
 

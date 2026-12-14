@@ -185,16 +185,18 @@ func TestAllProvidersFailedAggregatesAttempts(t *testing.T) {
 // then forgets its own earlier calls and repeats them.
 func TestOllamaRequestSetsContextWindow(t *testing.T) {
 	var gotOptions map[string]any
+	var gotThink any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		opts, _ := body["options"].(map[string]any)
 		gotOptions = opts
+		gotThink = body["think"]
 		_, _ = w.Write([]byte(`{"message":{"content":"ok"},"prompt_eval_count":1,"eval_count":1}`))
 	}))
 	defer srv.Close()
 	pool := New([]Profile{{Name: "local", Format: FormatOllama, BaseURL: srv.URL, Model: "qwen3.5:9b", Priority: 1}})
-	if _, err := pool.Complete(context.Background(), &Request{Prompt: "x"}); err != nil {
+	if _, err := pool.Complete(context.Background(), &Request{Prompt: "x", MaxTokens: 1024}); err != nil {
 		t.Fatal(err)
 	}
 	if gotOptions == nil {
@@ -203,5 +205,30 @@ func TestOllamaRequestSetsContextWindow(t *testing.T) {
 	nc, ok := gotOptions["num_ctx"].(float64)
 	if !ok || nc < 8192 {
 		t.Fatalf("num_ctx = %v, want >= 8192", gotOptions["num_ctx"])
+	}
+	// The chat/analysis contracts need the visible JSON, not private
+	// reasoning: thinking must be off unless opted in.
+	if gotThink != false {
+		t.Fatalf("think = %v, want false", gotThink)
+	}
+	if np, ok := gotOptions["num_predict"].(float64); !ok || int(np) != 1024 {
+		t.Fatalf("num_predict = %v, want 1024", gotOptions["num_predict"])
+	}
+}
+
+// A thinking model that burns its budget on hidden reasoning returns empty
+// content. That is a provider failure: decoding it as an empty answer is how
+// the chat used to stop silently.
+func TestDecodeOllamaEmptyContentFails(t *testing.T) {
+	prof := Profile{Name: "local", Model: "qwen3.5:9b"}
+	if _, err := decodeOllama(prof, []byte(`{"message":{"content":"","thinking":"reasoning..."}}`)); err == nil {
+		t.Fatal("want an error for reasoning-only output")
+	}
+	if _, err := decodeOllama(prof, []byte(`{"message":{"content":"   "}}`)); err == nil {
+		t.Fatal("want an error for an empty completion")
+	}
+	resp, err := decodeOllama(prof, []byte(`{"message":{"content":"{\"answer\":\"ok\"}"}}`))
+	if err != nil || !strings.Contains(resp.Text, "answer") {
+		t.Fatalf("resp = %+v, err = %v", resp, err)
 	}
 }

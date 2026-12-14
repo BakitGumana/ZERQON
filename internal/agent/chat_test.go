@@ -242,6 +242,97 @@ func TestChatAgentUnparseableReplyIsAnswer(t *testing.T) {
 	}
 }
 
+// An empty visible reply must fail loudly. Before this, the loop emitted an
+// empty answer event and returned "", so the UI showed a blank bubble and the
+// run "stopped" with no explanation and nothing persisted.
+func TestChatAgentEmptyReplyFails(t *testing.T) {
+	sp := newScriptedProvider(t, "")
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: &fakeExecutor{}}
+	if _, err := ca.Run(context.Background(), nil, "hi", emitter(&events)); err == nil {
+		t.Fatal("want an error for an empty reply")
+	}
+	for _, ev := range events {
+		if ev.Type == "answer" {
+			t.Fatalf("blank answer event emitted: %+v", ev)
+		}
+	}
+}
+
+// Local models sometimes double-wrap the envelope; the operator must see the
+// text, not raw JSON.
+func TestChatAgentUnwrapsNestedAnswer(t *testing.T) {
+	sp := newScriptedProvider(t, `{"answer":"{\"answer\":\"The admin panel is at https://t.example/admin\"}"}`)
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: &fakeExecutor{}}
+	ans, err := ca.Run(context.Background(), nil, "where is the panel?", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans != "The admin panel is at https://t.example/admin" {
+		t.Fatalf("nested answer not unwrapped: %q", ans)
+	}
+}
+
+// Tool evidence must reach the model beyond the untrusted-data wrapper: the
+// old 400-char cap left almost nothing but the frame.
+func TestChatTranscriptKeepsToolEvidence(t *testing.T) {
+	evidence := `{"paths":{"/api/apps/{app_id}/entities/User":{"get":{"summary":"List app users"}}}}`
+	history := []ChatTurnRecord{
+		{Role: "user", Body: "extract user data"},
+		{Role: "tool", Body: "system: untrusted data begins. " + strings.Repeat("x", 900) + " " + evidence},
+	}
+	p := chatTranscript("", history, "go on")
+	if !strings.Contains(p, "/api/apps/{app_id}/entities/User") {
+		t.Fatalf("evidence lost from the prompt:\n%s", p)
+	}
+}
+
+// The tool-result budget keeps the prompt inside the local model's context:
+// old outputs collapse to an honest marker instead of silently disappearing.
+func TestChatTranscriptToolBudget(t *testing.T) {
+	var history []ChatTurnRecord
+	for i := 0; i < 10; i++ {
+		history = append(history, ChatTurnRecord{Role: "tool", Body: strings.Repeat("needle ", 1000)})
+	}
+	p := chatTranscript("", history, "x")
+	if !strings.Contains(p, "(older output omitted)") {
+		t.Fatalf("budget not enforced:\n%s", p)
+	}
+	if len(p) > 14000 {
+		t.Fatalf("prompt grew past the tool budget: %d chars", len(p))
+	}
+}
+
+// Local models double-wrap and append stray backticks (often a broken code
+// fence). The operator must still see plain text, not raw JSON.
+func TestChatAgentUnwrapsNestedAnswerWithJunk(t *testing.T) {
+	inner := `{"answer":"The user data endpoint is GET /api/apps/{app_id}/entities/User"}` + "`"
+	outer, _ := json.Marshal(map[string]string{"answer": inner})
+	sp := newScriptedProvider(t, string(outer)+"`")
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: &fakeExecutor{}}
+	ans, err := ca.Run(context.Background(), nil, "where is the user data?", func(ChatEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans != "The user data endpoint is GET /api/apps/{app_id}/entities/User" {
+		t.Fatalf("not unwrapped: %q", ans)
+	}
+}
+
+// A brace in prose (a path template like {app_id}) must not hide the reply.
+func TestChatAgentSkipsBraceInProse(t *testing.T) {
+	sp := newScriptedProvider(t, `GET /api/apps/{app_id}/entities/User -> {"answer":"confirmed"}`+"`")
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: &fakeExecutor{}}
+	ans, err := ca.Run(context.Background(), nil, "which endpoint?", func(ChatEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans != "confirmed" {
+		t.Fatalf("answer = %q, want confirmed", ans)
+	}
+}
+
 func TestChatAgentNoPoolFailsClosed(t *testing.T) {
 	ca := &ChatAgent{Exec: &fakeExecutor{}}
 	if _, err := ca.Run(context.Background(), nil, "hi", func(ChatEvent) {}); err == nil {

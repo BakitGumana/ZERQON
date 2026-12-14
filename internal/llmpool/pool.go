@@ -396,14 +396,23 @@ func decodeOpenAIResponses(prof Profile, body []byte) (*Response, error) {
 
 type ollamaResp struct {
 	Message struct {
-		Content string `json:"content"`
+		Content  string `json:"content"`
+		Thinking string `json:"thinking"`
 	} `json:"message"`
 	PromptEvalCount int64 `json:"prompt_eval_count"`
 	EvalCount       int64 `json:"eval_count"`
 }
 
+// ollamaThink reports whether hidden reasoning stays enabled. Every caller of
+// the pool asks for a strict JSON contract, so a thinking model that spends
+// its budget on <thinking> returns empty content and the operator sees a run
+// stop with no answer. Thinking is therefore off unless explicitly opted in.
+func ollamaThink() bool {
+	v := strings.TrimSpace(os.Getenv("ZERQON_OLLAMA_THINK"))
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
 func ollamaRequest(ctx context.Context, prof Profile, req *Request, maxTokens int) (*http.Request, error) {
-	_ = maxTokens
 	messages := []map[string]any{}
 	if req.System != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": req.System})
@@ -414,9 +423,13 @@ func ollamaRequest(ctx context.Context, prof Profile, req *Request, maxTokens in
 	// then forgets its own earlier calls and repeats them. 8192 fits the
 	// grounding + compacted transcript without pushing a 9B model's KV cache
 	// out of a 6GB GPU (which offloads to CPU and crawls).
+	options := map[string]any{"num_ctx": 8192}
+	if maxTokens > 0 {
+		options["num_predict"] = maxTokens
+	}
 	payload := map[string]any{
 		"model": prof.Model, "messages": messages, "stream": false,
-		"options": map[string]any{"num_ctx": 8192},
+		"think": ollamaThink(), "options": options,
 	}
 	return post(ctx, prof, strings.TrimSuffix(prof.BaseURL, "/")+"/api/chat", payload)
 }
@@ -425,6 +438,14 @@ func decodeOllama(prof Profile, body []byte) (*Response, error) {
 	var r ollamaResp
 	if err := json.Unmarshal(body, &r); err != nil {
 		return nil, fmt.Errorf("%s: decode: %w", prof.Name, err)
+	}
+	// An empty completion is a provider failure, not an answer: surfacing it
+	// lets the pool fail over instead of the caller emitting a blank reply.
+	if strings.TrimSpace(r.Message.Content) == "" {
+		if strings.TrimSpace(r.Message.Thinking) != "" {
+			return nil, fmt.Errorf("%s: model returned only hidden reasoning (%d chars) and no reply - disable thinking or raise the token budget", prof.Name, len(r.Message.Thinking))
+		}
+		return nil, fmt.Errorf("%s: empty completion", prof.Name)
 	}
 	return &Response{Text: r.Message.Content, PromptTokens: r.PromptEvalCount,
 		CompletionTokens: r.EvalCount, Profile: prof.Name, Model: prof.Model}, nil
