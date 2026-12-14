@@ -159,18 +159,17 @@ export function BrowserScreen() {
         )}
       </div>
 
-      <div className="panel" style={{ position: "relative" }}>
+      <div className={`panel browser-stage${png ? "" : " panel-pad"}`} style={{ position: "relative" }}>
         {png ? (
           <img
             ref={imgRef}
+            className="browser-frame"
             src={`data:image/png;base64,${png}`}
             alt="shared browser viewport"
             tabIndex={held ? 0 : -1}
             onClick={onFrameClick}
             onKeyDown={onFrameKey}
             style={{
-              width: "100%",
-              display: "block",
               outline: held ? "2px solid var(--warn, #c77700)" : "none",
               cursor: held ? "crosshair" : "default",
             }}
