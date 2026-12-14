@@ -34,6 +34,16 @@ export function LLMScreen() {
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [probing, setProbing] = useState(false);
+  // Tags Ollama reports (GET /api/llm/models); [] when the endpoint is down.
+  const [models, setModels] = useState<string[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    api.llmModels()
+      .then((r) => { if (alive) setModels(r.models ?? []); })
+      .catch(() => { /* endpoint offline: free-text model still works */ });
+    return () => { alive = false; };
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -93,6 +103,18 @@ export function LLMScreen() {
     }
   };
 
+  // One click from an installed tag to a prefilled ollama profile: the tag
+  // (both ablations included) already runs, it just needs to join the chain.
+  const startFrom = (tag: string) => {
+    const base = tag.includes("/") ? tag.slice(tag.lastIndexOf("/") + 1) : tag;
+    const taken = new Set((profiles ?? []).map((p) => p.name));
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = `${base} (${i})`;
+    const nextPriority = (profiles ?? []).reduce((max, p) => Math.max(max, p.priority), 0) + 1;
+    setDraft({ name, format: "ollama", base_url: "http://127.0.0.1:11434", model: tag, api_key: "", priority: nextPriority, rate_rpm: 0 });
+    setError("");
+  };
+
   if (unavailable) {
     return (
       <div className="panel">
@@ -103,6 +125,9 @@ export function LLMScreen() {
   }
 
   const healthFor = (name: string): LLMHealth | undefined => health.find((h) => h.profile === name);
+  // Completion tags only: an embedding model in the provider chain would
+  // answer every chat call with a vector and fail the run.
+  const localModels = models.filter((m) => !/embed/i.test(m));
 
   return (
     <>
@@ -138,7 +163,7 @@ export function LLMScreen() {
               <input className="mono" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder="https://api.anthropic.com" style={{ width: "100%" }} />
             </label>
             <label className="muted small">model
-              <input className="mono" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} style={{ width: "100%" }} />
+              <input className="mono" list="zerqon-profile-models" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} style={{ width: "100%" }} />
             </label>
             <label className="muted small">api key {draft.id && <span className="mono">({profiles?.find((p) => p.id === draft.id)?.key_hint || "none"})</span>}
               <input className="mono" type="password" value={draft.api_key} onChange={(e) => setDraft({ ...draft, api_key: e.target.value })} placeholder={draft.id ? "leave empty to keep" : "sk-…"} style={{ width: "100%" }} />
@@ -155,6 +180,9 @@ export function LLMScreen() {
             </div>
           </div>
           <p className="muted small">Hosted providers require an api key; ollama is keyless.</p>
+          <datalist id="zerqon-profile-models">
+            {localModels.map((m) => <option key={m} value={m} />)}
+          </datalist>
         </div>
       )}
 
@@ -208,6 +236,24 @@ export function LLMScreen() {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {localModels.length > 0 && (
+        <div className="panel panel-pad">
+          <h3>Installed on this endpoint</h3>
+          <p className="muted small" style={{ marginTop: -6, marginBottom: 10 }}>
+            Keyless local tags Ollama reports. Click one to prefill a profile - it joins the chain
+            last, so the current provider still runs first.
+          </p>
+          <div className="pchips">
+            {localModels.map((m) => (
+              <button key={m} type="button" className="pchip" title={`prefill a profile for ${m}`}
+                onClick={() => startFrom(m)}>
+                {m.includes("/") ? m.slice(m.lastIndexOf("/") + 1) : m}
+              </button>
+            ))}
           </div>
         </div>
       )}

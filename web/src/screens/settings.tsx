@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, defaultScanOptions, type LLMConfig, type LLMTestResult, type ScanOptions } from "../api";
 import { Select } from "../components/select";
 import { getTheme, setTheme, type ThemeName } from "../theme";
@@ -502,7 +502,65 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
 
 /* ---------- local AI (advisory only, off by default) ---------- */
 
-const LLM_MODELS = ["qwen3.5:4b", "qwen3.5:9b", "granite4.2:3b", "lfm2.5:8b"];
+// Suggestions that exist even before the endpoint answers. GET /api/llm/models
+// is merged on top, so every tag pulled into Ollama is one click away without
+// touching this array. The abliterated qwen3.5 builds are listed explicitly
+// because they are what this operator runs; any other tag stays typeable.
+const BUILTIN_MODELS = [
+  "qwen3.5:4b",
+  "qwen3.5:9b",
+  "huihui_ai/qwen3.5-abliterated:4b",
+  "huihui_ai/qwen3.5-abliterated:9b",
+  "granite4.2:3b",
+  "lfm2.5:8b",
+];
+const BUILTIN_EMBED = ["embeddinggemma", "nomic-embed-text"];
+
+// Ollama reports "name:latest" for an untagged pull, so the bare name and the
+// ":latest" tag are the same model - never warn "not installed" about a pull
+// that is right there.
+function sameModel(a: string, b: string) {
+  const norm = (s: string) => (s.endsWith(":latest") ? s.slice(0, -":latest".length) : s);
+  return norm(a.trim()) === norm(b.trim());
+}
+
+// Chat tags and embedding tags share one endpoint but not one use: keep the
+// embed models out of the chat list so a triage pass cannot be pointed at a
+// model that only produces vectors.
+function isEmbedModel(tag: string) {
+  return /embed/i.test(tag);
+}
+
+function mergeModels(installed: string[], extra: string[]) {
+  const seen: string[] = [];
+  return [...installed, ...extra].filter((m) => {
+    const tag = m.trim();
+    // "embeddinggemma" and "embeddinggemma:latest" are one choice, not two.
+    if (!tag || seen.some((s) => sameModel(s, tag))) return false;
+    seen.push(tag);
+    return true;
+  });
+}
+
+// Clickable installed models under a field: one click fills the exact tag.
+function ModelPicks(props: { models: string[]; value: string; onPick: (m: string) => void }) {
+  if (props.models.length === 0) return null;
+  return (
+    <div className="pchips model-picks">
+      {props.models.map((m) => (
+        <button
+          key={m}
+          type="button"
+          className={`pchip${sameModel(m, props.value) ? " on" : ""}`}
+          title={`use ${m}`}
+          onClick={() => props.onPick(m)}
+        >
+          {m.includes("/") ? m.slice(m.lastIndexOf("/") + 1) : m}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function LocalAITab() {
   const [cfg, setCfg] = useState<LLMConfig | null>(null);
@@ -513,6 +571,23 @@ function LocalAITab() {
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<LLMTestResult | null>(null);
   const [dirty, setDirty] = useState(false);
+  // Installed tags from GET /api/llm/models. null = not asked yet, [] = the
+  // endpoint answered with nothing (or refused); both keep the datalist usable.
+  const [installed, setInstalled] = useState<string[] | null>(null);
+  const [modelsErr, setModelsErr] = useState("");
+
+  const loadModels = useCallback(async () => {
+    try {
+      const r = await api.llmModels();
+      setInstalled(r.models ?? []);
+      setModelsErr("");
+    } catch (e) {
+      setInstalled([]);
+      setModelsErr(String(e).replace(/^\d+: /, ""));
+    }
+  }, []);
+
+  useEffect(() => { void loadModels(); }, [loadModels]);
 
   useEffect(() => {
     let alive = true;
@@ -552,6 +627,7 @@ function LocalAITab() {
       setPath(r.path);
       setDirty(false);
       setSaveMsg("saved");
+      void loadModels(); // the endpoint may have been edited in this same form
     } catch (e) {
       setSaveMsg(String(e));
     } finally {
@@ -582,6 +658,19 @@ function LocalAITab() {
 
   const dot = !cfg.enabled ? "off" : test?.ok ? "ok" : "idle";
   const dotLabel = !cfg.enabled ? "off" : test?.ok ? "connected" : "not tested";
+
+  // Everything the endpoint reports, split by what it can be used for.
+  const installedChat = (installed ?? []).filter((m) => !isEmbedModel(m));
+  const installedEmbed = (installed ?? []).filter(isEmbedModel);
+  const chatList = mergeModels(installedChat, BUILTIN_MODELS);
+  const embedList = mergeModels(installedEmbed, BUILTIN_EMBED);
+  // With no endpoint answer yet, still offer the known tags instead of an
+  // empty row - a pull that finished after page load is one Test away.
+  const chatPicks = installedChat.length > 0 ? installedChat : BUILTIN_MODELS;
+  const embedPicks = installedEmbed.length > 0 ? installedEmbed : BUILTIN_EMBED;
+  const missing = (tag?: string) =>
+    cfg.provider === "ollama" && !!tag && (installed?.length ?? 0) > 0 &&
+    !(installed ?? []).some((m) => sameModel(m, tag));
 
   return (
     <div className="set-grid">
@@ -616,26 +705,52 @@ function LocalAITab() {
             ]} />
         </label>
         <label className="set-card-label">
-          Model
+          Model (triage and the other advisory passes)
           <input type="text" list="zerqon-llm-models" placeholder="qwen3.5:4b" value={cfg.model}
             onChange={(e) => patch({ model: e.target.value })} />
-          <datalist id="zerqon-llm-models">
-            {LLM_MODELS.map((m) => <option key={m} value={m} />)}
-          </datalist>
         </label>
+        <ModelPicks models={chatPicks} value={cfg.model} onPick={(m) => patch({ model: m })} />
+        {missing(cfg.model) && (
+          <p className="muted small model-miss">Not in this endpoint's model list yet - pull it, or Test connection to confirm the tag.</p>
+        )}
+
         <label className="set-card-label">
           Deep review model (manual, batch only)
           <input type="text" list="zerqon-llm-models" placeholder="qwen3.5:9b" value={cfg.deep_review_model ?? ""}
             onChange={(e) => patch({ deep_review_model: e.target.value })} />
         </label>
+        <ModelPicks models={chatPicks} value={cfg.deep_review_model ?? ""} onPick={(m) => patch({ deep_review_model: m })} />
+        {missing(cfg.deep_review_model) && (
+          <p className="muted small model-miss">Not in this endpoint's model list yet - pull it, or Test connection to confirm the tag.</p>
+        )}
+
         <label className="set-card-label">
           Embedding model (semantic page index)
-          <input type="text" placeholder="embeddinggemma" value={cfg.embed_model ?? ""}
+          <input type="text" list="zerqon-llm-embed" placeholder="embeddinggemma" value={cfg.embed_model ?? ""}
             onChange={(e) => patch({ embed_model: e.target.value })} />
         </label>
+        <ModelPicks models={embedPicks} value={cfg.embed_model ?? ""} onPick={(m) => patch({ embed_model: m })} />
+        {missing(cfg.embed_model) && (
+          <p className="muted small model-miss">Not in this endpoint's model list yet - pull it, or Test connection to confirm the tag.</p>
+        )}
+
+        <datalist id="zerqon-llm-models">
+          {chatList.map((m) => <option key={m} value={m} />)}
+        </datalist>
+        <datalist id="zerqon-llm-embed">
+          {embedList.map((m) => <option key={m} value={m} />)}
+        </datalist>
+
         <p className="muted small">
-          The 4B model fits fully in 6 GB of VRAM and stays responsive. The 9B is for a
-          deliberate "deep review" pass on suspected findings, when nothing else is using the GPU.
+          {modelsErr
+            ? `Could not list the models installed on this endpoint (${modelsErr}). Start Ollama, or type a tag anyway - Test connection verifies it.`
+            : installed === null
+              ? "Reading the models installed on this endpoint…"
+              : `${installed.length} model${installed.length === 1 ? "" : "s"} installed on ${cfg.base_url}. Click one to use it, or type any tag.`}
+        </p>
+        <p className="muted small">
+          Two passes, two budgets: a 4B build fits fully in 6 GB of VRAM and stays responsive for triage;
+          a 9B is worth it for the deliberate deep-review pass, when nothing else wants the GPU.
         </p>
       </Card>
 

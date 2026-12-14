@@ -16,13 +16,13 @@ const PASSES: Array<{ key: Pass; label: string; icon: string; blurb: string }> =
     key: "triage",
     label: "Triage",
     icon: "✦",
-    blurb: "Quick pass with qwen3.5:4b over the suspected + inconclusive findings. Fast, always-on.",
+    blurb: "Quick pass with {fast} over the suspected + inconclusive findings. Fast, always-on.",
   },
   {
     key: "deep",
     label: "Deep review",
     icon: "✦✦",
-    blurb: "Re-reads the same findings with qwen3.5:9b - better judgment, slower, partial RAM offload. Best as a batch when the laptop is idle.",
+    blurb: "Re-reads the same findings with {deep} - better judgment, slower, partial RAM offload. Best as a batch when the laptop is idle.",
   },
   {
     key: "plan",
@@ -73,7 +73,27 @@ export function AIScreen(props: {
   const [agentApproveEach, setAgentApproveEach] = useState(true);
   const [agentPending, setAgentPending] = useState<AgentPendingProbe | null>(null);
 
+  // Which models the passes actually run, so these blurbs cannot drift from
+  // Settings → Local AI (they hardcoded qwen3.5:4b / :9b before).
+  const [models, setModels] = useState<{ fast: string; deep: string } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api.llmConfig()
+      .then((r) => {
+        if (!alive) return;
+        setModels({ fast: r.config.model, deep: r.config.deep_review_model || r.config.model });
+      })
+      .catch(() => { /* generic wording stands in */ });
+    return () => { alive = false; };
+  }, []);
+
   const deep = pass === "deep";
+  const passes = PASSES.map((p) => ({
+    ...p,
+    blurb: p.blurb
+      .replace("{fast}", models?.fast ?? "the fast local model")
+      .replace("{deep}", models?.deep ?? "the deep-review model"),
+  }));
   const activeScan = props.scans.find((s) => s.id === scanId);
 
   const load = async (id: string) => {
@@ -307,7 +327,7 @@ export function AIScreen(props: {
         <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
           {/* sub-sidebar: the passes */}
           <div className="panel" style={{ minWidth: 190, padding: 8, alignSelf: "stretch" }}>
-            {PASSES.map((p) => (
+            {passes.map((p) => (
               <div
                 key={p.key}
                 className={`nav-item ${pass === p.key ? "active" : ""}`}
@@ -327,8 +347,8 @@ export function AIScreen(props: {
           {/* pass content */}
           <div style={{ flex: 1, minWidth: 320 }}>
             <div className="panel" style={{ padding: "12px 14px", marginBottom: 12 }}>
-              <b>{PASSES.find((p) => p.key === pass)!.label}</b>
-              <p className="muted small" style={{ margin: "4px 0 10px" }}>{PASSES.find((p) => p.key === pass)!.blurb}</p>
+              <b>{passes.find((p) => p.key === pass)!.label}</b>
+              <p className="muted small" style={{ margin: "4px 0 10px" }}>{passes.find((p) => p.key === pass)!.blurb}</p>
 
               {pass === "agent" ? (
                 <>
