@@ -219,7 +219,7 @@ export function RepeaterScreen(props: {
           {tabs.map((t) => (
             <span key={t.id} className={`pchip ${t.id === activeID ? "on" : ""}`} onClick={() => setActiveID(t.id)}>
               {t.name || hostOf(t.url) || "tab"}
-              <span style={{ marginLeft: 6, opacity: 0.6 }}
+              <span style={{ marginLeft: 6 }}
                 onClick={(e) => { e.stopPropagation(); void closeTab(t.id); }}>×</span>
             </span>
           ))}
@@ -246,7 +246,7 @@ export function RepeaterScreen(props: {
                 disabled={!raw.trim()} onClick={() => void saveAsTemplate()}>
                 Save as template
               </button>
-              <button className="btn-go" style={{ padding: "5px 22px", fontSize: 12 }}
+              <button className="btn-go compact" style={{ padding: "7px 22px" }}
                 disabled={sending || !raw.trim()} onClick={() => void send()}>
                 {sending ? "sending…" : "Send"}
               </button>

@@ -139,7 +139,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         kind: "parent",
         id: "modules",
-        label: "Modules",
+        label: "Engine",
         icon: "modules",
         children: [
           { kind: "leaf", screen: "modules", label: "Modules", icon: "modules" },

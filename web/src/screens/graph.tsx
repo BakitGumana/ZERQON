@@ -102,7 +102,7 @@ function tick(nodes: SimNode[], edges: Array<[number, number]>, alpha: number) {
   }
 }
 
-export function GraphScreen() {
+export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
   const [tasks, setTasks] = useState<V2TaskLite[]>([]);
   const [taskId, setTaskId] = useState("");
   const [mode, setMode] = useState<ViewMode>("exploration");
@@ -399,9 +399,16 @@ export function GraphScreen() {
             aria-label="graph canvas"
           />
           {tasks.length === 0 && (
-            <p className="empty-note" style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
-              No v2 tasks yet - queue one on the Autonomous screen.
-            </p>
+            <div className="empty-block" style={{ position: "absolute", inset: 0 }}>
+              <b>No campaign to map yet</b>
+              <p className="muted small">
+                The graph draws itself from an autonomous task: its goal, each worker's intent,
+                the facts it asserts, the findings it proves and the hints it leaves behind.
+              </p>
+              {props.onOpenAutonomous && (
+                <button className="btn-secondary" onClick={props.onOpenAutonomous}>Open Autonomous</button>
+              )}
+            </div>
           )}
         </div>
         <div className="panel panel-pad">

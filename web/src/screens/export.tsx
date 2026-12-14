@@ -33,13 +33,23 @@ export function ExportScreen(props: {
 
   useEffect(() => {
     if (tab !== "bounty" || !props.workspaceId) return;
+    if (scans.length === 0) {
+      setBounty(null);
+      setBountyErr("");
+      setBountyLoading(false);
+      return;
+    }
     setBountyLoading(true);
     setBountyErr("");
     reqText(`/api/workspaces/${props.workspaceId}/bounty?preview=1`)
       .then((md) => { setBounty(md); setEdited(md); setEditing(false); })
-      .catch((e) => setBountyErr(String(e.message || e)))
+      .catch((e) => {
+        const raw = String(e.message || e);
+        // 409 is the server's "no completed scans yet" answer: a state, not a fault
+        setBountyErr(/^409/.test(raw) ? "no completed scans" : raw);
+      })
       .finally(() => setBountyLoading(false));
-  }, [tab, props.workspaceId]);
+  }, [tab, props.workspaceId, scans.length]);
 
   // ---- report tab state ----
   const [scanId, setScanId] = useState<string>(scans[0]?.id ?? "");
@@ -122,7 +132,17 @@ export function ExportScreen(props: {
             </p>
           )}
           {bountyLoading && <Skeleton lines={8} />}
-          {bountyErr && <div className="panel err mono small">{bountyErr}</div>}
+          {!bountyLoading && !bounty && (scans.length === 0 || bountyErr === "no completed scans") && (
+            <div className="panel soon">
+              <p><b>Nothing to submit yet.</b></p>
+              <p className="muted">
+                The workspace submission is built from completed scans. Run this workspace's target
+                and this template fills itself from the verified findings, with the impact phrasing
+                from the asset context above.
+              </p>
+            </div>
+          )}
+          {bountyErr && bountyErr !== "no completed scans" && <div className="panel err mono small">{bountyErr}</div>}
           {!bountyLoading && bounty && (
             <>
               <div style={{ display: "flex", gap: 8, marginBottom: 10, alignItems: "center" }}>

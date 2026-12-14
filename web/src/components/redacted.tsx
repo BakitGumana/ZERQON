@@ -3,9 +3,10 @@ import { useState } from "react";
 // PII redaction, display side (Session 6, audit item 7): evidence shown
 // in the drawer is masked by default - emails, phones, national IDs and
 // card numbers - and each instance can be revealed individually with an
-// explicit click. The raw bytes live in the local SQLite store; masking
-// here is presentation-only so exports (which go through the backend's
-// report.Build redaction) never contain the raw values at all.
+// explicit click. The raw bytes live in the local store (the engine's
+// PostgreSQL schema); masking here is presentation-only so exports (which go
+// through the backend's report.Build redaction) never contain the raw values
+// at all.
 
 const RE_EMAIL = /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g;
 const RE_PHONE_NA = /\(\d{3}\)\s?\d{3}[-.]\d{4}\b/g;

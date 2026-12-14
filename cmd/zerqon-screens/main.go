@@ -60,6 +60,7 @@ var screens = []struct {
 	{"scraper", "Scraper"},
 	{"hammer", "Hammer"},
 	{"repeater", "Repeater"},
+	{"browser", "Browser"},
 	{"agentregistry", "Registry"},
 	{"agents", "AI loop"},
 	{"llm", "LLM"},
@@ -73,14 +74,17 @@ var screens = []struct {
 
 // navClickJS finds the sidebar button with the given label and clicks it.
 // Works in both sidebar modes: the .nav-label span carries the text; when
-// the rail is collapsed the label lives in aria-label instead.
+// the rail is collapsed the label lives in aria-label instead. A disclosure
+// (group) can share a label with one of its leaves, so leaves win: a group
+// button carries a .nav-chevron and only toggles, it never navigates.
 const navClickJS = `(() => {
   const lbl = %q;
-  const btn = [...document.querySelectorAll("button.nav-link")].find(el => {
+  const matches = [...document.querySelectorAll("button.nav-link")].filter(el => {
     const t = el.querySelector(".nav-label")?.textContent?.trim();
     const a = el.getAttribute("aria-label")?.trim();
     return t === lbl || a === lbl;
   });
+  const btn = matches.find(el => !el.querySelector(".nav-chevron")) || matches[0];
   if (!btn) return "notfound:" + lbl;
   btn.click();
   return "clicked:" + lbl;
@@ -92,6 +96,15 @@ const themeJS = `(() => {
   localStorage.setItem("zerqon.theme", %q);
   document.documentElement.dataset.theme = %q;
   return "theme:" + %q;
+})()`
+
+// revealJS forces the landing's scroll-in sections visible. A full-page CDP
+// screenshot never scrolls, so sections below the fold would otherwise stay at
+// opacity 0 (the hook only reveals what enters the viewport, plus a 2s safety
+// timer that is longer than the capture delay). The palette is unaffected.
+const revealJS = `(() => {
+  document.querySelectorAll(".reveal").forEach((e) => e.classList.add("visible"));
+  return "revealed:" + document.querySelectorAll(".reveal").length;
 })()`
 
 func main() {
@@ -169,17 +182,25 @@ func capturePass(base, outDir, tag string, w, h int64, theme string) {
 					fmt.Printf("%s/%s nav: %v (%s)\n", tag, s.name, err, res)
 					continue
 				}
-			} else if theme == "light" {
-				// the landing shot needs the palette flipped too
+			} else {
+				// the landing shot needs the pass's palette pinned and every
+				// scroll-revealed section forced visible before the capture
 				if _, err := chromedp.Run(ctx, chromedp.Steps(
 					chromedp.Navigate(base),
-					chromedp.Sleep(700*time.Millisecond),
+					chromedp.Sleep(900*time.Millisecond),
 				)); err != nil {
 					fmt.Printf("%s/landing nav: %v\n", tag, err)
 					continue
 				}
 				if _, err := chromedp.Run(ctx, chromedp.Evaluate[string](fmt.Sprintf(themeJS, theme, theme, theme))); err != nil {
 					fmt.Printf("%s/landing theme: %v\n", tag, err)
+				}
+				if _, err := chromedp.Run(ctx, chromedp.Evaluate[string](revealJS)); err != nil {
+					fmt.Printf("%s/landing reveal: %v\n", tag, err)
+				}
+				// let the module registry fetch settle before the shot
+				if _, err := chromedp.Run(ctx, chromedp.Sleep(700*time.Millisecond)); err != nil {
+					fmt.Printf("%s/landing wait: %v\n", tag, err)
 				}
 			}
 			if _, err := chromedp.Run(ctx, chromedp.Steps(

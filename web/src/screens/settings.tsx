@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, defaultScanOptions, type LLMConfig, type LLMTestResult, type ScanOptions } from "../api";
 import { Select } from "../components/select";
+import { getTheme, setTheme, type ThemeName } from "../theme";
 
 // Settings v2: a control room instead of an input wall. Four sub-tabs
 // (Scan defaults, Stealth & WAF, Authenticated, Network & OOB), sliders
@@ -9,7 +10,7 @@ import { Select } from "../components/select";
 // target. Workspaces live on their own screen (Session 6) - they are a
 // first-class concept, not a setting.
 
-type Tab = "defaults" | "stealth" | "auth" | "network" | "ai";
+type Tab = "defaults" | "stealth" | "auth" | "network" | "ai" | "appearance";
 
 type SetOpt = <K extends keyof ScanOptions>(k: K, v: ScanOptions[K]) => void;
 
@@ -33,10 +34,12 @@ export function SettingsScreen(props: {
         </div>
       </header>
       <div className="tabs">
-        {([["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"], ["ai", "Local AI"]] as Array<[Tab, string]>).map(([k, label]) => (
+        {([["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"], ["ai", "Local AI"], ["appearance", "Appearance"]] as Array<[Tab, string]>).map(([k, label]) => (
           <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{label}</div>
         ))}
       </div>
+
+      {tab === "appearance" && <AppearanceTab />}
 
       {tab === "defaults" && <DefaultsTab opts={opts} setOpt={setOpt} />}
       {tab === "stealth" && <StealthTab opts={opts} setOpt={setOpt} />}
@@ -48,6 +51,43 @@ export function SettingsScreen(props: {
 }
 
 /* ---------- workspaces moved to screens/workspaces.tsx (Session 6) ---------- */
+
+/* ---------- appearance (theme switcher; the light palette ships in CSS) ---------- */
+
+function AppearanceTab() {
+  const [theme, setLocal] = useState<ThemeName>(getTheme());
+  const pick = (name: ThemeName) => {
+    setTheme(name);
+    setLocal(name);
+  };
+  const opts: Array<[ThemeName, string, string]> = [
+    ["dark", "Dark", "the default instrument — glass on graphite"],
+    ["light", "Light", "daylight palette, same layout"],
+    ["system", "System", "follow the OS, live"],
+  ];
+  return (
+    <div className="panel set-card">
+      <h3>Theme</h3>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        {opts.map(([name, label, desc]) => (
+          <button
+            key={name}
+            className={theme === name ? "primary theme-opt on" : "btn-back theme-opt"}
+            aria-pressed={theme === name}
+            onClick={() => pick(name)}
+          >
+            <div className="theme-opt-name">{label}{theme === name ? " ✓" : ""}</div>
+            <div className="theme-opt-desc">{desc}</div>
+          </button>
+        ))}
+      </div>
+      <p className="muted small" style={{ marginTop: 10 }}>
+        Both palettes share one variable contract — every screen, button and panel
+        switches with the theme. The choice persists in this browser.
+      </p>
+    </div>
+  );
+}
 
 /* ---------- shared bits ---------- */
 

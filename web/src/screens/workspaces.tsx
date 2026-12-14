@@ -278,13 +278,17 @@ function ImportSection(props: { wsID: string }) {
                     {w.id === "default" && <span className="chip info">default</span>}
                     {active && <span className="chip ok">active</span>}
                   </div>
-                  <div className="mono small" style={{ marginBottom: 4 }}>
-                    {w.asset_context || <span className="muted">no asset context - impact phrasing falls back to severity labels</span>}
-                  </div>
-                  {w.scope_doc && <div className="mono small muted" style={{ marginBottom: 4 }}>scope: {w.scope_doc}</div>}
-                  <div className="mono small muted" style={{ marginBottom: 12 }}>
+                  <div className="ws-counts mono small muted">
                     {c.scans} scan{c.scans === 1 ? "" : "s"} · {c.notes} note{c.notes === 1 ? "" : "s"} · {c.recon} recon · {c.eco} third-party host{c.eco === 1 ? "" : "s"}
                   </div>
+                  {w.asset_context ? (
+                    <p className="ws-context mono small">{w.asset_context}</p>
+                  ) : (
+                    <p className="ws-context small muted">
+                      No asset context yet — set it in Edit to rank findings by what an attacker would monetize.
+                    </p>
+                  )}
+                  {w.scope_doc && <div className="mono small muted" style={{ marginBottom: 4 }}>scope: {w.scope_doc}</div>}
                   <div className="card-actions">
                     {!active && props.onWorkspace && (
                       <button className="btn-curl" onClick={() => props.onWorkspace!(w.id)}>Use</button>

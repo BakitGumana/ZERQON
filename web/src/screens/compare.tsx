@@ -35,6 +35,8 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
   const [data, setData] = useState<CompareData | null>(null);
   const [err, setErr] = useState("");
 
+  const [reloadKey, setReloadKey] = useState(0);
+
   useEffect(() => {
     if (!baseId || baseId === againstId) {
       setData(null);
@@ -46,8 +48,13 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
     fetch(authedURL(`/api/scans/${baseId}/compare${againstId ? `?against=${encodeURIComponent(againstId)}` : ""}`))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`api ${r.status}`))))
       .then((d: CompareData) => setData(d))
-      .catch((e) => setErr(String(e.message || e)));
-  }, [baseId, againstId]);
+      .catch((e) => {
+        // keep the status, not the raw message: 400 means "no baseline yet",
+        // which is a state to explain, not an error to dump on the operator
+        const m = String(e.message || e).match(/api (\d+)/);
+        setErr(m ? m[1] : String(e.message || e));
+      });
+  }, [baseId, againstId, reloadKey]);
 
   const counts = data?.counts ?? {
     new: data?.new.length ?? 0,
@@ -93,7 +100,20 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
         )}
       </div>
 
-      {err && <div className="panel err">{err}</div>}
+      {err === "400" ? (
+        <div className="panel soon">
+          <p><b>No baseline for this scan yet.</b></p>
+          <p className="muted">
+            A comparison needs a second run of the same target. Re-run it from the Dashboard
+            ("Re-run workspace") or queue it again, then the delta - new, resolved, changed - lands here.
+          </p>
+        </div>
+      ) : err ? (
+        <div className="panel err">
+          couldn't load the comparison ({err}) -{" "}
+          <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => setReloadKey((k) => k + 1)}>retry</button>
+        </div>
+      ) : null}
       {!data && !err && baseId && <Skeleton lines={5} />}
       {data && (
         <>

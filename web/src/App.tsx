@@ -159,7 +159,7 @@ function OnboardingCard(props: { done: Record<string, boolean>; onDismiss: () =>
         {steps.map(([key, label, hint]) => {
           const done = props.done[key];
           return (
-            <li key={key} style={{ opacity: done ? 1 : 0.8 }}>
+            <li key={key}>
               {done ? "✓ " : "○ "}{label}
               {!done && <span className="muted small"> - {hint}</span>}
             </li>
@@ -1356,7 +1356,7 @@ export default function App() {
         {screen === "browser" && <BrowserScreen />}
         {screen === "traffic" && <TrafficScreen />}
         {screen === "llm" && <LLMScreen />}
-        {screen === "coverage" && <GraphScreen />}
+        {screen === "coverage" && <GraphScreen onOpenAutonomous={() => setScreen("autonomous")} />}
         {screen === "chat" && (
           <ChatScreen
             seed={chatSeed}

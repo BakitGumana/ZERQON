@@ -70,7 +70,7 @@ export function ScanTrust(props: { scan: Scan }) {
               </span>
             )}
             {(reach.unprobed?.length ?? 0) > 0 && (
-              <div className="mono small" style={{ marginTop: 4, opacity: 0.8 }}>
+              <div className="mono small" style={{ marginTop: 4, color: "var(--muted)" }}>
                 unprobed: {reach.unprobed!.slice(0, 6).join(" · ")}
                 {reach.unprobed!.length > 6 ? ` · … (+${reach.unprobed!.length - 6})` : ""}
               </div>

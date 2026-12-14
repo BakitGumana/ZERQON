@@ -177,7 +177,7 @@ export function BrowserScreen() {
           />
         ) : (
           <p className="empty-note" style={{ padding: 40, textAlign: "center" }}>
-            {state ? "waiting for the first frame…" : "connecting…"}
+            {state ? "browser attached - waiting for the first frame…" : "connecting to the shared browser…"}
           </p>
         )}
       </div>

@@ -84,12 +84,12 @@ export function LogsScreen() {
             style={{ width: "100%" }}
           />
           {LEVELS.map((l) => (
-            <button key={l} className={level === l ? "primary" : "btn-back"} style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setLevel(l)}>
+            <button key={l} className={level === l ? "primary" : "btn-back"} style={{ padding: "6px 12px", fontSize: 12, minHeight: 30 }} onClick={() => setLevel(l)}>
               {l === "all" ? "All" : l}
             </button>
           ))}
-          <button className="btn-back" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setPaused((p) => !p)}>{paused ? "Resume" : "Pause"}</button>
-          <button className="btn-back" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setEntries([])}>Clear</button>
+          <button className="btn-back" style={{ padding: "6px 12px", fontSize: 12, minHeight: 30 }} onClick={() => setPaused((p) => !p)}>{paused ? "Resume" : "Pause"}</button>
+          <button className="btn-back" style={{ padding: "6px 12px", fontSize: 12, minHeight: 30 }} onClick={() => setEntries([])}>Clear</button>
         </div>
         <p className="muted small" style={{ marginTop: 6 }}>
           {entries.length} lines · <span style={{ color: warns > 0 ? "var(--med)" : undefined }}>{warns} warnings</span> · <span style={{ color: errs > 0 ? "var(--crit)" : undefined }}>{errs} errors</span>
