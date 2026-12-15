@@ -43,11 +43,39 @@ type Request struct {
 	Prompt      string
 	MaxTokens   int
 	Temperature float64
+	// Messages and Tools request native tool calling. When Messages is set,
+	// providers that support native tools use it instead of System/Prompt.
+	Messages []Message
+	Tools    []ToolSpec
+}
+
+// Message is one native chat message in a tool-calling loop.
+type Message struct {
+	Role       string     `json:"role"` // system|user|assistant|tool
+	Content    string     `json:"content,omitempty"`
+	ToolName   string     `json:"tool_name,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+}
+
+// ToolCall is a structured tool call requested by the model.
+type ToolCall struct {
+	ID        string          `json:"id,omitempty"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+// ToolSpec describes one callable tool for native tool calling.
+type ToolSpec struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters,omitempty"`
 }
 
 // Response is one completion with its token accounting.
 type Response struct {
 	Text             string
+	ToolCalls        []ToolCall
 	PromptTokens     int64
 	CompletionTokens int64
 	Profile          string
@@ -396,8 +424,15 @@ func decodeOpenAIResponses(prof Profile, body []byte) (*Response, error) {
 
 type ollamaResp struct {
 	Message struct {
-		Content  string `json:"content"`
-		Thinking string `json:"thinking"`
+		Content   string `json:"content"`
+		Thinking  string `json:"thinking"`
+		ToolCalls []struct {
+			ID       string `json:"id"`
+			Function struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			} `json:"function"`
+		} `json:"tool_calls"`
 	} `json:"message"`
 	PromptEvalCount int64 `json:"prompt_eval_count"`
 	EvalCount       int64 `json:"eval_count"`
@@ -414,10 +449,42 @@ func ollamaThink() bool {
 
 func ollamaRequest(ctx context.Context, prof Profile, req *Request, maxTokens int) (*http.Request, error) {
 	messages := []map[string]any{}
-	if req.System != "" {
-		messages = append(messages, map[string]any{"role": "system", "content": req.System})
+	if len(req.Messages) > 0 {
+		for _, m := range req.Messages {
+			wm := map[string]any{"role": m.Role, "content": m.Content}
+			if m.ToolName != "" {
+				wm["tool_name"] = m.ToolName
+			}
+			if m.ToolCallID != "" {
+				wm["tool_call_id"] = m.ToolCallID
+			}
+			if len(m.ToolCalls) > 0 {
+				calls := make([]map[string]any, 0, len(m.ToolCalls))
+				for _, tc := range m.ToolCalls {
+					var args any = map[string]any{}
+					if len(tc.Arguments) > 0 {
+						var parsed any
+						if err := json.Unmarshal(tc.Arguments, &parsed); err == nil {
+							args = parsed
+						}
+					}
+					fn := map[string]any{"name": tc.Name, "arguments": args}
+					call := map[string]any{"type": "function", "function": fn}
+					if tc.ID != "" {
+						call["id"] = tc.ID
+					}
+					calls = append(calls, call)
+				}
+				wm["tool_calls"] = calls
+			}
+			messages = append(messages, wm)
+		}
+	} else {
+		if req.System != "" {
+			messages = append(messages, map[string]any{"role": "system", "content": req.System})
+		}
+		messages = append(messages, map[string]any{"role": "user", "content": req.Prompt})
 	}
-	messages = append(messages, map[string]any{"role": "user", "content": req.Prompt})
 	// Ollama defaults num_ctx to ~4k tokens: the chat loop's grounding block
 	// plus tool results overflow it and get truncated silently — the model
 	// then forgets its own earlier calls and repeats them. 8192 fits the
@@ -427,9 +494,31 @@ func ollamaRequest(ctx context.Context, prof Profile, req *Request, maxTokens in
 	if maxTokens > 0 {
 		options["num_predict"] = maxTokens
 	}
+	if req.Temperature > 0 {
+		options["temperature"] = req.Temperature
+	}
 	payload := map[string]any{
 		"model": prof.Model, "messages": messages, "stream": false,
 		"think": ollamaThink(), "options": options,
+	}
+	if len(req.Tools) > 0 {
+		tools := make([]map[string]any, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			var params any = map[string]any{"type": "object", "properties": map[string]any{}}
+			if len(t.Parameters) > 0 {
+				var parsed any
+				if err := json.Unmarshal(t.Parameters, &parsed); err == nil {
+					params = parsed
+				}
+			}
+			tools = append(tools, map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name": t.Name, "description": t.Description, "parameters": params,
+				},
+			})
+		}
+		payload["tools"] = tools
 	}
 	return post(ctx, prof, strings.TrimSuffix(prof.BaseURL, "/")+"/api/chat", payload)
 }
@@ -439,15 +528,23 @@ func decodeOllama(prof Profile, body []byte) (*Response, error) {
 	if err := json.Unmarshal(body, &r); err != nil {
 		return nil, fmt.Errorf("%s: decode: %w", prof.Name, err)
 	}
+	var calls []ToolCall
+	for _, tc := range r.Message.ToolCalls {
+		args := tc.Function.Arguments
+		if len(args) == 0 {
+			args = json.RawMessage(`{}`)
+		}
+		calls = append(calls, ToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: args})
+	}
 	// An empty completion is a provider failure, not an answer: surfacing it
 	// lets the pool fail over instead of the caller emitting a blank reply.
-	if strings.TrimSpace(r.Message.Content) == "" {
+	if strings.TrimSpace(r.Message.Content) == "" && len(calls) == 0 {
 		if strings.TrimSpace(r.Message.Thinking) != "" {
 			return nil, fmt.Errorf("%s: model returned only hidden reasoning (%d chars) and no reply - disable thinking or raise the token budget", prof.Name, len(r.Message.Thinking))
 		}
 		return nil, fmt.Errorf("%s: empty completion", prof.Name)
 	}
-	return &Response{Text: r.Message.Content, PromptTokens: r.PromptEvalCount,
+	return &Response{Text: r.Message.Content, ToolCalls: calls, PromptTokens: r.PromptEvalCount,
 		CompletionTokens: r.EvalCount, Profile: prof.Name, Model: prof.Model}, nil
 }
 

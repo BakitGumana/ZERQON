@@ -20,6 +20,7 @@ import (
 
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/tools"
 )
 
 // scriptedProvider speaks the OpenAI chat-completions wire and replies with
@@ -333,6 +334,256 @@ func TestChatAgentSkipsBraceInProse(t *testing.T) {
 	}
 }
 
+// "I'll fetch it now..." / "Running the request now..." are promises, not
+// answers. The loop must nudge the model into the actual tool call instead of
+// ending the turn on the announcement.
+func TestChatAgentNudgesAnnouncementIntoAction(t *testing.T) {
+	sp := newScriptedProvider(t,
+		`{"answer":"I’ll fetch the login page now... Running the request now..."}`,
+		`{"tool":"http","args":{"url":"https://t.example/login"},"why":"read the app id from the page source"}`,
+		`{"answer":"The app id is in the login page source."}`)
+	var calls []*policy.Call
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		calls = append(calls, call)
+		return &policy.Result{Framed: "TOOL:http{HTTP/1.1 200 OK}", ExitCode: 0}, nil
+	})
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: exec}
+	ans, err := ca.Run(context.Background(), nil, "find the app id on the login page", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0].URL != "https://t.example/login" {
+		t.Fatalf("tool not called after nudge: %+v", calls)
+	}
+	if ans != "The app id is in the login page source." {
+		t.Fatalf("answer = %q", ans)
+	}
+	var answers []string
+	for _, ev := range events {
+		if ev.Type == "answer" {
+			answers = append(answers, ev.Body)
+		}
+	}
+	if len(answers) != 1 || answers[0] != ans {
+		t.Fatalf("announcement leaked as an answer event: %v", answers)
+	}
+	if !strings.Contains(sp.lastPrompt(), "announced an action") {
+		t.Fatalf("nudge not carried into the prompt:\n%s", sp.lastPrompt())
+	}
+}
+
+// A malformed tool call (unescaped quotes, bad args) must not be shown as the
+// assistant's answer; the parse failure goes back to the model.
+func TestChatAgentNudgesMalformedToolCall(t *testing.T) {
+	sp := newScriptedProvider(t,
+		`{"tool":"bash","args":["bash","-c\",\"curl -s http://t.example/\" && cat"]}`,
+		`{"answer":"ok, answer only"}`)
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: &fakeExecutor{}}
+	ans, err := ca.Run(context.Background(), nil, "fetch it", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans != "ok, answer only" {
+		t.Fatalf("answer = %q", ans)
+	}
+	for _, ev := range events {
+		if ev.Type == "answer" && strings.HasPrefix(strings.TrimSpace(ev.Body), `{"tool"`) {
+			t.Fatalf("raw tool JSON leaked as answer: %+v", ev)
+		}
+	}
+}
+
+func TestChatAgentEndlessAnnouncementErrors(t *testing.T) {
+	sp := newScriptedProvider(t,
+		`{"answer":"Doing it now..."}`,
+		`{"answer":"Running the request now..."}`,
+		`{"answer":"Fetching it now..."}`)
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: &fakeExecutor{}}
+	if _, err := ca.Run(context.Background(), nil, "do it", emitter(&events)); err == nil {
+		t.Fatal("want an error when the model never acts")
+	}
+	for _, ev := range events {
+		if ev.Type == "answer" {
+			t.Fatalf("announcement emitted as answer: %+v", ev)
+		}
+	}
+}
+
+// A tool call nested inside an answer string still runs as a tool call.
+func TestChatAgentNestedToolCallInAnswer(t *testing.T) {
+	sp := newScriptedProvider(t,
+		`{"answer":"{\"tool\":\"http\",\"args\":{\"url\":\"https://t.example/x\"},\"why\":\"go\"}"}`,
+		`{"answer":"done"}`)
+	var calls []*policy.Call
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		calls = append(calls, call)
+		return &policy.Result{Framed: "ok", ExitCode: 0}, nil
+	})
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: exec}
+	ans, err := ca.Run(context.Background(), nil, "fetch x", func(ChatEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0].URL != "https://t.example/x" || ans != "done" {
+		t.Fatalf("calls=%+v ans=%q", calls, ans)
+	}
+}
+
+func TestLooksLikeAnnouncement(t *testing.T) {
+	yes := []string{
+		"Running the request now...",
+		"I’ll fetch the login page now.",
+		"Great – let’s extract the user data. Running the request now...",
+		"Next I'll query the openAPI endpoint again.",
+		"Doing it now",
+	}
+	no := []string{
+		"The app id is 000000000000000000000000 in the page source.",
+		"The endpoint returned HTTP 404: App not found.",
+		"Here are the timings: baseline 120ms, payload 2120ms.",
+		"The API server is running now and returned 401 for anonymous requests.",
+		"Let me know if you want me to probe the other endpoints next.",
+	}
+	for _, s := range yes {
+		if !looksLikeAnnouncement(s) {
+			t.Errorf("missed announcement: %q", s)
+		}
+	}
+	for _, s := range no {
+		if looksLikeAnnouncement(s) {
+			t.Errorf("false positive announcement: %q", s)
+		}
+	}
+}
+
+func TestSalvageAnswerEnvelope(t *testing.T) {
+	in := "{\"answer\": \"line1\\nline2 with \\\"quotes\\\" <a href=\\\"https://x\\\">x</a>\"}"
+	if got, ok := salvageAnswerEnvelope(in); !ok || got != "line1\nline2 with \"quotes\" <a href=\"https://x\">x</a>" {
+		t.Fatalf("salvage = %q, %v", got, ok)
+	}
+	truncated := "{\"answer\": \"<pre>\\n<strong>hello</strong>\\nstill going"
+	if got, ok := salvageAnswerEnvelope(truncated); !ok || !strings.Contains(got, "<pre>") || !strings.Contains(got, "still going") {
+		t.Fatalf("truncated salvage = %q, %v", got, ok)
+	}
+	if _, ok := salvageAnswerEnvelope("plain text answer"); ok {
+		t.Fatal("plain text must not be salvaged")
+	}
+}
+
+func TestUnverifiedHexIDs(t *testing.T) {
+	const real = "000000000000000000000000"
+	known := "logo https://media.example/images/public/" + real + "/x.png"
+	if got := unverifiedHexIDs("https://t.example/api/apps/6820f3a4e7b91d003c45a1f2/entities/User", known); len(got) != 1 || got[0] != "6820f3a4e7b91d003c45a1f2" {
+		t.Fatalf("guessed ids = %v", got)
+	}
+	if got := unverifiedHexIDs("https://t.example/api/apps/"+real+"/entities/User", known); len(got) != 0 {
+		t.Fatalf("real id blocked: %v", got)
+	}
+}
+
+// Ids from an OpenAPI schema example are not verified evidence: the guard
+// must still block them even when the schema is in the conversation history.
+func TestChatAgentBlocksSpecExampleID(t *testing.T) {
+	const example = "6820f3a4e7b91d003c45a1f2"
+	sp := newScriptedProvider(t,
+		`{"tool":"http","args":{"url":"https://t.example/api/apps/`+example+`/entities/User"},"why":"from schema"}`,
+		`{"answer":"the schema id was only an example; need the live page"}`)
+	var calls []*policy.Call
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		calls = append(calls, call)
+		return &policy.Result{Framed: "ok"}, nil
+	})
+	history := []ChatTurnRecord{
+		{Role: "tool", Body: `http: exit=0` + "\n" + `{"openapi":"3.1.0","paths":{"/api/apps/` + example + `/entities/User":{}}}`},
+	}
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: exec, MaxTurns: 4}
+	if _, err := ca.Run(context.Background(), history, "extract users", emitter(&events)); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("schema example id was sent to the target: %+v", calls)
+	}
+}
+
+func TestHexIDNote(t *testing.T) {
+	html := `<link href="https://media.example/images/public/000000000000000000000000/logo.png"> <a href="/x/000000000000000000000000">x</a>`
+	note := hexIDNote(html)
+	if !strings.HasPrefix(note, "[chat note]") || !strings.Contains(note, "000000000000000000000000") || strings.Count(note, "000000000000000000000000") != 1 {
+		t.Fatalf("note = %q", note)
+	}
+	spec := `{"openapi":"3.1.0","paths":{"/api/apps/6820f3a4e7b91d003c45a1f2/entities/User":{}}}`
+	if note := hexIDNote(spec); !strings.Contains(note, "examples/placeholders") {
+		t.Fatalf("spec note = %q", note)
+	}
+	if !looksLikeAPISpec("http: exit=0\n" + spec) {
+		t.Fatal("spec not detected through persisted tool prefix")
+	}
+}
+
+// A guessed app id in a URL is blocked before any request leaves the box.
+func TestChatAgentBlocksGuessedID(t *testing.T) {
+	const realID = "000000000000000000000000"
+	sp := newScriptedProvider(t,
+		`{"tool":"http","args":{"url":"https://t.example/api/apps/6820f3a4e7b91d003c45a1f2/entities/User"},"why":"use it"}`,
+		`{"tool":"http","args":{"url":"https://t.example/api/apps/`+realID+`/entities/User"},"why":"use the id from the page"}`,
+		`{"answer":"401 authentication required"}`)
+	var calls []*policy.Call
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		calls = append(calls, call)
+		return &policy.Result{Framed: `{"message":"Authentication required"}`, ExitCode: 0}, nil
+	})
+	var events []ChatEvent
+	ca := &ChatAgent{
+		Pool: sp.pool(t), Exec: exec, MaxTurns: 6,
+		Grounding: "GROUNDING\nlogo https://media.example/images/public/" + realID + "/logo.png\n",
+	}
+	ans, err := ca.Run(context.Background(), nil, "extract users", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans != "401 authentication required" {
+		t.Fatalf("answer = %q", ans)
+	}
+	if len(calls) != 1 || !strings.Contains(calls[0].URL, realID) {
+		t.Fatalf("guessed id was sent or real id skipped: %+v", calls)
+	}
+}
+
+// Chat must never block on ask_operator's Approvals card; the model is told to
+// fetch facts itself or ask in its final answer.
+func TestChatAgentBlocksAskOperator(t *testing.T) {
+	sp := newScriptedProvider(t,
+		`{"tool":"ask_operator","args":{"question":"what is the app_id?"},"why":"need it"}`,
+		`{"tool":"http","args":{"url":"https://t.example/"},"why":"read the source"}`,
+		`{"answer":"the app id is on the login page."}`)
+	var calls []*policy.Call
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		calls = append(calls, call)
+		return &policy.Result{Framed: "ok", ExitCode: 0}, nil
+	})
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: exec, MaxTurns: 6}
+	ans, err := ca.Run(context.Background(), nil, "extract users", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans != "the app id is on the login page." {
+		t.Fatalf("answer = %q", ans)
+	}
+	if len(calls) != 1 || calls[0].Tool != "http" {
+		t.Fatalf("ask_operator must not execute; calls=%+v", calls)
+	}
+	for _, ev := range events {
+		if ev.Type == "tool_call" && ev.Tool == "ask_operator" {
+			t.Fatalf("ask_operator announced: %+v", ev)
+		}
+	}
+}
+
 func TestChatAgentNoPoolFailsClosed(t *testing.T) {
 	ca := &ChatAgent{Exec: &fakeExecutor{}}
 	if _, err := ca.Run(context.Background(), nil, "hi", func(ChatEvent) {}); err == nil {
@@ -417,8 +668,8 @@ func min(a, b int) int {
 // repeat is skipped with a nudge to change approach.
 func TestChatAgentSkipsIdenticalRepeat(t *testing.T) {
 	sp := newScriptedProvider(t,
-		toolReply("webfetch", `{"url":"https://t.example/admin/settings.py"}`),
-		toolReply("webfetch", `{"url":"https://t.example/admin/settings.py"}`),
+		toolReply("http", `{"method":"GET","url":"https://t.example/admin/settings.py"}`),
+		toolReply("http", `{"method":"GET","url":"https://t.example/admin/settings.py"}`),
 		`{"answer":"the admin path soft-redirects to the homepage"}`)
 	execCalls := 0
 	executor := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
@@ -507,5 +758,235 @@ func TestChatAgentVerificationChain(t *testing.T) {
 	}
 	if calls < 2 {
 		t.Fatalf("tool_call events: %v", eventKinds(events))
+	}
+}
+
+// newScriptedOllama speaks Ollama's /api/chat wire, replying with queued raw
+// JSON bodies (native tool_calls). Used to pin the native chat loop.
+func newScriptedOllama(t *testing.T, replies ...string) *httptest.Server {
+	t.Helper()
+	var mu sync.Mutex
+	next := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/chat" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		reply := `{"message":{"content":""}}`
+		if next < len(replies) {
+			reply = replies[next]
+			next++
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(reply))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// Native tool calling (Ollama): structured tool_calls chain login page -> app
+// id -> users endpoint -> answer tool without hand-written JSON envelopes.
+func TestChatAgentNativeToolCalling(t *testing.T) {
+	const realID = "000000000000000000000000"
+	srv := newScriptedOllama(t,
+		`{"message":{"content":"fetching login page","tool_calls":[{"id":"c1","function":{"name":"http","arguments":{"method":"GET","url":"https://t.example/login"}}}]}}`,
+		`{"message":{"content":"calling users","tool_calls":[{"id":"c2","function":{"name":"http","arguments":{"method":"GET","url":"https://t.example/api/apps/`+realID+`/entities/User"}}}]}}`,
+		`{"message":{"content":"","tool_calls":[{"id":"c3","function":{"name":"answer","arguments":{"text":"App id `+realID+`; users endpoint returned 401 Authentication required."}}}]}}`,
+	)
+	pool := llmpool.New([]llmpool.Profile{{Name: "ollama-test", Format: llmpool.FormatOllama, BaseURL: srv.URL, Model: "qwen-test"}})
+	var calls []*policy.Call
+	executor := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		calls = append(calls, call)
+		if strings.Contains(call.URL, "/entities/User") {
+			return &policy.Result{
+				Framed:   `[timing: total 12ms] {"message":"Authentication required to list users"}`,
+				Output:   []byte(`{"message":"Authentication required to list users"}`),
+				ExitCode: 0,
+			}, nil
+		}
+		page := fmt.Sprintf(`[timing: total 10ms] <link href="https://media.example/images/public/%s/logo.png">`, realID)
+		return &policy.Result{Framed: page, Output: []byte(page), ExitCode: 0}, nil
+	})
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: pool, Exec: executor, MaxTurns: 6}
+	ans, err := ca.Run(context.Background(), nil, "find the app id on the login page and query its users", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("calls = %d: %+v", len(calls), calls)
+	}
+	if calls[0].Tool != "http" || calls[0].URL != "https://t.example/login" {
+		t.Fatalf("first call = %+v", calls[0])
+	}
+	if calls[1].Tool != "http" || !strings.Contains(calls[1].URL, "/api/apps/"+realID+"/entities/User") {
+		t.Fatalf("second call = %+v", calls[1])
+	}
+	if !strings.Contains(ans, realID) || !strings.Contains(ans, "401") {
+		t.Fatalf("answer = %q", ans)
+	}
+	var toolCalls int
+	for _, ev := range events {
+		if ev.Type == "tool_call" {
+			toolCalls++
+		}
+	}
+	if toolCalls != 2 {
+		t.Fatalf("tool_call events = %d", toolCalls)
+	}
+}
+
+// Native path also blocks a guessed 24-hex id before it leaves the box.
+func TestChatAgentNativeBlocksGuessedID(t *testing.T) {
+	srv := newScriptedOllama(t,
+		`{"message":{"content":"","tool_calls":[{"id":"c1","function":{"name":"http","arguments":{"method":"GET","url":"https://t.example/api/apps/6820f3a4e7b91d003c45a1f2/entities/User"}}}]}}`,
+		`{"message":{"content":"","tool_calls":[{"id":"c2","function":{"name":"answer","arguments":{"text":"blocked: the guessed id was never sent"}}}]}}`,
+	)
+	pool := llmpool.New([]llmpool.Profile{{Name: "ollama-test", Format: llmpool.FormatOllama, BaseURL: srv.URL, Model: "qwen-test"}})
+	var calls []*policy.Call
+	executor := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		calls = append(calls, call)
+		return &policy.Result{Framed: "ok"}, nil
+	})
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: pool, Exec: executor, MaxTurns: 4}
+	ans, err := ca.Run(context.Background(), nil, "extract users", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("guessed id sent: %+v", calls)
+	}
+	if !strings.Contains(ans, "blocked") {
+		t.Fatalf("answer = %q", ans)
+	}
+}
+
+// Chat hides tools whose behavior hurts it: ask_operator blocks on
+// Approvals, and webfetch strips scripts/tags (losing embedded page ids), so
+// both catalogs only expose http. Trusted result metadata (HTTP status) must
+// reach the model outside the untrusted frame.
+func TestChatHidesToolsAndShowsResultMeta(t *testing.T) {
+	reg, err := tools.Standard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, catalog := range []string{chatToolCatalog(reg), func() string {
+		c := &ChatAgent{Registry: reg}
+		raw, _ := json.Marshal(c.nativeToolSpecs())
+		return string(raw)
+	}()} {
+		if !strings.Contains(catalog, `"http"`) {
+			t.Fatalf("catalog lost http: %s", catalog)
+		}
+		if strings.Contains(catalog, `"webfetch"`) || strings.Contains(catalog, `"ask_operator"`) {
+			t.Fatalf("catalog leaks hidden tool: %s", catalog)
+		}
+	}
+
+	sp := newScriptedProvider(t,
+		toolReply("http", `{"method":"GET","url":"https://t.example/api/users"}`),
+		`{"answer":"401 Authentication required to list users"}`)
+	executor := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		return &policy.Result{
+			Summary: "GET https://t.example/api/users -> 401 (57 bytes, 12ms)",
+			Framed:  "untrusted frame body",
+			Output:  []byte(`{"message":"Authentication required to list users"}`),
+		}, nil
+	})
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: executor, Registry: reg, MaxTurns: 4}
+	if _, err := ca.Run(context.Background(), nil, "query the users endpoint", emitter(&events)); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, ev := range events {
+		if ev.Type == "tool_result" && strings.Contains(ev.Detail, "[result] GET https://t.example") && strings.Contains(ev.Detail, "-> 401") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("tool_result Detail lost trusted status metadata: %+v", events)
+	}
+}
+
+func TestChatAnswerGuard(t *testing.T) {
+	const real = "000000000000000000000000"
+	const example = "6820f3a4e7b91d003c45a1f2"
+	known := "logo https://media.example/images/public/" + real + "/logo.png"
+	if g := chatAnswerGuard("Users: Alice alice@example.com id "+example, known, false); !strings.Contains(g, example) {
+		t.Fatalf("schema example id in answer not caught: %q", g)
+	}
+	if g := chatAnswerGuard("Endpoint GET /api/apps/{app_id}/entities/User", known, true); !strings.Contains(g, "schema") {
+		t.Fatalf("schema-only answer not caught: %q", g)
+	}
+	if g := chatAnswerGuard("App id "+real+"; endpoint returned 401.", known, false); g != "" {
+		t.Fatalf("grounded answer rejected: %q", g)
+	}
+}
+
+// Native path: schema-only answer with example rows must be rejected, then
+// the model fetches the real page/id, calls the endpoint, and reports the
+// live 401 instead of presenting schema examples as data.
+func TestChatAgentNativeRejectsSchemaOnlyAnswer(t *testing.T) {
+	const realID = "000000000000000000000000"
+	const exampleID = "6820f3a4e7b91d003c45a1f2"
+	spec := `{"openapi":"3.1.0","paths":{"/api/apps/{app_id}/entities/User":{"get":{"responses":{"200":{"example":[{"id":"` + exampleID + `","email":"alice@example.com"}]}}}}}}`
+	html := `<link href="https://media.example/images/public/` + realID + `/logo.png">`
+	srv := newScriptedOllama(t,
+		`{"message":{"content":"fetching schema","tool_calls":[{"id":"c1","function":{"name":"http","arguments":{"method":"GET","url":"https://t.example/api/openapi.json"}}}]}}`,
+		`{"message":{"content":"","tool_calls":[{"id":"c2","function":{"name":"answer","arguments":{"text":"The API returned users: Alice alice@example.com id `+exampleID+`"}}}]}}`,
+		`{"message":{"content":"reading login page source","tool_calls":[{"id":"c3","function":{"name":"http","arguments":{"method":"GET","url":"https://t.example/login"}}}]}}`,
+		`{"message":{"content":"calling users","tool_calls":[{"id":"c4","function":{"name":"http","arguments":{"method":"GET","url":"https://t.example/api/apps/`+realID+`/entities/User"}}}]}}`,
+		`{"message":{"content":"","tool_calls":[{"id":"c5","function":{"name":"answer","arguments":{"text":"App id `+realID+`; GET /api/apps/`+realID+`/entities/User returned 401 Authentication required to list users."}}}]}}`,
+	)
+	pool := llmpool.New([]llmpool.Profile{{Name: "ollama-test", Format: llmpool.FormatOllama, BaseURL: srv.URL, Model: "qwen-test"}})
+	var calls []*policy.Call
+	executor := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		calls = append(calls, call)
+		switch {
+		case strings.Contains(call.URL, "openapi.json"):
+			return &policy.Result{Summary: "GET https://t.example/api/openapi.json -> 200", Framed: spec, Output: []byte(spec)}, nil
+		case strings.Contains(call.URL, "/entities/User"):
+			return &policy.Result{Summary: "GET https://t.example/api/apps/" + realID + "/entities/User -> 401 (57 bytes, 12ms)",
+				Framed: `{"message":"Authentication required to list users"}`, Output: []byte(`{"message":"Authentication required to list users"}`)}, nil
+		default:
+			return &policy.Result{Summary: "GET https://t.example/login -> 200", Framed: html, Output: []byte(html)}, nil
+		}
+	})
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: pool, Exec: executor, MaxTurns: 8}
+	ans, err := ca.Run(context.Background(), nil, "check whether the app at https://t.example exposes user data", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 3 {
+		t.Fatalf("calls = %d, want schema + login + users: %+v", len(calls), calls)
+	}
+	if !strings.Contains(calls[2].URL, "/api/apps/"+realID+"/entities/User") {
+		t.Fatalf("users call = %+v", calls[2])
+	}
+	if strings.Contains(ans, exampleID) || strings.Contains(ans, "alice@example.com") {
+		t.Fatalf("answer presented schema examples as data: %q", ans)
+	}
+	if !strings.Contains(ans, "401") || !strings.Contains(ans, realID) {
+		t.Fatalf("answer = %q", ans)
+	}
+}
+
+func TestInvalidAppIDInURL(t *testing.T) {
+	if got := invalidAppIDInURL("https://t.example/api/apps/d716b035-b920-4d7e-aed9-6fb2b4b79bf1/entities/User"); got != "d716b035-b920-4d7e-aed9-6fb2b4b79bf1" {
+		t.Fatalf("scan uuid not rejected: %q", got)
+	}
+	if got := invalidAppIDInURL("https://t.example/api/apps/{app_id}/entities/User"); got != "{app_id}" {
+		t.Fatalf("placeholder not rejected: %q", got)
+	}
+	if got := invalidAppIDInURL("https://t.example/api/apps/000000000000000000000000/entities/User"); got != "" {
+		t.Fatalf("valid 24-hex app id rejected: %q", got)
+	}
+	if got := invalidAppIDInURL("https://t.example/login"); got != "" {
+		t.Fatalf("unrelated URL rejected: %q", got)
 	}
 }

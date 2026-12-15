@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -91,7 +92,7 @@ type ChatAgent struct {
 
 const (
 	chatDefaultMaxHistory = 24
-	chatMaxTokens         = 1024
+	chatMaxTokens         = 1536
 	// chatToolResultChars is how much of one tool result the model sees. The
 	// untrusted-data framing alone is ~250 chars, so the old 400-char cap left
 	// almost no evidence: a multi-MB openapi dump reached the model as little
@@ -106,6 +107,39 @@ const (
 	// finish faster than this; an ask blocks until decided.
 	chatPendingAfter = 750 * time.Millisecond
 )
+
+// chatToolCatalog is the registry catalog minus tools chat hides:
+//   - ask_operator: chat already talks to the operator; its call blocks the
+//     turn on a separate Approvals queue (an operator looking at the chat never
+//     sees it, so the run hangs until the request times out). The model asks in
+//     its final answer.
+//   - webfetch: it strips HTML tags and <script> blocks, which throws away the
+//     inline app ids/page source a security chat needs. http returns raw bytes.
+func chatToolCatalog(reg *tools.Registry) string {
+	if reg == nil {
+		return ""
+	}
+	raw := reg.Describe()
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return string(raw)
+	}
+	out := make([]json.RawMessage, 0, len(list))
+	for _, item := range list {
+		var meta struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(item, &meta) == nil && (meta.Name == "ask_operator" || meta.Name == "webfetch") {
+			continue
+		}
+		out = append(out, item)
+	}
+	filtered, err := json.Marshal(out)
+	if err != nil {
+		return string(raw)
+	}
+	return string(filtered)
+}
 
 // chatSystemPrompt pins the contract. The graph-write prohibition is a
 // code-level invariant; the prompt mirrors it so the model stops asking.
@@ -129,11 +163,37 @@ response content/length/status instead. Report the timings as evidence.
 Raw-header attacks (conflicting Content-Length / Transfer-Encoding) are
 impossible over this client; those belong to the scan modules.
 
+Act, do not announce. If the task needs a lookup or a request, emit the
+tool-call JSON object in this turn and wait for its result. Never reply with
+"I'll fetch it now", "Running the request now" or any promise of future work:
+the operator only sees your final answer, not your plans. Use the http tool
+for web requests instead of bash/curl. Path templates like {app_id} in a
+schema are placeholders, not values: never guess an id or example value —
+fetch the target's pages or JavaScript source (with http) and take the real
+value from there before calling an endpoint that needs one. Copy ids
+character-for-character from a tool result (page sources often carry them in
+favicon/logo URLs, meta tags or inline scripts); an invented id is blocked
+before it is sent. Never ask the
+operator for facts you can look up: ask_operator is unavailable in chat. If
+you genuinely need the operator's decision, put the question in your final
+{"answer":"..."} reply.
+
 The prompt may carry a GROUNDING block: the operator's workspace, recent
 scans and their real findings. When present, treat it as the source of truth
-about what was scanned and found — cite those specifics. When the operator
-names "the site" or "the login page", they mean the scans in the grounding
-block. For deeper lookups call the findings tool with a scan_id or a query.
+about what was scanned and found — cite those specifics. For deeper lookups
+call the findings tool with a scan_id or a query. Grounding is a summary of
+past scans, NOT the target's live state: when the task needs a value or data
+from the site itself (a page's source, an app id, an API response), fetch it
+live with http. Scan ids are UUIDs and are never app ids; app/entity ids are
+24-char hex values found in page sources and API responses.
+
+When asked whether a target exposes data or has an API, map its API surface
+first: read the page source and linked JS bundles for /api/ paths and real
+app/entity ids, and check for an API schema document (for example
+/api/openapi.json). Do not mistake page-tracking/analytics/logging calls
+embedded in the HTML for a data endpoint. A schema only documents endpoints
+and example ids; fetch the real page source for the real id, then call the
+candidate data endpoint and report the actual status and body.
 
 Tools you may call (one per turn):
 ` + toolCatalog + `
@@ -142,7 +202,529 @@ To call a tool reply with exactly one JSON object, no prose:
 To answer the operator reply with exactly one JSON object, no prose:
   {"answer":"your reply, markdown allowed"}
 Answer from evidence. Cite specific findings or traces when you have them.
-If the evidence does not cover the question, say so plainly.`
+Never print records, user rows, tables or "extracted data" that did not come
+from a tool result — if you did not call the endpoint or it was refused
+(e.g. 401 Authentication required), say exactly that. If the evidence does
+not cover the question, say so plainly.`
+}
+
+// chatFinalPrompt is the tool-less closing prompt: once the tool budget is
+// spent or the model is stuck repeating calls it must turn what it already
+// has into an answer. Omitting the tool catalog keeps a weak model from
+// reaching for another call instead of writing the result.
+func chatFinalPrompt(executed []string) string {
+	var b strings.Builder
+	b.WriteString(`You are the ZERQON chat agent.
+The tool phase for this turn is over: tools are DISABLED now.
+Calls actually executed in this turn (and nothing else was sent):
+`)
+	if len(executed) == 0 {
+		b.WriteString("- (none)\n")
+	} else {
+		for _, e := range executed {
+			b.WriteString("- ")
+			b.WriteString(e)
+			b.WriteByte('\n')
+		}
+	}
+	b.WriteString(`Skipped, blocked or repeated calls are NOT results.
+Using only the conversation and the tool results already in the prompt, reply
+with exactly one JSON object, no prose:
+  {"answer":"your complete reply, markdown allowed"}
+Report the concrete evidence you actually obtained (URLs, ids, status codes,
+response snippets) and state plainly what remains unknown or blocked. Never
+invent ids, responses, user rows or results you did not observe verbatim in a
+tool result. If the operator asked you to request an endpoint and the list
+above does not include that request, say plainly that it was not requested —
+never claim it was made or that data came back.`)
+	return b.String()
+}
+
+// nativeTools reports whether the provider chain speaks native tool calling.
+// Local Ollama profiles do; mixed/remote chains keep the JSON-contract loop.
+func (c *ChatAgent) nativeTools() bool {
+	if c.Pool == nil {
+		return false
+	}
+	profiles := c.Pool.Profiles()
+	if len(profiles) == 0 {
+		return false
+	}
+	for _, p := range profiles {
+		if p.Format != llmpool.FormatOllama {
+			return false
+		}
+	}
+	return true
+}
+
+const chatNativeAnswerTool = "answer"
+
+// chatNativeSystemPrompt is the native-tool-calling counterpart of
+// chatSystemPrompt. The tool catalog travels as JSON schemas in the request,
+// so weak local models no longer have to emit a hand-written JSON envelope.
+func chatNativeSystemPrompt() string {
+	return `You are the ZERQON chat agent: the operator's verification partner.
+Two jobs: answer questions from what the engine found (findings, graph,
+traces), and VERIFY findings hands-on: send probe requests through the http
+tool, compare timing/status/content between a baseline and an injected
+request, and report confirmed or refuted with the evidence. You NEVER create
+goals or intents and never write the exploration graph - the planner is the
+only intent generator. Only test targets the operator is authorized to test.
+
+Verification recipe for time-based injection (example: SQLi via SLEEP):
+run THREE http requests and compare the [timing] line each result carries:
+  1. baseline      - the request without the payload
+  2. payload       - the same request with SLEEP(N) injected
+  3. control       - SLEEP(0) at the same injection point
+Confirmed only if the payload is slower than the baseline by roughly N
+seconds AND the control stays fast. For boolean-based injection compare
+response content/length/status instead. Report confirmed or refuted with the
+concrete evidence (URLs, status codes, response snippets, timings).
+
+Raw-header attacks (conflicting Content-Length / Transfer-Encoding) are
+impossible over this client; those belong to the scan modules.
+
+Act, do not announce. Use the tools to do the work in this turn. To read a
+page's source, inline scripts or embedded ids, use the http tool (plain-text
+extractors strip scripts and tags). Never invent
+ids, responses, user rows or results: copy ids character-for-character from a
+live tool result (page sources often carry them in favicon/logo URLs, meta
+tags or inline scripts). An id that never appeared in a live tool result is
+blocked before it is sent. An API schema (openapi.json) contains example ids,
+never real ones. ask_operator is unavailable here: the operator is already
+talking to you; if you truly need a decision, put the question in your answer.
+
+GROUNDING (when present) is a summary of past scans, not the target's live
+state: when the task needs a value or data from the site itself (a page's
+source, an app id, an API response), fetch it live. Scan ids are UUIDs and
+are never app ids; app/entity ids are 24-char hex values found in page
+sources and API responses.
+
+When asked whether a target exposes data or has an API, map its API surface
+first: read the page source and linked JS bundles for /api/ paths and real
+app/entity ids, and check for an API schema document (for example
+/api/openapi.json). Do not mistake page-tracking/analytics/logging calls
+embedded in the HTML for a data endpoint. A schema only documents endpoints
+and example ids; fetch the real page source for the real id, then call the
+candidate data endpoint and report the actual status and body.
+
+When the task is complete - or when tools are disabled - call the "answer"
+tool once with your complete markdown reply. Cite only evidence you actually
+observed in tool results; if an endpoint returned 401/403 or was never
+called, say that plainly. State what remains unknown or blocked.`
+}
+
+// chatToolDescriptions gives native tool calling real prose: the registry
+// schema alone only says "http tool (risk: network)", which weak local models
+// handle poorly.
+var chatToolDescriptions = map[string]string{
+	"http":       "Send a raw HTTP request and return status, headers and raw body. Use this to read page source (HTML/JS/inline scripts), call APIs, and verify injection with baseline/payload/control timings.",
+	"findings":   "Search the operator's stored scan findings by scan_id and/or query. Read-only.",
+	"files":      "Read, write or list files inside the task directory.",
+	"bash":       "Run a sandboxed shell command. Args must be {\"command\": [\"sh\",\"-c\",\"...\"]} — an argv array, never a string.",
+	"web_search": "Search the web.",
+}
+
+func (c *ChatAgent) nativeToolSpecs() []llmpool.ToolSpec {
+	var specs []llmpool.ToolSpec
+	if c.Registry != nil {
+		for _, name := range c.Registry.Names() {
+			if name == "ask_operator" || name == "webfetch" {
+				continue
+			}
+			entry, ok := c.Registry.Get(name)
+			if !ok {
+				continue
+			}
+			params := entry.Tool.Describe()
+			if len(params) == 0 {
+				params = json.RawMessage(`{"type":"object","properties":{}}`)
+			}
+			desc := chatToolDescriptions[name]
+			if desc == "" {
+				desc = fmt.Sprintf("%s tool (risk: %s)", name, entry.Tool.Risk())
+			}
+			specs = append(specs, llmpool.ToolSpec{
+				Name:        name,
+				Description: desc,
+				Parameters:  params,
+			})
+		}
+	}
+	specs = append(specs, llmpool.ToolSpec{
+		Name:        chatNativeAnswerTool,
+		Description: "Give the final answer to the operator. Call this once you have enough evidence, or when tools are disabled.",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"complete markdown reply for the operator"}},"required":["text"]}`),
+	})
+	return specs
+}
+
+func nativeHistoryText(history []ChatTurnRecord, maxHistory int) string {
+	if len(history) == 0 {
+		return ""
+	}
+	if maxHistory > 0 && len(history) > maxHistory {
+		history = history[len(history)-maxHistory:]
+	}
+	var b strings.Builder
+	for _, t := range history {
+		switch t.Role {
+		case "user":
+			fmt.Fprintf(&b, "operator: %s\n", clip(t.Body, 400))
+		case "assistant":
+			if looksLikeAnnouncement(t.Body) || looksLikeToolCall(t.Body) {
+				continue
+			}
+			fmt.Fprintf(&b, "assistant: %s\n", clip(t.Body, 800))
+		case "tool":
+			fmt.Fprintf(&b, "tool result: %s\n", clip(t.Body, 1200))
+		case "system":
+			fmt.Fprintf(&b, "system: %s\n", clip(t.Body, 400))
+		}
+	}
+	return b.String()
+}
+
+func answerToolText(raw json.RawMessage) string {
+	var a struct {
+		Text   string `json:"text"`
+		Answer string `json:"answer"`
+	}
+	if err := json.Unmarshal(raw, &a); err == nil {
+		if strings.TrimSpace(a.Text) != "" {
+			return a.Text
+		}
+		if strings.TrimSpace(a.Answer) != "" {
+			return a.Answer
+		}
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s
+	}
+	return ""
+}
+
+// chatAnswerGuard returns a corrective system nudge when a proposed final
+// answer is not grounded in live evidence: it cites 24-hex ids that never
+// appeared in a live page/tool result (invented or taken from an API schema
+// example), or it tries to answer from an API schema alone as if the schema
+// were live data. Returns "" when the answer may be shown.
+func chatAnswerGuard(answer, known string, lastSpec bool) string {
+	var parts []string
+	if bad := unverifiedHexIDs(answer, known); len(bad) > 0 {
+		parts = append(parts, "That answer cites 24-hex id(s) "+strings.Join(bad, ", ")+" that never appeared in any live page, live tool result or operator message — they were invented or copied from an API schema example.")
+	}
+	if lastSpec {
+		parts = append(parts, "Your last tool result was only an API schema/spec (OpenAPI/Swagger). A schema is documentation, not live evidence: its sample rows, fields and ids are examples/placeholders, never data the target returned.")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, " ") + ` Continue with a tool call: fetch the target's real page source with http to find the real id, call the concrete endpoint, and report only what actually comes back. If you cannot do that, say plainly that no live data was fetched and include no sample/example values.`
+}
+
+// chatExecutedLine is the ledger entry for a call that really ran this turn.
+// It carries the tool's trusted one-line summary (for http: status, bytes,
+// redirect target) so a final-mode answer knows the actual outcome.
+func chatExecutedLine(call *policy.Call, res *policy.Result) string {
+	if res != nil && strings.TrimSpace(res.Summary) != "" {
+		return fmt.Sprintf("%s %s -> %s", call.Tool, call.Render(), oneLine(res.Summary))
+	}
+	if res == nil {
+		return fmt.Sprintf("%s %s -> (no result)", call.Tool, call.Render())
+	}
+	return fmt.Sprintf("%s %s -> exit=%d bytes=%d", call.Tool, call.Render(), res.ExitCode, len(res.Output))
+}
+
+func chatNativeFinalNudge(executed []string) string {
+	var b strings.Builder
+	b.WriteString("Tools are disabled for the rest of this turn. Calls actually executed in this turn (and nothing else was sent):\n")
+	if len(executed) == 0 {
+		b.WriteString("- (none)\n")
+	} else {
+		for _, e := range executed {
+			b.WriteString("- ")
+			b.WriteString(e)
+			b.WriteByte('\n')
+		}
+	}
+	b.WriteString(`Reply now with the complete final answer for the operator as plain markdown text (no JSON wrapper).
+Only report ids, statuses, responses and data you actually observed in tool results. If an
+endpoint was never called or returned 401/403, say that plainly. Never invent data.`)
+	return b.String()
+}
+
+// runNative is the tool-calling loop for providers with native function
+// calling (Ollama). The model returns structured tool_calls instead of
+// hand-written JSON envelopes, which weak local models handle far better.
+func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, userMsg string, emit func(ChatEvent), maxTurns, maxHistory int) (string, error) {
+	sys := chatNativeSystemPrompt()
+	if c.Grounding != "" {
+		sys += "\n\n" + c.Grounding
+	}
+	if h := nativeHistoryText(history, maxHistory); h != "" {
+		sys += "\n\nEarlier conversation:\n" + h
+	}
+
+	var knownIDs strings.Builder
+	addKnown := func(s string) { knownIDs.WriteByte('\n'); knownIDs.WriteString(s) }
+	addKnown(c.Grounding)
+	addKnown(userMsg)
+	for _, t := range history {
+		if t.Role == "user" {
+			addKnown(t.Body)
+		} else if t.Role == "tool" && !looksLikeAPISpec(t.Body) {
+			addKnown(t.Body)
+		}
+	}
+
+	msgs := []llmpool.Message{
+		{Role: "system", Content: sys},
+		{Role: "user", Content: userMsg},
+	}
+	ranCalls := map[string]bool{}
+	var executed []string
+	stuck, toolTurns, finalTries, announceNudges, answerNudges := 0, 0, 0, 0, 0
+	finalMode := false
+	lastSpec := false
+	const maxStuck, maxFinalTries, maxNudges, maxAnswerNudges = 3, 2, 2, 1
+
+	for iter := 0; iter < maxTurns+maxFinalTries+4; iter++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if !finalMode && toolTurns >= maxTurns {
+			finalMode = true
+		}
+		req := &llmpool.Request{MaxTokens: chatMaxTokens, Temperature: 0.2}
+		if finalMode {
+			req.Messages = append(append([]llmpool.Message(nil), msgs...),
+				llmpool.Message{Role: "system", Content: chatNativeFinalNudge(executed)})
+		} else {
+			req.Messages = msgs
+			req.Tools = c.nativeToolSpecs()
+		}
+		resp, err := c.Pool.Complete(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		rawContent := strings.TrimSpace(resp.Text)
+
+		var tc *llmpool.ToolCall
+		if len(resp.ToolCalls) > 0 {
+			t := resp.ToolCalls[0]
+			tc = &t
+		} else if parsed, ok := parseChatReply(resp.Text); ok && parsed.Tool != "" {
+			tc = &llmpool.ToolCall{Name: parsed.Tool, Arguments: parsed.Args}
+		}
+
+		if tc != nil && tc.Name == chatNativeAnswerTool {
+			text := strings.TrimSpace(answerToolText(tc.Arguments))
+			if text == "" {
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: "answer tool called without text"},
+					llmpool.Message{Role: "system", Content: `the answer tool needs {"text":"your complete reply"}`})
+				continue
+			}
+			if looksLikeAnnouncement(text) && !finalMode {
+				if announceNudges >= maxNudges || finalMode {
+					return "", fmt.Errorf("chat: the model kept announcing actions instead of calling a tool (%q)", oneLine(text))
+				}
+				announceNudges++
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: oneLine(text)},
+					llmpool.Message{Role: "system", Content: "you announced an action instead of doing it. Call the tool now if work remains; otherwise call answer with the final result from evidence you already have."})
+				continue
+			}
+			if guard := chatAnswerGuard(text, knownIDs.String(), lastSpec && !finalMode); guard != "" {
+				if answerNudges >= maxAnswerNudges || finalMode {
+					return "", fmt.Errorf("chat: refusing an ungrounded final answer (unverified id or schema-only evidence)")
+				}
+				answerNudges++
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: oneLine(text)},
+					llmpool.Message{Role: "system", Content: guard})
+				continue
+			}
+			emit(ChatEvent{Type: "answer", Body: text})
+			return text, nil
+		}
+
+		if tc != nil {
+			if finalMode {
+				finalTries++
+				if finalTries > maxFinalTries {
+					return "", fmt.Errorf("chat: the model kept calling tools instead of giving the final answer")
+				}
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: fmt.Sprintf("tool call %s", tc.Name), ToolCalls: []llmpool.ToolCall{*tc}},
+					llmpool.Message{Role: "system", Content: "tools are disabled now. Reply with the complete final answer text for the operator."})
+				continue
+			}
+			toolTurns++
+			if tc.Name == "ask_operator" {
+				stuck++
+				if stuck >= maxStuck {
+					finalMode = true
+				}
+				nudge := `ask_operator is not available in chat: the operator is already talking to you. Fetch facts yourself with the tools, or call the answer tool with your question.`
+				emit(ChatEvent{Type: "tool_result", Tool: "ask_operator", Body: nudge, Summary: "unavailable in chat"})
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: "called ask_operator", ToolCalls: []llmpool.ToolCall{*tc}},
+					llmpool.Message{Role: "tool", ToolName: "ask_operator", Content: nudge})
+				continue
+			}
+			if tc.Name == "webfetch" {
+				stuck++
+				if stuck >= maxStuck {
+					finalMode = true
+				}
+				nudge := `webfetch is disabled in chat because it strips scripts and tags (losing page-source ids). Call http with {"method":"GET","url":"..."} to read the raw page source.`
+				emit(ChatEvent{Type: "tool_result", Tool: "webfetch", Body: nudge, Summary: "unavailable in chat"})
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: "called webfetch", ToolCalls: []llmpool.ToolCall{*tc}},
+					llmpool.Message{Role: "tool", ToolName: "webfetch", Content: nudge})
+				continue
+			}
+			call := &policy.Call{Tool: tc.Name, Args: tc.Arguments}
+			if err := c.fillCall(call, tc.Arguments); err != nil {
+				stuck++
+				if stuck >= maxStuck {
+					finalMode = true
+				}
+				body := "tool error: " + err.Error()
+				emit(ChatEvent{Type: "tool_result", Tool: tc.Name, Body: body, Summary: "error"})
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: "tool call " + tc.Name, ToolCalls: []llmpool.ToolCall{*tc}},
+					llmpool.Message{Role: "tool", ToolName: tc.Name, Content: body})
+				continue
+			}
+			if call.URL != "" && (call.Tool == "http" || call.Tool == "webfetch") {
+				if bad := invalidAppIDInURL(call.URL); bad != "" {
+					stuck++
+					if stuck >= maxStuck {
+						finalMode = true
+					}
+					nudge := fmt.Sprintf("blocked: %q is not a valid app id in that URL. Base44 app ids are 24-char hex values found in the target's live page source; scan UUIDs and placeholders are not app ids. Never guess or substitute an id. Fetch the page source with http and copy the exact 24-hex id from it, then call the endpoint again.", bad)
+					emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: "blocked: invalid app id"})
+					msgs = append(msgs,
+						llmpool.Message{Role: "assistant", ToolCalls: []llmpool.ToolCall{*tc}},
+						llmpool.Message{Role: "tool", ToolName: tc.Name, Content: nudge})
+					continue
+				}
+				if guessed := unverifiedHexIDs(call.URL, knownIDs.String()); len(guessed) > 0 {
+					stuck++
+					if stuck >= maxStuck {
+						finalMode = true
+					}
+					nudge := fmt.Sprintf("blocked: the id %s in that URL does not appear in any live page, real tool output or operator message — it was guessed (or came from an API schema example) and never sent. Never invent ids. Copy the exact id from a live tool result in the conversation, or fetch the page that contains it first, then call the endpoint again.", strings.Join(guessed, ", "))
+					emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: "blocked: unverified id"})
+					msgs = append(msgs,
+						llmpool.Message{Role: "assistant", ToolCalls: []llmpool.ToolCall{*tc}},
+						llmpool.Message{Role: "tool", ToolName: tc.Name, Content: nudge})
+					continue
+				}
+			}
+			identity := fmt.Sprintf("%s %s", call.Tool, call.Render())
+			if ranCalls[identity] {
+				stuck++
+				if stuck >= maxStuck {
+					finalMode = true
+				}
+				nudge := "skipped: you already ran this exact call and received that result; it will not change. Do not call it again. Use the result you already have for the next step, call a DIFFERENT tool/URL, or call answer with your final answer."
+				emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: "skipped (repeated call)"})
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", ToolCalls: []llmpool.ToolCall{*tc}},
+					llmpool.Message{Role: "tool", ToolName: tc.Name, Content: nudge})
+				continue
+			}
+			emit(ChatEvent{Type: "tool_call", Tool: call.Tool, Summary: call.Render()})
+			res, execErr := c.execWithPending(ctx, call, emit)
+			if execErr != nil {
+				if ctx.Err() != nil {
+					return "", ctx.Err()
+				}
+				body := "tool error: " + execErr.Error()
+				emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: body, Summary: "error"})
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: rawContent, ToolCalls: []llmpool.ToolCall{*tc}},
+					llmpool.Message{Role: "tool", ToolName: tc.Name, Content: body})
+				continue
+			}
+			body := res.Framed
+			if res.DeclinedBy != "" {
+				body = "declined by " + res.DeclinedBy + ": " + res.Reason
+			}
+			detail := clip(body, chatToolResultChars)
+			note := hexIDNote(string(res.Output))
+			if note != "" {
+				detail = note + detail
+			}
+			// Trusted harness metadata (HTTP status, byte count, redirect
+			// destination) travels outside the untrusted frame so the model
+			// can report "401" instead of guessing the outcome.
+			if res.Summary != "" {
+				detail = "[result] " + res.Summary + "\n" + detail
+			}
+			if res.Output != nil {
+				if looksLikeAPISpec(string(res.Output)) {
+					lastSpec = true
+				} else {
+					lastSpec = false
+					addKnown(string(res.Output))
+				}
+			}
+			emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: oneLine(body), Detail: detail, Summary: fmt.Sprintf("exit=%d bytes=%d", res.ExitCode, len(res.Output))})
+			ranCalls[identity] = true
+			stuck = 0
+			executed = append(executed, chatExecutedLine(call, res))
+			msgs = append(msgs,
+				llmpool.Message{Role: "assistant", Content: rawContent, ToolCalls: []llmpool.ToolCall{*tc}},
+				llmpool.Message{Role: "tool", ToolName: tc.Name, Content: detail},
+				llmpool.Message{Role: "system", Content: "Tool result received. If another step remains (for example call the API endpoint using an id from the [result] or [chat note] line), call that tool now; otherwise call the answer tool. Report only what tool results actually show, and never repeat a call already made."})
+			continue
+		}
+		if rawContent == "" {
+			return "", fmt.Errorf("chat: the model returned an empty reply (it may have spent its tokens on hidden reasoning or hit the context limit)")
+		}
+		ans := rawContent
+		if parsed, ok := parseChatReply(rawContent); ok && parsed.Answer != "" {
+			ans = parsed.Answer
+		}
+		ans = unwrapChatAnswer(ans)
+		if salvaged, ok := salvageAnswerEnvelope(ans); ok {
+			ans = unwrapChatAnswer(salvaged)
+		}
+		if strings.TrimSpace(ans) == "" {
+			return "", fmt.Errorf("chat: the model returned an empty reply (it may have spent its tokens on hidden reasoning or hit the context limit)")
+		}
+		if looksLikeAnnouncement(ans) && !finalMode {
+			if announceNudges >= maxNudges {
+				return "", fmt.Errorf("chat: the model kept announcing actions instead of calling a tool (%q)", oneLine(ans))
+			}
+			announceNudges++
+			msgs = append(msgs,
+				llmpool.Message{Role: "assistant", Content: oneLine(ans)},
+				llmpool.Message{Role: "system", Content: "you announced an action instead of doing it. Call the tool now if work remains; otherwise call answer with the final result from evidence you already have."})
+			continue
+		}
+		if guard := chatAnswerGuard(ans, knownIDs.String(), lastSpec && !finalMode); guard != "" {
+			if answerNudges >= maxAnswerNudges || finalMode {
+				return "", fmt.Errorf("chat: refusing an ungrounded final answer (unverified id or schema-only evidence)")
+			}
+			answerNudges++
+			msgs = append(msgs,
+				llmpool.Message{Role: "assistant", Content: oneLine(ans)},
+				llmpool.Message{Role: "system", Content: guard})
+			continue
+		}
+		emit(ChatEvent{Type: "answer", Body: ans})
+		return ans, nil
+	}
+	emit(ChatEvent{Type: "error", Body: fmt.Sprintf("gave up after %d turns without an answer", maxTurns)})
+	return "", fmt.Errorf("chat: no answer after %d turns", maxTurns)
 }
 
 // chatTranscript renders the grounding block, the (compacted) history and
@@ -183,7 +765,16 @@ func chatTranscript(grounding string, history []ChatTurnRecord, userMsg string) 
 		case "user":
 			fmt.Fprintf(&b, "operator: %s\n", clip(t.Body, 400))
 		case "assistant":
+			// Transcripts from older runs carry announcement turns ("Running
+			// the request now...") and raw malformed tool-call JSON. Feeding
+			// them back as prior assistant behaviour teaches the model to
+			// keep doing it, so they are left out of the prompt.
+			if looksLikeAnnouncement(t.Body) || looksLikeToolCall(t.Body) {
+				continue
+			}
 			fmt.Fprintf(&b, "you: %s\n", clip(t.Body, 400))
+		case "system":
+			fmt.Fprintf(&b, "system: %s\n", clip(t.Body, 600))
 		case "tool":
 			if limits[i] <= 0 {
 				b.WriteString("tool result: (older output omitted)\n")
@@ -315,6 +906,175 @@ func unwrapChatAnswer(s string) string {
 	return s
 }
 
+// salvageAnswerEnvelope recovers the text of a malformed {"answer":"..."}
+// completion (raw newlines/quotes, or a reply truncated by the token budget
+// before the closing quote/brace). Without it the operator sees raw JSON.
+func salvageAnswerEnvelope(s string) (string, bool) {
+	t := strings.TrimSpace(s)
+	if strings.HasPrefix(t, "```") {
+		if nl := strings.IndexByte(t, '\n'); nl >= 0 {
+			t = t[nl+1:]
+		}
+		t = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(t), "```"))
+	}
+	if !strings.HasPrefix(t, "{") {
+		return "", false
+	}
+	i := strings.Index(t, `"answer"`)
+	if i < 0 {
+		return "", false
+	}
+	rest := strings.TrimSpace(t[i+len(`"answer"`):])
+	if !strings.HasPrefix(rest, ":") {
+		return "", false
+	}
+	rest = strings.TrimSpace(rest[1:])
+	if !strings.HasPrefix(rest, `"`) {
+		return "", false
+	}
+	rest = rest[1:]
+	trimmedRight := strings.TrimRight(rest, " \t\r\n")
+	switch {
+	case strings.HasSuffix(trimmedRight, `"}`):
+		rest = trimmedRight[:len(trimmedRight)-2]
+	case strings.HasSuffix(trimmedRight, `"`) && strings.HasSuffix(strings.TrimSpace(trimmedRight[:len(trimmedRight)-1]), "}"):
+		rest = trimmedRight[:len(trimmedRight)-1]
+		rest = strings.TrimSuffix(strings.TrimSpace(rest), "}")
+	}
+	if rest == "" {
+		return "", false
+	}
+	var decoded string
+	if err := json.Unmarshal([]byte(`"`+rest+`"`), &decoded); err != nil {
+		decoded = rest
+		decoded = strings.ReplaceAll(decoded, `\"`, `"`)
+		decoded = strings.ReplaceAll(decoded, `\n`, "\n")
+		decoded = strings.ReplaceAll(decoded, `\r`, "\r")
+		decoded = strings.ReplaceAll(decoded, `\t`, "\t")
+		decoded = strings.ReplaceAll(decoded, `\\`, `\`)
+	}
+	decoded = strings.TrimSpace(decoded)
+	if decoded == "" {
+		return "", false
+	}
+	return decoded, true
+}
+
+// hexIDRe matches 24-hex identifiers such as a Base44 app id / ObjectId.
+var hexIDRe = regexp.MustCompile(`(?i)\b[0-9a-f]{24}\b`)
+
+// looksLikeAPISpec reports whether a tool body is an OpenAPI/Swagger document.
+// Ids inside a schema are examples/placeholders, never facts about the target:
+// the weak local model copied one from /api/openapi.json and queried a
+// nonexistent app. Spec ids must neither verify a URL nor seed guesses.
+func looksLikeAPISpec(body string) bool {
+	head := body
+	if len(head) > 2000 {
+		head = head[:2000]
+	}
+	return strings.Contains(head, `"openapi"`) || strings.Contains(head, `"swagger"`)
+}
+
+// hexIDNote summarizes the distinct 24-hex ids in a live tool output so the
+// model can copy one verbatim instead of scanning raw HTML. Spec documents
+// get an explicit warning that their ids are examples.
+func hexIDNote(output string) string {
+	if output == "" {
+		return ""
+	}
+	if looksLikeAPISpec(output) {
+		return "[chat note] this is an API schema/spec (OpenAPI/Swagger): ids and URLs inside it are examples/placeholders, not real values. Do not call them; take the real id from a live page or live response.\n"
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, id := range hexIDRe.FindAllString(output, -1) {
+		low := strings.ToLower(id)
+		if seen[low] {
+			continue
+		}
+		seen[low] = true
+		ids = append(ids, low)
+		if len(ids) == 6 {
+			break
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return "[chat note] 24-hex id(s) present in this tool output: " + strings.Join(ids, ", ") + "\n"
+}
+
+// unverifiedHexIDs returns 24-hex ids present in url that never appeared in
+// the model-visible real evidence. Local models invent plausible ids when a
+// schema shows a {app_id} placeholder; those calls must not leave the box.
+func unverifiedHexIDs(url, known string) []string {
+	known = strings.ToLower(known)
+	var out []string
+	for _, id := range hexIDRe.FindAllString(url, -1) {
+		if !strings.Contains(known, strings.ToLower(id)) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+var appIDPathRe = regexp.MustCompile(`(?i)/api/apps/([^/?#]+)`)
+var hexIDExactRe = regexp.MustCompile(`(?i)^[0-9a-f]{24}$`)
+
+// invalidAppIDInURL rejects a Base44 /api/apps/{app_id} path whose app id is
+// not a 24-hex value (a scan UUID, literal placeholder or invented token).
+// Weak models otherwise copy a scan UUID from GROUNDING into the URL; the
+// 24-hex guard alone does not catch a UUID.
+func invalidAppIDInURL(raw string) string {
+	m := appIDPathRe.FindStringSubmatch(raw)
+	if len(m) < 2 {
+		return ""
+	}
+	if hexIDExactRe.MatchString(m[1]) {
+		return ""
+	}
+	return m[1]
+}
+
+// announcementRe matches replies that promise an action instead of doing it
+// or reporting a result. Weak local models like to answer "I'll fetch it now"
+// or "Running the request now..." in the answer field; treated as final, the
+// run stopped right there with no request ever sent.
+var announcementRe = regexp.MustCompile(`(?i)(\b(i['’]ll|i will|i['’]m going to|i am going to|i['’]m about to|let me|let['’]s)\b|(^|[.!?–—\-:]\s+|\band\s+)(running|fetching|checking|querying|probing|testing|doing|pulling|extracting|sending|inspecting|re-?capturing|capturing|grabbing|executing)\b[^.!\n]{0,60}\bnow\b)`)
+
+// Polite closers are not promises of work ("Let me know if you want...").
+var announcementCloserRe = regexp.MustCompile(`(?i)\b(i['’]ll|i will)?\s*let (me|you) know\b`)
+
+// announcementMaxLen keeps real evidence-bearing answers out of the check: an
+// announcement is a short promise, not a report that happens to contain "now".
+const announcementMaxLen = 500
+
+func looksLikeAnnouncement(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || len(s) > announcementMaxLen || len(s) < 6 {
+		return false
+	}
+	s = announcementCloserRe.ReplaceAllString(s, "")
+	return announcementRe.MatchString(s)
+}
+
+// looksLikeToolCall reports whether a completion that failed to parse was
+// still an attempt at the tool-call envelope (unescaped quotes in args, a
+// stray newline, ...). Those must be retried, not shown to the operator as
+// raw JSON pretending to be an answer.
+func looksLikeToolCall(s string) bool {
+	s = strings.TrimSpace(s)
+	i := strings.IndexByte(s, '{')
+	if i < 0 {
+		return false
+	}
+	s = s[i:]
+	if len(s) > 400 {
+		s = s[:400]
+	}
+	return strings.Contains(s, `"tool"`) && (strings.Contains(s, `"args"`) || strings.Contains(s, `"why"`))
+}
+
 // chatReply is the model's parsed decision.
 type chatReply struct {
 	Answer string          `json:"answer"`
@@ -338,65 +1098,224 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 	if maxHistory <= 0 {
 		maxHistory = chatDefaultMaxHistory
 	}
+	if c.nativeTools() {
+		return c.runNative(ctx, history, userMsg, emit, maxTurns, maxHistory)
+	}
 
 	catalog := ""
 	if c.Registry != nil {
-		catalog = string(c.Registry.Describe())
+		catalog = chatToolCatalog(c.Registry)
 	}
-	system := chatSystemPrompt(catalog)
+	systemPrompt := chatSystemPrompt(catalog)
 
 	// local history copy grows with tool turns inside this Run
 	conv := append([]ChatTurnRecord(nil), history...)
-	var lastCall string // the last executed tool call, for repeat detection
+	// knownIDs is the real evidence corpus for the id guard: the grounding,
+	// operator messages and non-spec tool output. Assistant prose is excluded
+	// so a hallucinated id cannot "verify" itself on the next turn.
+	var knownIDs strings.Builder
+	addKnown := func(s string) { knownIDs.WriteByte('\n'); knownIDs.WriteString(s) }
+	addKnown(c.Grounding)
+	addKnown(userMsg)
+	for _, t := range conv {
+		if t.Role == "user" {
+			addKnown(t.Body)
+		} else if t.Role == "tool" && !looksLikeAPISpec(t.Body) {
+			addKnown(t.Body)
+		}
+	}
+	ranCalls := map[string]bool{} // every call already executed in this Run
+	var executed []string         // human-auditable ledger for the closing prompt
+	announceNudges, malformedNudges, answerNudges := 0, 0, 0
+	stuck, toolTurns, finalTries := 0, 0, 0
+	finalMode := false
+	lastSpec := false
+	const maxNudges, maxStuck, maxFinalTries, maxAnswerNudges = 2, 3, 2, 1
 
-	for turn := 0; turn < maxTurns; turn++ {
+	for iter := 0; iter < maxTurns+maxFinalTries+2; iter++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
+		}
+		if !finalMode && toolTurns >= maxTurns {
+			finalMode = true
 		}
 		if len(conv) > maxHistory+maxTurns+4 {
 			conv = conv[len(conv)-maxHistory-maxTurns-4:]
 		}
+		system := systemPrompt // prompt for this turn (the tool-less one once final)
+		if finalMode {
+			system = chatFinalPrompt(executed)
+		}
+		prompt := chatTranscript(c.Grounding, conv, userMsg)
 		resp, err := c.Pool.Complete(ctx, &llmpool.Request{
-			System:    system,
-			Prompt:    chatTranscript(c.Grounding, conv, userMsg),
-			MaxTokens: chatMaxTokens,
+			System:      system,
+			Prompt:      prompt,
+			MaxTokens:   chatMaxTokens,
+			Temperature: 0.2,
 		})
 		if err != nil {
 			return "", err
 		}
 
 		reply, _ := parseChatReply(resp.Text)
+		raw := strings.TrimSpace(resp.Text)
 		if reply.Tool == "" {
 			ans := strings.TrimSpace(reply.Answer)
 			if ans == "" {
-				ans = strings.TrimSpace(resp.Text) // model drift: the raw text IS the answer
+				ans = raw // model drift: the raw text IS the answer
 			}
 			ans = unwrapChatAnswer(ans)
-			if ans == "" {
-				// An empty visible reply (reasoning-only or budget exhausted)
-				// must become a visible error: a blank bubble that ends the
-				// run is the worst outcome for the operator.
-				return "", fmt.Errorf("chat: the model returned an empty reply (it may have spent its tokens on hidden reasoning or hit the context limit)")
+			if salvaged, ok := salvageAnswerEnvelope(ans); ok {
+				ans = unwrapChatAnswer(salvaged)
 			}
-			emit(ChatEvent{Type: "answer", Body: ans})
-			return ans, nil
+			// The model sometimes nests a tool call inside the answer field
+			// (double-wrapped JSON): treat it as the call it is.
+			if inner, ok := parseChatReply(ans); ok && inner.Tool != "" && (strings.HasPrefix(ans, "{") || strings.HasPrefix(ans, "```")) {
+				reply = inner
+			} else {
+				if ans == "" {
+					// An empty visible reply (reasoning-only or budget exhausted)
+					// must become a visible error: a blank bubble that ends the
+					// run is the worst outcome for the operator.
+					return "", fmt.Errorf("chat: the model returned an empty reply (it may have spent its tokens on hidden reasoning or hit the context limit)")
+				}
+				// A malformed tool call is a failed step, not an answer: hand
+				// the parse failure back so the model re-emits valid JSON.
+				if looksLikeToolCall(raw) {
+					if malformedNudges >= maxNudges {
+						return "", fmt.Errorf("chat: the model kept emitting malformed tool calls: %q", oneLine(raw))
+					}
+					malformedNudges++
+					conv = append(conv,
+						ChatTurnRecord{Role: "assistant", Body: oneLine(raw)},
+						ChatTurnRecord{Role: "system", Body: `that was an invalid tool call (the JSON did not parse). Reply with exactly one valid JSON object and nothing else: {"tool":"<name>","args":{...},"why":"one sentence"} or {"answer":"..."}. No markdown fences, no prose.`})
+					continue
+				}
+				// "I'll fetch it now..." is a promise, not a result. Nudge the
+				// model to actually call the tool (or give the real answer)
+				// instead of ending the run on an announcement.
+				if looksLikeAnnouncement(ans) {
+					if announceNudges >= maxNudges || finalMode {
+						return "", fmt.Errorf("chat: the model kept announcing actions instead of calling a tool (%q)", oneLine(ans))
+					}
+					announceNudges++
+					conv = append(conv,
+						ChatTurnRecord{Role: "assistant", Body: oneLine(ans)},
+						ChatTurnRecord{Role: "system", Body: "you announced an action instead of doing it. If the task needs a tool, emit the tool-call JSON object now. If you are done, reply with the complete final answer from evidence you already have. Never promise future work."})
+					continue
+				}
+				if guard := chatAnswerGuard(ans, knownIDs.String(), lastSpec && !finalMode); guard != "" {
+					if answerNudges >= maxAnswerNudges || finalMode {
+						return "", fmt.Errorf("chat: refusing an ungrounded final answer (unverified id or schema-only evidence)")
+					}
+					answerNudges++
+					conv = append(conv,
+						ChatTurnRecord{Role: "assistant", Body: oneLine(ans)},
+						ChatTurnRecord{Role: "system", Body: guard})
+					continue
+				}
+				emit(ChatEvent{Type: "answer", Body: ans})
+				return ans, nil
+			}
 		}
 
-		// tool turn: emit, run through the gate, report. An identical
-		// repeat of the previous call is not executed again — the model
-		// gets its previous result back with a nudge to change approach.
-		call := &policy.Call{Tool: reply.Tool, Args: reply.Args}
-		if err := c.fillCall(call, reply.Args); err != nil {
-			body := "tool error: " + err.Error()
-			emit(ChatEvent{Type: "tool_result", Tool: reply.Tool, Body: body, Summary: "error"})
-			conv = append(conv, ChatTurnRecord{Role: "tool", Body: body})
+		// The closing prompt disables tools; if the model still asks for one,
+		// hand the refusal back a couple of times, then fail visibly.
+		if finalMode {
+			finalTries++
+			if finalTries > maxFinalTries {
+				return "", fmt.Errorf("chat: the model kept calling tools instead of giving the final answer")
+			}
+			conv = append(conv,
+				ChatTurnRecord{Role: "assistant", Body: oneLine(raw)},
+				ChatTurnRecord{Role: "system", Body: `tools are disabled for this turn. Reply now with exactly one JSON object: {"answer":"your final reply from the evidence already in the conversation"}`})
 			continue
 		}
+
+		// tool turn: emit, run through the gate, report. An already-executed
+		// call is not run again — the model gets its previous result back with
+		// a nudge to change approach; repeated no-progress turns flip the run
+		// into final-answer mode instead of burning the whole budget.
+		toolTurns++
+		// Chat IS the operator channel; never block on ask_operator's
+		// separate Approvals card.
+		if reply.Tool == "ask_operator" {
+			stuck++
+			if stuck >= maxStuck {
+				finalMode = true
+			}
+			nudge := `ask_operator is not available in chat: the operator is already talking to you. Fetch facts yourself with the tools, or finish with {"answer":"..."} (put any question for the operator there).`
+			emit(ChatEvent{Type: "tool_result", Tool: "ask_operator", Body: nudge, Summary: "unavailable in chat"})
+			conv = append(conv,
+				ChatTurnRecord{Role: "assistant", Body: "tool call ask_operator: " + oneLine(raw)},
+				ChatTurnRecord{Role: "system", Body: nudge})
+			continue
+		}
+		if reply.Tool == "webfetch" {
+			stuck++
+			if stuck >= maxStuck {
+				finalMode = true
+			}
+			nudge := `webfetch is disabled in chat because it strips scripts and tags (losing page-source ids). Call http with {"method":"GET","url":"..."} to read the raw page source.`
+			emit(ChatEvent{Type: "tool_result", Tool: "webfetch", Body: nudge, Summary: "unavailable in chat"})
+			conv = append(conv,
+				ChatTurnRecord{Role: "assistant", Body: "tool call webfetch: " + oneLine(raw)},
+				ChatTurnRecord{Role: "system", Body: nudge})
+			continue
+		}
+		call := &policy.Call{Tool: reply.Tool, Args: reply.Args}
+		if err := c.fillCall(call, reply.Args); err != nil {
+			stuck++
+			if stuck >= maxStuck {
+				finalMode = true
+			}
+			body := "tool error: " + err.Error()
+			emit(ChatEvent{Type: "tool_result", Tool: reply.Tool, Body: body, Summary: "error"})
+			conv = append(conv,
+				ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", reply.Tool, oneLine(raw))},
+				ChatTurnRecord{Role: "tool", Body: body})
+			continue
+		}
+		// Refuse guessed 24-hex ids in URLs: every id the model uses must have
+		// been seen in a tool result, the grounding block or the operator's
+		// message. This stops hallucinated app ids from reaching the target.
+		if call.URL != "" && (call.Tool == "http" || call.Tool == "webfetch") {
+			if bad := invalidAppIDInURL(call.URL); bad != "" {
+				stuck++
+				if stuck >= maxStuck {
+					finalMode = true
+				}
+				nudge := fmt.Sprintf("blocked: %q is not a valid app id in that URL. Base44 app ids are 24-char hex values found in the target's live page source; scan UUIDs and placeholders are not app ids. Never guess or substitute an id. Fetch the page source with http and copy the exact 24-hex id from it, then call the endpoint again.", bad)
+				emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: "blocked: invalid app id"})
+				conv = append(conv,
+					ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
+					ChatTurnRecord{Role: "tool", Body: nudge})
+				continue
+			}
+			if guessed := unverifiedHexIDs(call.URL, knownIDs.String()); len(guessed) > 0 {
+				stuck++
+				if stuck >= maxStuck {
+					finalMode = true
+				}
+				nudge := fmt.Sprintf("blocked: the id %s in that URL does not appear in any live page, real tool output or operator message — it was guessed (or came from an API schema example) and never sent. Never invent ids. Copy the exact id character-for-character from a live tool result in the conversation (check the [chat note] listing ids present in a tool output), or fetch the page that contains it first, then call the endpoint again.", strings.Join(guessed, ", "))
+				emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: "blocked: unverified id"})
+				conv = append(conv,
+					ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
+					ChatTurnRecord{Role: "tool", Body: nudge})
+				continue
+			}
+		}
 		identity := fmt.Sprintf("%s %s", call.Tool, call.Render())
-		if lastCall != "" && identity == lastCall {
-			nudge := "skipped: you already ran this exact call and received that result; it will not change. Change the approach or answer with what you have."
+		if ranCalls[identity] {
+			stuck++
+			if stuck >= maxStuck {
+				finalMode = true
+			}
+			nudge := "skipped: you already ran this exact call and received that result; it will not change. Do not call it again. Re-read the result you already have (including its [chat note] line) — if it contains the value you need, use it in the next call (for example the API endpoint with that id). Otherwise call a DIFFERENT tool/URL, or reply now with {\"answer\":\"...\"} using the results you already have."
 			emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: "skipped (repeated call)"})
-			conv = append(conv, ChatTurnRecord{Role: "tool", Body: nudge})
+			conv = append(conv,
+				ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
+				ChatTurnRecord{Role: "tool", Body: nudge})
 			continue
 		}
 		emit(ChatEvent{Type: "tool_call", Tool: call.Tool, Summary: call.Render()})
@@ -420,11 +1339,38 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			body = "declined by " + res.DeclinedBy + ": " + res.Reason
 		}
 		detail := clip(body, chatToolResultChars)
+		// The note goes FIRST: the prompt clips each tool result to
+		// chatToolResultChars from the start, so a trailing note was cut off
+		// before the model ever saw it.
+		note := hexIDNote(string(res.Output))
+		if note != "" {
+			detail = note + detail
+		}
+		// Trusted result metadata (for http: status code, bytes, redirect
+		// target) travels outside the untrusted frame.
+		if res.Summary != "" {
+			detail = "[result] " + res.Summary + "\n" + detail
+		}
+		if res.Output != nil {
+			if looksLikeAPISpec(string(res.Output)) {
+				lastSpec = true
+			} else {
+				lastSpec = false
+				addKnown(string(res.Output))
+			}
+		}
 		emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: oneLine(body), Detail: detail, Summary: fmt.Sprintf("exit=%d bytes=%d", res.ExitCode, len(res.Output))})
-		lastCall = identity
+		ranCalls[identity] = true
+		stuck = 0
+		executed = append(executed, chatExecutedLine(call, res))
+		cont := "tool result received. Continue: if a step remains (for example call the API endpoint using a value you just found in this result), emit that next tool-call JSON now; if the task is complete, emit {\"answer\":\"...\"}. Report only what tool results actually show."
+		if note != "" {
+			cont = "tool result received. Trusted harness extraction from it: " + strings.TrimSpace(strings.TrimPrefix(note, "[chat note]")) + " Continue: if a step remains (for example call the API endpoint using an id above), emit that next tool-call JSON now; if the task is complete, emit {\"answer\":\"...\"}. Report only what tool results actually show."
+		}
 		conv = append(conv,
 			ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
-			ChatTurnRecord{Role: "tool", Body: detail})
+			ChatTurnRecord{Role: "tool", Body: detail},
+			ChatTurnRecord{Role: "system", Body: cont})
 	}
 	emit(ChatEvent{Type: "error", Body: fmt.Sprintf("gave up after %d turns without an answer", maxTurns)})
 	return "", fmt.Errorf("chat: no answer after %d turns", maxTurns)
@@ -437,15 +1383,28 @@ func (c *ChatAgent) fillCall(call *policy.Call, args json.RawMessage) error {
 		return nil
 	}
 	var a struct {
-		Command []string `json:"command"`
-		URL     string   `json:"url"`
-		Method  string   `json:"method"`
+		Command json.RawMessage `json:"command"`
+		URL     string          `json:"url"`
+		Method  string          `json:"method"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return fmt.Errorf("unparseable args: %w", err)
 	}
+	if len(a.Command) > 0 && string(a.Command) != "null" {
+		var argv []string
+		if err := json.Unmarshal(a.Command, &argv); err == nil {
+			call.Command = argv
+		} else {
+			var s string
+			if err := json.Unmarshal(a.Command, &s); err != nil || strings.TrimSpace(s) == "" {
+				return fmt.Errorf("bash command must be an argv array like [\"sh\",\"-c\",\"...\"]")
+			}
+			// Weak models often send a shell string instead of the argv
+			// array; wrap it so the sandbox still gates the command.
+			call.Command = []string{"sh", "-c", s}
+		}
+	}
 	call.URL = a.URL
-	call.Command = a.Command
 	if c.Registry != nil {
 		if entry, ok := c.Registry.Get(call.Tool); ok && entry.InProcess {
 			call.InProcess = true
