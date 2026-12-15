@@ -18,10 +18,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/chromedp"
 )
 
 // Holder names who controls the shared browser.
@@ -189,7 +185,11 @@ func (s *SharedBrowser) TabContext() (context.Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sess.TabContext(), nil
+	ctx := sess.TabContext()
+	if ctx == nil {
+		return nil, errors.New("browserfetch: browser did not boot")
+	}
+	return ctx, nil
 }
 
 // boot lazily starts the underlying session. s.mu must NOT be held (the
@@ -199,6 +199,9 @@ func (s *SharedBrowser) boot() (*Session, error) {
 	err := s.bootErr
 	s.mu.Unlock()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.session.Ensure(); err != nil {
 		return nil, err
 	}
 	return s.session, nil
@@ -225,22 +228,14 @@ func (s *SharedBrowser) Screenshot(ctx context.Context) ([]byte, string, error) 
 	if err != nil {
 		return nil, "", err
 	}
-	s.mu.Lock()
-	tabCtx := s.sessionTab(sess)
-	s.mu.Unlock()
-	shot, serr := chromedp.Run(tabCtx, chromedp.CaptureScreenshot())
+	shot, loc, serr := sess.CaptureScreenshot()
 	if serr != nil {
-		return nil, "", fmt.Errorf("browserfetch screenshot: %w", serr)
+		return nil, "", serr
 	}
-	loc, _ := chromedp.Run(tabCtx, chromedp.Location())
 	s.mu.Lock()
 	s.lease.URL = loc
 	s.mu.Unlock()
 	return shot, loc, nil
-}
-
-func (s *SharedBrowser) sessionTab(sess *Session) context.Context {
-	return sess.TabContext()
 }
 
 // ---- operator input relay (each requires the active lease) -------------
@@ -265,13 +260,8 @@ func (s *SharedBrowser) OperatorClick(ctx context.Context, x, y float64) error {
 	if err != nil {
 		return err
 	}
-	tabCtx := s.sessionTab(sess)
-	cerr := chromedp.Do(tabCtx,
-		chromedp.MouseEvent(input.DispatchMouseEventTypeMousePressed, x, y, chromedp.ButtonType(input.MouseButtonLeft), chromedp.ClickCount(1)),
-		chromedp.MouseEvent(input.DispatchMouseEventTypeMouseReleased, x, y, chromedp.ButtonType(input.MouseButtonLeft), chromedp.ClickCount(1)),
-	)
-	if cerr != nil {
-		return fmt.Errorf("browserfetch click: %w", cerr)
+	if cerr := sess.Click(x, y); cerr != nil {
+		return cerr
 	}
 	s.record(fmt.Sprintf("operator click %.0f,%.0f", x, y))
 	return nil
@@ -283,13 +273,8 @@ func (s *SharedBrowser) OperatorType(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
-	tabCtx := s.sessionTab(sess)
-	_, terr := chromedp.Run(tabCtx, chromedp.Action[chromedp.Void](func(c context.Context, t *chromedp.Target) (chromedp.Void, error) {
-		_, err := cdp.Call(c, t, input.InsertText, input.InsertTextParams{Text: text})
-		return chromedp.Void{}, err
-	}))
-	if terr != nil {
-		return fmt.Errorf("browserfetch type: %w", terr)
+	if terr := sess.InsertText(text); terr != nil {
+		return terr
 	}
 	s.record(fmt.Sprintf("operator type %d chars", len(text)))
 	return nil
@@ -301,9 +286,8 @@ func (s *SharedBrowser) OperatorKey(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	tabCtx := s.sessionTab(sess)
-	if _, kerr := chromedp.Run(tabCtx, chromedp.KeyEvent(key)); kerr != nil {
-		return fmt.Errorf("browserfetch key %q: %w", key, kerr)
+	if kerr := sess.PressKey(key); kerr != nil {
+		return kerr
 	}
 	s.record("operator key " + key)
 	return nil

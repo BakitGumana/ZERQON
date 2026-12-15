@@ -25,6 +25,7 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
@@ -120,13 +121,12 @@ func NewSession() (*Session, error) {
 	return &Session{execPath: p, timeout: 45 * time.Second}, nil
 }
 
-// RenderPage navigates the session's tab and returns the settled DOM.
-func (s *Session) RenderPage(ctx context.Context, rawURL string) (int, string, []byte, error) {
-	if strings.TrimSpace(rawURL) == "" {
-		return 0, "", nil, fmt.Errorf("browserfetch: empty url")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// ensureLocked allocates the browser/tab and boots it once. s.mu must be held.
+// The browser's lifetime is bound to the context of its FIRST Run call, so
+// boot runs on the bare tab context (a per-call timeout here kills the browser
+// the moment that call ends — observed live: warm-up render fine, every later
+// render "context canceled").
+func (s *Session) ensureLocked() error {
 	if !s.started {
 		opts := append(chromedp.DefaultExecAllocatorOptions[:],
 			chromedp.ExecPath(s.execPath),
@@ -139,14 +139,35 @@ func (s *Session) RenderPage(ctx context.Context, rawURL string) (int, string, [
 		s.started = true
 	}
 	if !s.booted {
-		// The browser's lifetime is bound to the context of its FIRST Run
-		// call. Boot it on the bare tab context — a per-call timeout context
-		// here kills the browser the moment that call ends (observed live:
-		// warm-up render fine, every later render "context canceled").
 		if _, berr := chromedp.Run(s.tabCtx, chromedp.Evaluate[int]("1")); berr != nil {
-			return 0, "", nil, fmt.Errorf("browserfetch boot: %w", berr)
+			// Drop the dead allocator so a later call can retry from scratch.
+			s.tabCancel()
+			s.allocCancel()
+			s.started = false
+			s.booted = false
+			return fmt.Errorf("browserfetch boot: %w", berr)
 		}
 		s.booted = true
+	}
+	return nil
+}
+
+// Ensure boots the persistent browser (idempotent).
+func (s *Session) Ensure() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ensureLocked()
+}
+
+// RenderPage navigates the session's tab and returns the settled DOM.
+func (s *Session) RenderPage(ctx context.Context, rawURL string) (int, string, []byte, error) {
+	if strings.TrimSpace(rawURL) == "" {
+		return 0, "", nil, fmt.Errorf("browserfetch: empty url")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLocked(); err != nil {
+		return 0, "", nil, err
 	}
 	// per-call deadline derived from the tab context (safe only after the
 	// browser has run once — documented chromedp behavior)
@@ -160,6 +181,78 @@ func (s *Session) RenderPage(ctx context.Context, rawURL string) (int, string, [
 	return status, contentType, []byte(body), nil
 }
 
+// CaptureScreenshot returns the current viewport PNG and tab URL. It is
+// serialized with RenderPage so a screenshot never races a navigation on the
+// same tab.
+func (s *Session) CaptureScreenshot() ([]byte, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLocked(); err != nil {
+		return nil, "", err
+	}
+	runCtx, runCancel := context.WithTimeout(s.tabCtx, s.timeout)
+	defer runCancel()
+	shot, err := chromedp.Run(runCtx, chromedp.CaptureScreenshot())
+	if err != nil {
+		return nil, "", fmt.Errorf("browserfetch screenshot: %w", err)
+	}
+	loc, _ := chromedp.Run(runCtx, chromedp.Location())
+	return shot, loc, nil
+}
+
+// Click dispatches a left mouse press+release at viewport coordinates.
+func (s *Session) Click(x, y float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLocked(); err != nil {
+		return err
+	}
+	runCtx, runCancel := context.WithTimeout(s.tabCtx, s.timeout)
+	defer runCancel()
+	cerr := chromedp.Do(runCtx,
+		chromedp.MouseEvent(input.DispatchMouseEventTypeMousePressed, x, y, chromedp.ButtonType(input.MouseButtonLeft), chromedp.ClickCount(1)),
+		chromedp.MouseEvent(input.DispatchMouseEventTypeMouseReleased, x, y, chromedp.ButtonType(input.MouseButtonLeft), chromedp.ClickCount(1)),
+	)
+	if cerr != nil {
+		return fmt.Errorf("browserfetch click: %w", cerr)
+	}
+	return nil
+}
+
+// InsertText inserts literal text into the focused element.
+func (s *Session) InsertText(text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLocked(); err != nil {
+		return err
+	}
+	runCtx, runCancel := context.WithTimeout(s.tabCtx, s.timeout)
+	defer runCancel()
+	_, terr := chromedp.Run(runCtx, chromedp.Action[chromedp.Void](func(c context.Context, t *chromedp.Target) (chromedp.Void, error) {
+		_, err := cdp.Call(c, t, input.InsertText, input.InsertTextParams{Text: text})
+		return chromedp.Void{}, err
+	}))
+	if terr != nil {
+		return fmt.Errorf("browserfetch type: %w", terr)
+	}
+	return nil
+}
+
+// PressKey sends a special key (Enter, Tab, Escape…).
+func (s *Session) PressKey(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLocked(); err != nil {
+		return err
+	}
+	runCtx, runCancel := context.WithTimeout(s.tabCtx, s.timeout)
+	defer runCancel()
+	if _, kerr := chromedp.Run(runCtx, chromedp.KeyEvent(key)); kerr != nil {
+		return fmt.Errorf("browserfetch key %q: %w", key, kerr)
+	}
+	return nil
+}
+
 // Close tears the browser down. Safe to call more than once.
 func (s *Session) Close() {
 	s.mu.Lock()
@@ -170,15 +263,21 @@ func (s *Session) Close() {
 	s.tabCancel()
 	s.allocCancel()
 	s.started = false
+	s.booted = false
+	s.tabCtx = nil
+	s.allocCtx = nil
 }
 
 // TabContext exposes the session's long-lived tab context for callers that
 // drive extra CDP actions (screenshots, input relay) outside RenderPage.
 // The context is the browser's lifetime context — actions on it live as
-// long as the session does.
+// long as the session does. It boots the browser first so it is never nil.
 func (s *Session) TabContext() context.Context {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.ensureLocked(); err != nil {
+		return nil
+	}
 	return s.tabCtx
 }
 

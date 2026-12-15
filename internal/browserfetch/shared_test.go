@@ -152,3 +152,15 @@ func TestTakeOverCarriesURL(t *testing.T) {
 		t.Fatalf("hand-back lost the tab URL: %+v", st)
 	}
 }
+
+// An unbooted persistent session must never hand a nil tab context to
+// chromedp (the console live view panicked on its first screenshot tick).
+// With a bad browser path the action returns an error instead of panicking.
+func TestUnbootedScreenshotReturnsErrorNotPanic(t *testing.T) {
+	dir := t.TempDir()
+	s := &Session{execPath: dir + "/no-such-browser.exe", timeout: 3 * time.Second}
+	defer s.Close()
+	if _, _, err := s.CaptureScreenshot(); err == nil {
+		t.Fatal("screenshot with a missing browser unexpectedly succeeded")
+	}
+}
