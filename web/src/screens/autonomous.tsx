@@ -134,7 +134,7 @@ export function AutonomousScreen() {
       setTasks(list.tasks ?? []);
       setUnavailable(false);
       // A cleared task must not pin the selection: fall back to the most
-      // recent task when the selected id no longer exists — and when NO
+      // recent task when the selected id no longer exists - and when NO
       // tasks exist, drop the selection entirely (a stale id here used to
       // render a "Run campaign" panel for a ghost task, and running it
       // failed with "no target").
@@ -222,10 +222,10 @@ export function AutonomousScreen() {
         const o = body.outcome ?? "";
         const note =
           o === "still_reproducible"
-            ? "still reproduces — quote present in the fresh response"
+            ? "still reproduces - quote present in the fresh response"
             : o === "fixed"
-              ? "no longer reproduces — closed as fixed (original evidence preserved)"
-              : "cannot confirm — not proof of a fix (denied target / transient error look the same)";
+              ? "no longer reproduces - closed as fixed (original evidence preserved)"
+              : "cannot confirm - not proof of a fix (denied target / transient error look the same)";
         setRetestNote((n) => ({ ...n, [findingId]: note }));
         await refresh();
       }
@@ -242,7 +242,7 @@ export function AutonomousScreen() {
     // would 400 with "no target" (that was the ghost-task bug).
     const t = tasks.find((x) => x.id === id);
     if (!t) {
-      setError("that task no longer exists — queue a task, then run it");
+      setError("that task no longer exists - queue a task, then run it");
       return;
     }
     try {
@@ -328,7 +328,7 @@ export function AutonomousScreen() {
   };
 
   // Queue the form's target/goal as a new task and immediately start its
-  // campaign — the Run path when nothing is selected (after clearing every
+  // campaign - the Run path when nothing is selected (after clearing every
   // task, the run controls must not disappear).
   const queueAndRun = async () => {
     setError("");
@@ -530,14 +530,14 @@ export function AutonomousScreen() {
             <label className="set-card-label">
               <span>Template <span className="muted">(prefills goal)</span></span>
               <select value={templateID} onChange={(e) => applyTemplate(e.target.value)}>
-                <option value="">— none —</option>
+                <option value="">- none -</option>
                 {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             </label>
             <label className="set-card-label">
               <span>Category</span>
               <select value={categoryID} onChange={(e) => setCategoryID(e.target.value)}>
-                <option value="">— none —</option>
+                <option value="">- none -</option>
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </label>
@@ -723,7 +723,7 @@ export function AutonomousScreen() {
                   <b>Egress:</b> {egress
                     ? <>posture <span className="mono">{egress.net}</span> · denied {egress.denied} · allowed {egress.allowed}
                       {egress.entries.filter((x) => x.kind === "deny").slice(0, 3).map((x, i) => (
-                        <div key={i} className="mono small" style={{ color: "var(--crit)" }}>✗ {x.host}{x.detail ? ` — ${x.detail}` : ""}</div>
+                        <div key={i} className="mono small" style={{ color: "var(--crit)" }}>✗ {x.host}{x.detail ? ` - ${x.detail}` : ""}</div>
                       ))}</>
                     : "…"}
                 </p>

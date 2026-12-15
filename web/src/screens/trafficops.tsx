@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type RewriteRule } from "../api";
 
-// Traffic operations (governance D1–D3): replay rewrite rules (CRUD),
+// Traffic operations (governance D1-D3): replay rewrite rules (CRUD),
 // HAR import from the operator's browser, and the retention sweeper's
 // manual prune. Rendered beneath the traffic list on the Traffic screen.
 
@@ -92,7 +92,7 @@ export function TrafficOpsSection() {
       setPruneNote(`pruned ${res.removed} exchange(s) older than ${res.retention_days} day(s)`);
     } catch (e) {
       const msg = String(e).replace(/^\d+: /, "");
-      setPruneNote(msg.includes("retention is off") ? "retention is off — set ZERQON_TRAFFIC_RETENTION_DAYS" : msg);
+      setPruneNote(msg.includes("retention is off") ? "retention is off - set ZERQON_TRAFFIC_RETENTION_DAYS" : msg);
     }
     finally { setBusy(""); }
   };
@@ -107,7 +107,7 @@ export function TrafficOpsSection() {
         <h3>Replay rewrite rules</h3>
         <p className="muted small">
           Operator-authored tampering for the Repeater and the workers' replay tool: every matching
-          rule is applied, in order, and the replay reports what ran. Rules are created <b>disabled</b> —
+          rule is applied, in order, and the replay reports what ran. Rules are created <b>disabled</b> -
           enabling is deliberate. Agents never see this API; they receive the enabled rules as data.
         </p>
         <div className="grid" style={{ gridTemplateColumns: "180px 150px 1fr 150px auto", gap: 8, alignItems: "end" }}>
@@ -168,14 +168,14 @@ export function TrafficOpsSection() {
             </table>
           </div>
         )}
-        {rules !== null && rules.length === 0 && <p className="muted small">No rewrite rules yet — replays go out exactly as captured.</p>}
+        {rules !== null && rules.length === 0 && <p className="muted small">No rewrite rules yet - replays go out exactly as captured.</p>}
       </div>
 
       <div className="panel panel-pad">
         <h3>Import HAR</h3>
         <p className="muted small">
           A HAR 1.2 file captured in your own browser (devtools → Network → export) lands here as
-          regular traffic — the evidence binder, replay and the workers' tools all read it. Logged-in
+          regular traffic - the evidence binder, replay and the workers' tools all read it. Logged-in
           sessions without a login flow.
         </p>
         <input

@@ -939,7 +939,7 @@ function ScrapeDetail(props: {
               </tbody>
             </table>
             <p className="muted small" style={{ margin: "8px 14px 10px" }}>
-              App ids, API keys and client origins mined from the page and its bundles — the platform-agnostic
+              App ids, API keys and client origins mined from the page and its bundles - the platform-agnostic
               first step of the reconn methodology. Full values are console-only; exports redact them.
             </p>
           </div>

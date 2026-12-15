@@ -53,7 +53,7 @@ export function BrowserScreen() {
         /* malformed frame: skip */
       }
     };
-    es.onerror = () => setError("live view interrupted — check that Chrome/Edge is installed");
+    es.onerror = () => setError("live view interrupted - check that Chrome/Edge is installed");
     return () => es.close();
   }, []);
 
@@ -192,7 +192,7 @@ export function BrowserScreen() {
         <div>
           <h2>Browser</h2>
           <p className="muted small">
-            The shared browser the agents render through. Take over for captchas, email codes and 2FA —
+            The shared browser the agents render through. Take over for captchas, email codes and 2FA -
             agent browser actions are refused while you hold it, and on hand-back they continue in this same tab.
           </p>
         </div>
@@ -215,7 +215,7 @@ export function BrowserScreen() {
       {state?.holder === "operator" && (
         <div className="panel panel-pad" style={{ marginBottom: 8 }}>
           <b>Operator hold</b>
-          {state.reason ? <> — {state.reason}</> : null}
+          {state.reason ? <> - {state.reason}</> : null}
           <span className="muted small">
             {" "}· since {state.since ? new Date(state.since).toLocaleTimeString() : "?"} · expires{" "}
             {state.expires ? new Date(state.expires).toLocaleTimeString() : "?"} · agent browser actions are refused until you hand back
@@ -224,7 +224,7 @@ export function BrowserScreen() {
       )}
       {state?.holder === "agent" && state.url && (
         <div className="panel panel-pad" style={{ marginBottom: 8 }}>
-          <span className="muted small">Agent is on <span className="mono">{state.url}</span> — take over to act on this exact tab.</span>
+          <span className="muted small">Agent is on <span className="mono">{state.url}</span> - take over to act on this exact tab.</span>
         </div>
       )}
 

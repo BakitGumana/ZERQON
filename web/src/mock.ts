@@ -27,7 +27,7 @@ const messages: Record<string, ChatMessage[]> = {
   "c0ffee00-0000-4000-8000-000000000001": [
     { id: "m1", session_id: sessions[0].id, role: "user", body: "what did you find on the login page?", tokens: 0, created_at: ago(50) },
     { id: "m2", session_id: sessions[0].id, role: "tool", body: "http: exit=0 bytes=2043\nTOOL:http{HTTP/1.1 200 OK · login form, rate-limit headers present}", tokens: 0, created_at: ago(50) },
-    { id: "m3", session_id: sessions[0].id, role: "assistant", body: "Two findings touch the login page, both medium: a **rate-limit bypass** (X-Forwarded-For rotates the bucket) and a **reflected parameter** in ?next= that the filter misses. Neither has a proven impact chain yet — theRepeater tab has the captured exchanges.", tokens: 180, created_at: ago(49) },
+    { id: "m3", session_id: sessions[0].id, role: "assistant", body: "Two findings touch the login page, both medium: a **rate-limit bypass** (X-Forwarded-For rotates the bucket) and a **reflected parameter** in ?next= that the filter misses. Neither has a proven impact chain yet - theRepeater tab has the captured exchanges.", tokens: 180, created_at: ago(49) },
   ],
   "c0ffee00-0000-4000-8000-000000000002": [
     { id: "m4", session_id: sessions[1].id, role: "user", body: "is the admin panel reachable without auth?", tokens: 0, created_at: ago(17) },
@@ -91,7 +91,7 @@ const registry: AgentRegistry = {
 
 const logs: LogEntry[] = [
   { at: ago(2), level: "info", source: "planner", msg: "task e31f66a8: goal 'prove admin panel exposure' decomposed into 2 intents" },
-  { at: ago(1), level: "warn", source: "worker-1", msg: "http probe to /admin hit the ask rule — waiting for the operator" },
+  { at: ago(1), level: "warn", source: "worker-1", msg: "http probe to /admin hit the ask rule - waiting for the operator" },
   { at: ago(1), level: "info", source: "policy", msg: "approval 5f6a15e7 approved by operator" },
   { at: now, level: "info", source: "guard", msg: "egress proxy: 44 requests in the last window, 0 refused" },
 ];

@@ -181,7 +181,7 @@ const FEATURES: Feature[] = [
   { icon: I("M3 3h10v10H3zM5 6h6M5 9h4"), title: "Hunter's notebook", body: "Notes flow into reports and bounty exports - triage memory stores false positives across scans." },
   { icon: I("M4 4l8 8M12 4l-8 8"), title: "Monitoring & compare", body: "Re-run a workspace and read the delta: new, resolved, changed." },
   { icon: I("M8 2a3 3 0 0 1 3 3v2H5V5a3 3 0 0 1 3-3ZM3 7h10v7H3Z"), title: "Multi-role matrix", body: "Two sessions plus anonymous: missing access control and role separation become findings." },
-  { icon: I("M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12ZM8 5v3l2 2"), title: "Local & isolated", body: "127.0.0.1 only, local PostgreSQL, zero telemetry. Each task gets its own Docker network behind an allowlisting proxy — every decision audited outside the worker." },
+  { icon: I("M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12ZM8 5v3l2 2"), title: "Local & isolated", body: "127.0.0.1 only, local PostgreSQL, zero telemetry. Each task gets its own Docker network behind an allowlisting proxy - every decision audited outside the worker." },
 ];
 
 // Built-in capabilities: every major surface the console actually ships.
@@ -189,17 +189,24 @@ const FEATURES: Feature[] = [
 // verdict counts are read live above.
 const CAPABILITIES: Feature[] = [
   { icon: I("M1.5 2.5h13v9h-13zM5 14.5h6M8 11.5v3"), title: "Web console", body: "Live module rail, event stream and evidence drawer. Triage with keyboard shortcuts, browse modules, manage templates, export reports." },
-  { icon: I("M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM10.5 5.5l-2 3-2 1 1-3z"), title: "Autonomous campaigns", body: "Give a goal and a mission; the agent plans, probes, verifies and records. Approvals, budgets, a denylist and a stop button." },
+  { icon: I("M2.5 3h11v8H7l-3.5 3v-3h-1zM5.5 7h.01M8 7h.01M10.5 7h.01"), title: "Chat AI", body: "Talk to the engine in a real chat: sessions persist, tool calls stream as chips, risky steps stop for your approval, and answers cite live tool results, never guesses." },
+  { icon: I("M9 2.5 13.5 7 11 9.5 6.5 5zM6 7.5 2 11.5l2.5 2.5 4-4"), title: "Hammer", body: "ffuf-style content discovery: clusterbomb, pitchfork and sniper modes, merged wordlists, extension presets, match/filter rules, recursion and a live terminal. Promoting a hit to a finding is always your call." },
+  { icon: I("M2 2l5 5M14 2 9 7M2 14l5-5M14 14 9 9M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"), title: "Website scraper", body: "Crawl from robots/sitemap, mine JS for routes and secrets, map anon-vs-auth API surfaces, export MD/JSON/CSV/ZIP." },
+  { icon: I("M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"), title: "Repeater", body: "A raw HTTP workbench: tabbed request drafts, verbatim replay, six rewrite actions and request/response diffing, with method, rate and hourly rails enforced server-side." },
   { icon: I("M2 4h9M8 1l3 3-3 3M14 12H5M8 9l-3 3 3 3"), title: "Traffic workbench", body: "Capture proxy, intercept rules, replay with six rewrite actions, HAR import, and a SOCKS5 front-end recorder." },
-  { icon: I("M1.5 2.5h13v11h-13zM1.5 5.5h13M6 12l2-2 2 2"), title: "Shared browser", body: "A real Chromium with live frames. The agent and operator share one lease — take over, navigate, hand it back." },
+  { icon: I("M1.5 2.5h13v11h-13zM1.5 5.5h13M6 12l2-2 2 2"), title: "Shared browser", body: "A real Chromium with live frames. The agent and operator share one lease - take over, navigate, scroll, drag, hand it back." },
+  { icon: I("M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM10.5 5.5l-2 3-2 1 1-3z"), title: "Autonomous campaigns", body: "Give a goal and a mission; the agent plans, probes, verifies and records. Approvals, budgets, a denylist and a stop button." },
+  { icon: I("M8 2l1.8 3.7L13.5 6l-2.7 2.6.6 3.9L8 10.6l-3.4 1.9.6-3.9L2.5 6l3.7-.3z"), title: "AI analyst", body: "Advisory passes over findings: quick triage, deep review, a next-step planner and a GET-only probing agent. Suggestions sit beside the engine's verdicts and never overwrite them." },
+  { icon: I("M2.5 2.5h11v4h-11zM2.5 9.5h11v4h-11zM5 4.5h.01M5 11.5h.01"), title: "Local model chain", body: "Bring your own models: keyless Ollama or hosted providers, a priority failover chain, per-task roles and usage logs. Keys are sealed server-side and never returned." },
+  { icon: I("M3.5 3.5h3v3h-3zM9.5 9.5h3v3h-3zM6.5 5h1.5A1.5 1.5 0 0 1 9.5 6.5v3"), title: "Attack graph & coverage", body: "Every v2 task draws its exploration graph (goals, intents, facts) plus a per-asset coverage ledger, so you can see what was checked and what was skipped." },
   { icon: I("M4 1.5h5l3 3v10H4zM9 1.5v3h3M6 8l1.5 1.5L10 6.5"), title: "Evidence & retest", body: "Request / response / diff on every verdict. Retest re-sends the exact recorded request verbatim and re-grades it." },
-  { icon: I("M8 2v4M8 10v4M2 8h4M10 8h4M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"), title: "Skills & MCP", body: "15 operator skill packs plus 36 MCP tools for scan, traffic, browser, evidence and RE — external agents included." },
+  { icon: I("M8 2v4M8 10v4M2 8h4M10 8h4M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"), title: "Skills & MCP", body: "15 operator skill packs plus 36 MCP tools for scan, traffic, browser, evidence and RE - external agents included." },
+  { icon: I("M2 5h12M2 8h12M2 11h12M4.5 5v6M11.5 5v6"), title: "CLI & automation", body: "The same engine from the terminal: roast/scan, capture, probe, audit, a headless runner, an MCP server and an egress proxy. Every console surface has an API." },
   { icon: I("M8 1.5 13 3.5v4c0 3-2.2 5.5-5 7-2.8-1.5-5-4-5-7v-4zM5.8 7.7 7.3 9.2l3-3"), title: "Egress isolation", body: "Per-task Docker network behind an allowlisting proxy. Every allow/deny lands in an audit log outside the worker mounts." },
   { icon: I("M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3"), title: "Engagement layer", body: "Categories, reusable task templates, task relations, and a ZIP archive with a SHA-256 manifest; import skips duplicates." },
-  { icon: I("M2 13V8M5.5 13V4M9 13V9M12.5 13V6"), title: "Measured honesty", body: "A vulnerable fixture scores the scanner: 89% recall [67–97] and 63% precision [48–76] — with the two gaps documented." },
-  { icon: I("M5 5h6v6H5zM2 8h3M11 8h3M8 2v3M8 11v3"), title: "RE sidecar", body: "Seven Ghidra endpoints for decompile, xrefs, strings and call graphs. The image is operator-provided; no fake “ready”." },
-  { icon: I("M2 2l5 5M14 2 9 7M2 14l5-5M14 14 9 9M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"), title: "Website scraper", body: "Crawl from robots/sitemap, mine JS for routes and secrets, map anon-vs-auth API surfaces, export MD/JSON/CSV/ZIP." },
   { icon: I("M4 2h8v12H4zM6 5h4M6 8h4M6 11h2"), title: "YAML templates", body: "Code-free path/match checks dropped into templates/. Define extraction, severity and matchers; they run as scan modules." },
+  { icon: I("M5 5h6v6H5zM2 8h3M11 8h3M8 2v3M8 11v3"), title: "RE sidecar", body: "Seven Ghidra endpoints for decompile, xrefs, strings and call graphs. The image is operator-provided; no fake “ready”." },
+  { icon: I("M2 13V8M5.5 13V4M9 13V9M12.5 13V6"), title: "Measured honesty", body: "A vulnerable fixture scores the scanner: 89% recall [67-97] and 63% precision [48-76] - with the two gaps documented." },
 ];
 
 // ---- Module data (live from /api/modules; no hardcoded catalog) ----
@@ -401,7 +408,7 @@ export default function Landing({
           <h1 className="reveal delay-2">It scans like a machine.<br />It <em>thinks</em> like a pentester.</h1>
           <p className="lead reveal delay-3">
             ZERQON is a local vulnerability scanner that proves each finding before it reaches your
-            report. Give it a URL — or a goal for an autonomous campaign — and it models the target
+            report. Give it a URL, or a goal for an autonomous campaign, and it models the target
             first: every parameter's role, the server's{" "}
             <span className="term-inline" title="the server's normal response-time baseline, used to calibrate thresholds">noise floor</span>
             <span className="term-def">(the server's normal response-time baseline)</span>,
@@ -456,36 +463,36 @@ export default function Landing({
 
       <div ref={missionsRef.ref} className="lsection reveal" id="missions">
         <h2>Brain missions: tell the scanner what to do</h2>
-        <p className="lsub">No aggression ladder — choose the mission, or hand a goal to an autonomous campaign; the brain resolves the module ladder and budget.</p>
+        <p className="lsub">No aggression ladder - choose the mission, or hand a goal to an autonomous campaign; the brain resolves the module ladder and budget.</p>
         <div className="mission-cards reveal delay-1">
           <div className="mission-card reveal delay-2">
             <div className="mission-icon">{MISSION_ICONS.Recon}</div>
             <b>Recon</b>
             <span className="mission-budget mono">¼ budget</span>
-            <p>Map only — assets, JS intel, stack, extracted inventory. Zero probing.</p>
+            <p>Map only - assets, JS intel, stack, extracted inventory. Zero probing.</p>
           </div>
           <div className="mission-card reveal delay-3">
             <div className="mission-icon">{MISSION_ICONS.Analyst}</div>
             <b>Analyst</b>
             <span className="mission-budget mono">1× budget</span>
-            <p>Find and verify — honest verdicts, baseline-diffed, no exploitation emphasis.</p>
+            <p>Find and verify - honest verdicts, baseline-diffed, no exploitation emphasis.</p>
           </div>
           <div className="mission-card reveal delay-4">
             <div className="mission-icon">{MISSION_ICONS.Pentester}</div>
             <b>Pentester</b>
             <span className="mission-budget mono">1.2× budget</span>
-            <p>Proof of impact — chains, breach paths, read-only extraction evidence. Requires typed confirmation.</p>
+            <p>Proof of impact - chains, breach paths, read-only extraction evidence. Requires typed confirmation.</p>
           </div>
           <div className="mission-card reveal delay-5">
             <div className="mission-icon">{MISSION_ICONS.Auditor}</div>
             <b>Auditor</b>
             <span className="mission-budget mono">2× budget</span>
-            <p>Everything — full crawl, every module, maximum coverage with completeness report.</p>
+            <p>Everything - full crawl, every module, maximum coverage with completeness report.</p>
           </div>
         </div>
         <p className="mission-note muted small reveal delay-6">
           Autonomous mode runs the same missions as a goal-driven loop: approvals, budgets, a
-          code-owned denylist and a stop button — with each step recorded as evidence.
+          code-owned denylist and a stop button - with each step recorded as evidence.
         </p>
       </div>
 
@@ -533,7 +540,7 @@ Host: target.example
           </p>
           <p className="muted small">
             DOM XSS by execution: headless Chrome/Edge renders pages and confirms canaries in real
-            DOM sinks — no static false positives. Retest re-sends the recorded request verbatim.
+            DOM sinks - no static false positives. Retest re-sends the recorded request verbatim.
           </p>
         </div>
       </div>
@@ -556,7 +563,7 @@ Host: target.example
 
       <div ref={featuresRef.ref} className="lsection reveal" id="features">
         <h2>Built-in capabilities</h2>
-        <p className="lsub">Built in, not bolted on — every surface below ships with the console, and every claim is one the tool can keep.</p>
+        <p className="lsub">Built in, not bolted on - every surface below ships with the console, and every claim is one the tool can keep.</p>
         <div className="feature-cards reveal delay-1">
           {CAPABILITIES.map(({ icon, title, body }, i) => (
             <div className="feature-card reveal" style={{ transitionDelay: `${(i % 6) * 60}ms` }} key={title}>
@@ -569,8 +576,8 @@ Host: target.example
       </div>
 
       <div ref={modulesRef.ref} className="lsection reveal delay-1" id="modules">
-        <h2>{moduleLoading ? "Modules" : `All ${moduleCount ?? "—"} modules`}</h2>
-        <p className="lsub">Every check the engine actually registers — grouped by category, read live from the engine. Click to expand.</p>
+        <h2>{moduleLoading ? "Modules" : `All ${moduleCount ?? "-"} modules`}</h2>
+        <p className="lsub">Every check the engine actually registers - grouped by category, read live from the engine. Click to expand.</p>
         {moduleError ? (
           <div className="module-error">
             <span>The module registry is not reachable right now.</span>

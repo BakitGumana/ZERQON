@@ -61,7 +61,7 @@ function AppearanceTab() {
     setLocal(name);
   };
   const opts: Array<[ThemeName, string, string]> = [
-    ["dark", "Dark", "the default instrument — glass on graphite"],
+    ["dark", "Dark", "the default instrument - glass on graphite"],
     ["light", "Light", "daylight palette, same layout"],
     ["system", "System", "follow the OS, live"],
   ];
@@ -82,7 +82,7 @@ function AppearanceTab() {
         ))}
       </div>
       <p className="muted small" style={{ marginTop: 10 }}>
-        Both palettes share one variable contract — every screen, button and panel
+        Both palettes share one variable contract - every screen, button and panel
         switches with the theme. The choice persists in this browser.
       </p>
     </div>

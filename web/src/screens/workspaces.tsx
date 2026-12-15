@@ -285,7 +285,7 @@ function ImportSection(props: { wsID: string }) {
                     <p className="ws-context mono small">{w.asset_context}</p>
                   ) : (
                     <p className="ws-context small muted">
-                      No asset context yet — set it in Edit to rank findings by what an attacker would monetize.
+                      No asset context yet - set it in Edit to rank findings by what an attacker would monetize.
                     </p>
                   )}
                   {w.scope_doc && <div className="mono small muted" style={{ marginBottom: 4 }}>scope: {w.scope_doc}</div>}
