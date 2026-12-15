@@ -67,6 +67,7 @@ func (s *Server) registerBrowser(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/browser/handback", s.browserHandBack)
 	mux.HandleFunc("POST /api/browser/navigate", s.browserNavigate)
 	mux.HandleFunc("POST /api/browser/click", s.browserClick)
+	mux.HandleFunc("POST /api/browser/scroll", s.browserScroll)
 	mux.HandleFunc("POST /api/browser/type", s.browserType)
 	mux.HandleFunc("POST /api/browser/key", s.browserKey)
 }
@@ -147,6 +148,8 @@ type browserOpBody struct {
 	By     string  `json:"by,omitempty"`
 	X      float64 `json:"x,omitempty"`
 	Y      float64 `json:"y,omitempty"`
+	DX     float64 `json:"dx,omitempty"`
+	DY     float64 `json:"dy,omitempty"`
 	Text   string  `json:"text,omitempty"`
 	Key    string  `json:"key,omitempty"`
 }
@@ -214,6 +217,25 @@ func (s *Server) browserClick(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := sb.OperatorClick(ctx, b.X, b.Y); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sb.State())
+}
+
+func (s *Server) browserScroll(w http.ResponseWriter, r *http.Request) {
+	sb, ok := s.browser()
+	if !ok {
+		browserUnavailable(w, errors.New("no Chrome/Edge installed"))
+		return
+	}
+	b, ok := decodeBrowserBody(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := sb.OperatorScroll(ctx, b.DX, b.DY); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}

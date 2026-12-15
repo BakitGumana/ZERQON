@@ -267,6 +267,20 @@ func (s *SharedBrowser) OperatorClick(ctx context.Context, x, y float64) error {
 	return nil
 }
 
+// OperatorScroll dispatches a wheel event (CSS pixels) so the operator can
+// scroll the page inside the live view.
+func (s *SharedBrowser) OperatorScroll(ctx context.Context, dx, dy float64) error {
+	sess, err := s.leased()
+	if err != nil {
+		return err
+	}
+	if serr := sess.Scroll(dx, dy); serr != nil {
+		return serr
+	}
+	s.record(fmt.Sprintf("operator scroll %.0f,%.0f", dx, dy))
+	return nil
+}
+
 // OperatorType inserts literal text into the focused element.
 func (s *SharedBrowser) OperatorType(ctx context.Context, text string) error {
 	sess, err := s.leased()

@@ -131,6 +131,7 @@ func (s *Session) ensureLocked() error {
 		opts := append(chromedp.DefaultExecAllocatorOptions[:],
 			chromedp.ExecPath(s.execPath),
 			chromedp.Flag("disable-blink-features", "AutomationControlled"),
+			chromedp.Flag("window-size", fmt.Sprintf("%d,%d", sessionViewportW, sessionViewportH)),
 			chromedp.WSURLReadTimeout(60*time.Second),
 		)
 		// the allocator outlives every call: the browser IS the session
@@ -147,9 +148,39 @@ func (s *Session) ensureLocked() error {
 			s.booted = false
 			return fmt.Errorf("browserfetch boot: %w", berr)
 		}
+		if _, berr := chromedp.Run(s.tabCtx, chromedp.EmulateViewport(sessionViewportW, sessionViewportH)); berr != nil {
+			s.tabCancel()
+			s.allocCancel()
+			s.started = false
+			s.booted = false
+			return fmt.Errorf("browserfetch viewport: %w", berr)
+		}
 		s.booted = true
 	}
 	return nil
+}
+
+// Session viewport: a real desktop size. chrome's headless default window is
+// tiny (~756x441 content here), which clipped ordinary challenge pages in the
+// console's live view and gave the operator no desktop layout to work in.
+const (
+	sessionViewportW = 1280
+	sessionViewportH = 800
+)
+
+// viewportCenter returns the center of the emulated viewport for wheel events.
+func viewportCenter() (float64, float64) {
+	return sessionViewportW / 2, sessionViewportH / 2
+}
+
+// wheelEventParams is a mouse-wheel CDP payload that always serializes both
+// delta axes (the generated struct omits zero values).
+type wheelEventParams struct {
+	Type   input.DispatchMouseEventType `json:"type"`
+	X      float64                      `json:"x"`
+	Y      float64                      `json:"y"`
+	DeltaX float64                      `json:"deltaX"`
+	DeltaY float64                      `json:"deltaY"`
 }
 
 // Ensure boots the persistent browser (idempotent).
@@ -215,6 +246,43 @@ func (s *Session) Click(x, y float64) error {
 	)
 	if cerr != nil {
 		return fmt.Errorf("browserfetch click: %w", cerr)
+	}
+	return nil
+}
+
+// Scroll dispatches a mouse-wheel event at the viewport center so the
+// operator can move the page vertically/horizontally during take-over.
+func (s *Session) Scroll(dx, dy float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLocked(); err != nil {
+		return err
+	}
+	runCtx, runCancel := context.WithTimeout(s.tabCtx, s.timeout)
+	defer runCancel()
+	x, y := viewportCenter()
+	_, serr := chromedp.Run(runCtx, chromedp.Action[chromedp.Void](func(c context.Context, t *chromedp.Target) (chromedp.Void, error) {
+		// A wheel event is silently dropped unless the pointer has a position
+		// on the page first (observed live: wheel before any mouse event never
+		// reached the document). Park the pointer at the wheel point.
+		mm := wheelEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: x, Y: y}
+		if err := t.Call(c, input.DispatchMouseEvent.Method, mm, &cdp.Empty{}); err != nil {
+			return chromedp.Void{}, fmt.Errorf("browserfetch scroll (move): %w", err)
+		}
+		// The generated params struct tags deltaX/deltaY omitempty, which
+		// drops an axis that is zero — CDP rejects a mouseWheel event unless
+		// BOTH fields are present, so call the method with explicit JSON.
+		err := t.Call(c, input.DispatchMouseEvent.Method, wheelEventParams{
+			Type:   input.DispatchMouseEventTypeMouseWheel,
+			X:      x,
+			Y:      y,
+			DeltaX: dx,
+			DeltaY: dy,
+		}, &cdp.Empty{})
+		return chromedp.Void{}, err
+	}))
+	if serr != nil {
+		return fmt.Errorf("browserfetch scroll: %w", serr)
 	}
 	return nil
 }

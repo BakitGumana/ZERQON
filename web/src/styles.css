@@ -2468,13 +2468,24 @@ tr.row-hit td:first-child { box-shadow: inset 2px 0 0 var(--ok); }
 }
 
 /* ---- browser take-over stage ----
-   The live frame is a full desktop viewport (1280x800). Stretching it to
-   the panel width (width:100%) made it ~1135x709 in a 1536px window -
-   taller than the space left under the header - so it ran past the fold
-   and buried the navigate bar / action log. Letterboxed instead: capped
-   by window height, centered, always fully visible. Click/type relay
-   divides by the rendered rect, so a scaled frame still maps onto
-   viewport pixels. */
+   The live frame is a full desktop viewport (1280x800). The screen takes the
+   whole content height: header/navigate panels keep their natural height and
+   the stage claims the rest, so the frame scales down to fit BOTH width and
+   remaining height on a laptop screen without pushing the bottom below the
+   fold. Click/type/scroll relay divides by the rendered rect, so a scaled
+   frame still maps onto viewport pixels. */
+.content:has(> .browser-page) {
+  display: flex; flex-direction: column;
+  overflow: hidden; padding-bottom: 14px;
+}
+.browser-page {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column;
+}
+.browser-page > * { flex: none; }
+.browser-page > .browser-stage {
+  flex: 1 1 0; min-height: 240px; overflow: hidden;
+}
 .browser-stage {
   display: flex; align-items: center; justify-content: center;
   padding: 10px; background: var(--panel-2);
@@ -2483,13 +2494,11 @@ tr.row-hit td:first-child { box-shadow: inset 2px 0 0 var(--ok); }
   display: block;
   width: auto; height: auto;
   max-width: 100%;
-  max-height: 66vh;
+  max-height: 100%;
+  object-fit: contain;
   border-radius: 4px;
   background: #0a0a0b;
   box-shadow: 0 1px 0 rgba(0, 0, 0, .25);
-}
-@media (max-width: 900px) {
-  .browser-frame { max-height: min(60vh, 480px); }
 }
 
 /* ---- shared page utilities (autonomous console + row actions) ---- */

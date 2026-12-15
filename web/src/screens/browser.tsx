@@ -87,9 +87,44 @@ export function BrowserScreen() {
   };
 
   const held = state?.holder === "operator";
+  const hasFrame = png !== "";
+
+  // Wheel events on the frame scroll the shared page. React's synthetic wheel
+  // listener is passive, so attach natively to cancel the console's own
+  // scroll and coalesce deltas into ~60ms bursts.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img || !held || !hasFrame) return;
+    const w = { dx: 0, dy: 0, timer: 0 };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      w.dx += e.deltaX * unit;
+      w.dy += e.deltaY * unit;
+      if (w.timer) return;
+      w.timer = window.setTimeout(() => {
+        const { dx, dy } = w;
+        w.dx = 0;
+        w.dy = 0;
+        w.timer = 0;
+        if (!dx && !dy) return;
+        browserPost("scroll", { dx, dy })
+          .then((st) => setState(st))
+          .catch((err) => setError(String(err).replace(/^\d+: /, "")));
+      }, 60);
+    };
+    img.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      img.removeEventListener("wheel", onWheel);
+      if (w.timer) {
+        window.clearTimeout(w.timer);
+        w.timer = 0;
+      }
+    };
+  }, [held, hasFrame]);
 
   return (
-    <>
+    <div className="browser-page">
       <header className="page-head">
         <div>
           <h2>Browser</h2>
@@ -154,7 +189,7 @@ export function BrowserScreen() {
         </div>
         {held && (
           <p className="muted small" style={{ marginTop: 6 }}>
-            Click the frame to click the page; type while the frame is focused to send keys. Enter submits.
+            Click the frame to click the page; scroll over it to scroll the page; type while focused to send keys. Enter submits.
           </p>
         )}
       </div>
@@ -184,11 +219,11 @@ export function BrowserScreen() {
       {state?.actions && state.actions.length > 0 && (
         <div className="panel panel-pad" style={{ marginTop: 8 }}>
           <h3>Action log</h3>
-          <div className="mono small muted" style={{ maxHeight: 160, overflowY: "auto" }}>
+          <div className="mono small muted" style={{ maxHeight: 110, overflowY: "auto" }}>
             {state.actions.slice().reverse().map((a, i) => <div key={i}>{a}</div>)}
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

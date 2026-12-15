@@ -110,6 +110,9 @@ func TestOperatorActionsRequireLease(t *testing.T) {
 	if err := s.OperatorKey(context.Background(), "Enter"); !errors.Is(err, ErrNoLease) {
 		t.Fatalf("key without lease: %v", err)
 	}
+	if err := s.OperatorScroll(context.Background(), 0, 120); !errors.Is(err, ErrNoLease) {
+		t.Fatalf("scroll without lease: %v", err)
+	}
 }
 
 func TestActionLogIsBounded(t *testing.T) {
