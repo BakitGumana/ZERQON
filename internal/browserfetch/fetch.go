@@ -250,6 +250,40 @@ func (s *Session) Click(x, y float64) error {
 	return nil
 }
 
+// MouseDown, MouseMove and MouseUp dispatch raw left-button events so the
+// operator can drag inside the live view (sliders, canvas captchas, maps).
+// The pair down→up at the same point is a click; with moves between it is a
+// drag — CDP needs no extra click semantics from us.
+func (s *Session) MouseDown(x, y float64) error {
+	return s.mouseButton(input.DispatchMouseEventTypeMousePressed, x, y)
+}
+
+func (s *Session) MouseMove(x, y float64) error {
+	return s.mouseButton(input.DispatchMouseEventTypeMouseMoved, x, y)
+}
+
+func (s *Session) MouseUp(x, y float64) error {
+	return s.mouseButton(input.DispatchMouseEventTypeMouseReleased, x, y)
+}
+
+func (s *Session) mouseButton(typ input.DispatchMouseEventType, x, y float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLocked(); err != nil {
+		return err
+	}
+	runCtx, runCancel := context.WithTimeout(s.tabCtx, s.timeout)
+	defer runCancel()
+	opts := []chromedp.MouseOption{chromedp.ButtonType(input.MouseButtonLeft)}
+	if typ == input.DispatchMouseEventTypeMousePressed || typ == input.DispatchMouseEventTypeMouseReleased {
+		opts = append(opts, chromedp.ClickCount(1))
+	}
+	if merr := chromedp.Do(runCtx, chromedp.MouseEvent(typ, x, y, opts...)); merr != nil {
+		return fmt.Errorf("browserfetch mouse %s: %w", typ, merr)
+	}
+	return nil
+}
+
 // Scroll dispatches a mouse-wheel event at the viewport center so the
 // operator can move the page vertically/horizontally during take-over.
 func (s *Session) Scroll(dx, dy float64) error {

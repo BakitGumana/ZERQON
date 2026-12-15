@@ -67,6 +67,7 @@ func (s *Server) registerBrowser(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/browser/handback", s.browserHandBack)
 	mux.HandleFunc("POST /api/browser/navigate", s.browserNavigate)
 	mux.HandleFunc("POST /api/browser/click", s.browserClick)
+	mux.HandleFunc("POST /api/browser/mouse", s.browserMouse)
 	mux.HandleFunc("POST /api/browser/scroll", s.browserScroll)
 	mux.HandleFunc("POST /api/browser/type", s.browserType)
 	mux.HandleFunc("POST /api/browser/key", s.browserKey)
@@ -146,6 +147,7 @@ type browserOpBody struct {
 	URL    string  `json:"url,omitempty"`
 	Reason string  `json:"reason,omitempty"`
 	By     string  `json:"by,omitempty"`
+	Action string  `json:"action,omitempty"`
 	X      float64 `json:"x,omitempty"`
 	Y      float64 `json:"y,omitempty"`
 	DX     float64 `json:"dx,omitempty"`
@@ -217,6 +219,32 @@ func (s *Server) browserClick(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := sb.OperatorClick(ctx, b.X, b.Y); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sb.State())
+}
+
+// browserMouse relays a raw mouse action (down/move/up) for click+drag.
+func (s *Server) browserMouse(w http.ResponseWriter, r *http.Request) {
+	sb, ok := s.browser()
+	if !ok {
+		browserUnavailable(w, errors.New("no Chrome/Edge installed"))
+		return
+	}
+	b, ok := decodeBrowserBody(w, r)
+	if !ok {
+		return
+	}
+	switch b.Action {
+	case "down", "move", "up":
+	default:
+		writeErr(w, http.StatusBadRequest, "action must be down, move or up")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := sb.OperatorMouse(ctx, b.Action, b.X, b.Y); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}

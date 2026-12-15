@@ -2500,6 +2500,15 @@ tr.row-hit td:first-child { box-shadow: inset 2px 0 0 var(--ok); }
   background: #0a0a0b;
   box-shadow: 0 1px 0 rgba(0, 0, 0, .25);
 }
+/* Full screen: the stage alone fills the monitor and the frame claims all of
+   it (the operator asked for a bigger canvas than the dashboard slot). */
+.browser-stage:fullscreen {
+  padding: 0; background: #000;
+}
+.browser-stage:fullscreen .browser-frame {
+  max-width: 100vw; max-height: 100vh;
+  border-radius: 0;
+}
 
 /* ---- shared page utilities (autonomous console + row actions) ---- */
 .split-2 {

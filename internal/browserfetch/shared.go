@@ -267,6 +267,33 @@ func (s *SharedBrowser) OperatorClick(ctx context.Context, x, y float64) error {
 	return nil
 }
 
+// OperatorMouse relays a raw mouse action ("down", "move" or "up") so the
+// operator can click AND drag inside the live view. Moves are not recorded —
+// a drag fires dozens and would flood the action log.
+func (s *SharedBrowser) OperatorMouse(ctx context.Context, action string, x, y float64) error {
+	sess, err := s.leased()
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "down":
+		err = sess.MouseDown(x, y)
+	case "move":
+		err = sess.MouseMove(x, y)
+	case "up":
+		err = sess.MouseUp(x, y)
+	default:
+		return fmt.Errorf("browserfetch: unknown mouse action %q", action)
+	}
+	if err != nil {
+		return err
+	}
+	if action == "down" || action == "up" {
+		s.record(fmt.Sprintf("operator mouse %s %.0f,%.0f", action, x, y))
+	}
+	return nil
+}
+
 // OperatorScroll dispatches a wheel event (CSS pixels) so the operator can
 // scroll the page inside the live view.
 func (s *SharedBrowser) OperatorScroll(ctx context.Context, dx, dy float64) error {

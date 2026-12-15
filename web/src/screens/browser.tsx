@@ -33,9 +33,10 @@ export function BrowserScreen() {
   const [error, setError] = useState("");
   const [navURL, setNavURL] = useState("");
   const [busy, setBusy] = useState("");
-  const [opHeld, setOpHeld] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<EventSource | null>(null);
+  const [fsOn, setFsOn] = useState(false);
 
   // The SSE stream is the live view: frame + state ~every 1.5s.
   useEffect(() => {
@@ -62,8 +63,6 @@ export function BrowserScreen() {
     try {
       const st = (await browserPost(path, body)) as LeaseState;
       setState(st);
-      if (path === "takeover") setOpHeld(true);
-      if (path === "handback") setOpHeld(false);
     } catch (e) {
       setError(String(e).replace(/^\d+: /, ""));
     } finally {
@@ -71,17 +70,8 @@ export function BrowserScreen() {
     }
   }, []);
 
-  const onFrameClick = (e: React.MouseEvent<HTMLImageElement>) => {
-    if (!opHeld || !imgRef.current) return;
-    const rect = imgRef.current.getBoundingClientRect();
-    // The frame renders 1:1; scale only if CSS shrank it.
-    const sx = imgRef.current.naturalWidth / rect.width;
-    const sy = imgRef.current.naturalHeight / rect.height;
-    void op("click", { x: (e.clientX - rect.left) * sx, y: (e.clientY - rect.top) * sy });
-  };
-
   const onFrameKey = (e: React.KeyboardEvent) => {
-    if (!opHeld) return;
+    if (state?.holder !== "operator") return;
     if (e.key.length === 1) void op("type", { text: e.key });
     else void op("key", { key: e.key });
   };
@@ -123,6 +113,79 @@ export function BrowserScreen() {
     };
   }, [held, hasFrame]);
 
+  // Pointer relay: press on the frame sends a raw mouse-down, moves while the
+  // button is held stream as throttled moves, release sends the up. A plain
+  // click is just down+up at the same point. Native listeners so the drag
+  // still tracks when the pointer leaves the frame.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img || !held || !hasFrame) return;
+    const move = { x: 0, y: 0, timer: 0, last: 0 };
+    const toViewport = (e: MouseEvent) => {
+      const r = img.getBoundingClientRect();
+      // The frame is scaled to fit; map back onto shared-viewport pixels.
+      return {
+        x: (e.clientX - r.left) * (img.naturalWidth / r.width),
+        y: (e.clientY - r.top) * (img.naturalHeight / r.height),
+      };
+    };
+    const send = (action: string, x: number, y: number) => {
+      browserPost("mouse", { action, x, y })
+        .then((st) => setState(st))
+        .catch((err) => setError(String(err).replace(/^\d+: /, "")));
+    };
+    const onDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const p = toViewport(e);
+      send("down", p.x, p.y);
+    };
+    const onMove = (e: MouseEvent) => {
+      if (!(e.buttons & 1)) return;
+      e.preventDefault();
+      const p = toViewport(e);
+      move.x = p.x;
+      move.y = p.y;
+      if (move.timer) return;
+      move.timer = window.setTimeout(() => {
+        move.timer = 0;
+        move.last = performance.now();
+        send("move", move.x, move.y);
+      }, Math.max(0, 40 - (performance.now() - move.last)));
+    };
+    const onUp = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      const p = toViewport(e);
+      send("up", p.x, p.y);
+    };
+    img.addEventListener("mousedown", onDown, { passive: false });
+    window.addEventListener("mousemove", onMove, { passive: false });
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      img.removeEventListener("mousedown", onDown);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (move.timer) {
+        window.clearTimeout(move.timer);
+        move.timer = 0;
+      }
+    };
+  }, [held, hasFrame]);
+
+  // Fullscreen lives on the stage so only the live view fills the monitor.
+  useEffect(() => {
+    const h = () => setFsOn(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", h);
+    return () => document.removeEventListener("fullscreenchange", h);
+  }, []);
+
+  const toggleFullscreen = () => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void el.requestFullscreen().catch((err) => setError(`fullscreen: ${String(err)}`));
+  };
+
   return (
     <div className="browser-page">
       <header className="page-head">
@@ -133,7 +196,10 @@ export function BrowserScreen() {
             agent browser actions are refused while you hold it, and on hand-back they continue in this same tab.
           </p>
         </div>
-        <div>
+        <div className="page-actions">
+          <button disabled={busy !== ""} onClick={toggleFullscreen}>
+            {fsOn ? "⤡ Exit full screen" : "⛶ Full screen"}
+          </button>
           {held ? (
             <button className="primary" disabled={busy !== ""} onClick={() => void op("handback", { by: "operator" })}>
               ⤺ Hand back to agent
@@ -189,12 +255,12 @@ export function BrowserScreen() {
         </div>
         {held && (
           <p className="muted small" style={{ marginTop: 6 }}>
-            Click the frame to click the page; scroll over it to scroll the page; type while focused to send keys. Enter submits.
+            Click or drag inside the frame; scroll over it to scroll the page; type while focused to send keys. Full screen makes the frame fill the monitor.
           </p>
         )}
       </div>
 
-      <div className={`panel browser-stage${png ? "" : " panel-pad"}`} style={{ position: "relative" }}>
+      <div ref={stageRef} className={`panel browser-stage${png ? "" : " panel-pad"}`} style={{ position: "relative" }}>
         {png ? (
           <img
             ref={imgRef}
@@ -202,7 +268,7 @@ export function BrowserScreen() {
             src={`data:image/png;base64,${png}`}
             alt="shared browser viewport"
             tabIndex={held ? 0 : -1}
-            onClick={onFrameClick}
+            draggable={false}
             onKeyDown={onFrameKey}
             style={{
               outline: held ? "2px solid var(--warn, #c77700)" : "none",
