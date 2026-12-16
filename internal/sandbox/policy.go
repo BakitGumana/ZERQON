@@ -67,6 +67,12 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 		timeout = 5 * time.Minute
 	}
 	taskDir := filepath.Join(r.TaskRoot, req.TaskID)
+	// Windows: docker rejects a backslash RELATIVE path as a volume name
+	// ("data\sandbox\tasks" -> invalid characters); an absolute
+	// forward-slash path is a valid bind mount on every platform.
+	if abs, aerr := filepath.Abs(taskDir); aerr == nil {
+		taskDir = filepath.ToSlash(abs)
+	}
 	spec := &Spec{
 		TaskID:    req.TaskID,
 		IntentID:  req.IntentID,

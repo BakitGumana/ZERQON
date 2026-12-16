@@ -12,6 +12,7 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -143,7 +144,12 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		}
 	}
 
+	// Windows: docker rejects a backslash relative path as a volume name;
+	// an absolute forward-slash path is a valid bind mount everywhere.
 	taskDir := "data/sandbox/tasks/" + sanitizeTaskID(taskID)
+	if abs, aerr := filepath.Abs(taskDir); aerr == nil {
+		taskDir = filepath.ToSlash(abs)
+	}
 	env := &tools.Env{
 		TaskID: taskID, TaskDir: taskDir, Traffic: trafficStore,
 		Session:       rc.Session,

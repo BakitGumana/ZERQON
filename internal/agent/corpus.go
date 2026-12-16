@@ -846,24 +846,29 @@ func (c *Corpus) detailCandidates(lastURL, out string) []string {
 	return result
 }
 
-// synthNote renders the transcript note for one tool result: templates,
-// slot fills and probe candidates. Empty when this output taught nothing.
+// Note renders the transcript note for one tool result: templates (with
+// unfilled-slot recovery steps), slot fills and probe candidates. Empty
+// when this output taught nothing.
 func (c *Corpus) Note(origin, lastURL, out string) string {
 	c.harvest(out)
 	c.harvestCall(lastURL)
 	if !c.harvested() {
 		return ""
 	}
+	// The template section ALWAYS renders when templates exist: a template
+	// whose slots are not observed yet is an instruction ("fetch the login
+	// page, copy the id"), not a dead candidate. Candidates render below.
+	templates := c.Templates()
 	cands := c.Synthesize(origin)
 	if lastURL != "" {
 		cands = append(cands, c.detailCandidates(lastURL, out)...)
 	}
-	if len(cands) == 0 {
+	if len(templates) == 0 && len(cands) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString("[chat note] URL templates and probe candidates (verify each with http; report the real status; 401/403 means the endpoint needs a session):\n")
-	for _, t := range c.Templates() {
+	for _, t := range templates {
 		slots := []string{}
 		unfilled := []string{}
 		for _, slot := range t.Slots {
