@@ -83,6 +83,12 @@ var (
 	// common JS request primitives. Syntax of the web, nothing else.
 	fetchTemplateRe = regexpMustCompile("(?i)(?:fetch|axios(?:\\.[a-z]+)?|\\$\\.(?:get|post|put|delete|patch)|xmlhttprequest\\.open)\\s*\\(\\s*[\"'`]([^\"'`]*)[\"'`]")
 
+	// backtickTemplateRe harvests placeholder-bearing path literals wherever
+	// they appear (minified bundles build URLs into variables before the
+	// call, so fetch-adjacency alone misses them). The filter requires a
+	// static path segment of 4+ chars so CSS/interpolation noise stays out.
+	backtickTemplateRe = regexpMustCompile("`([^`]*)`")
+
 	// Entity/resource words, in the shapes generated API clients and route
 	// tables use: entities.Student, Student.list(), "students": [ ... ],
 	// path: "/students/:id".
@@ -146,19 +152,17 @@ func (c *sessionCorpus) harvest(out string) bool {
 		}
 	}
 	for _, m := range fetchTemplateRe.FindAllStringSubmatch(out, -1) {
-		raw := strings.TrimSpace(m[1])
-		if !strings.Contains(raw, "${") || !strings.HasPrefix(raw, "/") {
-			continue // relative-to-path or fully literal strings are not templates
+		if c.addTemplate(m[1], templateMethod(out, m[1]), idx) {
+			newFacts = true
 		}
-		if c.seenTemplate(raw) {
-			continue
+	}
+	// Minified bundles build URLs into variables first ("const i =
+	// `/apps/${t}/entities/${n}`"), so fetch-adjacency is not enough: every
+	// backtick literal that shapes a path is a template candidate.
+	for _, m := range backtickTemplateRe.FindAllStringSubmatch(out, -1) {
+		if c.addTemplate(normalizeTemplate(m[1]), "", idx) {
+			newFacts = true
 		}
-		slots := []string{}
-		for _, s := range slotRe.FindAllStringSubmatch(raw, -1) {
-			slots = append(slots, s[1])
-		}
-		c.templates = append(c.templates, urlTemplate{Method: templateMethod(out, m[1]), Raw: raw, Slots: slots, harvestIdx: idx})
-		newFacts = true
 	}
 	for _, w := range harvestWords(out) {
 		if !c.wordsSeen[strings.ToLower(w)] {
@@ -191,6 +195,51 @@ func (c *sessionCorpus) seenTemplate(raw string) bool {
 		}
 	}
 	return false
+}
+
+// addTemplate validates and stores one harvested path template. A template
+// must carry at least one placeholder and one static path segment of 4+
+// characters (CSS/interpolation noise has neither). A leading ${...}
+// base-URL variable is stripped; the remainder starts at its first "/".
+func (c *sessionCorpus) addTemplate(raw, method string, idx int) bool {
+	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, "${") || !strings.Contains(raw, "/") {
+		return false
+	}
+	// Strip a leading base-URL variable ("${t}/api/apps/..." -> "/api/...").
+	if strings.HasPrefix(raw, "${") {
+		if end := strings.Index(raw, "}"); end >= 0 {
+			raw = raw[end+1:]
+		}
+	}
+	if !strings.HasPrefix(raw, "/") {
+		return false
+	}
+	segs := strings.Split(strings.Trim(raw, "/"), "/")
+	static := 0
+	for _, s := range segs {
+		if !strings.Contains(s, "${") && len(strings.Trim(s, "-")) >= 4 {
+			static++
+		}
+	}
+	if static == 0 {
+		return false
+	}
+	if c.seenTemplate(raw) {
+		return false
+	}
+	slots := []string{}
+	for _, s := range slotRe.FindAllStringSubmatch(raw, -1) {
+		slots = append(slots, s[1])
+	}
+	c.templates = append(c.templates, urlTemplate{Method: method, Raw: raw, Slots: slots, harvestIdx: idx})
+	return true
+}
+
+// normalizeTemplate trims template-literal noise (line breaks inside
+// minified bundles).
+func normalizeTemplate(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", ""))
 }
 
 // harvestWords extracts candidate resource/entity names: generated-client
@@ -308,6 +357,12 @@ func containsStr(list []string, s string) bool {
 
 // Synthesize combines templates with facts into concrete candidates. Every
 // candidate carries its derivation; nothing is sent anywhere.
+//
+// Slot semantics come from the PRECEDING literal segment (generic REST
+// shape, no platform knowledge): a plural segment ("apps", "entities",
+// "orders") is a collection, so the slot after it is a member - filled with
+// observed ids AND, for entity-style collections, with the target's own
+// resource names. Everything else falls back to same-output facts.
 func (c *sessionCorpus) Synthesize(origin string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -320,57 +375,308 @@ func (c *sessionCorpus) Synthesize(origin string) []string {
 		}
 	}
 
+	// Per-template candidate lists, interleaved so a template harvested
+	// later (the bundle with the entity registry) is not starved by the
+	// first template's variants.
+	var perTemplate [][]string
 	for _, t := range c.templates {
-		fills := map[string]string{}
-		unresolved := false
-		for _, slot := range t.Slots {
-			v := c.fillFor(slot, t.harvestIdx)
-			fills[slot] = v
-			if strings.HasPrefix(v, "<") {
-				unresolved = true
+		perTemplate = append(perTemplate, c.candidatesFor(t, origin))
+	}
+	// Round-robin interleave, global cap.
+	for round := 0; round < 8; round++ {
+		for _, list := range perTemplate {
+			if round < len(list) {
+				add(list[round])
 			}
 		}
-		if unresolved {
-			continue // an unfilled slot is a junk candidate; honesty beats noise
-		}
-		url := t.Raw
-		for slot, val := range fills {
-			url = strings.ReplaceAll(url, "${"+slot+"}", val)
-		}
-		full := joinOrigin(origin, url)
-		// 1. The template itself, filled (its own method, then GET).
-		if t.Method != "" && t.Method != "GET" {
-			add(fmt.Sprintf("%s %s  [%s]", t.Method, full, "the template's own method; probe with GET first"))
-		}
-		add(fmt.Sprintf("GET %s  [%s]", full, "template filled from this output"))
-
-		// 2. Segment swaps: replace one literal path segment with corpus
-		// words (case-style matched). This is how a sibling surface is
-		// proposed without knowing the platform. Variants keep their other
-		// slots as ${...} - the note's slot-fill lines say what to fill.
-		segs := strings.Split(strings.Trim(t.Raw, "/"), "/")
-		for i, seg := range segs {
-			if strings.Contains(seg, "${") || len(seg) < 3 {
-				continue
-			}
-			for _, w := range c.swapWords(seg) {
-				variant := segs
-				variant[i] = w
-				cand := joinOrigin(origin, "/"+strings.Join(variant, "/"))
-				add(fmt.Sprintf("GET %s  [segment swap: %s -> %s]", cand, seg, w))
-				if len(out) >= 10 {
-					break
-				}
-			}
-			if len(out) >= 10 {
-				break
-			}
-		}
-		if len(out) >= 10 {
+		if len(out) >= 16 {
 			break
 		}
 	}
 	return out
+}
+
+// candidatesFor builds one template's probe candidates: the filled base,
+// the /api base-path guess, member enumeration and segment swaps.
+func (c *sessionCorpus) candidatesFor(t urlTemplate, origin string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(line string) {
+		if !seen[line] && len(out) < 6 {
+			seen[line] = true
+			out = append(out, line)
+		}
+	}
+	segs := strings.Split(strings.Trim(t.Raw, "/"), "/")
+	type slotVals struct{ vals []string }
+	slots := make([]slotVals, len(segs))
+	unresolved := false
+	for si, seg := range segs {
+		if !strings.Contains(seg, "${") {
+			continue
+		}
+		name := strings.Trim(seg, "${}")
+		prev := ""
+		for p := si - 1; p >= 0; p-- {
+			if !strings.Contains(segs[p], "${") {
+				prev = segs[p]
+				break
+			}
+		}
+		var vals []string
+		switch {
+		case idSlotName(name):
+			vals = c.idFills(2)
+		case prev != "" && looksPlural(prev):
+			// A collection slot: observed ids first (concrete, verifiable),
+			// then the target's own resource names.
+			vals = append(c.idFills(1), c.memberFills(name, prev, 3)...)
+		default:
+			if v := c.wordFill(name, t.harvestIdx); v != "" {
+				vals = []string{v}
+			}
+		}
+		if len(vals) == 0 {
+			unresolved = true
+		}
+		slots[si] = slotVals{vals: vals}
+	}
+	if unresolved {
+		return nil // an unfillable template is a junk candidate
+	}
+
+	// Base candidate: the first value of every slot.
+	base := append([]string(nil), segs...)
+	for si, seg := range segs {
+		if strings.Contains(seg, "${") && len(slots[si].vals) > 0 {
+			base[si] = slots[si].vals[0]
+		}
+	}
+	baseURL := joinOrigin(origin, "/"+strings.Join(base, "/"))
+	add(fmt.Sprintf("GET %s  [%s]", baseURL, "template filled from this output"))
+	if t.Method != "" && t.Method != "GET" {
+		add(fmt.Sprintf("%s %s  [the template's own method; probe with GET first]", t.Method, baseURL))
+	}
+	// API base-path guess: bundles often build paths against a client base
+	// that already includes /api; propose both, the model verifies.
+	if !strings.HasPrefix(t.Raw, "/api/") && strings.HasPrefix(t.Raw, "/") {
+		add(fmt.Sprintf("GET %s  [base path guess: /api]", joinOrigin(origin, "/api/"+strings.Join(base, "/"))))
+	}
+	// Member enumeration: the last multi-value slot lists the corpus's
+	// names for that collection.
+	for si := len(segs) - 1; si >= 0; si-- {
+		if strings.Contains(segs[si], "${") && len(slots[si].vals) > 1 {
+			for _, v := range slots[si].vals[1:] {
+				variant := append([]string(nil), base...)
+				variant[si] = v
+				add(fmt.Sprintf("GET %s  [member of %s]", joinOrigin(origin, "/"+strings.Join(variant, "/")), segs[si]))
+			}
+			break
+		}
+	}
+	// Two-segment swaps over the LATEST harvest's words: this is how
+	// `/api/app-logs/<id>/...` becomes `/api/apps/<id>/entities/<Name>` once
+	// the bundle's own vocabulary has been harvested.
+	var swappable []int
+	for i, seg := range segs {
+		if !strings.Contains(seg, "${") && len(seg) >= 3 && !isMarkerSegment(seg) {
+			swappable = append(swappable, i)
+		}
+	}
+	if len(swappable) >= 2 {
+		i, j := swappable[len(swappable)-2], swappable[len(swappable)-1]
+		latest := c.latestWordsLocked()
+		combos := 0
+		for _, wi := range latest {
+			for _, wj := range latest {
+				if wi == wj || combos >= 4 {
+					continue
+				}
+				variant := append([]string(nil), base...)
+				variant[i], variant[j] = wi, wj
+				add(fmt.Sprintf("GET %s  [segment swaps: %s -> %s, %s -> %s]", joinOrigin(origin, "/"+strings.Join(variant, "/")), segs[i], wi, segs[j], wj))
+				combos++
+			}
+		}
+	}
+	// Single-segment swaps fill the remaining budget.
+	for _, i := range swappable {
+		seg := segs[i]
+		for _, w := range c.swapWords(seg) {
+			variant := append([]string(nil), base...)
+			variant[i] = w
+			add(fmt.Sprintf("GET %s  [segment swap: %s -> %s]", joinOrigin(origin, "/"+strings.Join(variant, "/")), seg, w))
+			if len(out) >= 6 {
+				break
+			}
+		}
+		if len(out) >= 6 {
+			break
+		}
+	}
+	return out
+}
+
+// isMarkerSegment: version/api markers never participate in swaps.
+func isMarkerSegment(seg string) bool {
+	l := strings.ToLower(seg)
+	if l == "api" {
+		return true
+	}
+	return len(l) == 2 && l[0] == 'v' && l[1] >= '0' && l[1] <= '9'
+}
+
+// latestWords returns the words harvested by the most recent tool output
+// (the freshest vocabulary, e.g. the entity registry from a JS bundle).
+func (c *sessionCorpus) latestWords() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.latestWordsLocked()
+}
+
+// latestWordsLocked is latestWords for callers already holding c.mu
+// (Synthesize holds it for its whole pass; Mutex is not reentrant).
+func (c *sessionCorpus) latestWordsLocked() []string {
+	var out []string
+	for i := len(c.words) - 1; i >= 0; i-- {
+		if c.words[i].idx != c.harvCount-1 {
+			break // words are appended in harvest order
+		}
+		out = append(out, c.words[i].word)
+	}
+	// newest-first reading order gives oldest-last; reverse for stability
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	if len(out) > 6 {
+		out = out[:6]
+	}
+	return out
+}
+
+// idSlotName reports whether a placeholder name says "this is an id".
+func idSlotName(name string) bool {
+	l := strings.ToLower(name)
+	return strings.Contains(l, "id") || strings.Contains(l, "key") || strings.Contains(l, "token")
+}
+
+// looksPlural is the generic collection marker: the segment ends in a
+// plural-looking s. "entities", "apps", "orders", "users".
+func looksPlural(seg string) bool {
+	l := strings.ToLower(strings.Trim(seg, "/"))
+	return strings.HasSuffix(l, "s") && !strings.HasSuffix(l, "ss") && len(l) >= 4
+}
+
+// idFills returns observed ids for id-shaped slots, strongest shape first.
+func (c *sessionCorpus) idFills(cap int) []string {
+	var out []string
+	for _, id := range c.ids {
+		if hex24Re.MatchString(id) || uuidRe.MatchString(id) {
+			out = append(out, id)
+			if len(out) >= cap {
+				return out
+			}
+		}
+	}
+	for _, id := range c.pathIDs {
+		out = append(out, id)
+		if len(out) >= cap {
+			return out
+		}
+	}
+	return out
+}
+
+// memberFills names members of a collection for an entity-style slot:
+// PascalCase words when the corpus has them (generated clients name entity
+// types in PascalCase), else lowercase words.
+func (c *sessionCorpus) memberFills(slot, prev string, cap int) []string {
+	wantPascal := strings.ToUpper(slot[:1]) == slot[:1]
+	var pascal, lower []string
+	for _, wf := range c.words {
+		if stopWords[strings.ToLower(wf.word)] {
+			continue
+		}
+		if strings.ToUpper(wf.word[:1]) == wf.word[:1] {
+			pascal = append(pascal, wf.word)
+		} else {
+			lower = append(lower, wf.word)
+		}
+	}
+	src := pascal
+	if len(src) == 0 {
+		src = lower
+	}
+	if !wantPascal && len(pascal) > 0 && len(lower) > 0 {
+		// keep the corpus's own case distribution: Pascal names are entity
+		// types even for a lowercase-minified slot.
+		src = pascal
+	}
+	out := []string{}
+	for _, w := range src {
+		if !strings.EqualFold(w, prev) && !strings.EqualFold(singularize(w), prev) {
+			out = append(out, w)
+		}
+		if len(out) >= cap {
+			break
+		}
+	}
+	return out
+}
+
+// noteFill is the display fill for the note's slot lines: same-output or
+// earlier facts only - a later harvest must not claim to define a slot it
+// arrived after ("pageName <- Student" would be a lie about provenance).
+func (c *sessionCorpus) noteFill(slot string, templateIdx int) string {
+	if idSlotName(slot) {
+		if ids := c.idFills(1); len(ids) > 0 {
+			return ids[0]
+		}
+	}
+	for _, wf := range c.words {
+		if wf.idx > templateIdx {
+			continue
+		}
+		if strings.EqualFold(wf.word, slot) || strings.EqualFold(pluralize(wf.word), slot) || strings.EqualFold(singularize(wf.word), slot) {
+			return wf.word
+		}
+	}
+	for _, wf := range c.words {
+		if wf.idx <= templateIdx && !stopWords[strings.ToLower(wf.word)] {
+			return wf.word
+		}
+	}
+	return "<" + slot + ">"
+}
+
+// wordFill is the single-value fill for plain name slots.
+func (c *sessionCorpus) wordFill(slot string, templateIdx int) string {
+	for _, wf := range c.words {
+		if strings.EqualFold(wf.word, slot) || strings.EqualFold(pluralize(wf.word), slot) || strings.EqualFold(singularize(wf.word), slot) {
+			return wf.word
+		}
+	}
+	same, earlier, later := "", "", ""
+	for _, wf := range c.words {
+		switch {
+		case wf.idx == templateIdx:
+			if same == "" {
+				same = wf.word
+			}
+		case wf.idx < templateIdx:
+			if earlier == "" {
+				earlier = wf.word
+			}
+		case later == "":
+			later = wf.word
+		}
+	}
+	for _, v := range []string{same, earlier, later} {
+		if v != "" && !stopWords[strings.ToLower(v)] {
+			return v
+		}
+	}
+	return ""
 }
 
 // fillFor picks the best corpus fact for one template slot. Preference:
@@ -429,14 +735,15 @@ func (c *sessionCorpus) fillFor(slot string, templateIdx int) string {
 
 // swapWords lists corpus words that could replace one literal segment,
 // case-style matched (kebab/lower segments get lowercase words; Pascal
-// segments get Pascal words), including the generic plural rule.
+// segments get Pascal words), including the generic plural rule. Marker
+// segments (api, v2) are never offered as targets.
 func (c *sessionCorpus) swapWords(seg string) []string {
 	lower := !strings.ContainsAny(seg, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 	out := []string{}
 	seen := map[string]bool{}
 	consider := func(w string) {
 		w = strings.TrimSpace(w)
-		if w == "" || strings.EqualFold(w, seg) {
+		if w == "" || strings.EqualFold(w, seg) || isMarkerSegment(w) || len(w) < 3 {
 			return
 		}
 		if lower {
@@ -530,7 +837,7 @@ func (c *sessionCorpus) synthNote(origin, lastURL, out string) string {
 	for _, t := range c.Templates() {
 		slots := []string{}
 		for _, slot := range t.Slots {
-			slots = append(slots, fmt.Sprintf("%s <- %s", slot, c.fillFor(slot, t.harvestIdx)))
+			slots = append(slots, fmt.Sprintf("%s <- %s", slot, c.noteFill(slot, t.harvestIdx)))
 		}
 		if len(slots) > 0 {
 			fmt.Fprintf(&b, "  %s %s  (%s)\n", orDefaultStr(t.Method, "GET"), t.Raw, strings.Join(slots, ", "))

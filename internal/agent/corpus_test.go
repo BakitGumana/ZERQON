@@ -83,6 +83,35 @@ func TestCorpusNoTemplateIsHonest(t *testing.T) {
 	}
 }
 
+// The two-turn real-world shape: page source first (template + app id),
+// then the app bundle (entity registry). The synthesis must propose the
+// app-entity collection candidates with the observed id - derived only from
+// the target's own output.
+func TestCorpusTwoTurnDiscovery(t *testing.T) {
+	c := newSessionCorpus()
+	page := "const appId = \"5f3c9a01d4e7b2086a1c93f4\";\n" +
+		"fetch(`/api/app-logs/${appId}/log-user-in-app/${pageName}`, { method: \"POST\" });"
+	c.synthNote("https://app.example", "https://app.example/login", page)
+
+	bundle := "const i=`/apps/${t}/entities/${n}`,s=c=>Array.isArray(c)?c.join(\",\"):c," +
+		"a=(c,u,d,f,g)=>{e.get(i,{params:v})};\n" +
+		"entities.Student.list(),entities.Section.list(),entities.AttendanceLog.list()"
+	note := c.synthNote("https://app.example", "https://app.example/assets/index.js", bundle)
+	for _, tpl := range c.Templates() {
+		t.Logf("template: %q slots=%v", tpl.Raw, tpl.Slots)
+	}
+
+	for _, want := range []string{
+		"/apps/5f3c9a01d4e7b2086a1c93f4/entities/Student",
+		"/api/apps/5f3c9a01d4e7b2086a1c93f4/entities/",
+		"AttendanceLog",
+	} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("synthesis missing %q after the bundle turn:\n%s", want, note)
+		}
+	}
+}
+
 // Guardrail: the synthesis ENGINE carries no target-specific literals. The
 // engine knows web syntax and id shapes; every target fact must come from
 // the corpus, never from source code. (Test fixtures may use synthetic
