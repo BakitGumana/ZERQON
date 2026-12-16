@@ -152,7 +152,7 @@ func chatToolCatalog(reg *tools.Registry) string {
 // chatSystemPrompt pins the contract. The graph-write prohibition is a
 // code-level invariant; the prompt mirrors it so the model stops asking.
 func chatSystemPrompt(toolCatalog string) string {
-	return `You are the ZERQON chat agent: the operator's verification partner.
+	prompt := `You are the ZERQON chat agent: the operator's verification partner.
 Two jobs: answer questions from what the engine found (findings, graph,
 traces), and VERIFY findings hands-on — send probe requests through the http
 tool, compare timing/status/content between a baseline and an injected
@@ -216,7 +216,8 @@ Answer from evidence. Cite specific findings or traces when you have them.
 Never print records, user rows, tables or "extracted data" that did not come
 from a tool result — if you did not call the endpoint or it was refused
 (e.g. 401 Authentication required), say exactly that. If the evidence does
-not cover the question, say so plainly.`
+not cover the question, say so plainly.` + "\n\n" + ExtractionPlaybook()
+	return prompt
 }
 
 // chatFinalPrompt is the tool-less closing prompt: once the tool budget is
@@ -275,7 +276,7 @@ const chatNativeAnswerTool = "answer"
 // chatSystemPrompt. The tool catalog travels as JSON schemas in the request,
 // so weak local models no longer have to emit a hand-written JSON envelope.
 func chatNativeSystemPrompt() string {
-	return `You are the ZERQON chat agent: the operator's verification partner.
+	prompt := `You are the ZERQON chat agent: the operator's verification partner.
 Two jobs: answer questions from what the engine found (findings, graph,
 traces), and VERIFY findings hands-on: send probe requests through the http
 tool, compare timing/status/content between a baseline and an injected
@@ -326,7 +327,9 @@ candidate data endpoint and report the actual status and body.
 When the task is complete - or when tools are disabled - call the "answer"
 tool once with your complete markdown reply. Cite only evidence you actually
 observed in tool results; if an endpoint returned 401/403 or was never
-called, say that plainly. State what remains unknown or blocked.`
+called, say that plainly. State what remains unknown or blocked.` +
+		"\n\n" + ExtractionPlaybook()
+	return prompt
 }
 
 // chatToolDescriptions gives native tool calling real prose: the registry
