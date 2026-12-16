@@ -256,6 +256,48 @@ func TestChatAgentForcesToolTurn(t *testing.T) {
 	}
 }
 
+// TestChatAgentCorpusDrivesNextCall: the harness harvests the template and
+// app id from a fetched page, hands the model filled probe candidates, and
+// the model's next http call is the synthesized endpoint.
+func TestChatAgentCorpusDrivesNextCall(t *testing.T) {
+	loginPage := "function trackPageView() {\n" +
+		"    const pageName = getPageNameFromPath(path) || \"home\";\n" +
+		"    const appId = \"5f3c9a01d4e7b2086a1c93f4\";\n" +
+		"    fetch(`/api/app-logs/${appId}/log-user-in-app/${pageName}`, { method: \"POST\" });"
+	sp := newScriptedProvider(t,
+		toolReply("http", `{"method":"GET","url":"https://t.example/login"}`),
+		toolReply("http", `{"method":"GET","url":"https://t.example/api/app-logs/5f3c9a01d4e7b2086a1c93f4/log-user-in-app/home"}`),
+		`{"answer":"The endpoint returned 200 with an empty body."}`)
+	var seenURLs []string
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		seenURLs = append(seenURLs, call.URL)
+		if strings.HasSuffix(call.URL, "/login") {
+			return &policy.Result{Framed: "page source", ExitCode: 0, Output: []byte(loginPage),
+				Summary: "200 OK, 200 bytes"}, nil
+		}
+		return &policy.Result{Framed: "{}", ExitCode: 0, Output: []byte("{}"), Summary: "200 OK, 2 bytes"}, nil
+	})
+
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: exec, MaxTurns: 4}
+	ans, err := ca.Run(context.Background(), nil, "extract data from the app", func(ChatEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seenURLs) != 2 {
+		t.Fatalf("http calls = %d, want 2", len(seenURLs))
+	}
+	// The second call is the SYNTHESIZED candidate: template + observed id.
+	if !strings.Contains(seenURLs[1], "/api/app-logs/5f3c9a01d4e7b2086a1c93f4/log-user-in-app/") {
+		t.Fatalf("the model did not call the synthesized endpoint: %q", seenURLs[1])
+	}
+	// The transcript carried the probe candidates before that call.
+	if !strings.Contains(sp.prompts[1], "probe candidates") ||
+		!strings.Contains(sp.prompts[1], "/api/app-logs/5f3c9a01d4e7b2086a1c93f4/log-user-in-app/home") {
+		t.Fatalf("the synthesis note did not reach the model's prompt")
+	}
+	_ = ans
+}
+
 func containsSummaries(events []ChatEvent, want string) bool {
 	for _, ev := range events {
 		if strings.Contains(ev.Summary, want) {

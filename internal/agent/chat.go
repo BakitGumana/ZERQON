@@ -488,6 +488,9 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 	// envFailures counts per-tool execution-layer failures: the first one
 	// earns the full unavailability notice, later ones a one-line refusal.
 	envFailures := map[string]int{}
+	// corpus accumulates this run's typed facts (ids, templates, resource
+	// words) and synthesizes concrete endpoint candidates from them (F).
+	corpus := newSessionCorpus()
 	var executed []string
 	stuck, toolTurns, finalTries, announceNudges, answerNudges := 0, 0, 0, 0, 0
 	fabricationNudged, gateDTries, malformedNudges := 0, 0, 0
@@ -703,6 +706,11 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 			note := hexIDNote(string(res.Output))
 			if note != "" {
 				detail = note + detail
+			}
+			// Fact corpus + endpoint synthesis (F): templates, slot fills
+			// and concrete probe candidates ride the same note channel.
+			if synth := corpus.synthNote(callOrigin(call), call.URL, string(res.Output)); synth != "" {
+				detail = synth + detail
 			}
 			// Trusted harness metadata (HTTP status, byte count, redirect
 			// destination) travels outside the untrusted frame so the model
@@ -1200,7 +1208,10 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 	// envFailures counts per-tool execution-layer failures: the first one
 	// earns the full unavailability notice, later ones a one-line refusal.
 	envFailures := map[string]int{} // every call already executed in this Run
-	var executed []string           // human-auditable ledger for the closing prompt
+	// corpus accumulates this run's typed facts (ids, templates, resource
+	// words) and synthesizes concrete endpoint candidates from them (F).
+	corpus := newSessionCorpus()
+	var executed []string // human-auditable ledger for the closing prompt
 	announceNudges, malformedNudges, answerNudges := 0, 0, 0
 	fabricationNudged, gateDTries := 0, 0
 	stuck, toolTurns, finalTries := 0, 0, 0
@@ -1458,6 +1469,10 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 		note := hexIDNote(string(res.Output))
 		if note != "" {
 			detail = note + detail
+		}
+		// Fact corpus + endpoint synthesis (F), same note channel.
+		if synth := corpus.synthNote(callOrigin(call), call.URL, string(res.Output)); synth != "" {
+			detail = synth + detail
 		}
 		// Trusted result metadata (for http: status code, bytes, redirect
 		// target) travels outside the untrusted frame.
