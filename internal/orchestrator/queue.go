@@ -30,6 +30,19 @@ type Queue interface {
 	Close()
 }
 
+// ClaimGateQueue is implemented by queues that can evaluate the todolist gate
+// in Go. The PostgreSQL queue enforces the same rule in SQL (claimableSQL) and
+// does not implement this.
+type ClaimGateQueue interface {
+	SetClaimGate(fn func(ctx context.Context, taskID string, in *core.Intent) bool)
+}
+
+// SignalingQueue can be nudged when a proof lands, so a worker parked in
+// Claim re-evaluates the gate instead of sleeping until the next write.
+type SignalingQueue interface {
+	Signal()
+}
+
 type memQueue struct {
 	mu      sync.Mutex
 	byTask  map[string][]*core.Intent
@@ -37,6 +50,10 @@ type memQueue struct {
 	notify  chan struct{}
 	closed  bool
 	claimAt map[string]time.Time
+	// gate is the todolist check the engine installs: an intent whose goal
+	// or requirements are unsatisfied is not claimable. Nil means "always
+	// claimable", so the queue stays usable without a graph.
+	gate func(ctx context.Context, taskID string, in *core.Intent) bool
 }
 
 // NewMemoryQueue returns a concurrency-safe in-memory intent queue.
@@ -54,6 +71,34 @@ func (q *memQueue) signal() {
 	case q.notify <- struct{}{}:
 	default:
 	}
+}
+
+// Signal wakes every worker parked in Claim so the todolist gate is
+// re-evaluated (a goal was proved, unblocking its dependents).
+func (q *memQueue) Signal() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.signal()
+}
+
+// SetClaimGate installs the todolist gate used by the in-memory queue. The
+// PostgreSQL queue enforces the same rule in SQL at claim time; this twin
+// keeps offline runs and the engine tests honest.
+func (q *memQueue) SetClaimGate(fn func(ctx context.Context, taskID string, in *core.Intent) bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.gate = fn
+	q.signal()
+}
+
+// claimable reports whether the gate lets this intent run. Must be called
+// with q.mu held (the gate may read the graph; it must not call back into
+// the queue).
+func (q *memQueue) claimable(ctx context.Context, taskID string, in *core.Intent) bool {
+	if q.gate == nil {
+		return true
+	}
+	return q.gate(ctx, taskID, in)
 }
 
 func (q *memQueue) Add(ctx context.Context, intent *core.Intent) error {
@@ -98,7 +143,7 @@ func (q *memQueue) Claim(ctx context.Context, taskID, owner string, lease time.D
 		}
 		now := time.Now().UTC()
 		q.reapLocked(now)
-		if in := q.takeLocked(taskID, owner, now.Add(lease)); in != nil {
+		if in := q.takeLocked(ctx, taskID, owner, now.Add(lease)); in != nil {
 			cp := *in
 			q.mu.Unlock()
 			return &cp, nil
@@ -112,13 +157,17 @@ func (q *memQueue) Claim(ctx context.Context, taskID, owner string, lease time.D
 	}
 }
 
-// takeLocked picks the highest-priority, oldest pending intent for taskID.
-func (q *memQueue) takeLocked(taskID, owner string, until time.Time) *core.Intent {
+// takeLocked picks the highest-priority, oldest pending intent for taskID
+// that the todolist gate allows.
+func (q *memQueue) takeLocked(ctx context.Context, taskID, owner string, until time.Time) *core.Intent {
 	list := q.byTask[taskID]
 	var best *core.Intent
 	bestIdx := -1
 	for i, in := range list {
 		if in.State != core.IntentPending {
+			continue
+		}
+		if !q.claimable(ctx, taskID, in) {
 			continue
 		}
 		if best == nil || in.Priority > best.Priority ||
@@ -208,7 +257,9 @@ func (q *memQueue) Pending(ctx context.Context, taskID string) ([]core.Intent, e
 	q.reapLocked(time.Now().UTC())
 	out := make([]core.Intent, 0, len(q.byTask[taskID]))
 	for _, in := range q.byTask[taskID] {
-		out = append(out, *in)
+		cp := *in
+		cp.Blocked = in.State == core.IntentPending && !q.claimable(ctx, taskID, in)
+		out = append(out, cp)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if rank := stateRank(out[i].State) - stateRank(out[j].State); rank != 0 {
@@ -241,7 +292,11 @@ func (q *memQueue) Counts(ctx context.Context, taskID string) (pending, claimed 
 	for _, in := range q.byTask[taskID] {
 		switch in.State {
 		case core.IntentPending:
-			pending++
+			// A blocked intent is waiting on the todolist, not on a worker:
+			// counting it as pending would make Drain wait forever.
+			if q.claimable(ctx, taskID, in) {
+				pending++
+			}
 		case core.IntentClaimed:
 			claimed++
 		}

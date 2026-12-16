@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 )
 
@@ -215,5 +216,101 @@ func TestPlannerCaseFileCarriesEvidence(t *testing.T) {
 	}
 	if !strings.Contains(cf, "[recon]") || !strings.Contains(cf, "3 assets") {
 		t.Fatalf("intents missing: %s", cf)
+	}
+}
+
+// ---- todolist planner contract -------------------------------------------
+
+func todolistView(goals ...core.Goal) *PlanView {
+	return &PlanView{
+		Overview:   &graph.Overview{Goals: goals},
+		TokensLeft: 100_000,
+	}
+}
+
+func TestLLMPlannerAddsDependentGoal(t *testing.T) {
+	// Goals are referenced by index or title, never by UUID: the model
+	// cannot copy ids reliably.
+	view := todolistView(core.Goal{ID: "goal-a", Title: "recon", Status: core.GoalProved})
+	for _, after := range []string{`["1"]`, `["recon"]`, `["goal-a"]`} {
+		p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+			`{"action":"add_goals","goal":{"title":"exploit","body":"prove impact","after":` + after + `},"reason":"chain"}`,
+		}}}
+		d, err := p.Decide(context.Background(), view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Kind != DecisionAddGoal || d.Goal == nil {
+			t.Fatalf("after %s: decision %+v", after, d)
+		}
+		if len(d.Goal.DependsOn) != 1 || d.Goal.DependsOn[0] != "goal-a" {
+			t.Fatalf("after %s: deps %v", after, d.Goal.DependsOn)
+		}
+		if d.Goal.Status != core.GoalOpen {
+			t.Fatalf("after %s: status %q", after, d.Goal.Status)
+		}
+	}
+}
+
+func TestLLMPlannerProvesGoal(t *testing.T) {
+	view := todolistView(
+		core.Goal{ID: "goal-a", Title: "recon", Status: core.GoalProved},
+		core.Goal{ID: "goal-b", Title: "exploit", Status: core.GoalOpen},
+	)
+	p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"prove_goal","goal_ref":"exploit"}`,
+	}}}
+	d, err := p.Decide(context.Background(), view)
+	if err != nil || d.Kind != DecisionProveGoal || d.GoalID != "goal-b" {
+		t.Fatalf("prove: %v %+v", err, d)
+	}
+}
+
+func TestLLMPlannerAttachesIntentToGoal(t *testing.T) {
+	view := todolistView(core.Goal{ID: "goal-b", Title: "exploit", Status: core.GoalOpen})
+	p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove SSRF","goal":"exploit"}]}`,
+	}}}
+	d, err := p.Decide(context.Background(), view)
+	if err != nil || d.Kind != DecisionAddIntent || d.Intent == nil {
+		t.Fatalf("intent: %v %+v", err, d)
+	}
+	if d.Intent.GoalID != "goal-b" {
+		t.Fatalf("goal id = %q, want goal-b", d.Intent.GoalID)
+	}
+}
+
+func TestLLMPlannerRejectsUnknownGoalRefs(t *testing.T) {
+	view := todolistView(core.Goal{ID: "goal-a", Title: "recon", Status: core.GoalOpen})
+	cases := []string{
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"x","goal":"invented"}]}`,
+		`{"action":"add_goals","goal":{"title":"exploit","after":["invented"]}}`,
+		`{"action":"prove_goal","goal_ref":"invented"}`,
+	}
+	for _, body := range cases {
+		p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{body}}}
+		d, err := p.Decide(context.Background(), view)
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if !strings.Contains(d.Hint, "llm planner bypassed") {
+			t.Fatalf("%s: want fallback, got %+v", body, d)
+		}
+	}
+}
+
+func TestPlannerCaseFileCarriesTodolist(t *testing.T) {
+	view := todolistView(
+		core.Goal{ID: "goal-a", Title: "recon", Status: core.GoalProved, Body: "map the surface"},
+		core.Goal{ID: "goal-b", Title: "exploit", Status: core.GoalOpen, DependsOn: []string{"goal-a"}},
+	)
+	view.Intents = []core.Intent{
+		{Objective: IntentObjective(IntentKindExploit, "prove SSRF"), GoalID: "goal-b", State: core.IntentPending, Blocked: true},
+	}
+	cf := plannerCaseFile(view)
+	for _, want := range []string{"TODOLIST:", "1. [proved] recon", "2. [open] exploit", "after: recon", "blocked on its goal dependencies", "goal=exploit"} {
+		if !strings.Contains(cf, want) {
+			t.Fatalf("case file missing %q:\n%s", want, cf)
+		}
 	}
 }

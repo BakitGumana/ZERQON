@@ -347,6 +347,69 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
     ? ["goal", "intent", "fact", "finding", "hint"]
     : ["tested", "untested", "out_of_scope"];
 
+  // Todolist rows: goals in planner order, with their blocker names and the
+  // intents the engine spawned from each goal (the spawns edges). The gate is
+  // program-owned: a goal whose dependency is not proved cannot start, so the
+  // panel names the blocker instead of guessing.
+  const goalByID = new Map(goals.map((g) => [g.id, g]));
+  const blockersOf = (g: GraphGoal) => (g.depends_on ?? []).filter((id) => goalByID.get(id)?.status !== "proved");
+  const intentsOf = (goalID: string) => edges
+    .filter((e) => e.edge === "spawns" && e.src === goalID)
+    .map((e) => nodes.find((n) => n.id === e.dst))
+    .filter((n): n is GraphNode => Boolean(n));
+  const provedGoals = goals.filter((g) => g.status === "proved").length;
+  const todolist = mode === "exploration" ? (
+    <div className="panel panel-pad" style={{ marginTop: 16 }}>
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
+        <h3 style={{ margin: 0 }}>Todolist</h3>
+        <span className="muted small">
+          {goals.length === 0 ? "empty" : `${provedGoals} of ${goals.length} proved`}
+        </span>
+      </div>
+      {goals.length === 0 ? (
+        <p className="muted small" style={{ marginBottom: 0 }}>
+          The planner has not decomposed this task yet. Goals appear here in the order it queued them,
+          with the prerequisites that keep each one gated.
+        </p>
+      ) : (
+        <ol style={{ listStyle: "none", margin: "10px 0 0", padding: 0, display: "grid", gap: 8 }}>
+          {goals.map((g, i) => {
+            const blockers = blockersOf(g);
+            const spawned = intentsOf(g.id);
+            const done = spawned.filter((n) => n.status === "done").length;
+            const state = g.status === "proved" ? "proved" : g.status === "abandoned" ? "abandoned" : blockers.length > 0 ? "blocked" : "ready";
+            const tone = state === "proved" ? "var(--ok)" : state === "abandoned" ? "var(--muted)" : state === "blocked" ? "var(--crit)" : "var(--warn)";
+            return (
+              <li
+                key={g.id}
+                style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) auto", gap: 10, alignItems: "start", borderTop: i === 0 ? "none" : "1px solid var(--line)", paddingTop: i === 0 ? 0 : 8 }}
+              >
+                <span className="mono small muted" style={{ minWidth: 22 }}>{String(i + 1).padStart(2, "0")}</span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 8, background: tone, display: "inline-block" }} />
+                    <b>{g.title}</b>
+                    <span className="chip" style={{ color: tone }}>{state}</span>
+                  </div>
+                  {g.body && <div className="muted small" style={{ marginTop: 2 }}>{g.body}</div>}
+                  {(g.depends_on ?? []).length > 0 && (
+                    <div className="muted small" style={{ marginTop: 4 }}>
+                      after: {(g.depends_on ?? []).map((id) => goalByID.get(id)?.title ?? id).join(", ")}
+                      {blockers.length > 0 ? ` (${blockers.length} still open)` : ""}
+                    </div>
+                  )}
+                </div>
+                <span className="muted small mono" title="intents spawned from this goal">
+                  {spawned.length === 0 ? "no intents" : `${done}/${spawned.length} intents`}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  ) : null;
+
   return (
     <>
       {header}
@@ -439,6 +502,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
           )}
         </div>
       </div>
+      {todolist}
     </>
   );
 }

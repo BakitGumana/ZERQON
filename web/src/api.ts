@@ -1584,6 +1584,7 @@ export type GraphGoal = {
   title: string;
   body?: string;
   status: "open" | "proved" | "abandoned";
+  depends_on?: string[];
   created_at: string;
 };
 

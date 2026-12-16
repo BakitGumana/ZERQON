@@ -14,6 +14,7 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -35,31 +36,56 @@ type LLMPlanner struct {
 const MaxPlannerIntents = 3
 
 // plannerDecision is the validated model reply.
+//
+// A campaign is a todolist, not a flat bag of intents: goals carry the
+// objective, goals can depend on other goals, and intents belong to a goal.
+// The model references goals by 1-based index or by exact title, never by
+// UUID (models cannot copy ids reliably).
 type plannerIntent struct {
 	Kind      string `json:"kind"`
 	Objective string `json:"objective"`
+	Goal      string `json:"goal"` // goal index or title; empty = unassigned
+}
+
+type plannerGoal struct {
+	Title string   `json:"title"`
+	Body  string   `json:"body"`
+	After []string `json:"after"` // goals this one waits for (index or title)
 }
 
 type plannerDecision struct {
-	Action  string          `json:"action"` // add_intents | finish | noop
+	Action  string          `json:"action"` // add_goals | prove_goal | add_intents | finish | noop
 	Intents []plannerIntent `json:"intents"`
+	Goal    *plannerGoal    `json:"goal"`     // add_goals
+	GoalRef string          `json:"goal_ref"` // prove_goal: index or title
 	Reason  string          `json:"reason"`
 }
 
 const plannerSystemPrompt = `You are the planner of ZERQON v2, an authorized-scanning tool.
 You direct ONE campaign against ONE target the operator owns. You see the
-task goal, the live/finished intents with their summaries, and the token
-budget. Decide the next step.
+task goal, the durable todolist (goals with their status and dependencies),
+the live/finished intents with their summaries, and the token budget.
+Decide the next step.
 
 Rules:
+- action "add_goals": add ONE goal that decomposes the task goal. title is a
+  short imperative outcome ("prove SQL injection on the login form"). body
+  states the evidence that would prove it. after lists the goals this one
+  waits for, by index or exact title; a goal whose dependencies are not
+  proved cannot start, so order multi-step chains this way.
 - action "add_intents": queue up to 3 next steps. kind is "recon"
   (deterministic mapping: DNS/subdomains/crawl/tech/secrets AND the reconn
   chain that finds app ids, exposed APIs and dumps sample data — cheap, no
   model needed) or "exploit" (an agent pass that probes and proves impact)
   or "audit" (an agent pass sweeping for completeness). Give each a
   specific, self-contained objective: the worker will not see this
-  conversation.
-- action "finish": the goal is proved, the budget is nearly spent, or
+  conversation. goal names the todolist item the intent works on (index or
+  exact title). Intents whose goal's dependencies are unfinished wait in
+  the queue; that is correct, queue the chain.
+- action "prove_goal": mark one todolist goal proved. Use it only when the
+  goal's intents finished and the recorded facts or findings satisfy the
+  goal's body. goal_ref names the goal (index or exact title).
+- action "finish": the task goal is proved, the budget is nearly spent, or
   further intents would repeat finished work.
 - action "noop": wait for in-flight work.
 - Never repeat an intent that already exists (same kind + same objective).
@@ -99,6 +125,36 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		}
 		return Decision{Kind: DecisionFinish, Reason: reason}, nil
 
+	case "add_goals", "add_goal":
+		if d.Goal == nil || strings.TrimSpace(d.Goal.Title) == "" {
+			return p.heuristicFallback(ctx, view, "add_goals without a goal title")
+		}
+		title := strings.TrimSpace(d.Goal.Title)
+		if goalTitleExists(planGoals(view), title) {
+			return p.heuristicFallback(ctx, view, "add_goals repeated an existing goal: "+truncateStr(title, 40))
+		}
+		var deps []string
+		for _, ref := range d.Goal.After {
+			id := resolveGoalRef(planGoals(view), ref)
+			if id == "" {
+				return p.heuristicFallback(ctx, view, "add_goals referenced an unknown goal: "+truncateStr(ref, 40))
+			}
+			deps = append(deps, id)
+		}
+		return Decision{Kind: DecisionAddGoal, Goal: &core.Goal{
+			Title: title, Body: strings.TrimSpace(d.Goal.Body),
+			Status: core.GoalOpen, DependsOn: deps,
+		}}, nil
+	case "prove_goal":
+		if strings.TrimSpace(d.GoalRef) == "" {
+			return p.heuristicFallback(ctx, view, "prove_goal without a goal reference")
+		}
+		id := resolveGoalRef(planGoals(view), d.GoalRef)
+		if id == "" {
+			return p.heuristicFallback(ctx, view, "prove_goal referenced an unknown goal: "+truncateStr(d.GoalRef, 40))
+		}
+		return Decision{Kind: DecisionProveGoal, GoalID: id}, nil
+
 	case "add_intents":
 		// One intent per wake (Decision carries one). The planner is
 		// stateless: the engine re-presents the refreshed view on the next
@@ -117,8 +173,19 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			if existing[plannerKey(kind, objective)] {
 				continue
 			}
+			goalID := ""
+			if ref := strings.TrimSpace(pi.Goal); ref != "" {
+				goalID = resolveGoalRef(planGoals(view), ref)
+				if goalID == "" {
+					// An intent hung off an invented goal would sit
+					// unclaimable forever; skip it and let the model see
+					// the real todolist on the next wake.
+					continue
+				}
+			}
 			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
 				Objective: IntentObjective(kind, objective),
+				GoalID:    goalID,
 				MaxTurns:  1,
 			}}, nil
 		}
@@ -127,6 +194,43 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 	default:
 		return p.heuristicFallback(ctx, view, fmt.Sprintf("unknown action %q", d.Action))
 	}
+}
+
+// planGoals is the todolist for a plan view. PlanView embeds a possibly nil
+// *graph.Overview (unit tests construct bare views), so every goal read goes
+// through here instead of touching the embedded pointer.
+func planGoals(view *PlanView) []core.Goal {
+	if view == nil || view.Overview == nil {
+		return nil
+	}
+	return view.Goals
+}
+
+// resolveGoalRef maps a model-written goal reference (1-based index, exact
+// title, or raw id) onto a goal id. "" means the reference is unknown.
+func resolveGoalRef(goals []core.Goal, ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return ""
+	}
+	if n, err := strconv.Atoi(ref); err == nil && n >= 1 && n <= len(goals) {
+		return goals[n-1].ID
+	}
+	for _, g := range goals {
+		if g.ID == ref || strings.EqualFold(strings.TrimSpace(g.Title), ref) {
+			return g.ID
+		}
+	}
+	return ""
+}
+
+func goalTitleExists(goals []core.Goal, title string) bool {
+	for _, g := range goals {
+		if strings.EqualFold(strings.TrimSpace(g.Title), strings.TrimSpace(title)) {
+			return true
+		}
+	}
+	return false
 }
 
 // heuristicFallback defers to the deterministic ladder, carrying the
@@ -234,6 +338,34 @@ func plannerCaseFile(view *PlanView) string {
 		fmt.Fprintf(&b, "CAMPAIGN COUNTS: goals=%d assets=%d nodes=%d\n",
 			view.Overview.Counts.Goals, view.Overview.Counts.Assets, view.Overview.Counts.Nodes)
 	}
+	b.WriteString("TODOLIST:\n")
+	if len(planGoals(view)) == 0 {
+		b.WriteString("  (no goals yet: add one with add_goals)\n")
+	}
+	titleByID := make(map[string]string, len(planGoals(view)))
+	for _, g := range planGoals(view) {
+		titleByID[g.ID] = g.Title
+	}
+	// The todolist is numbered exactly as resolveGoalRef indexes it, so
+	// "1" in a reply always means the first line below.
+	for i, g := range planGoals(view) {
+		line := fmt.Sprintf("  %d. [%s] %s", i+1, g.Status, g.Title)
+		if g.Body != "" {
+			line += " | " + truncateStr(g.Body, 120)
+		}
+		if len(g.DependsOn) > 0 {
+			var deps []string
+			for _, dep := range g.DependsOn {
+				name := titleByID[dep]
+				if name == "" {
+					name = dep
+				}
+				deps = append(deps, name)
+			}
+			line += " | after: " + strings.Join(deps, "; ")
+		}
+		b.WriteString(line + "\n")
+	}
 	b.WriteString("INTENTS:\n")
 	if len(view.Intents) == 0 {
 		b.WriteString("  (none yet)\n")
@@ -245,9 +377,21 @@ func plannerCaseFile(view *PlanView) string {
 		} else {
 			detail = objectiveText(in) + " -> " + detail
 		}
-		fmt.Fprintf(&b, "  [%s] %s (%s)\n", kindOf(in), in.State, detail)
+		goal := ""
+		if in.GoalID != "" {
+			goal = " goal=" + truncateStr(titleByID[in.GoalID], 40)
+		}
+		state := string(in.State)
+		if in.Blocked {
+			state += ", blocked on its goal dependencies"
+		}
+		fmt.Fprintf(&b, "  [%s] %s%s (%s)\n", kindOf(in), detail, goal, state)
 	}
-	b.WriteString("\nReply with exactly one JSON object: {\"action\":\"add_intents|finish|noop\",\"intents\":[{\"kind\":\"recon|exploit|audit\",\"objective\":\"...\"}],\"reason\":\"...\"}")
+	b.WriteString("\nReply with exactly one JSON object: " +
+		`{"action":"add_goals|prove_goal|add_intents|finish|noop",` +
+		`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
+		`"intents":[{"kind":"recon|exploit|audit","objective":"...","goal":"..."}],` +
+		`"reason":"..."}`)
 	return b.String()
 }
 

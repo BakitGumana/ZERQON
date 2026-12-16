@@ -25,6 +25,7 @@ type PostgresQueue struct {
 func NewPostgresQueue(db *sql.DB) *PostgresQueue { return &PostgresQueue{db: db} }
 
 const intentCols = `id, task_id, goal_id, objective, array_to_string(asset_ids, ',') AS asset_ids,
+	array_to_string(requires, ',') AS requires,
 	priority, state, lease_owner, lease_until, max_turns, budget_tokens,
 	tokens_used, turns_used, result_summary, created_at, started_at, finished_at`
 
@@ -33,8 +34,8 @@ func scanIntent(row *sql.Row) (*core.Intent, error) {
 	var goal, leaseOwner, result sql.NullString
 	var lease sql.NullTime
 	var started, finished sql.NullTime
-	var assetIDs string
-	err := row.Scan(&in.ID, &in.TaskID, &goal, &in.Objective, &assetIDs,
+	var assetIDs, requires string
+	err := row.Scan(&in.ID, &in.TaskID, &goal, &in.Objective, &assetIDs, &requires,
 		&in.Priority, &in.State, &leaseOwner, &lease, &in.MaxTurns, &in.BudgetTokens,
 		&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished)
 	if err != nil {
@@ -43,29 +44,66 @@ func scanIntent(row *sql.Row) (*core.Intent, error) {
 	in.GoalID, in.LeaseOwner, in.ResultSummary = goal.String, leaseOwner.String, result.String
 	in.LeaseUntil, in.StartedAt, in.FinishedAt = lease.Time, started.Time, finished.Time
 	in.AssetIDs = splitUUIDs(assetIDs)
+	in.Requires = splitUUIDs(requires)
 	return in, nil
 }
 
-func scanIntents(rows *sql.Rows) ([]core.Intent, error) {
+// scanIntents reads rows shaped like intentCols, plus an optional trailing
+// boolean (the todolist gate verdict) when withBlocked is true.
+func scanIntents(rows *sql.Rows, withBlocked bool) ([]core.Intent, error) {
 	defer rows.Close()
 	var out []core.Intent
 	for rows.Next() {
 		in := core.Intent{}
 		var goal, leaseOwner, result sql.NullString
 		var lease, started, finished sql.NullTime
-		var assetIDs string
-		if err := rows.Scan(&in.ID, &in.TaskID, &goal, &in.Objective, &assetIDs,
+		var assetIDs, requires string
+		var blocked bool
+		dest := []any{&in.ID, &in.TaskID, &goal, &in.Objective, &assetIDs, &requires,
 			&in.Priority, &in.State, &leaseOwner, &lease, &in.MaxTurns, &in.BudgetTokens,
-			&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished); err != nil {
+			&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished}
+		if withBlocked {
+			dest = append(dest, &blocked)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		in.GoalID, in.LeaseOwner, in.ResultSummary = goal.String, leaseOwner.String, result.String
 		in.LeaseUntil, in.StartedAt, in.FinishedAt = lease.Time, started.Time, finished.Time
 		in.AssetIDs = splitUUIDs(assetIDs)
+		in.Requires = splitUUIDs(requires)
+		in.Blocked = blocked
 		out = append(out, in)
 	}
 	return out, rows.Err()
 }
+
+// claimableSQL is the todolist gate in SQL, written against the alias `i` for
+// engine.intents. Claim, Pending and Counts all use this one predicate, so
+// they can never disagree about whether work is runnable: an intent may run
+// only when its own goal exists and every dependency OF THAT GOAL is proved,
+// and every goal in requires is proved. A goal stays open while its intents
+// run, so the check is on the goal's dependencies, never on the goal's own
+// status; an unknown goal or dependency id is unsatisfied, never ignored.
+const claimableSQL = `(
+	i.goal_id IS NULL OR (
+		EXISTS (SELECT 1 FROM engine.plan_goals g WHERE g.id = i.goal_id)
+		AND NOT EXISTS (
+			SELECT 1 FROM engine.plan_goals g
+			CROSS JOIN LATERAL unnest(g.depends_on) AS d(id)
+			WHERE g.id = i.goal_id
+			  AND NOT EXISTS (
+				SELECT 1 FROM engine.plan_goals dg WHERE dg.id = d.id AND dg.status = 'proved'
+			  )
+		)
+	)
+)
+AND NOT EXISTS (
+	SELECT 1 FROM unnest(i.requires) AS r(id)
+	WHERE NOT EXISTS (
+		SELECT 1 FROM engine.plan_goals rg WHERE rg.id = r.id AND rg.status = 'proved'
+	)
+)`
 
 func splitUUIDs(s string) []string {
 	if strings.TrimSpace(s) == "" {
@@ -95,15 +133,17 @@ func (q *PostgresQueue) Add(ctx context.Context, intent *core.Intent) error {
 		intent.CreatedAt = time.Now().UTC()
 	}
 	assetIDs := strings.Join(intent.AssetIDs, ",")
+	requires := strings.Join(intent.Requires, ",")
 	qry := `
-INSERT INTO engine.intents (id, task_id, goal_id, objective, asset_ids, priority, state,
+INSERT INTO engine.intents (id, task_id, goal_id, objective, asset_ids, requires, priority, state,
 	max_turns, budget_tokens, tokens_used, turns_used, created_at)
 VALUES ($1,$2,$3,$4,
 	CASE WHEN $5 = '' THEN '{}'::uuid[] ELSE string_to_array($5, ',')::uuid[] END,
-	$6,$7,$8,$9,$10,$11,$12)
+	CASE WHEN $6 = '' THEN '{}'::uuid[] ELSE string_to_array($6, ',')::uuid[] END,
+	$7,$8,$9,$10,$11,$12,$13)
 ON CONFLICT (id) DO NOTHING`
 	_, err := q.db.ExecContext(ctx, qry, intent.ID, intent.TaskID, textOrNull(intent.GoalID),
-		intent.Objective, assetIDs, intent.Priority, string(intent.State),
+		intent.Objective, assetIDs, requires, intent.Priority, string(intent.State),
 		intent.MaxTurns, intent.BudgetTokens, intent.TokensUsed, intent.TurnsUsed,
 		intent.CreatedAt)
 	if err != nil {
@@ -130,9 +170,10 @@ func (q *PostgresQueue) Claim(ctx context.Context, taskID, owner string, lease t
 UPDATE engine.intents SET state='claimed', lease_owner=$2, lease_until=$3,
 	started_at = COALESCE(started_at, now())
 WHERE id = (
-	SELECT id FROM engine.intents
-	WHERE task_id = $1 AND state = 'pending'
-	ORDER BY priority DESC, created_at
+	SELECT i.id FROM engine.intents i
+	WHERE i.task_id = $1 AND i.state = 'pending'
+	  AND ` + claimableSQL + `
+	ORDER BY i.priority DESC, i.created_at
 	FOR UPDATE SKIP LOCKED
 	LIMIT 1
 )
@@ -194,22 +235,23 @@ func (q *PostgresQueue) Pending(ctx context.Context, taskID string) ([]core.Inte
 	if _, err := q.RequeueExpired(ctx, time.Now().UTC()); err != nil {
 		return nil, err
 	}
-	qry := `SELECT ` + intentCols + ` FROM engine.intents WHERE task_id = $1
-ORDER BY CASE state WHEN 'pending' THEN 0 WHEN 'claimed' THEN 1 ELSE 2 END,
-	priority DESC, created_at`
+	qry := `SELECT ` + intentCols + `, NOT ` + claimableSQL + ` AS blocked
+FROM engine.intents i WHERE i.task_id = $1
+ORDER BY CASE i.state WHEN 'pending' THEN 0 WHEN 'claimed' THEN 1 ELSE 2 END,
+	i.priority DESC, i.created_at`
 	rows, err := q.db.QueryContext(ctx, qry, taskID)
 	if err != nil {
 		return nil, err
 	}
-	return scanIntents(rows)
+	return scanIntents(rows, true)
 }
 
 func (q *PostgresQueue) Counts(ctx context.Context, taskID string) (pending, claimed int, err error) {
 	qry := `
 SELECT
-	count(*) FILTER (WHERE state = 'pending'),
-	count(*) FILTER (WHERE state = 'claimed')
-FROM engine.intents WHERE task_id = $1`
+	count(*) FILTER (WHERE i.state = 'pending' AND ` + claimableSQL + `),
+	count(*) FILTER (WHERE i.state = 'claimed')
+FROM engine.intents i WHERE i.task_id = $1`
 	row := q.db.QueryRowContext(ctx, qry, taskID)
 	err = row.Scan(&pending, &claimed)
 	return pending, claimed, err

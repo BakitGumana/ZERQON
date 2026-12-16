@@ -304,7 +304,7 @@ func NewWithDeps(cfg Config, deps Deps) (*Engine, error) {
 		deps.Queue = NewMemoryQueue()
 	}
 	e.deps = deps
-	e.deps.Graph.SetWake(func(string) { e.wakePlanner() })
+	e.wireTodolist()
 	return e, nil
 }
 
@@ -317,8 +317,74 @@ func (e *Engine) Configure(deps Deps) error {
 		deps.Queue = NewMemoryQueue()
 	}
 	e.deps = deps
-	e.deps.Graph.SetWake(func(string) { e.wakePlanner() })
+	e.wireTodolist()
 	return nil
+}
+
+// wireTodolist installs the queue-side half of the todolist gate and makes
+// every graph write (which includes a goal proof) also nudge the queue, so a
+// worker parked in Claim re-checks the gate the moment a dependency is proved.
+func (e *Engine) wireTodolist() {
+	if g, ok := e.deps.Queue.(ClaimGateQueue); ok {
+		g.SetClaimGate(e.claimGate)
+	}
+	e.deps.Graph.SetWake(func(string) {
+		e.wakePlanner()
+		e.signalQueue()
+	})
+}
+
+func (e *Engine) signalQueue() {
+	if s, ok := e.deps.Queue.(SignalingQueue); ok {
+		s.Signal()
+	}
+}
+
+// claimGate is the todolist rule: an intent is claimable only when its own
+// goal exists and every dependency of that goal is proved, and every goal in
+// its Requires is proved. It fails open on a store error: a transient read
+// failure must not strand the queue. The PostgreSQL queue applies the same
+// rule in SQL, so offline runs and durable runs agree.
+func (e *Engine) claimGate(ctx context.Context, taskID string, in *core.Intent) bool {
+	if in == nil || (in.GoalID == "" && len(in.Requires) == 0) {
+		return true
+	}
+	goals, err := e.deps.Graph.Goals(ctx, taskID)
+	if err != nil {
+		return true
+	}
+	if in.GoalID != "" {
+		if !hasGoal(goals, in.GoalID) {
+			return false
+		}
+		if len(core.GoalBlockers(goals, in.GoalID)) > 0 {
+			return false
+		}
+	}
+	return core.GoalDepsReady(goals, in.Requires)
+}
+
+func hasGoal(goals []core.Goal, id string) bool {
+	for _, g := range goals {
+		if g.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// badGoalRef returns the first referenced goal id that does not exist, or ""
+// when every reference resolves. An empty goal id is always allowed.
+func badGoalRef(goals []core.Goal, goalID string, requires []string) string {
+	if goalID != "" && !hasGoal(goals, goalID) {
+		return goalID
+	}
+	for _, r := range requires {
+		if r != "" && !hasGoal(goals, r) {
+			return r
+		}
+	}
+	return ""
 }
 
 // wakePlanner coalesces all graph/queue writes into one pending wake.
@@ -599,6 +665,18 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 				e.noteStagnation()
 				continue
 			}
+			// Todolist integrity: the planner may reference only goals that
+			// exist. An intent hung off an unknown (or invented) goal id
+			// would sit unclaimable forever with no visible cause, so the
+			// decision is rejected and traced instead.
+			if bad := badGoalRef(view.Goals, decision.Intent.GoalID, decision.Intent.Requires); bad != "" {
+				e.planTrace("plan", map[string]any{
+					"action": "reject_intent", "reason": "unknown goal",
+					"goal_id": bad, "objective": decision.Intent.Objective,
+				})
+				e.noteStagnation()
+				continue
+			}
 			if !e.gate.allow(view.Task.ID, decision.Intent.Objective) {
 				e.noteStagnation()
 				continue
@@ -618,6 +696,9 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 				e.finish(core.ReasonError, core.TaskFailed)
 				return
 			}
+			// Dependents of this goal just became claimable; wake the
+			// workers waiting on the gate.
+			e.signalQueue()
 			e.stagnant = 0
 
 		case DecisionRequestHint:

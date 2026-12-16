@@ -30,7 +30,7 @@ func seedGraphChain(t *testing.T, gs *graph.Service) (taskID, intentID, assetID 
 	if err := gs.AddGoal(ctx, goalA); err != nil {
 		t.Fatal(err)
 	}
-	goalB := &core.Goal{TaskID: taskID, Title: "prove admin exposure"}
+	goalB := &core.Goal{TaskID: taskID, Title: "prove admin exposure", DependsOn: []string{goalA.ID}}
 	if err := gs.AddGoal(ctx, goalB); err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +76,13 @@ func TestGraphExplorationRouteShape(t *testing.T) {
 	g0 := goals[0].(map[string]any)
 	if g0["title"] != "map the surface" || g0["status"] != "open" {
 		t.Fatalf("goal shape: %v", g0)
+	}
+	// A dependent goal carries its prerequisite id so the console can draw
+	// the todolist gate without a second request.
+	g1 := goals[1].(map[string]any)
+	deps, ok := g1["depends_on"].([]any)
+	if !ok || len(deps) != 1 || deps[0] != g0["id"] {
+		t.Fatalf("goal dependency: %v", g1)
 	}
 
 	// Nodes carry the intent + the fact with a snake_case kind.

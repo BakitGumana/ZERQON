@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -139,11 +140,14 @@ func (p *PostgresStore) DeleteTask(ctx context.Context, id string) error {
 
 func (p *PostgresStore) AddGoal(ctx context.Context, goal *core.Goal) error {
 	const q = `
-INSERT INTO engine.plan_goals (id, task_id, title, body, status, priority, created_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7)
+INSERT INTO engine.plan_goals (id, task_id, title, body, status, priority, depends_on, created_at)
+VALUES ($1,$2,$3,$4,$5,$6,
+	CASE WHEN $8 = '' THEN '{}'::uuid[] ELSE string_to_array($8, ',')::uuid[] END,
+	$7)
 ON CONFLICT (id) DO NOTHING`
 	_, err := p.db.ExecContext(ctx, q, goal.ID, goal.TaskID, goal.Title, textOrNull(goal.Body),
-		string(orDefault(goal.Status, core.GoalOpen)), goal.Priority, orNow(goal.CreatedAt))
+		string(orDefault(goal.Status, core.GoalOpen)), goal.Priority, orNow(goal.CreatedAt),
+		strings.Join(goal.DependsOn, ","))
 	return err
 }
 
@@ -162,7 +166,8 @@ WHERE id = $2 AND task_id = $1 AND status = 'open'`
 
 func (p *PostgresStore) ListGoals(ctx context.Context, taskID string) ([]core.Goal, error) {
 	const q = `
-SELECT id, task_id, title, body, status, priority, created_at, finished_at
+SELECT id, task_id, title, body, status, priority, array_to_string(depends_on, ',') AS depends_on,
+	created_at, finished_at
 FROM engine.plan_goals WHERE task_id = $1
 ORDER BY priority DESC, created_at`
 	rows, err := p.db.QueryContext(ctx, q, taskID)
@@ -173,15 +178,33 @@ ORDER BY priority DESC, created_at`
 	var out []core.Goal
 	for rows.Next() {
 		var g core.Goal
-		var body, status sql.NullString
+		var body, status, depends sql.NullString
 		var finished sql.NullTime
-		if err := rows.Scan(&g.ID, &g.TaskID, &g.Title, &body, &status, &g.Priority, &g.CreatedAt, &finished); err != nil {
+		if err := rows.Scan(&g.ID, &g.TaskID, &g.Title, &body, &status, &g.Priority, &depends,
+			&g.CreatedAt, &finished); err != nil {
 			return nil, err
 		}
 		g.Body, g.Status, g.FinishedAt = body.String, core.GoalStatus(status.String), finished.Time
+		g.DependsOn = splitIDs(depends.String)
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+// splitIDs parses the comma-joined id lists the pgx-free queries return.
+func splitIDs(s string) []string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // ---- exploration graph ---------------------------------------------------

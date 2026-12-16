@@ -153,10 +153,81 @@ func (s *Service) AddGoal(ctx context.Context, goal *core.Goal) error {
 	if goal.CreatedAt.IsZero() {
 		goal.CreatedAt = time.Now().UTC()
 	}
+	if err := s.validateGoalDeps(ctx, goal); err != nil {
+		return err
+	}
 	if err := s.store.AddGoal(ctx, goal); err != nil {
 		return err
 	}
 	s.notify(goal.TaskID)
+	return nil
+}
+
+// validateGoalDeps rejects self-dependencies, unknown ids and cycles before a
+// goal reaches the store. The planner is a model, so this is code, not a
+// prompt rule: a bad dependency would otherwise strand every dependent goal.
+func (s *Service) validateGoalDeps(ctx context.Context, goal *core.Goal) error {
+	if len(goal.DependsOn) == 0 {
+		return nil
+	}
+	existing, err := s.store.ListGoals(ctx, goal.TaskID)
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]core.Goal, len(existing)+1)
+	for _, g := range existing {
+		byID[g.ID] = g
+	}
+	seen := map[string]bool{}
+	deps := goal.DependsOn[:0]
+	for _, dep := range goal.DependsOn {
+		dep = strings.TrimSpace(dep)
+		if dep == "" || seen[dep] {
+			continue
+		}
+		seen[dep] = true
+		if dep == goal.ID {
+			return fmt.Errorf("graph: goal %q depends on itself", goal.ID)
+		}
+		if _, ok := byID[dep]; !ok {
+			return fmt.Errorf("graph: goal %q depends on unknown goal %q", goal.ID, dep)
+		}
+		deps = append(deps, dep)
+	}
+	goal.DependsOn = deps
+	if len(deps) == 0 {
+		return nil
+	}
+	// Cycle check: follow dependencies from the new goal back through the
+	// existing list. Revisiting the new goal means the edge closes a loop.
+	state := map[string]int{} // 0 unvisited, 1 on stack, 2 done
+	var walk func(id string) error
+	walk = func(id string) error {
+		if id == goal.ID {
+			return fmt.Errorf("graph: goal dependency cycle through %q", goal.ID)
+		}
+		if state[id] == 1 {
+			return fmt.Errorf("graph: goal dependency cycle through %q", id)
+		}
+		if state[id] == 2 {
+			return nil
+		}
+		state[id] = 1
+		if g, ok := byID[id]; ok {
+			for _, dep := range g.DependsOn {
+				if err := walk(dep); err != nil {
+					return err
+				}
+			}
+		}
+		state[id] = 2
+		return nil
+	}
+	for _, dep := range deps {
+		if err := walk(dep); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -89,6 +89,23 @@ func TestPostgresGraphRoundTrip(t *testing.T) {
 	if goals[0].Status != core.GoalProved || goals[0].FinishedAt.IsZero() {
 		t.Fatalf("proved goal = %+v", goals[0])
 	}
+	// A dependent goal keeps its prerequisite id across the store: this is
+	// what the engine's SQL claim gate reads.
+	dependent := &core.Goal{ID: NewID(), TaskID: task.ID, Title: "prove exposure",
+		DependsOn: []string{goal.ID}, Priority: 2}
+	if err := svc.AddGoal(ctx, dependent); err != nil {
+		t.Fatal(err)
+	}
+	goals, _ = svc.Goals(ctx, task.ID)
+	var storedDependent *core.Goal
+	for i := range goals {
+		if goals[i].ID == dependent.ID {
+			storedDependent = &goals[i]
+		}
+	}
+	if storedDependent == nil || len(storedDependent.DependsOn) != 1 || storedDependent.DependsOn[0] != goal.ID {
+		t.Fatalf("dependent goal round trip = %+v", storedDependent)
+	}
 
 	// exploration nodes + edges. The engine mirrors every goal into the
 	// exploration graph (addGoal); the raw store requires it for edges.

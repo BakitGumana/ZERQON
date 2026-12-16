@@ -67,11 +67,17 @@ const (
 
 // Intent is the only thing a worker may execute. The planner creates it.
 type Intent struct {
-	ID            string
-	TaskID        string
-	GoalID        string
-	Objective     string
-	AssetIDs      []string
+	ID        string
+	TaskID    string
+	GoalID    string
+	Objective string
+	AssetIDs  []string
+	// Requires lists goal ids that must be proved before this intent may
+	// run, in addition to the intent's own goal dependencies.
+	Requires []string
+	// Blocked is a read-model hint: the todolist gate currently refuses
+	// this intent. It is never persisted.
+	Blocked       bool
 	Priority      int
 	State         IntentState
 	LeaseOwner    string
