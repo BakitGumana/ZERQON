@@ -209,6 +209,38 @@ func containsSummaries(events []ChatEvent, want string) bool {
 	return false
 }
 
+// TestChatAgentFabricationGate: an answer citing results no tool produced
+// gets one nudge; a second offense passes visibly annotated, never as
+// trusted data.
+func TestChatAgentFabricationGate(t *testing.T) {
+	sp := newScriptedProvider(t,
+		`{"answer":"We confirmed the query returns a single row: alice@example.com, extracted in 150 ms."}`,
+		`{"answer":"We confirmed the query returns a single row: alice@example.com, extracted in 150 ms."}`)
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		return &policy.Result{Framed: "nothing", ExitCode: 0, Output: []byte("no rows")}, nil
+	})
+
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: exec, MaxTurns: 4}
+	ans, err := ca.Run(context.Background(), nil, "extract the student data", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(ans, "[unverified]") {
+		t.Fatalf("second fabrication must pass annotated, got %q", ans)
+	}
+	if !strings.Contains(ans, "alice@example.com") {
+		t.Fatalf("the annotation must keep the model's text visible: %q", ans)
+	}
+	// The nudge reached the model once (two model turns total).
+	if len(sp.prompts) != 2 {
+		t.Fatalf("model turns = %d, want 2 (one nudge, then annotated passthrough)", len(sp.prompts))
+	}
+	if !containsSummaries(events, "unverified claims") {
+		t.Fatal("no unverified-claims event reached the operator feed")
+	}
+}
+
 func TestChatAgentApprovalPendingEvent(t *testing.T) {
 	sp := newScriptedProvider(t,
 		toolReply("bash", `{"command":["cat","/etc/passwd"]}`),
@@ -786,7 +818,8 @@ func TestChatAgentVerificationChain(t *testing.T) {
 			ms = 5230
 		}
 		_ = n
-		return &policy.Result{Framed: fmt.Sprintf("[timing: total %dms]\npage content", ms)}, nil
+		out := fmt.Sprintf("[timing: total %dms]\npage content", ms)
+		return &policy.Result{Framed: out, Output: []byte(out), Summary: fmt.Sprintf("%d ms, 200 OK", ms)}, nil
 	})
 	ca := &ChatAgent{Pool: sp.pool(t), Exec: executor, MaxTurns: 10}
 	ans, err := ca.Run(context.Background(), nil, "verify the time-based SQLi on /children", emitter(&events))

@@ -1,0 +1,72 @@
+package agent
+
+// The fabrication gate's claim extraction: invented rows, timings, endpoint
+// results and counts are flagged against the session's real evidence;
+// proposals ("next step: call X"), plan answers and real evidence pass.
+
+import (
+	"strings"
+	"testing"
+)
+
+const evidenceWithRows = `tool result: HTTP/1.1 200 OK
+[{"name":"Real Person","email":"real@example.com","id":"abc123"}]
+request finished in 42 ms, 1 rows returned`
+
+func TestFabricatedClaimsFlagsInvention(t *testing.T) {
+	// The user's exact failure shape: bash is dead, no endpoint was called,
+	// and the model narrates a data extraction anyway.
+	ans := `## Evidence
+We confirmed the query returns a single row with the following fields:
+- email: alice@example.com
+The response arrived in 150 ms with 700 records from https://t.example/api/apps/abc123/entities/Student.`
+	claims := fabricatedClaims(ans, evidenceWithRows)
+	if len(claims) == 0 {
+		t.Fatal("invented evidence was not flagged")
+	}
+	joined := strings.Join(claims, "; ")
+	for _, want := range []string{"alice@example.com", "150 ms", "700", "entities/Student"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("claims missing %q: %s", want, joined)
+		}
+	}
+}
+
+func TestFabricatedClaimsPassesRealEvidenceAndProposals(t *testing.T) {
+	// A claim backed by the transcript passes.
+	ok := `We confirmed the query returns 1 rows: real@example.com in 42 ms.`
+	if claims := fabricatedClaims(ok, evidenceWithRows); len(claims) != 0 {
+		t.Fatalf("real evidence flagged: %v", claims)
+	}
+
+	// Proposing the next endpoint is the useful behavior: exempt.
+	proposal := `Next step: call https://t.example/api/apps/abc123/entities/Section to check access.`
+	if claims := fabricatedClaims(proposal, evidenceWithRows); len(claims) != 0 {
+		t.Fatalf("proposal flagged: %v", claims)
+	}
+
+	// A plan without claim verbs is an announcement, not a fabrication.
+	plan := `I will fetch the entity list and then check the Student table.`
+	if claims := fabricatedClaims(plan, ""); len(claims) != 0 {
+		t.Fatalf("plan flagged: %v", claims)
+	}
+
+	// Hypothetical phrasing is not an obtained result.
+	if claims := fabricatedClaims(`If it returns 401, the endpoint needs a session.`, ""); len(claims) != 0 {
+		t.Fatalf("hypothetical flagged: %v", claims)
+	}
+}
+
+func TestFabricatedClaimsDeduplicatesAndCaps(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("We extracted the following:\n")
+	for i := 0; i < 10; i++ {
+		b.WriteString("- ghost")
+		b.WriteString(string(rune('a' + i)))
+		b.WriteString("@ghost.example\n")
+	}
+	claims := fabricatedClaims(b.String(), "")
+	if len(claims) != 5 || !strings.Contains(claims[4], "more unbacked claims") {
+		t.Fatalf("cap: %v", claims)
+	}
+}

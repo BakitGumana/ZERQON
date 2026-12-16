@@ -490,6 +490,7 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 	envFailures := map[string]int{}
 	var executed []string
 	stuck, toolTurns, finalTries, announceNudges, answerNudges := 0, 0, 0, 0, 0
+	fabricationNudged := 0
 	finalMode := false
 	lastSpec := false
 	const maxStuck, maxFinalTries, maxNudges, maxAnswerNudges = 3, 2, 2, 1
@@ -693,6 +694,11 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 					addKnown(string(res.Output))
 				}
 			}
+			// The trusted metadata line is evidence too: an answer claiming
+			// "the endpoint returned 401" verifies against it.
+			if res.Summary != "" {
+				addKnown("[result] " + res.Summary)
+			}
 			emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: oneLine(body), Detail: detail, Summary: fmt.Sprintf("exit=%d bytes=%d", res.ExitCode, len(res.Output))})
 			ranCalls[identity] = true
 			stuck = 0
@@ -736,6 +742,21 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 				llmpool.Message{Role: "assistant", Content: oneLine(ans)},
 				llmpool.Message{Role: "system", Content: guard})
 			continue
+		}
+		// Fabrication gate (C): claims no tool in this session produced get
+		// one nudge; a second offense passes visibly annotated, never as
+		// trusted data.
+		if unverified := fabricatedClaims(ans, knownIDs.String()); len(unverified) > 0 {
+			if fabricationNudged == 0 && !finalMode {
+				fabricationNudged++
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: oneLine(ans)},
+					llmpool.Message{Role: "system", Content: "your reply cites results no tool in this session produced (" + strings.Join(unverified, "; ") + "). Never invent evidence: call the tools (http) for anything you assert and report only what actually comes back, or answer with what you have and say plainly what was not run."})
+				continue
+			}
+			warn := "[unverified] no tool in this session produced: " + strings.Join(unverified, "; ")
+			emit(ChatEvent{Type: "error", Body: warn, Summary: "unverified claims"})
+			ans = warn + "\n\n" + ans
 		}
 		emit(ChatEvent{Type: "answer", Body: ans})
 		return ans, nil
@@ -1147,6 +1168,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 	envFailures := map[string]int{} // every call already executed in this Run
 	var executed []string           // human-auditable ledger for the closing prompt
 	announceNudges, malformedNudges, answerNudges := 0, 0, 0
+	fabricationNudged := 0
 	stuck, toolTurns, finalTries := 0, 0, 0
 	finalMode := false
 	lastSpec := false
@@ -1233,6 +1255,19 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 						ChatTurnRecord{Role: "assistant", Body: oneLine(ans)},
 						ChatTurnRecord{Role: "system", Body: guard})
 					continue
+				}
+				// Fabrication gate (C): one nudge, then annotated passthrough.
+				if unverified := fabricatedClaims(ans, knownIDs.String()); len(unverified) > 0 {
+					if fabricationNudged == 0 && !finalMode {
+						fabricationNudged++
+						conv = append(conv,
+							ChatTurnRecord{Role: "assistant", Body: oneLine(ans)},
+							ChatTurnRecord{Role: "system", Body: "your reply cites results no tool in this session produced (" + strings.Join(unverified, "; ") + "). Never invent evidence: call the tools (http) for anything you assert and report only what actually comes back, or answer with what you have and say plainly what was not run."})
+						continue
+					}
+					warn := "[unverified] no tool in this session produced: " + strings.Join(unverified, "; ")
+					emit(ChatEvent{Type: "error", Body: warn, Summary: "unverified claims"})
+					ans = warn + "\n\n" + ans
 				}
 				emit(ChatEvent{Type: "answer", Body: ans})
 				return ans, nil
@@ -1389,6 +1424,9 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 				lastSpec = false
 				addKnown(string(res.Output))
 			}
+		}
+		if res.Summary != "" {
+			addKnown("[result] " + res.Summary)
 		}
 		emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: oneLine(body), Detail: detail, Summary: fmt.Sprintf("exit=%d bytes=%d", res.ExitCode, len(res.Output))})
 		ranCalls[identity] = true
