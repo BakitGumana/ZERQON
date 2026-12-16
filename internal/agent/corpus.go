@@ -43,10 +43,10 @@ type wordFact struct {
 	idx  int
 }
 
-// sessionCorpus accumulates typed facts for one chat Run. Methods are
+// Corpus accumulates typed facts for one chat Run. Methods are
 // mutex-guarded because the harvester runs inside the model loop while
 // emission reads the note.
-type sessionCorpus struct {
+type Corpus struct {
 	mu        sync.Mutex
 	ids       []string // 24-hex first, then UUIDs (observed order)
 	pathIDs   []string // id-KEYED values from JSON ("orderId":"8451")
@@ -58,8 +58,8 @@ type sessionCorpus struct {
 	harvCount int
 }
 
-func newSessionCorpus() *sessionCorpus {
-	return &sessionCorpus{wordsSeen: map[string]bool{}}
+func NewCorpus() *Corpus {
+	return &Corpus{wordsSeen: map[string]bool{}}
 }
 
 var (
@@ -108,7 +108,7 @@ var (
 )
 
 // harvestCall records a URL that was actually fetched (path anatomy).
-func (c *sessionCorpus) harvestCall(url string) {
+func (c *Corpus) harvestCall(url string) {
 	if url == "" {
 		return
 	}
@@ -123,7 +123,7 @@ func (c *sessionCorpus) harvestCall(url string) {
 // anything new was learned (so callers can skip re-noting). Every fact is
 // stamped with this output's harvest index so slot fills can prefer facts
 // from the same output.
-func (c *sessionCorpus) harvest(out string) bool {
+func (c *Corpus) harvest(out string) bool {
 	if strings.TrimSpace(out) == "" {
 		return false
 	}
@@ -209,7 +209,7 @@ func (c *sessionCorpus) harvest(out string) bool {
 	return newFacts
 }
 
-func (c *sessionCorpus) seenTemplate(raw string) bool {
+func (c *Corpus) seenTemplate(raw string) bool {
 	for _, t := range c.templates {
 		if t.Raw == raw {
 			return true
@@ -222,7 +222,7 @@ func (c *sessionCorpus) seenTemplate(raw string) bool {
 // must carry at least one placeholder and one static path segment of 4+
 // characters (CSS/interpolation noise has neither). A leading ${...}
 // base-URL variable is stripped; the remainder starts at its first "/".
-func (c *sessionCorpus) addTemplate(raw, method string, idx int, source ...string) bool {
+func (c *Corpus) addTemplate(raw, method string, idx int, source ...string) bool {
 	raw = strings.TrimSpace(raw)
 	if !strings.Contains(raw, "${") || !strings.Contains(raw, "/") {
 		return false
@@ -388,7 +388,7 @@ func containsStr(list []string, s string) bool {
 // "orders") is a collection, so the slot after it is a member - filled with
 // observed ids AND, for entity-style collections, with the target's own
 // resource names. Everything else falls back to same-output facts.
-func (c *sessionCorpus) Synthesize(origin string) []string {
+func (c *Corpus) Synthesize(origin string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []string
@@ -423,7 +423,7 @@ func (c *sessionCorpus) Synthesize(origin string) []string {
 
 // candidatesFor builds one template's probe candidates: the filled base,
 // the /api base-path guess, member enumeration and segment swaps.
-func (c *sessionCorpus) candidatesFor(t urlTemplate, origin string) []string {
+func (c *Corpus) candidatesFor(t urlTemplate, origin string) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(line string) {
@@ -557,7 +557,7 @@ func isMarkerSegment(seg string) bool {
 
 // latestWords returns the words harvested by the most recent tool output
 // (the freshest vocabulary, e.g. the entity registry from a JS bundle).
-func (c *sessionCorpus) latestWords() []string {
+func (c *Corpus) latestWords() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.latestWordsLocked()
@@ -565,7 +565,7 @@ func (c *sessionCorpus) latestWords() []string {
 
 // latestWordsLocked is latestWords for callers already holding c.mu
 // (Synthesize holds it for its whole pass; Mutex is not reentrant).
-func (c *sessionCorpus) latestWordsLocked() []string {
+func (c *Corpus) latestWordsLocked() []string {
 	var out []string
 	for i := len(c.words) - 1; i >= 0; i-- {
 		if c.words[i].idx != c.harvCount-1 {
@@ -597,7 +597,7 @@ func looksPlural(seg string) bool {
 }
 
 // idFills returns observed ids for id-shaped slots, strongest shape first.
-func (c *sessionCorpus) idFills(cap int) []string {
+func (c *Corpus) idFills(cap int) []string {
 	var out []string
 	for _, id := range c.ids {
 		if hex24Re.MatchString(id) || uuidRe.MatchString(id) {
@@ -619,7 +619,7 @@ func (c *sessionCorpus) idFills(cap int) []string {
 // memberFills names members of a collection for an entity-style slot:
 // PascalCase words when the corpus has them (generated clients name entity
 // types in PascalCase), else lowercase words.
-func (c *sessionCorpus) memberFills(slot, prev string, cap int) []string {
+func (c *Corpus) memberFills(slot, prev string, cap int) []string {
 	wantPascal := strings.ToUpper(slot[:1]) == slot[:1]
 	var pascal, lower []string
 	for _, wf := range c.words {
@@ -656,7 +656,7 @@ func (c *sessionCorpus) memberFills(slot, prev string, cap int) []string {
 // noteFill is the display fill for the note's slot lines: same-output or
 // earlier facts only - a later harvest must not claim to define a slot it
 // arrived after ("pageName <- Student" would be a lie about provenance).
-func (c *sessionCorpus) noteFill(slot string, templateIdx int) string {
+func (c *Corpus) noteFill(slot string, templateIdx int) string {
 	if idSlotName(slot) {
 		if ids := c.idFills(1); len(ids) > 0 {
 			return ids[0]
@@ -679,7 +679,7 @@ func (c *sessionCorpus) noteFill(slot string, templateIdx int) string {
 }
 
 // wordFill is the single-value fill for plain name slots.
-func (c *sessionCorpus) wordFill(slot string, templateIdx int) string {
+func (c *Corpus) wordFill(slot string, templateIdx int) string {
 	for _, wf := range c.words {
 		if strings.EqualFold(wf.word, slot) || strings.EqualFold(pluralize(wf.word), slot) || strings.EqualFold(singularize(wf.word), slot) {
 			return wf.word
@@ -713,7 +713,7 @@ func (c *sessionCorpus) wordFill(slot string, templateIdx int) string {
 // values); other slots take resource words, preferring facts from the SAME
 // output as the template, then earlier outputs, then later ones (a response
 // that arrived after the template must not silently define its fill).
-func (c *sessionCorpus) fillFor(slot string, templateIdx int) string {
+func (c *Corpus) fillFor(slot string, templateIdx int) string {
 	l := strings.ToLower(slot)
 	if strings.Contains(l, "id") || strings.Contains(l, "key") || strings.Contains(l, "token") {
 		for _, id := range c.ids {
@@ -766,7 +766,7 @@ func (c *sessionCorpus) fillFor(slot string, templateIdx int) string {
 // case-style matched (kebab/lower segments get lowercase words; Pascal
 // segments get Pascal words), including the generic plural rule. Marker
 // segments (api, v2) are never offered as targets.
-func (c *sessionCorpus) swapWords(seg string) []string {
+func (c *Corpus) swapWords(seg string) []string {
 	lower := !strings.ContainsAny(seg, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 	out := []string{}
 	seen := map[string]bool{}
@@ -816,7 +816,7 @@ func (c *sessionCorpus) swapWords(seg string) []string {
 // response (an array/object carrying id-keyed values) implies the
 // single-record route. Ids already used as the URL's own last segment are
 // skipped (that would be /8451/8451).
-func (c *sessionCorpus) detailCandidates(lastURL, out string) []string {
+func (c *Corpus) detailCandidates(lastURL, out string) []string {
 	if lastURL == "" {
 		return nil
 	}
@@ -848,7 +848,7 @@ func (c *sessionCorpus) detailCandidates(lastURL, out string) []string {
 
 // synthNote renders the transcript note for one tool result: templates,
 // slot fills and probe candidates. Empty when this output taught nothing.
-func (c *sessionCorpus) synthNote(origin, lastURL, out string) string {
+func (c *Corpus) Note(origin, lastURL, out string) string {
 	c.harvest(out)
 	c.harvestCall(lastURL)
 	if !c.harvested() {
@@ -865,8 +865,17 @@ func (c *sessionCorpus) synthNote(origin, lastURL, out string) string {
 	b.WriteString("[chat note] URL templates and probe candidates (verify each with http; report the real status; 401/403 means the endpoint needs a session):\n")
 	for _, t := range c.Templates() {
 		slots := []string{}
+		unfilled := []string{}
 		for _, slot := range t.Slots {
-			slots = append(slots, fmt.Sprintf("%s <- %s", slot, c.noteFill(slot, t.harvestIdx)))
+			fill := c.noteFill(slot, t.harvestIdx)
+			slots = append(slots, fmt.Sprintf("%s <- %s", slot, fill))
+			if strings.HasPrefix(fill, "<") {
+				unfilled = append(unfilled, fmt.Sprintf("%s (fetch the target's root or login page with http and copy the %s-shaped id from its source)", slot, "24-hex or uuid"))
+			}
+		}
+		if len(unfilled) > 0 {
+			fmt.Fprintf(&b, "  %s %s\n    unfilled: %s\n", orDefaultStr(t.Method, "GET"), t.Raw, strings.Join(unfilled, "; "))
+			continue
 		}
 		if len(slots) > 0 {
 			fmt.Fprintf(&b, "  %s %s  (%s)\n", orDefaultStr(t.Method, "GET"), t.Raw, strings.Join(slots, ", "))
@@ -893,14 +902,14 @@ func (c *sessionCorpus) synthNote(origin, lastURL, out string) string {
 }
 
 // Templates snapshots the corpus templates.
-func (c *sessionCorpus) Templates() []urlTemplate {
+func (c *Corpus) Templates() []urlTemplate {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]urlTemplate(nil), c.templates...)
 }
 
 // harvested reports whether the corpus learned anything at all.
-func (c *sessionCorpus) harvested() bool {
+func (c *Corpus) harvested() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.ids) > 0 || len(c.words) > 0 || len(c.templates) > 0

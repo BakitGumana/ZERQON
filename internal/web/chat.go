@@ -335,8 +335,26 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 	chatAgent := &agent.ChatAgent{
 		Pool: pool, Exec: &agent.PipelineTools{Pipe: pipe}, Registry: reg,
 		Grounding: s.chatGrounding(session),
+		Corpus:    s.chatCorpus(session.ID),
 	}
 	return chatAgent.Run(ctx, turns, userMsg, emit)
+}
+
+// chatCorpus returns the session's fact corpus, creating it on first use:
+// ids, URL templates and endpoint candidates harvested in one answer are
+// still there for the next one.
+func (s *Server) chatCorpus(sessionID string) *agent.Corpus {
+	s.chatCorporaMu.Lock()
+	defer s.chatCorporaMu.Unlock()
+	if s.chatCorpora == nil {
+		s.chatCorpora = map[string]*agent.Corpus{}
+	}
+	if c, ok := s.chatCorpora[sessionID]; ok {
+		return c
+	}
+	c := agent.NewCorpus()
+	s.chatCorpora[sessionID] = c
+	return c
 }
 
 // chatGrounding renders the workspace + recent scans + findings summary the

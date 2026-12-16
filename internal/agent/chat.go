@@ -88,6 +88,11 @@ type ChatAgent struct {
 	// "findings" can read deeper; this block is the baseline awareness that
 	// answers "what did you find on <site>" without a lookup round trip.
 	Grounding string
+	// Corpus carries the fact corpus across runs when wired: a chat session
+	// keeps its harvested ids, templates and endpoint candidates between
+	// operator messages instead of starting every turn from zero. Nil (the
+	// default for one-shot runs) = a fresh corpus per Run.
+	Corpus *Corpus
 }
 
 const (
@@ -502,7 +507,12 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 	disabledTools := map[string]bool{}
 	// corpus accumulates this run's typed facts (ids, templates, resource
 	// words) and synthesizes concrete endpoint candidates from them (F).
-	corpus := newSessionCorpus()
+	// A caller-provided Corpus survives across runs (chat sessions keep
+	// their facts between operator messages).
+	corpus := c.Corpus
+	if corpus == nil {
+		corpus = NewCorpus()
+	}
 	var executed []string
 	stuck, toolTurns, finalTries, announceNudges, answerNudges := 0, 0, 0, 0, 0
 	fabricationNudged, gateDTries, malformedNudges := 0, 0, 0
@@ -749,7 +759,7 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 			}
 			// Fact corpus + endpoint synthesis (F): templates, slot fills
 			// and concrete probe candidates ride the same note channel.
-			if synth := corpus.synthNote(callOrigin(call), call.URL, string(res.Output)); synth != "" {
+			if synth := corpus.Note(callOrigin(call), call.URL, string(res.Output)); synth != "" {
 				detail = synth + detail
 			}
 			// Trusted harness metadata (HTTP status, byte count, redirect
@@ -761,7 +771,7 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 			if res.Output != nil {
 				// Spec documents stay out of the evidence corpus (their ids
 				// are examples); the corpus still harvests their PATHS as
-				// templates (see synthNote).
+				// templates (see Note).
 				if !looksLikeAPISpec(string(res.Output)) {
 					addKnown(string(res.Output))
 				}
@@ -1259,7 +1269,12 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 	disabledTools := map[string]bool{} // every call already executed in this Run
 	// corpus accumulates this run's typed facts (ids, templates, resource
 	// words) and synthesizes concrete endpoint candidates from them (F).
-	corpus := newSessionCorpus()
+	// A caller-provided Corpus survives across runs (chat sessions keep
+	// their facts between operator messages).
+	corpus := c.Corpus
+	if corpus == nil {
+		corpus = NewCorpus()
+	}
 	var executed []string // human-auditable ledger for the closing prompt
 	announceNudges, malformedNudges, answerNudges := 0, 0, 0
 	fabricationNudged, gateDTries := 0, 0
@@ -1544,7 +1559,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			detail = note + detail
 		}
 		// Fact corpus + endpoint synthesis (F), same note channel.
-		if synth := corpus.synthNote(callOrigin(call), call.URL, string(res.Output)); synth != "" {
+		if synth := corpus.Note(callOrigin(call), call.URL, string(res.Output)); synth != "" {
 			detail = synth + detail
 		}
 		// Trusted result metadata (for http: status code, bytes, redirect

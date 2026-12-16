@@ -14,7 +14,7 @@ import (
 // analytics template and a 24-hex app id. The very first http result must
 // already hand the model filled candidates.
 func TestCorpusFillsTemplateFromSameOutput(t *testing.T) {
-	c := newSessionCorpus()
+	c := NewCorpus()
 	page := "function trackPageView() {\n" +
 		"    const pageName = getPageNameFromPath(path) || \"home\";\n" +
 		"    const appId = \"5f3c9a01d4e7b2086a1c93f4\";\n" +
@@ -23,7 +23,7 @@ func TestCorpusFillsTemplateFromSameOutput(t *testing.T) {
 		"    }).catch(() => {});"
 	c.harvest(page)
 
-	note := c.synthNote("https://attend.example", "https://attend.example/login", page)
+	note := c.Note("https://attend.example", "https://attend.example/login", page)
 	if !strings.Contains(note, "/api/app-logs/5f3c9a01d4e7b2086a1c93f4/log-user-in-app/") {
 		t.Fatalf("the template was not filled with the observed id:\n%s", note)
 	}
@@ -31,7 +31,7 @@ func TestCorpusFillsTemplateFromSameOutput(t *testing.T) {
 		t.Fatalf("probe candidates must be GET-first:\n%s", note)
 	}
 	// A second identical result teaches nothing new: no repeated lecture.
-	if again := c.synthNote("https://attend.example", "https://attend.example/login", page); again != "" {
+	if again := c.Note("https://attend.example", "https://attend.example/login", page); again != "" {
 		t.Fatalf("duplicate note on unchanged output:\n%s", again)
 	}
 }
@@ -39,12 +39,12 @@ func TestCorpusFillsTemplateFromSameOutput(t *testing.T) {
 // Generality fixture B: a GitHub-shaped API with UUID ids. The same engine
 // must fill org/user slots from observed UUIDs.
 func TestCorpusGitHubShapedAPI(t *testing.T) {
-	c := newSessionCorpus()
+	c := NewCorpus()
 	page := "const loadMembers = () => fetch(`/api/v2/orgs/${orgId}/members/${userId}`);\n" +
 		"window.orgId = \"1f0e7a52-93cb-4c11-8d2f-77a4b6e0d931\";"
 	c.harvest(page)
 
-	note := c.synthNote("https://git.example", "https://git.example/orgs", page)
+	note := c.Note("https://git.example", "https://git.example/orgs", page)
 	if !strings.Contains(note, "/api/v2/orgs/1f0e7a52-93cb-4c11-8d2f-77a4b6e0d931/members/") {
 		t.Fatalf("uuid slot not filled from observed ids:\n%s", note)
 	}
@@ -57,17 +57,17 @@ func TestCorpusGitHubShapedAPI(t *testing.T) {
 // Generality fixture C: a slug shop. Slug slots fill from slugs, and Round
 // 2 deepening derives the single-record route from a collection response.
 func TestCorpusSlugShopAndRoundTwo(t *testing.T) {
-	c := newSessionCorpus()
+	c := NewCorpus()
 	page := "async function load(slug, orderId) {\n" +
 		"  const r = await axios.get(`/shop/${slug}/orders/${orderId}`);\n" +
 		"}\n" +
 		"window.SHOP = \"brew-supply\";"
 	c.harvest(page)
-	c.synthNote("https://shop.example", "https://shop.example/shop", page)
+	c.Note("https://shop.example", "https://shop.example/shop", page)
 
 	// Round 2: a successful collection response feeds the detail shape.
 	listing := `[{"orderId":"8451","total":"12.40"},{"orderId":"8452","total":"7.00"}]`
-	note := c.synthNote("https://shop.example", "https://shop.example/shop/brew-supply/orders/8451", listing)
+	note := c.Note("https://shop.example", "https://shop.example/shop/brew-supply/orders/8451", listing)
 	if !strings.Contains(note, "orders/845") {
 		t.Fatalf("round-2 detail candidates missing:\n%s", note)
 	}
@@ -76,8 +76,8 @@ func TestCorpusSlugShopAndRoundTwo(t *testing.T) {
 // Generality fixture D: a site with no templates in its JS. The corpus must
 // say nothing rather than invent paths.
 func TestCorpusNoTemplateIsHonest(t *testing.T) {
-	c := newSessionCorpus()
-	note := c.synthNote("https://plain.example", "https://plain.example/about", "<html><body>static words only, no fetch</body></html>")
+	c := NewCorpus()
+	note := c.Note("https://plain.example", "https://plain.example/about", "<html><body>static words only, no fetch</body></html>")
 	if note != "" {
 		t.Fatalf("a template-free site produced candidates:\n%s", note)
 	}
@@ -88,15 +88,15 @@ func TestCorpusNoTemplateIsHonest(t *testing.T) {
 // app-entity collection candidates with the observed id - derived only from
 // the target's own output.
 func TestCorpusTwoTurnDiscovery(t *testing.T) {
-	c := newSessionCorpus()
+	c := NewCorpus()
 	page := "const appId = \"5f3c9a01d4e7b2086a1c93f4\";\n" +
 		"fetch(`/api/app-logs/${appId}/log-user-in-app/${pageName}`, { method: \"POST\" });"
-	c.synthNote("https://app.example", "https://app.example/login", page)
+	c.Note("https://app.example", "https://app.example/login", page)
 
 	bundle := "const i=`/apps/${t}/entities/${n}`,s=c=>Array.isArray(c)?c.join(\",\"):c," +
 		"a=(c,u,d,f,g)=>{e.get(i,{params:v})};\n" +
 		"entities.Student.list(),entities.Section.list(),entities.AttendanceLog.list()"
-	note := c.synthNote("https://app.example", "https://app.example/assets/index.js", bundle)
+	note := c.Note("https://app.example", "https://app.example/assets/index.js", bundle)
 	for _, tpl := range c.Templates() {
 		t.Logf("template: %q slots=%v", tpl.Raw, tpl.Slots)
 	}
@@ -116,12 +116,12 @@ func TestCorpusTwoTurnDiscovery(t *testing.T) {
 // route inventory and become candidates; the spec's EXAMPLE ids must never
 // enter the corpus (the id guard exists for exactly that).
 func TestCorpusOpenAPISpecPaths(t *testing.T) {
-	c := newSessionCorpus()
+	c := NewCorpus()
 	// Turn 1: the login page carries the real app id.
 	c.harvest("const appId = \"5f3c9a01d4e7b2086a1c93f4\";")
 	// Turn 2: the spec, with its example id.
 	spec := `{"openapi":"3.1.0","paths":{"/api/apps/{app_id}/entities/User":{"get":{}},"/api/apps/{app_id}/entities/Student":{"get":{}}},"example":"6820f3a4e7b91d003c45a1f2"}`
-	note := c.synthNote("https://app.example", "https://app.example/api/openapi.json", spec)
+	note := c.Note("https://app.example", "https://app.example/api/openapi.json", spec)
 
 	for _, want := range []string{
 		"/api/apps/5f3c9a01d4e7b2086a1c93f4/entities/User",

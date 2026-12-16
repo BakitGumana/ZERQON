@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 
+	"github.com/IloveSinigang666/zerqon/internal/agent"
 	"github.com/IloveSinigang666/zerqon/internal/auth"
 	"github.com/IloveSinigang666/zerqon/internal/brain"
 	"github.com/IloveSinigang666/zerqon/internal/browserauth"
@@ -70,9 +71,14 @@ type Server struct {
 
 	// v2Runs (roadmap v2-runtime stage 4): orchestrator campaigns, one per
 	// task, sharing the same AI semaphore.
-	v2Runs      map[string]*v2RunJob
-	crawlJobs   map[string]*crawlJob // phase 6a-2: AI crawl runs (scrape mode)
-	analysisSem chan struct{}
+	v2Runs    map[string]*v2RunJob
+	crawlJobs map[string]*crawlJob // phase 6a-2: AI crawl runs (scrape mode)
+	// chatCorpora keeps each chat session's fact corpus alive between
+	// operator messages: ids, URL templates and endpoint candidates harvested
+	// in one answer are still there for the next one.
+	chatCorporaMu sync.Mutex
+	chatCorpora   map[string]*agent.Corpus
+	analysisSem   chan struct{}
 
 	// agentHub (v3 C3): live fan-out of agent transcript events to the
 	// Mission Control terminals
@@ -103,6 +109,7 @@ func NewWithToken(st *storage.Store, staticDir, token string) *Server {
 		live: map[string]*core.EventBus{}, cancels: map[string]context.CancelFunc{},
 		analyses: map[string]*analysisJob{}, scrapeJobs: map[string]*annotateJob{},
 		agentRuns: map[string]*agentRunJob{}, crawlJobs: map[string]*crawlJob{},
+		chatCorpora:   map[string]*agent.Corpus{},
 		exploiterRuns: map[string]*exploiterRunJob{}, v2Runs: map[string]*v2RunJob{},
 		hammerCancels: map[string]context.CancelFunc{},
 		analysisSem:   make(chan struct{}, 1),
