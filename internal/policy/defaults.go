@@ -49,7 +49,7 @@ func DefaultAsklist() []Rule {
 	}
 	for _, prefix := range []string{
 		"msfconsole", "msfvenom", "netexec", "evil-winrm", "hydra",
-		"mitmdump", "chisel", "ligolo-ng", "responder",
+		"mitmdump", "chisel", "ligolo-proxy", "responder",
 		"secretsdump.py", "GetNPUsers.py", "GetUserSPNs.py", "wmiexec.py",
 		"smbexec.py", "psexec.py", "atexec.py", "dcomexec.py",
 		"lookupsid.py", "reg.py", "samrdump.py", "smbclient.py",

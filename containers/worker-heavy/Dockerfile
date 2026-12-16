@@ -20,7 +20,8 @@ FROM kalilinux/kali-rolling
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl jq git bash python3 python3-venv python3-pip \
       metasploit-framework netexec evil-winrm hydra hashcat john \
-      responder chisel ligolo-ng pwntools mitmproxy \
+      responder chisel ligolo-ng python3-pwntools mitmproxy \
+      python3-impacket impacket-scripts \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # impacket's tool scripts as real entry points (the kali package scatters
@@ -40,7 +41,7 @@ WORKDIR /task
 # Smoke check: the required tier-3 binaries must exist and be runnable.
 # impacket is venv-based and warns instead of failing (honest degradation).
 RUN set -eux; \
-    for b in msfconsole msfvenom netexec evil-winrm hydra hashcat john responder chisel ligolo-ng mitmproxy; do \
+    for b in msfconsole msfvenom netexec evil-winrm hydra hashcat john responder chisel ligolo-proxy mitmproxy; do \
       command -v "$b" >/dev/null; \
     done; \
     command -v secretsdump.py >/dev/null || echo "WARNING: impacket scripts missing (the impacket tool fails honestly)"; \

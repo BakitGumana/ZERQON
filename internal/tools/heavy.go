@@ -496,6 +496,10 @@ func (MitmFlow) ParseOutput(out []byte) ([]byte, error) {
 
 var pivotTools = map[string]bool{"chisel": true, "ligolo-ng": true}
 
+// pivotBinary maps the catalog tool name to the binary the kali package
+// actually installs (ligolo-ng's package ships ligolo-proxy/ligolo-agent).
+var pivotBinary = map[string]string{"chisel": "chisel", "ligolo-ng": "ligolo-proxy"}
+
 type PivotTool struct{}
 
 func (PivotTool) Name() string { return "pivot" }
@@ -526,7 +530,7 @@ func (t PivotTool) BuildCommand(args json.RawMessage) ([]string, error) {
 	if len(a.Args) > 10 {
 		return nil, fmt.Errorf("args exceeds the 10-token cap")
 	}
-	argv := []string{strings.TrimSpace(a.Tool)}
+	argv := []string{pivotBinary[strings.TrimSpace(a.Tool)]}
 	for _, arg := range a.Args {
 		if err := ValidateArg("args", arg); err != nil {
 			return nil, err
