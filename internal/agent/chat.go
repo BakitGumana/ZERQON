@@ -485,6 +485,9 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 		{Role: "user", Content: userMsg},
 	}
 	ranCalls := map[string]bool{}
+	// envFailures counts per-tool execution-layer failures: the first one
+	// earns the full unavailability notice, later ones a one-line refusal.
+	envFailures := map[string]int{}
 	var executed []string
 	stuck, toolTurns, finalTries, announceNudges, answerNudges := 0, 0, 0, 0, 0
 	finalMode := false
@@ -651,6 +654,20 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 				msgs = append(msgs,
 					llmpool.Message{Role: "assistant", Content: rawContent, ToolCalls: []llmpool.ToolCall{*tc}},
 					llmpool.Message{Role: "tool", ToolName: tc.Name, Content: body})
+				continue
+			}
+			// Environment failure: the execution layer (docker) failed, so
+			// this is NOT a result. It must not mark the call as ran (B),
+			// must not enter the executed ledger as evidence, and the model
+			// gets one clear unavailability notice instead of retrying into
+			// the repeat guard (A).
+			if reason := EnvironmentFailure(res); reason != "" {
+				msg := envFailureNotice(call.Tool, envFailures, reason)
+				envFailures[call.Tool]++
+				emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: msg, Summary: call.Tool + " unavailable (environment)"})
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: rawContent, ToolCalls: []llmpool.ToolCall{*tc}},
+					llmpool.Message{Role: "tool", ToolName: tc.Name, Content: msg})
 				continue
 			}
 			body := res.Framed
@@ -1124,8 +1141,11 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			addKnown(t.Body)
 		}
 	}
-	ranCalls := map[string]bool{} // every call already executed in this Run
-	var executed []string         // human-auditable ledger for the closing prompt
+	ranCalls := map[string]bool{}
+	// envFailures counts per-tool execution-layer failures: the first one
+	// earns the full unavailability notice, later ones a one-line refusal.
+	envFailures := map[string]int{} // every call already executed in this Run
+	var executed []string           // human-auditable ledger for the closing prompt
 	announceNudges, malformedNudges, answerNudges := 0, 0, 0
 	stuck, toolTurns, finalTries := 0, 0, 0
 	finalMode := false
@@ -1332,6 +1352,17 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			conv = append(conv,
 				ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
 				ChatTurnRecord{Role: "tool", Body: body})
+			continue
+		}
+		// Environment failure (docker exit 125): not a result — no "ran"
+		// mark, no ledger entry, one unavailability notice per tool (A+B).
+		if reason := EnvironmentFailure(res); reason != "" {
+			msg := envFailureNotice(call.Tool, envFailures, reason)
+			envFailures[call.Tool]++
+			emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: msg, Summary: call.Tool + " unavailable (environment)"})
+			conv = append(conv,
+				ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
+				ChatTurnRecord{Role: "tool", Body: msg})
 			continue
 		}
 		body := res.Framed

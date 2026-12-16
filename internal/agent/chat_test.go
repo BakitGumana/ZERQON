@@ -160,6 +160,55 @@ func TestChatAgentToolRoundTrip(t *testing.T) {
 	}
 }
 
+// TestChatAgentEnvironmentFailureIsNotAResult: docker's own failures are
+// not tool results. The retry must actually run again (the repeat guard
+// only guards successful repeats), the model must get the unavailability
+// notice instead of a fake result, and nothing may enter the session as
+// evidence.
+func TestChatAgentEnvironmentFailureIsNotAResult(t *testing.T) {
+	sp := newScriptedProvider(t,
+		toolReply("bash", `{"command":["nmap","-Pn","10.0.0.5"]}`),
+		toolReply("bash", `{"command":["nmap","-Pn","10.0.0.5"]}`),
+		`{"answer":"bash could not run in this deployment; no scan was performed."}`)
+	var attempts int
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		attempts++
+		// The execution layer itself fails: docker exit 125, no command ran.
+		return &policy.Result{ExitCode: 125, Output: []byte(dockerNoImage + "\n")}, nil
+	})
+
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: exec, MaxTurns: 4}
+	ans, err := ca.Run(context.Background(), nil, "scan the host", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ans, "could not run") {
+		t.Fatalf("answer: %q", ans)
+	}
+	// The retry was EXECUTED again, not swallowed by the repeat guard.
+	if attempts != 2 {
+		t.Fatalf("bash attempts = %d, want 2 (the retry must reach the executor)", attempts)
+	}
+	for _, ev := range events {
+		if strings.Contains(ev.Summary, "skipped (repeated call)") {
+			t.Fatalf("an environment failure was treated as a repeated result: %+v", ev)
+		}
+	}
+	if !containsSummaries(events, "unavailable (environment)") {
+		t.Fatal("no environment-unavailability event reached the operator feed")
+	}
+}
+
+func containsSummaries(events []ChatEvent, want string) bool {
+	for _, ev := range events {
+		if strings.Contains(ev.Summary, want) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestChatAgentApprovalPendingEvent(t *testing.T) {
 	sp := newScriptedProvider(t,
 		toolReply("bash", `{"command":["cat","/etc/passwd"]}`),
