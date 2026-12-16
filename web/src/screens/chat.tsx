@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type ChatMessage, type ChatSession, type PendingApproval } from "../api";
+import { api, authedURL, type ChatMessage, type ChatSession, type PendingApproval } from "../api";
 import { Md } from "../md";
 
 // Chat (gap-closure G4.4): the operator's HITL console against the engine's
@@ -22,6 +22,8 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [showArchived, setShowArchived] = useState(false);
   const [activeId, setActiveId] = useState("");
+  const [dumpBusy, setDumpBusy] = useState(false);
+  const [dumpNote, setDumpNote] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [stream, setStream] = useState<StreamState>({ phase: "idle" });
@@ -100,6 +102,33 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
   useEffect(() => {
     transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight });
   }, [messages, liveEvents]);
+
+  // Download the discovered entity data as a zip: reads the session's
+  // corpus (what the chat found) and triggers a server-side dump.
+  const downloadDump = async () => {
+    if (!activeId || dumpBusy) return;
+    setDumpBusy(true);
+    setDumpNote("");
+    try {
+      const disc = await api.chatDiscovered(activeId);
+      const res = await fetch(authedURL("/api/v2/tasks/x/dump-data"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ base_url: disc.origin || "", app_id: disc.app_id || "", entities: disc.entities || [] }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "discovered-data.zip"; a.click();
+      URL.revokeObjectURL(url);
+      setDumpNote("dump downloaded");
+    } catch (e) {
+      setDumpNote(String(e).replace(/^\d+: /, ""));
+    } finally {
+      setDumpBusy(false);
+    }
+  };
 
   const decide = async (id: string, approve: boolean) => {
     try {
@@ -242,6 +271,14 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
     <>
       {header}
       {error && <div className="panel err mono small" style={{ marginBottom: 14 }}>{error}</div>}
+      {activeId && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
+          <button className="btn-back small" disabled={dumpBusy} onClick={() => void downloadDump()}>
+            {dumpBusy ? "Dumping..." : "Download discovered data"}
+          </button>
+          {dumpNote && <span className="mono small muted">{dumpNote}</span>}
+        </div>
+      )}
       <div className="chat-layout">
         {/* sessions */}
         <div className="panel panel-pad chat-sessions">

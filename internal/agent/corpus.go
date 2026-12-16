@@ -679,6 +679,55 @@ func (c *Corpus) entityVocabulary(cap int) []string {
 	return out
 }
 
+// Discovered returns what the session learned: entity names, the app id
+// (24-hex preferred) and the origin — enough to drive a dump or download.
+func (c *Corpus) Discovered() map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]any{"entities": c.entityVocabularyLocked(20)}
+	if len(c.ids) > 0 {
+		for _, id := range c.ids {
+			if hex24Re.MatchString(id) {
+				out["app_id"] = id
+				break
+			}
+		}
+		if out["app_id"] == nil && len(c.ids) > 0 {
+			out["app_id"] = c.ids[0]
+		}
+	}
+	if len(c.urls) > 0 {
+		out["origin"] = callOriginFromURL(c.urls[0])
+	}
+	return out
+}
+
+// entityVocabularyLocked is entityVocabulary for callers holding c.mu.
+func (c *Corpus) entityVocabularyLocked(cap int) []string {
+	var out []string
+	for _, wf := range c.words {
+		if strings.ToUpper(wf.word[:1]) == wf.word[:1] && !stopWords[strings.ToLower(wf.word)] {
+			out = append(out, wf.word)
+		}
+		if len(out) >= cap {
+			break
+		}
+	}
+	return out
+}
+
+// callOriginFromURL extracts scheme://host from a URL string.
+func callOriginFromURL(u string) string {
+	if i := strings.Index(u, "://"); i > 0 {
+		rest := u[i+3:]
+		if j := strings.IndexAny(rest, "/?#"); j >= 0 {
+			return u[:i+3] + rest[:j]
+		}
+		return u
+	}
+	return ""
+}
+
 // memberFills names members of a collection for an entity-style slot:
 // PascalCase words when the corpus has them (generated clients name entity
 // types in PascalCase), else lowercase words.

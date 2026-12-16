@@ -33,6 +33,18 @@ func (s *Server) registerChat(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/chat/sessions/{id}/messages", s.v2ChatMessages)
 	mux.HandleFunc("POST /api/v2/chat/sessions/{id}/messages", s.v2ChatSend)
 	mux.HandleFunc("POST /api/v2/chat/sessions/{id}/cancel", s.v2ChatCancel)
+	mux.HandleFunc("GET /api/v2/chat/sessions/{id}/discovered", s.v2ChatDiscovered)
+}
+
+// v2ChatDiscovered returns the session's discovered entities, app id and
+// origin — enough to pre-fill a dump request from the chat screen.
+func (s *Server) v2ChatDiscovered(w http.ResponseWriter, r *http.Request) {
+	out := s.chatDiscovered(r.PathValue("id"))
+	if out == nil {
+		writeErr(w, http.StatusNotFound, "session not found or nothing discovered")
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) chat() storage.ChatStore {
@@ -381,6 +393,16 @@ func (s *Server) chatCorpus(sessionID string) *agent.Corpus {
 	c := agent.NewCorpus()
 	s.chatCorpora[sessionID] = c
 	return c
+}
+
+// chatDiscovered returns what the session's corpus discovered: the entity
+// vocabulary, the app id and the origin — enough to pre-fill a dump request.
+func (s *Server) chatDiscovered(sessionID string) map[string]any {
+	c := s.chatCorpus(sessionID)
+	if c == nil {
+		return nil
+	}
+	return c.Discovered()
 }
 
 // chatGrounding renders the workspace + recent scans + findings summary the

@@ -1217,6 +1217,10 @@ export const api = {
       body: JSON.stringify({ enabled }),
     }),
 
+  // Discovered entities from a chat session's fact corpus.
+  chatDiscovered: (sessionID: string) =>
+    req<{ origin?: string; app_id?: string; entities?: string[] }>(`/api/v2/chat/sessions/${sessionID}/discovered`),
+
   // Sandbox posture (docker level): daemon, images, network headroom.
   sandboxPosture: () => req<SandboxPosture>("/api/sandbox/posture"),
   sandboxSetup: () => req<{ building: boolean }>("/api/sandbox/setup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) }),
