@@ -5,7 +5,7 @@ package graph
 // Postgres integration test for the engine graph store. Run against a
 // disposable PostgreSQL database (Phase 0's docker-compose works):
 //
-//	ZERQON_TEST_PG_DSN='postgres://zerqon:zerqon@127.0.0.1:55432/zerqon?sslmode=disable' \
+//	ZERQON_TEST_PG_DSN='postgres://zerqon:zerqon@127.0.0.1:5432/zerqon_test?sslmode=disable' \
 //	go test -tags postgres ./internal/graph -run TestPostgresGraphRoundTrip
 
 import (

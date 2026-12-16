@@ -3,9 +3,10 @@
 package auth
 
 // Postgres integration test for the AES-256-GCM secrets store. Run against a
-// disposable database:
+// DISPOSABLE database (the wrong-key check fails closed on pre-sealed rows,
+// which is correct behavior against a real deployment's engine.secrets):
 //
-//	ZERQON_TEST_PG_DSN='postgres://zerqon:zerqon@127.0.0.1:5432/zerqon?sslmode=disable' \
+//	ZERQON_TEST_PG_DSN='postgres://zerqon:zerqon@127.0.0.1:5432/zerqon_test?sslmode=disable' \
 //	go test -tags postgres ./internal/auth -run TestPostgresSecrets
 import (
 	"context"

@@ -235,7 +235,7 @@ func (q *PostgresQueue) Pending(ctx context.Context, taskID string) ([]core.Inte
 	if _, err := q.RequeueExpired(ctx, time.Now().UTC()); err != nil {
 		return nil, err
 	}
-	qry := `SELECT ` + intentCols + `, NOT ` + claimableSQL + ` AS blocked
+	qry := `SELECT ` + intentCols + `, NOT (` + claimableSQL + `) AS blocked
 FROM engine.intents i WHERE i.task_id = $1
 ORDER BY CASE i.state WHEN 'pending' THEN 0 WHEN 'claimed' THEN 1 ELSE 2 END,
 	i.priority DESC, i.created_at`
