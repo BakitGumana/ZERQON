@@ -146,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV2Retest(mux)
 	s.registerBrowser(mux)
 	s.registerHARImport(mux)
+	s.registerIngest(mux)
 	s.registerRewrites(mux)
 	s.registerSessions(mux)
 	s.registerPlatform(mux)
@@ -300,6 +301,13 @@ func (s *Server) checkOrigin(r *http.Request) error {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return nil // non-browser clients (curl, CLI) may omit it
+	}
+	// The operator's own extension records exchanges for the ingest feed. A
+	// service worker's fetch always carries chrome-extension://<id> as its
+	// origin; a website can never send that origin, so the per-launch token
+	// remains the real gate here.
+	if strings.HasPrefix(origin, "chrome-extension://") {
+		return nil
 	}
 	// accept only when the origin's host:port matches the console's own
 	// Host — anything else is a cross-site request (CSRF/CSWSH)
