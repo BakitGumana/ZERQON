@@ -6,24 +6,39 @@ package web
 // ride the hardened middleware (Origin + token).
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 
-	_ "github.com/IloveSinigang666/zerqon/internal/browserauth"
+	"github.com/IloveSinigang666/zerqon/internal/browserauth"
+	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
 
-// startCapture opens a headed browser window at the login page.
+// startCapture opens a headed browser window at the login page. With
+// task_id set, the window's target-host exchanges are also recorded into
+// the traffic store: the login produces real captured traffic, not just a
+// cookie header.
 func (s *Server) startCapture(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Target   string `json:"target"`
 		LoginURL string `json:"login_url"`
+		TaskID   string `json:"task_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Target) == "" {
 		writeErr(w, http.StatusBadRequest, "need target")
 		return
 	}
-	st, err := s.Captures.Start(strings.TrimSpace(body.Target), strings.TrimSpace(body.LoginURL))
+	var sink browserauth.TrafficSink
+	if deps := s.v2(); deps != nil && deps.Traffic != nil {
+		taskID := strings.TrimSpace(body.TaskID)
+		store := deps.Traffic
+		sink = func(rec *traffic.Record, rawReq, rawResp []byte) {
+			rec.TaskID = taskID
+			_ = store.Put(context.Background(), rec, rawReq, rawResp)
+		}
+	}
+	st, err := s.Captures.StartWithSink(strings.TrimSpace(body.Target), strings.TrimSpace(body.LoginURL), sink)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

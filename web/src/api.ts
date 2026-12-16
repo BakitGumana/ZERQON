@@ -1159,11 +1159,11 @@ export const api = {
   // browser-assisted session capture (Session 8b): for Google/SSO/OAuth
   // logins - open a real browser window, the operator completes the login,
   // the console harvests the session cookies
-  captureStart: (target: string, loginUrl?: string) =>
+  captureStart: (target: string, loginUrl?: string, taskID?: string) =>
     req<{ status: string; target_host: string; cookie_count: number; user_agent?: string }>("/api/auth/capture", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target, login_url: loginUrl || "" }),
+      body: JSON.stringify({ target, login_url: loginUrl || "", task_id: taskID || "" }),
     }),
   captureStatus: () => req<{ status: string; target_host?: string; cookie_count: number; user_agent?: string }>("/api/auth/capture"),
   captureFinish: () =>

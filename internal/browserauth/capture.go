@@ -23,6 +23,15 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
 )
 
+// enableNetworkAction switches on the Network domain so the login window's
+// exchanges reach the recorder.
+func enableNetworkAction() chromedp.Action[chromedp.Void] {
+	return func(ctx context.Context, _ *chromedp.Target) (chromedp.Void, error) {
+		_, err := chromedp.Call(ctx, network.Enable, network.EnableParams{})
+		return chromedp.Void{}, err
+	}
+}
+
 // pollEvery is how often the open browser's cookies are sampled while
 // the operator logs in — the console shows a live cookie count.
 const pollEvery = 2 * time.Second
@@ -96,6 +105,13 @@ func allocatorOptions(execPath string) []chromedp.ExecAllocatorOption {
 // Start opens a visible browser window at the login page and begins
 // sampling cookies scoped to the target's host.
 func (m *Manager) Start(target, loginURL string) (Status, error) {
+	return m.StartWithSink(target, loginURL, nil)
+}
+
+// StartWithSink is Start with a network recorder: while the operator logs
+// in, every exchange for the target's host lands in the traffic store
+// through sink, attributed to taskID.
+func (m *Manager) StartWithSink(target, loginURL string, sink TrafficSink) (Status, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.active != nil && m.active.status == "open" {
@@ -128,8 +144,34 @@ func (m *Manager) Start(target, loginURL string) (Status, error) {
 		}
 	}
 
+	// Network recording rides the login window: enable the domain before
+	// navigation so the login POST and its redirects are all captured.
+	steps := []chromedp.Action[chromedp.Void]{chromedp.Navigate(loginURL)}
+	if sink != nil {
+		steps = append([]chromedp.Action[chromedp.Void]{enableNetworkAction()}, steps...)
+		collector := newNetCollector(host, sink)
+		bodies := make(chan network.RequestID, 256)
+		go func() {
+			// Listen runs until the context is cancelled; events feed the
+			// collector and finished requests queue for their body fetch.
+			_ = chromedp.Listen(ctx, func(ev any) {
+				if id, ok := collector.handleEvent(ev); ok {
+					select {
+					case bodies <- id:
+					default: // a flooded buffer drops the body, not the record
+					}
+				}
+			})
+		}()
+		go func() {
+			for id := range bodies {
+				collector.emitWithBody(ctx, id)
+			}
+		}()
+	}
+
 	// navigate to the login page (headed window appears on the operator's screen)
-	if _, err := chromedp.Run(ctx, chromedp.Navigate(loginURL)); err != nil {
+	if err := chromedp.Do(ctx, steps...); err != nil {
 		c.teardown()
 		return Status{}, fmt.Errorf("browser window failed: %w", err)
 	}
