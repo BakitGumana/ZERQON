@@ -154,9 +154,9 @@ func chatToolCatalog(reg *tools.Registry) string {
 	return string(filtered)
 }
 
-// ChatPromptVersion pins the chat prompt contract (v2: the shaped recon
-// tool guidance and their native descriptions).
-const ChatPromptVersion = 2
+// ChatPromptVersion pins the chat prompt contract (v3: the heavy-tier
+// guidance and descriptions).
+const ChatPromptVersion = 3
 
 // reconToolGuidance teaches the shaped recon tools' usage pattern: JSON out,
 // no bash re-wrapping, and the chain order that converges fastest.
@@ -171,6 +171,12 @@ DISCOVERY TOOLS (shaped, JSON out; state-changing ones ask the operator first):
 - sploit_search {query}: LOCAL ExploitDB, offline, instant - search it before assuming anything. jwt_tool {token}: decode a JWT offline.
 - xss_scan and sqli INJECT PAYLOADS into the target: each call waits for an approval card; run them only on parameters you have reason to test, and say so in your answer.
 - nikto and wpscan are LOUD: the target can tell it is being scanned. Use them when the operator's scope is explicit.
+
+HEAVY TIER (only when registered - the operator selected the heavy worker image; EVERY call waits for an approval card):
+- msf_run runs ONE metasploit module non-interactively (slow start; give it time). nxc_sweep sweeps hosts over smb/ssh/winrm/... impacket runs one script (secretsdump.py, GetNPUsers.py, ...). winrm_shell runs one PowerShell command.
+- hydra_spray can LOCK ACCOUNTS: only on the operator's explicit instruction. hash_lookup shows what is already cracked - it never cracks. msf_venom writes a payload to /task.
+- responder cannot run here (raw sockets need root): do not retry it - say it is unavailable in this sandbox.
+- No interactive sessions exist: every call is one command in, output out. State plainly in your answer what you ran and what the operator must approve next.
 
 `
 
@@ -384,6 +390,17 @@ var chatToolDescriptions = map[string]string{
 	"wpscan":        "WordPress scan. Args {\"url\":\"https://...\"}. LOUD and WordPress-only.",
 	"sploit_search": "Search the LOCAL ExploitDB index (offline, instant). Args {\"query\":\"nginx 1.24\"}. Search before assuming anything.",
 	"jwt_tool":      "Decode and inspect a JWT (offline). Args {\"token\":\"eyJ...\"}.",
+
+	"msf_run":     "Run ONE metasploit module non-interactively. Args {\"module\":\"exploit/...\",\"options\":{\"RHOSTS\":\"...\"}}. Slow start - wait for the result. Ask-gated.",
+	"msf_venom":   "Generate a payload to /task. Args {\"payload\":\"...\",\"format\":\"exe\",\"lhost\":\"...\",\"lport\":4444,\"out\":\"p.exe\"}. Ask-gated.",
+	"nxc_sweep":   "netexec sweep across up to 20 hosts (smb/ssh/winrm/mssql/...). Args {\"protocol\":\"smb\",\"hosts\":[...],\"username\":...,\"password\":...}. Credentials appear in the transcript. Ask-gated.",
+	"impacket":    "Run ONE impacket script (secretsdump.py, GetNPUsers.py, wmiexec.py, ...). Args {\"script\":\"secretsdump.py\",\"args\":[...]}. Ask-gated.",
+	"winrm_shell": "One PowerShell command over WinRM (evil-winrm). Args {\"host\":...,\"username\":...,\"password\":...,\"command\":\"whoami\"}. No interactive sessions. Ask-gated.",
+	"hydra_spray": "Credential spray (hydra, 4 threads). Args {\"target\":...,\"service\":\"ssh\",\"username\":...,\"pass_file\":\"/task/pw.txt\"}. CAN LOCK ACCOUNTS - only on the operator's explicit instruction. Ask-gated.",
+	"hash_lookup": "Show already-cracked hashes (john --show, offline). Args {\"hashes\":[...]}. NEVER cracks - cracking is an explicit operator-approved bash step.",
+	"mitm_flow":   "Replay/analyze captured mitmproxy flows offline. Args {\"flows_file\":\"/task/c.flows\",\"script\":\"/task/a.py\"}. Ask-gated.",
+	"pivot":       "Tunnel into an internal network (chisel or ligolo-ng). Args {\"tool\":\"chisel\",\"args\":[...]}. Ask-gated.",
+	"responder":   "LLMNR poisoning. REQUIRES root/raw sockets - the sandbox refuses it; say it is unavailable instead of retrying. Ask-gated.",
 }
 
 func (c *ChatAgent) nativeToolSpecs() []llmpool.ToolSpec {
