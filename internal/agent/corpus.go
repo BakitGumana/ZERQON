@@ -492,13 +492,14 @@ func (c *Corpus) candidatesFor(t urlTemplate, origin string) []string {
 		add(fmt.Sprintf("GET %s  [base path guess: /api]", joinOrigin(origin, "/api/"+strings.Join(base, "/"))))
 	}
 	// Member enumeration: the last multi-value slot lists the corpus's
-	// names for that collection.
+	// names for that collection, with the discrimination rule attached -
+	// a miss on one name is a WRONG NAME, never a closed API.
 	for si := len(segs) - 1; si >= 0; si-- {
 		if strings.Contains(segs[si], "${") && len(slots[si].vals) > 1 {
 			for _, v := range slots[si].vals[1:] {
 				variant := append([]string(nil), base...)
 				variant[si] = v
-				add(fmt.Sprintf("GET %s  [member of %s]", joinOrigin(origin, "/"+strings.Join(variant, "/")), segs[si]))
+				add(fmt.Sprintf("GET %s  [member of %s: a 401 = gated route, \"not found\" = wrong name - either way enumerate the next name]", joinOrigin(origin, "/"+strings.Join(variant, "/")), segs[si]))
 			}
 			break
 		}
