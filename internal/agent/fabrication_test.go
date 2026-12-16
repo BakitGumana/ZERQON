@@ -80,6 +80,16 @@ The response contains an array of user objects with 3 user records:
 	}
 }
 
+// A URL cited inside a code fence (trailing backtick) must still match the
+// evidence: the fence is not part of the URL.
+func TestFabricatedClaimsToleratesFencePunctuation(t *testing.T) {
+	evidence := "auto-probe GET https://t.example/ -> 200 (10478 bytes): SPA shell"
+	ans := "The endpoint https://t.example/` returned the shell."
+	if claims := fabricatedClaims(ans, evidence); len(claims) != 0 {
+		t.Fatalf("fence-adjacent URL flagged: %v", claims)
+	}
+}
+
 func TestFabricatedClaimsDeduplicatesAndCaps(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("We extracted the following:\n")

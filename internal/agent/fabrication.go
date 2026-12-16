@@ -79,6 +79,9 @@ func fabricatedClaims(ans, evidence string) []string {
 			continue // proposing the next URL is the useful behavior
 		}
 		for _, m := range absURLRe.FindAllString(line, -1) {
+			// Trailing fence/punctuation is not part of the URL: a code
+			// fence backtick after a URL must not break the evidence match.
+			m = strings.TrimRight(m, "`'\".,;:)")
 			if u, err := url.Parse(m); err == nil && u.Path != "" && u.Path != "/" {
 				if !strings.Contains(lowerEvidence, strings.ToLower(m)) {
 					add("endpoint " + m)

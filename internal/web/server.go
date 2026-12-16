@@ -157,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerHARImport(mux)
 	s.registerIngest(mux)
 	s.registerSandbox(mux)
+	s.registerDumpData(mux)
 	s.registerRewrites(mux)
 	s.registerSessions(mux)
 	s.registerPlatform(mux)

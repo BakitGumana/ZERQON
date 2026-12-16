@@ -1,6 +1,71 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, authedURL, type Category, type EgressView, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
 
+// Entity dump: the download form for the exposed-endpoint data.
+function DumpEntitiesDialog(props: { taskId: string; onClose: () => void }) {
+  const [baseUrl, setBaseUrl] = useState("");
+  const [appId, setAppId] = useState("");
+  const [entities, setEntities] = useState("Student,Section,Program,Department,Venue,Event,EventSession,AttendanceLog");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const dump = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      const entityList = entities.split(",").map((e) => e.trim()).filter(Boolean);
+      const res = await fetch(authedURL(`/api/v2/tasks/${props.taskId}/dump-data`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ base_url: baseUrl.trim(), app_id: appId.trim(), entities: entityList }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "scrubbed-target-dump.zip";
+      a.click();
+      URL.revokeObjectURL(url);
+      props.onClose();
+    } catch (e) {
+      setErr(String(e).replace(/^\d+: /, ""));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel panel-pad" style={{ marginTop: 12, border: "1px solid var(--line)" }}>
+      <h4 style={{ margin: "0 0 8px" }}>Dump exposed entities</h4>
+      <p className="muted small" style={{ margin: "0 0 8px" }}>
+        Paginates every entity server-side and downloads a zip with JSON + CSV per table plus a manifest.
+      </p>
+      <div className="form-2" style={{ alignItems: "end" }}>
+        <label className="set-card-label">
+          Base URL
+          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://target.example" />
+        </label>
+        <label className="set-card-label">
+          App ID
+          <input value={appId} onChange={(e) => setAppId(e.target.value)} placeholder="24-char hex from the page source" />
+        </label>
+      </div>
+      <label className="set-card-label" style={{ marginTop: 8 }}>
+        Entities <span className="muted">(comma-separated, PascalCase singular)</span>
+        <input value={entities} onChange={(e) => setEntities(e.target.value)} />
+      </label>
+      {err && <p className="err mono small">{err}</p>}
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <button className="btn-primary" disabled={busy || !baseUrl.trim() || !appId.trim()} onClick={() => void dump()}>
+          {busy ? "Dumping..." : "Download dump"}
+        </button>
+        <button className="btn-back" disabled={busy} onClick={props.onClose}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
 // The Autonomous screen (phase 7): the v2 engine's task queue and its read
 // surface - overview counts, worker traces, findings and captured traffic.
 // It polls; the engine itself is event-driven server-side.
@@ -110,6 +175,7 @@ function statusTone(status: string): string {
 }
 
 export function AutonomousScreen() {
+  const [dumpOpen, setDumpOpen] = useState(false);
   const [tasks, setTasks] = useState<V2Task[]>([]);
   const [selected, setSelected] = useState<string>("");
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -668,8 +734,18 @@ export function AutonomousScreen() {
                 Turbo {run.turbo_on ? "on" : "off"}
               </button>
             )}
+            <button
+              className="btn-back"
+              title="Download the exposed entity data as JSON + CSV"
+              onClick={() => setDumpOpen(true)}
+            >
+              Dump data
+            </button>
           </div>
         </div>
+      )}
+      {dumpOpen && selected && (
+        <DumpEntitiesDialog taskId={selected} onClose={() => setDumpOpen(false)} />
       )}
       {!campaignShown && (
         <div className="panel panel-pad">
