@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -219,12 +220,26 @@ func (s *Server) v2Traces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := atoiDefault(r.URL.Query().Get("limit"), 50)
-	traces, err := deps.Graph.Traces(r.Context(), r.PathValue("id"), limit)
+	if limit > 500 {
+		limit = 500
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	var (
+		traces []core.Trace
+		err    error
+	)
+	if q == "" {
+		traces, err = deps.Graph.Traces(r.Context(), r.PathValue("id"), limit)
+	} else {
+		// Same substring index the workers query through
+		// search_all_worker_traces: role/kind/tool/payload.
+		traces, err = deps.Graph.SearchTraces(r.Context(), r.PathValue("id"), q, limit)
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"traces": traces})
+	writeJSON(w, http.StatusOK, map[string]any{"traces": traces, "q": q})
 }
 
 // v2Findings returns the task's v2 findings.

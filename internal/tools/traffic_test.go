@@ -237,8 +237,51 @@ func TestWorkerTraceMemory(t *testing.T) {
 		t.Fatalf("peer search: %s", res.Output)
 	}
 
+	// Credentials that rode a trace payload never reach a peer verbatim: the
+	// trace index is shared, so a cookie or token would leak campaign-wide.
+	must(g.AddTrace(ctx, &core.Trace{TaskID: "task-1", IntentID: "i3", Step: 1, Role: "worker", Kind: "http",
+		Tool:    "http",
+		Payload: []byte(`{"headers":{"Cookie":"sid=s3cr3t-cookie; csrf=zz9"},"url":"https://t.test/api?token=t0p-s3cr3t&x=1","authorization":"Bearer abc.def.ghi"}`)}))
+	res, err = (SearchWorkerTraces{}).Run(ctx, env2, json.RawMessage(`{"query":"token"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(res.Output)
+	for _, secret := range []string{"s3cr3t-cookie", "zz9", "t0p-s3cr3t", "abc.def.ghi"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("trace output leaked %q: %s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "redacted") {
+		t.Fatalf("trace output has no redaction marker: %s", out)
+	}
+
 	// No graph wired = honest refusal, not a panic.
 	if _, err := (SearchWorkerTraces{}).Run(ctx, &Env{TaskID: "task-1"}, json.RawMessage(`{"query":"x"}`)); err == nil {
 		t.Fatal("search without graph must refuse")
+	}
+}
+
+func TestRedactTraceText(t *testing.T) {
+	cases := []struct {
+		in      string
+		secrets []string
+	}{
+		{`{"authorization":"Bearer abc.def.ghi"}`, []string{"abc.def.ghi"}},
+		{`Cookie: sid=s3cr3t; other=zzz`, []string{"s3cr3t", "zzz"}},
+		{`GET /x?api_key=SECRET&y=1`, []string{"SECRET"}},
+		{`{"password":"hunter2","x":1}`, []string{"hunter2"}},
+		{`nothing secret here`, nil},
+	}
+	for _, c := range cases {
+		out := redactTraceText(c.in)
+		for _, s := range c.secrets {
+			if strings.Contains(out, s) {
+				t.Errorf("redact(%q) leaked %q: %s", c.in, s, out)
+			}
+		}
+	}
+	if out := redactTraceText(`nothing secret here`); out != "nothing secret here" {
+		t.Errorf("plain text was rewritten: %q", out)
 	}
 }

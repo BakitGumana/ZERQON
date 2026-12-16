@@ -99,6 +99,10 @@ export function AutonomousScreen() {
   const [selected, setSelected] = useState<string>("");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [traces, setTraces] = useState<Trace[]>([]);
+  // Server-side trace search: null = the latest traces, an array = the hits
+  // for the current query (the list is capped at 100 rows per request).
+  const [traceQuery, setTraceQuery] = useState("");
+  const [traceHits, setTraceHits] = useState<Trace[] | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [retesting, setRetesting] = useState("");
   const [retestNote, setRetestNote] = useState<Record<string, string>>({});
@@ -144,6 +148,8 @@ export function AutonomousScreen() {
         if (selected !== "") setSelected("");
         setOverview(null);
         setTraces([]);
+        setTraceHits(null);
+        setTraceQuery("");
         setFindings([]);
         setTraffic([]);
         setRun(null);
@@ -154,6 +160,8 @@ export function AutonomousScreen() {
         // new selection, even for the moment before the fetches resolve
         setOverview(null);
         setTraces([]);
+        setTraceHits(null);
+        setTraceQuery("");
         setFindings([]);
         setTraffic([]);
         setRun(null);
@@ -186,6 +194,28 @@ export function AutonomousScreen() {
     const t = setInterval(() => void refresh(), 2000);
     return () => clearInterval(t);
   }, [refresh]);
+
+  // Trace search (reference parity): the same index the workers query through
+  // search_all_worker_traces, exposed to the operator. Substring match over
+  // role/kind/tool/payload, capped at 100 rows server-side.
+  const searchTraces = async (term: string) => {
+    const q = term.trim();
+    if (!selected) return;
+    if (q === "") {
+      setTraceHits(null);
+      return;
+    }
+    try {
+      const r = await v2<{ traces: Trace[] }>(
+        `tasks/${selected}/traces?limit=100&q=${encodeURIComponent(q)}`,
+      );
+      setTraceHits(r.traces ?? []);
+    } catch (e) {
+      setError(String(e));
+      setTraceHits([]);
+    }
+  };
+  const shownTraces = traceHits ?? traces;
 
   const create = async () => {
     setError("");
@@ -638,10 +668,29 @@ export function AutonomousScreen() {
               <div className="panel-head-bar">
                 <div className="panel-head">
                   <h3>Worker traces</h3>
-                  <span className="mono muted small">{traces.length}</span>
+                  <span className="mono muted small">
+                    {traceHits ? `${traceHits.length} hit${traceHits.length === 1 ? "" : "s"}` : traces.length}
+                  </span>
                 </div>
+                <form
+                  style={{ display: "flex", gap: 6, alignItems: "center" }}
+                  onSubmit={(e) => { e.preventDefault(); void searchTraces(traceQuery); }}
+                >
+                  <input
+                    type="search"
+                    placeholder="search traces"
+                    value={traceQuery}
+                    onChange={(e) => {
+                      setTraceQuery(e.target.value);
+                      if (e.target.value.trim() === "") setTraceHits(null);
+                    }}
+                    style={{ width: 180 }}
+                    aria-label="search worker traces"
+                  />
+                  <button className="btn-secondary" type="submit">Search</button>
+                </form>
               </div>
-              {traces.map((t) => (
+              {shownTraces.map((t) => (
                 <div key={t.id} className="intel-row">
                   <div className="intel-main">
                     <span className="mono small muted">{t.role}</span>
@@ -655,7 +704,11 @@ export function AutonomousScreen() {
                   )}
                 </div>
               ))}
-              {traces.length === 0 && <p className="empty-note pane-empty">No traces yet.</p>}
+              {shownTraces.length === 0 && (
+                <p className="empty-note pane-empty">
+                  {traceHits ? `No trace matches "${traceQuery.trim()}".` : "No traces yet."}
+                </p>
+              )}
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>

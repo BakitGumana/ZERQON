@@ -129,6 +129,15 @@ func TestV2TaskLifecycleOverAPI(t *testing.T) {
 	if res.StatusCode != http.StatusOK || len(traces) != 1 {
 		t.Fatalf("traces = %d %v", res.StatusCode, out)
 	}
+	// Trace search is the same substring index the workers use.
+	res, out = v2Request(t, srv, http.MethodGet, "/api/v2/tasks/"+id+"/traces?q=200", nil)
+	if hits, _ := out["traces"].([]any); res.StatusCode != http.StatusOK || len(hits) != 1 {
+		t.Fatalf("trace search = %d %v", res.StatusCode, out)
+	}
+	res, out = v2Request(t, srv, http.MethodGet, "/api/v2/tasks/"+id+"/traces?q=no-such-thing", nil)
+	if hits, _ := out["traces"].([]any); res.StatusCode != http.StatusOK || len(hits) != 0 {
+		t.Fatalf("trace search miss = %d %v", res.StatusCode, out)
+	}
 	res, out = v2Request(t, srv, http.MethodGet, "/api/v2/tasks/"+id+"/traffic", nil)
 	rows, _ := out["traffic"].([]any)
 	if len(rows) != 1 {

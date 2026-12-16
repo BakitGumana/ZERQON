@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -694,11 +695,71 @@ func (t SearchWorkerTraces) Run(ctx context.Context, env *Env, raw json.RawMessa
 	return &Result{Summary: summary, Output: []byte(renderTraces(hits))}, nil
 }
 
+// traceSecrets masks credential values in peer trace excerpts. A trace
+// payload records the exact arguments and results a worker saw, so a session
+// cookie or bearer token can reach every other worker through
+// list_worker_traces; the console renders the same traces. Redaction here is
+// best-effort pattern matching over the excerpt, never a substitute for not
+// logging secrets in the first place.
+var traceSecrets = []*regexp.Regexp{
+	// JSON-ish keys: "cookie":"...", "authorization":"Bearer ..."
+	regexp.MustCompile(`(?i)"(authorization|cookie|set-cookie|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret)"\s*:\s*"[^"]*"`),
+	// Raw header lines: Cookie: a=b; c=d
+	regexp.MustCompile(`(?i)\b(authorization|cookie|set-cookie|x-api-key)\s*:\s*[^\r\n]+`),
+	// Credential query parameters: ?token=..., &api_key=...
+	regexp.MustCompile(`(?i)([?&](?:token|access_token|api_key|apikey|password|secret)=)[^&\s"'#]+`),
+	// Bearer headers embedded in free text.
+	regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/-]{8,}=*`),
+}
+
+func redactTraceText(s string) string {
+	for i, re := range traceSecrets {
+		switch i {
+		case 0:
+			s = re.ReplaceAllStringFunc(s, func(m string) string {
+				colon := strings.Index(m, ":")
+				if colon < 0 {
+					return m
+				}
+				return m[:colon] + `: "<redacted>"`
+			})
+		case 1:
+			s = re.ReplaceAllStringFunc(s, func(m string) string {
+				colon := strings.Index(m, ":")
+				if colon < 0 {
+					return m
+				}
+				return m[:colon] + ": <redacted>"
+			})
+		case 2:
+			s = re.ReplaceAllString(s, "${1}<redacted>")
+		default:
+			s = re.ReplaceAllString(s, "Bearer <redacted>")
+		}
+	}
+	return s
+}
+
+// traceRenderCap bounds one trace tool answer. The tools already cap the row
+// count; this caps bytes, so 200 rows of wide payloads cannot crowd the
+// model's window out of the actual task.
+const traceRenderCap = 32_000
+
 func renderTraces(traces []core.Trace) string {
 	var b strings.Builder
+	shown := 0
 	for _, tr := range traces {
-		fmt.Fprintf(&b, "%s  %s/%s step=%d %s %s  %s\n",
-			shortID(tr.ID), tr.Role, tr.Kind, tr.Step, tr.Tool, truncate(string(tr.Payload), 200), tr.CreatedAt.Format(time.RFC3339))
+		line := fmt.Sprintf("%s  %s/%s step=%d %s %s  %s\n",
+			shortID(tr.ID), tr.Role, tr.Kind, tr.Step, tr.Tool,
+			redactTraceText(truncate(string(tr.Payload), 200)), tr.CreatedAt.Format(time.RFC3339))
+		if b.Len()+len(line) > traceRenderCap {
+			break
+		}
+		b.WriteString(line)
+		shown++
+	}
+	if shown < len(traces) {
+		fmt.Fprintf(&b, "… %d more trace(s) hidden by the output cap\n", len(traces)-shown)
 	}
 	return b.String()
 }
