@@ -92,7 +92,10 @@ type ChatAgent struct {
 
 const (
 	chatDefaultMaxHistory = 24
-	chatMaxTokens         = 1536
+	// chatMaxTokens: 1536 cut long markdown answers mid-sentence (the
+	// operator saw truncated findings with tables sheared in half); 3072
+	// fits a full structured report on any local model.
+	chatMaxTokens = 3072
 	// chatToolResultChars is how much of one tool result the model sees. The
 	// untrusted-data framing alone is ~250 chars, so the old 400-char cap left
 	// almost no evidence: a multi-MB openapi dump reached the model as little
@@ -167,7 +170,10 @@ Act, do not announce. If the task needs a lookup or a request, emit the
 tool-call JSON object in this turn and wait for its result. Never reply with
 "I'll fetch it now", "Running the request now" or any promise of future work:
 the operator only sees your final answer, not your plans. Use the http tool
-for web requests instead of bash/curl. Path templates like {app_id} in a
+for web requests instead of bash/curl. Formatting: markdown tables must be
+real multi-line tables (header row, |---| separator, one row per line) -
+never a whole table on one line; keep answers under roughly 600 words
+unless the operator asks for more. Path templates like {app_id} in a
 schema are placeholders, not values: never guess an id or example value —
 fetch the target's pages or JavaScript source (with http) and take the real
 value from there before calling an endpoint that needs one. Copy ids
@@ -287,7 +293,10 @@ impossible over this client; those belong to the scan modules.
 
 Act, do not announce. Use the tools to do the work in this turn. To read a
 page's source, inline scripts or embedded ids, use the http tool (plain-text
-extractors strip scripts and tags). Never invent
+extractors strip scripts and tags). Formatting: markdown tables must be real
+multi-line tables (header row, |---| separator, one row per line), never a
+whole table on one line; keep answers under roughly 600 words unless the
+operator asks for more. Never invent
 ids, responses, user rows or results: copy ids character-for-character from a
 live tool result (page sources often carry them in favicon/logo URLs, meta
 tags or inline scripts). An id that never appeared in a live tool result is

@@ -48,7 +48,9 @@ export function Md({ text }: { text: string }) {
     items = [];
   };
 
+  let skipTo = -1;
   lines.forEach((raw, li) => {
+    if (li < skipTo) return; // lines consumed by a table above
     const bullet = raw.match(/^\s*[-*]\s+(.*)$/);
     const num = raw.match(/^\s*\d+[.)]\s+(.*)$/);
     if (bullet) {
@@ -63,6 +65,34 @@ export function Md({ text }: { text: string }) {
       items.push(inline(num[1], `l${li}`));
       return;
     }
+    // Markdown pipe tables: a header row whose next line is a |---|
+    // separator opens a table; body rows follow until a non-row line.
+    const headerCells = splitTableRow(raw);
+    if (headerCells.length >= 2 && li + 1 < lines.length && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[li + 1]) && lines[li + 1].includes("-")) {
+      flush();
+      const rows: string[][] = [];
+      let j = li + 2;
+      while (j < lines.length) {
+        const rowCells = splitTableRow(lines[j]);
+        if (rowCells.length === 0) break;
+        rows.push(rowCells);
+        j++;
+      }
+      blocks.push(
+        <table key={`t${li}`}>
+          <thead>
+            <tr>{headerCells.map((h, i) => <th key={`h${i}`}>{inline(h, `th${li}-${i}`)}</th>)}</tr>
+          </thead>
+          <tbody>
+            {rows.map((r, ri) => (
+              <tr key={`r${ri}`}>{r.map((cell, ci) => <td key={`c${ci}`}>{inline(cell, `td${li}-${ri}-${ci}`)}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>,
+      );
+      skipTo = j; // the table consumed these lines
+      return;
+    }
     flush();
     if (raw.trim() === "") return;
     blocks.push(<p key={`p${li}`}>{inline(raw, `p${li}`)}</p>);
@@ -70,4 +100,17 @@ export function Md({ text }: { text: string }) {
   flush();
 
   return <div className="chat-md">{blocks}</div>;
+}
+
+// splitTableRow parses one markdown table row into cells ("| a | b |" and
+// "a | b" both work); empty when the line is not a row (including the
+// |---| separator, which never renders as cells).
+function splitTableRow(line: string): string[] {
+  const t = line.trim();
+  if (!t.includes("|")) return [];
+  const stripped = t.startsWith("|") ? t.slice(1) : t;
+  const body = stripped.endsWith("|") ? stripped.slice(0, -1) : stripped;
+  const cells = body.split("|").map((c) => c.trim());
+  if (cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c))) return [];
+  return cells;
 }
