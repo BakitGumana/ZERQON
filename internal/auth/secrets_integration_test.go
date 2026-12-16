@@ -39,11 +39,20 @@ func TestPostgresSecrets(t *testing.T) {
 	if err := migrate.Apply(ctx, db, dbschema.Migrations, "migrations"); err != nil {
 		t.Fatalf("migrations: %v", err)
 	}
-	// Disposable-DB contract: a previous run's sealed rows would trip the
-	// wrong-key startup check below, so the test starts from an empty table.
-	if _, err := db.ExecContext(ctx, `DELETE FROM engine.secrets`); err != nil {
-		t.Fatalf("clear secrets: %v", err)
+	// Disposable-DB contract, enforced: this test SEALS rows (and its
+	// wrong-key check fails closed on pre-sealed data). A real deployment's
+	// engine.secrets holds the operator's LLM key seal - overwriting it
+	// would break their console on the next launch. Refuse instead.
+	var existing int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM engine.secrets`).Scan(&existing); err != nil {
+		t.Fatalf("count secrets: %v", err)
 	}
+	if existing != 0 {
+		t.Skipf("engine.secrets holds %d row(s) - not a disposable database, refusing to touch it", existing)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, `DELETE FROM engine.secrets`)
+	})
 
 	dir := t.TempDir()
 	key, err := LoadOrCreateKey(dir)
