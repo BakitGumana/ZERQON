@@ -33,6 +33,7 @@ type urlTemplate struct {
 	Method     string // the template's own method ("" = unknown)
 	Raw        string // /api/app-logs/${appId}/log-user-in-app/${pageName}
 	Slots      []string
+	Source     string // "" = page source, "spec" = OpenAPI path key
 	harvestIdx int
 }
 
@@ -78,6 +79,12 @@ var (
 	// (getPageNameFromPath(path) || "home"): a slot's own fallback value is
 	// the best fill for that slot.
 	defaultLiteralRe = regexpMustCompile(`\|\|\s*"([a-z][a-z0-9_\-]{1,30})"`)
+
+	// specPathRe harvests OpenAPI path keys
+	// ("/api/apps/{app_id}/entities/User"): the REAL route inventory of the
+	// target, with {param} placeholders (converted to ${param} slots).
+	specPathRe = regexpMustCompile("\"(/[^\"\\n]*\\{[A-Za-z_][A-Za-z0-9_]*\\}[^\"\\n]*)\"\\s*:\\s*\\{")
+	specBrace  = regexpMustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
 	// fetchTemplateRe captures placeholder-bearing URL strings handed to the
 	// common JS request primitives. Syntax of the web, nothing else.
@@ -125,6 +132,20 @@ func (c *sessionCorpus) harvest(out string) bool {
 	idx := c.harvCount
 	c.harvCount++
 	newFacts := false
+
+	// A spec document's EXAMPLE values (ids, emails, sample rows) are
+	// placeholders - harvesting them would poison the corpus with the exact
+	// invented ids the id guard exists to catch. Only the PATHS are real,
+	// and they are the target's full route inventory.
+	if looksLikeAPISpec(out) {
+		for _, m := range specPathRe.FindAllStringSubmatch(out, -1) {
+			raw := specBrace.ReplaceAllString(m[1], "$${$1}")
+			if c.addTemplate(raw, "", idx, "spec") {
+				newFacts = true
+			}
+		}
+		return newFacts
+	}
 
 	for _, id := range findAll(hex24Re, out) {
 		if !containsStr(c.ids, id) {
@@ -201,7 +222,7 @@ func (c *sessionCorpus) seenTemplate(raw string) bool {
 // must carry at least one placeholder and one static path segment of 4+
 // characters (CSS/interpolation noise has neither). A leading ${...}
 // base-URL variable is stripped; the remainder starts at its first "/".
-func (c *sessionCorpus) addTemplate(raw, method string, idx int) bool {
+func (c *sessionCorpus) addTemplate(raw, method string, idx int, source ...string) bool {
 	raw = strings.TrimSpace(raw)
 	if !strings.Contains(raw, "${") || !strings.Contains(raw, "/") {
 		return false
@@ -232,7 +253,11 @@ func (c *sessionCorpus) addTemplate(raw, method string, idx int) bool {
 	for _, s := range slotRe.FindAllStringSubmatch(raw, -1) {
 		slots = append(slots, s[1])
 	}
-	c.templates = append(c.templates, urlTemplate{Method: method, Raw: raw, Slots: slots, harvestIdx: idx})
+	src := ""
+	if len(source) > 0 {
+		src = source[0]
+	}
+	c.templates = append(c.templates, urlTemplate{Method: method, Raw: raw, Slots: slots, Source: src, harvestIdx: idx})
 	return true
 }
 
@@ -453,13 +478,17 @@ func (c *sessionCorpus) candidatesFor(t urlTemplate, origin string) []string {
 		}
 	}
 	baseURL := joinOrigin(origin, "/"+strings.Join(base, "/"))
-	add(fmt.Sprintf("GET %s  [%s]", baseURL, "template filled from this output"))
+	label := "template filled from this output"
+	if t.Source == "spec" {
+		label = "path from the API spec; the spec's example ids are placeholders - this fill uses the observed id"
+	}
+	add(fmt.Sprintf("GET %s  [%s]", baseURL, label))
 	if t.Method != "" && t.Method != "GET" {
 		add(fmt.Sprintf("%s %s  [the template's own method; probe with GET first]", t.Method, baseURL))
 	}
 	// API base-path guess: bundles often build paths against a client base
 	// that already includes /api; propose both, the model verifies.
-	if !strings.HasPrefix(t.Raw, "/api/") && strings.HasPrefix(t.Raw, "/") {
+	if !strings.HasPrefix(t.Raw, "/api/") && strings.HasPrefix(t.Raw, "/") && t.Source != "spec" {
 		add(fmt.Sprintf("GET %s  [base path guess: /api]", joinOrigin(origin, "/api/"+strings.Join(base, "/"))))
 	}
 	// Member enumeration: the last multi-value slot lists the corpus's

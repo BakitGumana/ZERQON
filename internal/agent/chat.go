@@ -420,13 +420,10 @@ func answerToolText(raw json.RawMessage) string {
 // appeared in a live page/tool result (invented or taken from an API schema
 // example), or it tries to answer from an API schema alone as if the schema
 // were live data. Returns "" when the answer may be shown.
-func chatAnswerGuard(answer, known string, lastSpec bool) string {
+func chatAnswerGuard(answer, known string) string {
 	var parts []string
 	if bad := unverifiedHexIDs(answer, known); len(bad) > 0 {
-		parts = append(parts, "That answer cites 24-hex id(s) "+strings.Join(bad, ", ")+" that never appeared in any live page, live tool result or operator message — they were invented or copied from an API schema example.")
-	}
-	if lastSpec {
-		parts = append(parts, "Your last tool result was only an API schema/spec (OpenAPI/Swagger). A schema is documentation, not live evidence: its sample rows, fields and ids are examples/placeholders, never data the target returned.")
+		parts = append(parts, "That answer cites 24-hex id(s) "+strings.Join(bad, ", ")+" that never appeared in any live page, live tool result or operator message - they were invented or copied from an API schema example.")
 	}
 	if len(parts) == 0 {
 		return ""
@@ -504,7 +501,6 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 	stuck, toolTurns, finalTries, announceNudges, answerNudges := 0, 0, 0, 0, 0
 	fabricationNudged, gateDTries, malformedNudges := 0, 0, 0
 	finalMode := false
-	lastSpec := false
 	const maxStuck, maxFinalTries, maxNudges, maxAnswerNudges = 3, 2, 2, 1
 	const maxGateDTries = 2
 
@@ -578,7 +574,7 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 					llmpool.Message{Role: "system", Content: "the operator asked you to act (" + oneLine(userMsg) + ") and you have not made a single tool call since their request. Call the http tool now against the target and report what it actually returns; answer only after running something or once you honestly cannot."})
 				continue
 			}
-			if guard := chatAnswerGuard(text, knownIDs.String(), lastSpec && !finalMode); guard != "" {
+			if guard := chatAnswerGuard(text, knownIDs.String()); guard != "" {
 				if answerNudges >= maxAnswerNudges || finalMode {
 					return "", fmt.Errorf("chat: refusing an ungrounded final answer (unverified id or schema-only evidence)")
 				}
@@ -728,10 +724,10 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 				detail = "[result] " + res.Summary + "\n" + detail
 			}
 			if res.Output != nil {
-				if looksLikeAPISpec(string(res.Output)) {
-					lastSpec = true
-				} else {
-					lastSpec = false
+				// Spec documents stay out of the evidence corpus (their ids
+				// are examples); the corpus still harvests their PATHS as
+				// templates (see synthNote).
+				if !looksLikeAPISpec(string(res.Output)) {
 					addKnown(string(res.Output))
 				}
 			}
@@ -774,7 +770,7 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 				llmpool.Message{Role: "system", Content: "you announced an action instead of doing it. Call the tool now if work remains; otherwise call answer with the final result from evidence you already have."})
 			continue
 		}
-		if guard := chatAnswerGuard(ans, knownIDs.String(), lastSpec && !finalMode); guard != "" {
+		if guard := chatAnswerGuard(ans, knownIDs.String()); guard != "" {
 			if answerNudges >= maxAnswerNudges || finalMode {
 				return "", fmt.Errorf("chat: refusing an ungrounded final answer (unverified id or schema-only evidence)")
 			}
@@ -1225,7 +1221,6 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 	fabricationNudged, gateDTries := 0, 0
 	stuck, toolTurns, finalTries := 0, 0, 0
 	finalMode := false
-	lastSpec := false
 	const maxNudges, maxStuck, maxFinalTries, maxAnswerNudges = 2, 3, 2, 1
 	const maxGateDTries = 2
 
@@ -1301,7 +1296,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 						ChatTurnRecord{Role: "system", Body: "you announced an action instead of doing it. If the task needs a tool, emit the tool-call JSON object now. If you are done, reply with the complete final answer from evidence you already have. Never promise future work."})
 					continue
 				}
-				if guard := chatAnswerGuard(ans, knownIDs.String(), lastSpec && !finalMode); guard != "" {
+				if guard := chatAnswerGuard(ans, knownIDs.String()); guard != "" {
 					if answerNudges >= maxAnswerNudges || finalMode {
 						return "", fmt.Errorf("chat: refusing an ungrounded final answer (unverified id or schema-only evidence)")
 					}
@@ -1489,10 +1484,9 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			detail = "[result] " + res.Summary + "\n" + detail
 		}
 		if res.Output != nil {
-			if looksLikeAPISpec(string(res.Output)) {
-				lastSpec = true
-			} else {
-				lastSpec = false
+			// Spec documents stay out of the evidence corpus (their ids are
+			// examples); the corpus still harvests their PATHS as templates.
+			if !looksLikeAPISpec(string(res.Output)) {
 				addKnown(string(res.Output))
 			}
 		}

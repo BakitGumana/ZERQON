@@ -112,6 +112,32 @@ func TestCorpusTwoTurnDiscovery(t *testing.T) {
 	}
 }
 
+// Generality fixture E: an OpenAPI spec. The PATHS are the target's real
+// route inventory and become candidates; the spec's EXAMPLE ids must never
+// enter the corpus (the id guard exists for exactly that).
+func TestCorpusOpenAPISpecPaths(t *testing.T) {
+	c := newSessionCorpus()
+	// Turn 1: the login page carries the real app id.
+	c.harvest("const appId = \"5f3c9a01d4e7b2086a1c93f4\";")
+	// Turn 2: the spec, with its example id.
+	spec := `{"openapi":"3.1.0","paths":{"/api/apps/{app_id}/entities/User":{"get":{}},"/api/apps/{app_id}/entities/Student":{"get":{}}},"example":"6820f3a4e7b91d003c45a1f2"}`
+	note := c.synthNote("https://app.example", "https://app.example/api/openapi.json", spec)
+
+	for _, want := range []string{
+		"/api/apps/5f3c9a01d4e7b2086a1c93f4/entities/User",
+		"/api/apps/5f3c9a01d4e7b2086a1c93f4/entities/Student",
+		"path from the API spec",
+	} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("spec synthesis missing %q:\n%s", want, note)
+		}
+	}
+	// The spec's example id must be nowhere in the note: it is a placeholder.
+	if strings.Contains(note, "6820f3a4e7b91d003c45a1f2") {
+		t.Fatalf("the spec's example id leaked into the candidates:\n%s", note)
+	}
+}
+
 // Guardrail: the synthesis ENGINE carries no target-specific literals. The
 // engine knows web syntax and id shapes; every target fact must come from
 // the corpus, never from source code. (Test fixtures may use synthetic

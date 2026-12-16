@@ -1096,13 +1096,17 @@ func TestChatAnswerGuard(t *testing.T) {
 	const real = "000000000000000000000000"
 	const example = "6820f3a4e7b91d003c45a1f2"
 	known := "logo https://media.example/images/public/" + real + "/logo.png"
-	if g := chatAnswerGuard("Users: Alice alice@example.com id "+example, known, false); !strings.Contains(g, example) {
+	if g := chatAnswerGuard("Users: Alice alice@example.com id "+example, known); !strings.Contains(g, example) {
 		t.Fatalf("schema example id in answer not caught: %q", g)
 	}
-	if g := chatAnswerGuard("Endpoint GET /api/apps/{app_id}/entities/User", known, true); !strings.Contains(g, "schema") {
-		t.Fatalf("schema-only answer not caught: %q", g)
+	// A HONEST answer about a spec (no invented ids, no invented rows) must
+	// pass: the old blanket lastSpec block refused every answer after a
+	// spec fetch, which ended runs with "refusing an ungrounded final
+	// answer" and gave the operator nothing.
+	if g := chatAnswerGuard("The spec lists /api/apps/{app_id}/entities/User; it requires an API key.", known); g != "" {
+		t.Fatalf("honest spec answer rejected: %q", g)
 	}
-	if g := chatAnswerGuard("App id "+real+"; endpoint returned 401.", known, false); g != "" {
+	if g := chatAnswerGuard("App id "+real+"; endpoint returned 401.", known); g != "" {
 		t.Fatalf("grounded answer rejected: %q", g)
 	}
 }
