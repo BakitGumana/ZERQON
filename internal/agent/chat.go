@@ -519,6 +519,7 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 	var executed []string
 	stuck, toolTurns, finalTries, announceNudges, answerNudges := 0, 0, 0, 0, 0
 	fabricationNudged, gateDTries, malformedNudges := 0, 0, 0
+	autoProbed := false
 	finalMode := false
 	const maxStuck, maxFinalTries, maxNudges, maxAnswerNudges = 3, 2, 2, 1
 	const maxGateDTries = 2
@@ -764,6 +765,31 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 			// and concrete probe candidates ride the same note channel.
 			if synth := corpus.Note(callOrigin(call), call.URL, string(res.Output)); synth != "" {
 				detail = synth + detail
+			}
+			// Auto-probe (F2): with an extraction objective, the HARNESS
+			// executes the top synthesized GET candidates itself and feeds
+			// the real responses to the model - a weak model cannot be
+			// trusted to copy candidate URLs, and the responses become real
+			// evidence the fabrication gate can anchor on. One round per run.
+			if !autoProbed && actionRequest(userMsg) && call.Tool == "http" {
+				if probes := corpus.FillCandidates(callOrigin(call), 4); len(probes) > 0 {
+					autoProbed = true
+					for _, u := range probes {
+						pcall := &policy.Call{Tool: "http", URL: u}
+						pres, perr := c.execWithPending(ctx, pcall, emit)
+						var line string
+						if perr != nil {
+							line = "auto-probe GET " + u + " -> error: " + perr.Error()
+						} else {
+							line = "auto-probe GET " + u + " -> exit=" + fmt.Sprint(pres.ExitCode) +
+								" " + oneLine(pres.Summary) + ": " + clip(string(pres.Output), 400)
+							corpus.harvest(string(pres.Output))
+						}
+						emit(ChatEvent{Type: "tool_result", Tool: "http", Body: oneLine(line), Detail: line, Summary: "auto-probe"})
+						detail += "\n[chat note] " + line
+						addKnown(line)
+					}
+				}
 			}
 			// Trusted harness metadata (HTTP status, byte count, redirect
 			// destination) travels outside the untrusted frame so the model
@@ -1283,6 +1309,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 	fabricationNudged, gateDTries := 0, 0
 	stuck, toolTurns, finalTries := 0, 0, 0
 	finalMode := false
+	autoProbed := false
 	const maxNudges, maxStuck, maxFinalTries, maxAnswerNudges = 2, 3, 2, 1
 	const maxGateDTries = 2
 
@@ -1564,6 +1591,28 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 		// Fact corpus + endpoint synthesis (F), same note channel.
 		if synth := corpus.Note(callOrigin(call), call.URL, string(res.Output)); synth != "" {
 			detail = synth + detail
+		}
+		// Auto-probe (F2), same rule as the JSON loop: the harness executes
+		// the top synthesized candidates and feeds the real responses.
+		if !autoProbed && actionRequest(userMsg) && call.Tool == "http" {
+			if probes := corpus.FillCandidates(callOrigin(call), 4); len(probes) > 0 {
+				autoProbed = true
+				for _, u := range probes {
+					pcall := &policy.Call{Tool: "http", URL: u}
+					pres, perr := c.execWithPending(ctx, pcall, emit)
+					var line string
+					if perr != nil {
+						line = "auto-probe GET " + u + " -> error: " + perr.Error()
+					} else {
+						line = "auto-probe GET " + u + " -> exit=" + fmt.Sprint(pres.ExitCode) +
+							" " + oneLine(pres.Summary) + ": " + clip(string(pres.Output), 400)
+						corpus.harvest(string(pres.Output))
+					}
+					emit(ChatEvent{Type: "tool_result", Tool: "http", Body: oneLine(line), Detail: line, Summary: "auto-probe"})
+					detail += "\n[chat note] " + line
+					addKnown(line)
+				}
+			}
 		}
 		// Trusted result metadata (for http: status code, bytes, redirect
 		// target) travels outside the untrusted frame.

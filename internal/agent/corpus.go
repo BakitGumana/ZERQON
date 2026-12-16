@@ -941,6 +941,37 @@ func regexpMustCompile(pattern string) *regexp.Regexp {
 	return regexp.MustCompile(pattern)
 }
 
+// FillCandidates returns up to limit concrete, fully-resolved GET probe
+// URLs (no labels): the filled base candidates, entity-collection routes
+// first. These are what the harness auto-probes when the operator asks for
+// data extraction - the model no longer has to copy them.
+func (c *Corpus) FillCandidates(origin string, limit int) []string {
+	all := c.Synthesize(origin)
+	var entityFirst, rest []string
+	for _, line := range all {
+		url := strings.TrimPrefix(line, "GET ")
+		if i := strings.Index(url, "  ["); i >= 0 {
+			url = url[:i]
+		}
+		if !strings.HasPrefix(url, "http") && !strings.HasPrefix(url, "/") {
+			continue
+		}
+		if strings.Contains(url, "<") { // an unfilled slot: not probeable
+			continue
+		}
+		if strings.Contains(url, "/entities/") {
+			entityFirst = append(entityFirst, url)
+		} else {
+			rest = append(rest, url)
+		}
+	}
+	out := append(entityFirst, rest...)
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
 // callOrigin extracts the scheme://host for corpus candidate URLs: a
 // template harvested from t.example's page source is probed on t.example.
 func callOrigin(call *policy.Call) string {

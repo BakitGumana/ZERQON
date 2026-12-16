@@ -283,8 +283,8 @@ func TestChatAgentCorpusDrivesNextCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(seenURLs) != 2 {
-		t.Fatalf("http calls = %d, want 2", len(seenURLs))
+	if len(seenURLs) < 2 {
+		t.Fatalf("http calls = %d, want the model's call plus the harness probes", len(seenURLs))
 	}
 	// The second call is the SYNTHESIZED candidate: template + observed id.
 	if !strings.Contains(seenURLs[1], "/api/app-logs/5f3c9a01d4e7b2086a1c93f4/log-user-in-app/") {
@@ -362,6 +362,60 @@ func TestChatAgentAnswerGateAnnotatesInsteadOfFailing(t *testing.T) {
 }
 
 func events2() *[]ChatEvent { return &[]ChatEvent{} }
+
+// TestChatAgentAutoProbesCandidates: with an extraction objective, the
+// harness executes the top synthesized candidate itself and the REAL
+// response reaches the model's transcript - the model never has to copy a
+// candidate URL to produce evidence.
+func TestChatAgentAutoProbesCandidates(t *testing.T) {
+	loginPage := "const appId = \"5f3c9a01d4e7b2086a1c93f4\";\n" +
+		"fetch(`/api/apps/${appId}/entities/Student`, { method: \"GET\" });"
+	sp := newScriptedProvider(t,
+		toolReply("http", `{"method":"GET","url":"https://t.example/login"}`),
+		`{"answer":"report what the probes returned"}`)
+	var probed []string
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		probed = append(probed, call.URL)
+		if strings.HasSuffix(call.URL, "/login") {
+			return &policy.Result{Framed: "page", ExitCode: 0,
+				Output: []byte(loginPage), Summary: "200 OK, 200 bytes"}, nil
+		}
+		return &policy.Result{Framed: "rows", ExitCode: 0,
+			Output:  []byte(`[{"name":"Real Student","email":"real@uphsl.edu.ph"}]`),
+			Summary: "200 OK, 60 bytes"}, nil
+	})
+
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: exec, MaxTurns: 4}
+	ans, err := ca.Run(context.Background(), nil, "extract the student data from https://t.example", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The harness probed the FILLED candidate (not the model).
+	found := false
+	for _, u := range probed {
+		if strings.Contains(u, "/api/apps/5f3c9a01d4e7b2086a1c93f4/entities/Student") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the filled candidate was never auto-probed: %v", probed)
+	}
+	// The model's own call + the harness's candidate probes.
+	if len(probed) < 2 {
+		t.Fatalf("calls = %d, want the model's call plus the harness probes", len(probed))
+	}
+	// The probe's real response is in the model's transcript: the second
+	// prompt carries the auto-probe line with the actual rows.
+	if len(sp.prompts) < 2 || !strings.Contains(sp.prompts[len(sp.prompts)-1], "auto-probe GET https://t.example/api/apps/5f3c9a01d4e7b2086a1c93f4/entities/Student") {
+		t.Fatalf("the auto-probe result did not reach the model's transcript")
+	}
+	// And the answer can cite the REAL row without being annotated: the
+	// fabrication gate has the probe output as evidence.
+	if strings.Contains(ans, "[unverified]") && !strings.Contains(ans, "Real Student") {
+		t.Fatalf("real data missing from the answer: %q", ans)
+	}
+}
 
 func containsSummaries(events []ChatEvent, want string) bool {
 	for _, ev := range events {
@@ -1211,11 +1265,17 @@ func TestChatAgentNativeRejectsSchemaOnlyAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) != 3 {
-		t.Fatalf("calls = %d, want schema + login + users: %+v", len(calls), calls)
+	// schema + login + users, plus the harness's auto-probes of the
+	// synthesized candidates (the corpus resolved app_id from the login
+	// page, so the spec's routes became probeable).
+	usersCall := false
+	for _, c := range calls {
+		if strings.Contains(c.URL, "/api/apps/"+realID+"/entities/User") {
+			usersCall = true
+		}
 	}
-	if !strings.Contains(calls[2].URL, "/api/apps/"+realID+"/entities/User") {
-		t.Fatalf("users call = %+v", calls[2])
+	if len(calls) < 3 || !usersCall {
+		t.Fatalf("calls = %d, want schema + login + users (plus harness probes): %+v", len(calls), calls)
 	}
 	if strings.Contains(ans, exampleID) || strings.Contains(ans, "alice@example.com") {
 		t.Fatalf("answer presented schema examples as data: %q", ans)
