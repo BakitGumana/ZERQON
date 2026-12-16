@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/IloveSinigang666/zerqon/web"
 )
 
 // hardenedServer builds a token-protected server over an empty store.
@@ -153,6 +154,31 @@ func TestStaticGetsTokenInjected(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "injected-token-abc") {
 		t.Error("served index.html must contain the per-launch token")
+	}
+}
+
+// TestStaticEmbeddedFallback: with no Static directory the server serves
+// the binary's embedded UI (skipped when this tree has no built dist, e.g.
+// a fresh clone before `npm --prefix web run build`).
+func TestStaticEmbeddedFallback(t *testing.T) {
+	if _, ok := webembed.UI(); !ok {
+		t.Skip("no built console UI embedded in this tree")
+	}
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "embed.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := NewWithToken(st, "", "embed-token-xyz")
+	h := srv.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if rec.Code != 200 {
+		t.Fatalf("embedded index must be served, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "embed-token-xyz") {
+		t.Error("the embedded index must get the per-launch token injected")
 	}
 }
 

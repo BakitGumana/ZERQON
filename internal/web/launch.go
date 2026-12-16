@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/IloveSinigang666/zerqon/web"
+
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
@@ -70,8 +72,13 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 		fmt.Fprintf(stdout, "  (bound to localhost only — not reachable from other devices as %s)\n", lanIP)
 	}
 	if staticDir == "" {
-		fmt.Fprintln(stdout)
-		fmt.Fprintln(stdout, "  NOTE: web/dist not found — the API works, but the UI is missing.")
+		if _, ok := webembed.UI(); ok {
+			fmt.Fprintln(stdout, "  Serving the console UI embedded in this binary (no web/dist on disk).")
+		} else {
+			fmt.Fprintln(stdout)
+			fmt.Fprintln(stdout, "  NOTE: no console UI found on disk or embedded - the API works, but the UI is missing.")
+			fmt.Fprintln(stdout, "  Build it with: npm --prefix web install && npm --prefix web run build")
+		}
 		fmt.Fprintln(stdout, "        Build it with:  npm install && npm run build  (inside web/)")
 	}
 	fmt.Fprintln(stdout)

@@ -41,8 +41,11 @@
 
 # node_modules and build output are never tracked; run `npm install` +
 # `npm run build` inside web/ to produce web/dist for `rmw web --static`.
+# The .gitkeep placeholder survives so the binary's //go:embed (web/embed.go)
+# compiles on a fresh clone; the release build fills the rest of the tree.
 web/node_modules/
-web/dist/
+web/dist/*
+!web/dist/.gitkeep
 
 # --- Not needed to run the tool (kept out of the clone) ----------------------
 # These are ignored so a fresh clone only contains what is required to run.
@@ -87,6 +90,8 @@ pip-log.txt
 # =============================================================================
 build/
 dist/
+!web/dist/
+!web/dist/**
 sdist/
 *.egg-info/
 *.egg

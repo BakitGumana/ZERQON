@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
+	"path"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/scraper"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/templates"
+	"github.com/IloveSinigang666/zerqon/web"
 )
 
 // Server is the console API server.
@@ -349,21 +351,28 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	if s.Static == "" {
-		http.Error(w, "console UI not built (Phase 6)", http.StatusNotImplemented)
+	// The UI comes from disk when a web/dist exists (development and the
+	// container's explicit copy), else from the binary's embedded copy, so
+	// a release artifact runs with no checkout at all.
+	var static fs.FS
+	if s.Static != "" {
+		static = os.DirFS(s.Static)
+	} else if emb, ok := webembed.UI(); ok {
+		static = emb
+	} else {
+		http.Error(w, "console UI not built (run `npm --prefix web install && npm --prefix web run build`)", http.StatusNotImplemented)
 		return
 	}
-	index := filepath.Join(s.Static, "index.html")
 	if r.URL.Path != "/" {
-		p := filepath.Join(s.Static, filepath.Clean("/"+r.URL.Path))
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			http.ServeFile(w, r, p)
+		p := path.Clean("/" + r.URL.Path)
+		if st, err := fs.Stat(static, p); err == nil && !st.IsDir() {
+			http.ServeFileFS(w, r, static, p)
 			return
 		}
 	}
 	// SPA fallback: serve index.html with the per-launch token injected so
 	// the console's fetch/WS calls can authenticate. Assets are untouched.
-	html, err := os.ReadFile(index)
+	html, err := fs.ReadFile(static, "index.html")
 	if err != nil {
 		http.Error(w, "index.html unreadable", http.StatusInternalServerError)
 		return

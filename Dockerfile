@@ -13,6 +13,9 @@ RUN npm run build
 
 FROM golang:1.27-alpine AS build
 WORKDIR /src
+# The built UI feeds the binary's //go:embed (web/embed.go), so the shipped
+# image carries the console inside the binary itself.
+COPY --from=web /src/web/dist ./web/dist
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
@@ -22,7 +25,6 @@ FROM alpine:3.21
 RUN adduser -D -u 10001 zerqon && apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=build /out/zerqon /usr/local/bin/zerqon
-COPY --from=web /src/web/dist ./web/dist
 USER zerqon
 EXPOSE 8787
 ENTRYPOINT ["zerqon"]
