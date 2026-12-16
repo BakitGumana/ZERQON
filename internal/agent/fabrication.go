@@ -26,14 +26,15 @@ var claimVerbs = []string{
 	"returned", "responded", "confirmed", "extracted", "fetched", "retrieved",
 	"queried", "received", "came back", "showed", "revealed", "dump", "dumped",
 	"we ran", "i ran", "the response", "the request returned", "the endpoint returned",
-	"the scan found", "the scan revealed", "successfully",
+	"the scan found", "the scan revealed", "successfully", "obtained",
+	"the exact request", "the response i", "status:", "response:", "request:",
 }
 
 var (
 	emailRe   = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	msRe      = regexp.MustCompile(`(?i)\b\d{1,5}(?:\.\d+)?\s*ms\b`)
 	absURLRe  = regexp.MustCompile(`(?i)https?://[^\s"'<>)\]]+`)
-	countRe   = regexp.MustCompile(`(?i)\b\d{1,7}\s+(?:rows?|records?|users?|entries|results|events)\b`)
+	countRe   = regexp.MustCompile(`(?i)\b\d{1,7}\s+(?:[a-z]+\s+){0,2}(?:rows?|records?|users?|students?|entries|results|events)\b`)
 	nextStep  = regexp.MustCompile(`(?i)(next step|to check|to verify|we (should|could|can)|let'?s|candidate|step \d|would (need|return)|if it returns|if the)`)
 	countWord = regexp.MustCompile(`^\d+`)
 )
@@ -86,7 +87,13 @@ func fabricatedClaims(ans, evidence string) []string {
 		}
 		for _, m := range countRe.FindAllString(line, -1) {
 			num := countWord.FindString(m)
-			if num != "" && !strings.Contains(lowerEvidence, num) {
+			if num == "" {
+				continue
+			}
+			// The number must appear as a STANDALONE token in the evidence:
+			// "3 user records" is not proven by a "3378ms" elsewhere.
+			numRe := regexp.MustCompile(`\b` + regexp.QuoteMeta(num) + `\b`)
+			if !numRe.MatchString(lowerEvidence) {
 				add(fmt.Sprintf("count %q", m))
 			}
 		}

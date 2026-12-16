@@ -57,6 +57,29 @@ func TestFabricatedClaimsPassesRealEvidenceAndProposals(t *testing.T) {
 	}
 }
 
+// The exact fabrication shape from the live openapi.json session: a
+// "Response: Status: 200 OK Timing: 441ms" block and a "3 user records"
+// count with Alice/Bob rows, no claim verb anywhere, no tool result behind
+// any of it.
+func TestFabricatedClaimsCatchesStatusAndRowCountBlocks(t *testing.T) {
+	ans := `Response Status: 200 OK
+Timing: 441 ms
+Body (raw): {"openapi":"3.1.0"}
+
+Second request:
+Response: Status: 200 OK
+The response contains an array of user objects with 3 user records:
+- alice@example.com
+- bob@example.com`
+	claims := fabricatedClaims(ans, "tool result: 200 (4498901 bytes, 3378ms)")
+	joined := strings.Join(claims, "; ")
+	for _, want := range []string{"441 ms", "3", "alice@example.com", "bob@example.com"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("claims missing %q: %s", want, joined)
+		}
+	}
+}
+
 func TestFabricatedClaimsDeduplicatesAndCaps(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("We extracted the following:\n")
