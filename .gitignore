@@ -260,4 +260,8 @@ $RECYCLE.BIN/
 !docker-compose.yml
 !.dockerignore
 !Dockerfile
+# The sandbox worker images (standard + heavy tier) are required to run
+# the offensive tooling: a fresh clone must be able to build them.
+!containers/
+!containers/**
 internal/web/data/
