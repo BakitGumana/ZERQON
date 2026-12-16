@@ -95,3 +95,5 @@
 - Improved reporting and package build
 
 - Shaped tools: a command-shaped capability contract with Go-owned structure on both ends. `BuildCommand` maps structured tool args onto a deterministic argv that always carries the output-format flags (`-json`, `-oX`, `-jsonl`) - the model cannot drop them or bypass the structure with a raw command field - and `OutputParser` compacts raw scanner output into bounded JSON (200 lines / 32 KB) before it enters the transcript, re-framed inside the untrusted boundary. Scanner text is for humans; the model's context window is for data.
+
+- Tier 1 recon comes to chat as seven shaped tools: sub_enum (subfinder), dns_lookup (dig), port_scan (nmap, XML parsed into {port,service,product,version} - never raw text), http_probe (httpx -json, cap 50 hosts), whatweb, katana_crawl (depth-capped) and wayback (gau + waybackurls merged, deduped). ChatKit assembles the chat registry (standard set + shaped recon); the wrapper owns the output-format flags so the model cannot lose them. Worker image gains dnsx, gau, waybackurls and whatweb, pinned. Chat prompts (v2) teach the chain: sub_enum -> http_probe -> port_scan -> whatweb/katana.

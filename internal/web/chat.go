@@ -293,7 +293,7 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		return "", fmt.Errorf("no provider available: %w", err)
 	}
 
-	reg, err := tools.Standard()
+	reg, err := tools.ChatKit()
 	if err != nil {
 		return "", fmt.Errorf("tool registry: %w", err)
 	}

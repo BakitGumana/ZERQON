@@ -154,6 +154,20 @@ func chatToolCatalog(reg *tools.Registry) string {
 	return string(filtered)
 }
 
+// ChatPromptVersion pins the chat prompt contract (v2: the shaped recon
+// tool guidance and their native descriptions).
+const ChatPromptVersion = 2
+
+// reconToolGuidance teaches the shaped recon tools' usage pattern: JSON out,
+// no bash re-wrapping, and the chain order that converges fastest.
+const reconToolGuidance = `RECON TOOLS (shaped, structured JSON out): for targets you must map from the outside, prefer these over hand-rolled bash pipelines:
+- sub_enum {domain}: passive subdomains. wayback {domain}: historical URLs (large - filter before probing).
+- http_probe {hosts}: which hosts serve web, with status/title/tech (cap 50). port_scan {host,profile}: open ports + service + version, parsed from nmap XML (profile full is slow).
+- whatweb {url}: tech fingerprint. katana_crawl {url,depth}: endpoint discovery (depth 1-3). dns_lookup {names,qtypes}: DNS records.
+Chain them instead of guessing: sub_enum -> http_probe the live hosts -> port_scan the interesting ones -> whatweb/katana for detail. Results arrive as JSON already; never re-run a tool through bash "for parsing". Only test targets the operator is authorized to test.
+
+`
+
 // chatSystemPrompt pins the contract. The graph-write prohibition is a
 // code-level invariant; the prompt mirrors it so the model stops asking.
 func chatSystemPrompt(toolCatalog string) string {
@@ -213,7 +227,7 @@ candidate data endpoint and report the actual status and body.
 
 Tools you may call (one per turn):
 ` + toolCatalog + `
-To call a tool reply with exactly one JSON object, no prose:
+` + reconToolGuidance + `To call a tool reply with exactly one JSON object, no prose:
   {"tool":"<name>","args":{...},"why":"one sentence"}
 To answer the operator reply with exactly one JSON object, no prose:
   {"answer":"your reply, markdown allowed"}
@@ -333,7 +347,7 @@ When the task is complete - or when tools are disabled - call the "answer"
 tool once with your complete markdown reply. Cite only evidence you actually
 observed in tool results; if an endpoint returned 401/403 or was never
 called, say that plainly. State what remains unknown or blocked.` +
-		"\n\n" + ExtractionPlaybook()
+		"\n\n" + reconToolGuidance + ExtractionPlaybook()
 	return prompt
 }
 
@@ -346,6 +360,14 @@ var chatToolDescriptions = map[string]string{
 	"files":      "Read, write or list files inside the task directory.",
 	"bash":       "Run a sandboxed shell command. Args must be {\"command\": [\"sh\",\"-c\",\"...\"]} — an argv array, never a string.",
 	"web_search": "Search the web.",
+
+	"sub_enum":     "Passive subdomain enumeration for a domain. Args {\"domain\":\"example.com\"}. Returns {host,source}[]. Start here for a domain you know nothing about.",
+	"dns_lookup":   "DNS records for up to 10 names. Args {\"names\":[...],\"qtypes\":[\"A\",\"MX\",...]}. Returns {name,type,value}[].",
+	"port_scan":    "Open ports with service and version (nmap, TCP connect). Args {\"host\":\"...\",\"profile\":\"fast|full\",\"ports\":\"80,443\"}. Returns {host,ports:[{port,state,service,product,version}]}. profile full scans all 65535 ports and is slow.",
+	"http_probe":   "Probe up to 50 hosts for live web service. Args {\"hosts\":[...]}. Returns {url,status,title,tech}[]. Run after sub_enum to see which hosts are alive.",
+	"whatweb":      "Fingerprint a URL's web technology. Args {\"url\":\"https://...\"}. Returns whatweb's plugin report.",
+	"katana_crawl": "Crawl a site for endpoints (depth 1-3). Args {\"url\":\"https://...\",\"depth\":2}. Returns {url,method,source}[].",
+	"wayback":      "Historical URLs for a domain (gau + waybackurls merged, deduped). Args {\"domain\":\"example.com\"}. Returns a URL array. Filter before probing - lists are large.",
 }
 
 func (c *ChatAgent) nativeToolSpecs() []llmpool.ToolSpec {
