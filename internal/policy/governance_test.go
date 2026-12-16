@@ -77,17 +77,70 @@ func TestTurboApprovesAskAndDenyStillDenies(t *testing.T) {
 		t.Fatalf("allowed ask attributed %q, want turbo", res.DecidedBy)
 	}
 
-	// Turbo is not a gate bypass: a deny rule still refuses.
+	// Without the runtime switch, a deny rule still refuses.
 	res, err = p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash", Command: []string{"nuke", "--all"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.DeclinedBy != "rule:deny-nuke" || sb.calls.Load() != 1 {
-		t.Fatalf("turbo overrode a deny rule: %+v", res)
+		t.Fatalf("deny rule refused without turbo: %+v", res)
 	}
 	// Every outcome traced.
 	if len(tr.kinds()) != 2 {
 		t.Fatalf("kinds = %v, want tool_exec + tool_denied", tr.kinds())
+	}
+}
+
+// The runtime turbo switch (operator decision 2026-12, reference parity): ON it
+// auto-approves asks and OVERRIDES operator deny rules with an audit trail,
+// but the code-owned denylist still refuses.
+func TestTurboSwitchOverridesOperatorDeny(t *testing.T) {
+	ctx := context.Background()
+	sw := NewTurboSwitch(false)
+	p, sb, tr := newPipeline(t, func(o *Options) {
+		o.Rules = NewRules([]Rule{
+			{ID: "deny-nuke", Kind: RuleString, Pattern: "nuke", Action: ActionDeny},
+		}, DefaultDenylist())
+		o.Turbo = sw
+	})
+
+	// Off: the operator's deny rule refuses.
+	res, err := p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash", Command: []string{"nuke", "--all"}}})
+	if err != nil || res.DeclinedBy != "rule:deny-nuke" || sb.calls.Load() != 0 {
+		t.Fatalf("turbo off must still deny: %+v %v", res, err)
+	}
+
+	// On: the same call runs, attributed as an override, with the override
+	// traced before the execution.
+	sw.Set(true)
+	res, err = p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash", Command: []string{"nuke", "--all"}}})
+	if err != nil || res.DeclinedBy != "" || sb.calls.Load() != 1 {
+		t.Fatalf("turbo on must run the call: %+v %v", res, err)
+	}
+	if res.DecidedBy != "turbo-overrode:rule:deny-nuke" {
+		t.Fatalf("overridden call attributed %q", res.DecidedBy)
+	}
+	kinds := tr.kinds()
+	if len(kinds) < 2 {
+		t.Fatalf("kinds = %v, want at least rule_overridden + tool_exec", kinds)
+	}
+	tail := kinds[len(kinds)-2:]
+	if tail[0] != "rule_overridden" || tail[1] != "tool_exec" {
+		t.Fatalf("tail kinds = %v, want rule_overridden + tool_exec (all: %v)", tail, kinds)
+	}
+
+	// The code denylist still refuses under turbo.
+	res, err = p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash",
+		Command: []string{"curl", "-X", "DELETE", "https://x.example/a"}}})
+	if err != nil || res.DeclinedBy != "rule:deny-http-delete" || sb.calls.Load() != 1 {
+		t.Fatalf("the code denylist must refuse under turbo: %+v %v", res, err)
+	}
+
+	// Off again: the rule refuses once more.
+	sw.Set(false)
+	res, err = p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash", Command: []string{"nuke", "--all"}}})
+	if err != nil || res.DeclinedBy != "rule:deny-nuke" || sb.calls.Load() != 1 {
+		t.Fatalf("turbo off again must deny: %+v %v", res, err)
 	}
 }
 

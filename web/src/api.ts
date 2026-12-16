@@ -1180,6 +1180,14 @@ export const api = {
   savedSession: (id: string) => req<SavedSessionFull>(`/api/sessions/${encodeURIComponent(id)}`),
   deleteSession: (id: string) => req<{ deleted: string }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
+  // Live turbo switch for a running v2 campaign.
+  setTurbo: (taskID: string, enabled: boolean) =>
+    req<{ task_id: string; turbo: boolean }>(`/api/v2/tasks/${taskID}/turbo`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }),
+
   // standalone website scraper (docs/scraper-plan.md): read-only, same-host
   scrapeStart: (body: ScrapeStartBody) =>
     req<ScrapeStatus>("/api/scrape", {

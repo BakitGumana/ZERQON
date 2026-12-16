@@ -72,6 +72,9 @@ type Match struct {
 	RuleID string
 	Action RuleAction
 	Reason string
+	// FromDenylist marks code-owned rules: turbo never overrides these
+	// (inventory 68's force-deny extends to the override path).
+	FromDenylist bool
 }
 
 // Rules evaluates an ordered rule set. First match wins; the denylist is
@@ -96,6 +99,7 @@ func (r *Rules) Match(call *Call) *Match {
 	rendered := call.Render()
 	for i := range r.denylist {
 		if m := matchOne(&r.denylist[i], call, rendered); m != nil {
+			m.FromDenylist = true
 			return m
 		}
 	}

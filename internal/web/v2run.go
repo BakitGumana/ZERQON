@@ -37,11 +37,16 @@ type v2RunJob struct {
 	Error      string     `json:"error,omitempty"`
 	// Paused is the loop guard's hold: the campaign is waiting on the
 	// operator (resume or skip), not finished and not idle.
-	Paused bool               `json:"paused,omitempty"`
-	cancel context.CancelFunc `json:"-"`
+	Paused bool `json:"paused,omitempty"`
+	// TurboOn is the live switch state (asks auto-accepted, operator deny
+	// rules overridden with an audit trail).
+	TurboOn bool               `json:"turbo_on,omitempty"`
+	cancel  context.CancelFunc `json:"-"`
 	// eng is the live engine, so the operator can pause decisions
 	// (resume/skip) reach the loop that is actually running.
 	eng *orchestrator.Engine
+	// turbo is the pipeline's live switch: the console flips it mid-run.
+	turbo *policy.TurboSwitch
 }
 
 // v2RunStartBody is the POST /api/v2/tasks/{id}/run payload. The task row
@@ -69,6 +74,9 @@ func (s *Server) registerV2Run(mux *http.ServeMux) {
 	// close the repeated intent and let the planner route around it.
 	mux.HandleFunc("POST /api/v2/tasks/{id}/resume", s.postV2RunResume)
 	mux.HandleFunc("POST /api/v2/tasks/{id}/skip", s.postV2RunSkip)
+	// Turbo is a live per-task switch: asks auto-accepted, operator deny
+	// rules overridden with an audit trail, code denylist still denies.
+	mux.HandleFunc("POST /api/v2/tasks/{id}/turbo", s.postV2RunTurbo)
 }
 
 func (s *Server) v2RunState() map[string]*v2RunJob {
@@ -156,9 +164,12 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	if planner == "" {
 		planner = "auto"
 	}
+	// The turbo switch outlives this request: the run job holds it so
+	// POST /api/v2/tasks/{id}/turbo flips it mid-campaign.
+	turboSwitch := policy.NewTurboSwitch(body.Turbo)
 	job := &v2RunJob{
 		TaskID: taskID, Target: target, State: "queued", Planner: planner,
-		StartedAt: time.Now(), cancel: cancel,
+		StartedAt: time.Now(), cancel: cancel, turbo: turboSwitch,
 	}
 	jobs[taskID] = job
 	s.analysisMu.Unlock()
@@ -213,6 +224,9 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			Intercept: depsIntercept(deps),
 			Approvals: depsApprovals(deps),
 			Turbo:     body.Turbo,
+			// The job keeps the live switch so POST /turbo can flip it
+			// while the campaign runs.
+			TurboSwitch: turboSwitch,
 			// The workers' proof tools (B1) bind to the same evidence store
 			// the console reads.
 			EvidenceStore: depsEvidenceStore(deps),
@@ -284,7 +298,42 @@ func (s *Server) getV2Run(w http.ResponseWriter, r *http.Request) {
 	if out.eng != nil && out.eng.Status() == core.TaskPaused {
 		out.Paused = true
 	}
+	if out.turbo != nil {
+		out.TurboOn = out.turbo.On()
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// activeV2Turbo resolves the live turbo switch behind an active run.
+func (s *Server) activeV2Turbo(taskID string) *policy.TurboSwitch {
+	jobs := s.v2RunState() // takes analysisMu itself
+	s.analysisMu.Lock()
+	defer s.analysisMu.Unlock()
+	job := jobs[taskID]
+	if job == nil || (job.State != "queued" && job.State != "running") {
+		return nil
+	}
+	return job.turbo
+}
+
+// postV2RunTurbo flips the live turbo switch: asks auto-accepted and
+// operator deny rules overridden from this call onward, every overridden
+// decision attributed and traced. The code denylist is out of reach.
+func (s *Server) postV2RunTurbo(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil || body.Enabled == nil {
+		writeErr(w, http.StatusBadRequest, "need {\"enabled\": true|false}")
+		return
+	}
+	sw := s.activeV2Turbo(r.PathValue("id"))
+	if sw == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	sw.Set(*body.Enabled)
+	writeJSON(w, http.StatusOK, map[string]any{"task_id": r.PathValue("id"), "turbo": *body.Enabled})
 }
 
 // activeV2Engine resolves the live engine behind an active run. A finished

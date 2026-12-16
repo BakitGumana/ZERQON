@@ -4,15 +4,45 @@ package policy
 // switch, OFF by default, that answers ask-rules automatically instead of
 // leaving a worker blocked on an operator who walked away.
 //
-// It is deliberately NOT a gate bypass. A deny rule (the code-owned denylist
-// included) still refuses the call before the approver is consulted — see
-// Pipeline.Execute step 2 — and the decision is recorded with
-// DecidedBy="turbo" so an audit can tell an automatic decision apart from a
-// human one.
+// Operator decision (2026-12, reference parity): turbo also OVERRIDES OPERATOR
+// DENY RULES. A worker mid-campaign must not deadlock on a rule the operator
+// wrote for a different phase, and the operator who flipped the switch has
+// already accepted the blast radius. What turbo still cannot touch:
+//   - the code-owned denylist (Match.FromDenylist) - always denies;
+//   - the sandbox boundary and enforced egress (invariant 8, A2);
+//   - the budget gate.
+// Every overridden decision is attributed DecidedBy="turbo-overrode:rule:<id>"
+// and traced with rule_overridden, so the audit can tell an override apart
+// from a human allow.
 
-import "context"
+import (
+	"context"
+	"sync/atomic"
+)
 
-// TurboApprovals auto-accepts every ask that reaches it.
+// TurboSwitch is the pipeline's live turbo state. The console flips it per
+// task while a campaign runs; the pipeline reads it on every call.
+type TurboSwitch struct {
+	v atomic.Bool
+}
+
+// NewTurboSwitch returns a switch in the given state.
+func NewTurboSwitch(on bool) *TurboSwitch {
+	s := &TurboSwitch{}
+	s.v.Store(on)
+	return s
+}
+
+// Set flips the switch.
+func (t *TurboSwitch) Set(on bool) { t.v.Store(on) }
+
+// On reports the current state.
+func (t *TurboSwitch) On() bool {
+	return t != nil && t.v.Load()
+}
+
+// TurboApprovals auto-accepts every ask that reaches it. Kept for the
+// static wiring path; the pipeline's own switch supersedes it when wired.
 type TurboApprovals struct{}
 
 // NewTurboApprovals returns the auto-approver. Wire it only when the task

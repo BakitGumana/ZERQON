@@ -71,7 +71,11 @@ type RuntimeConfig struct {
 	Rules     *policy.Rules
 	Approvals policy.Approvals
 	Traces    policy.TraceSink
-	Turbo     bool // auto-accept ask-rules, attributed "turbo"; deny rules still deny
+	Turbo     bool // initial turbo state (asks auto-accepted, operator denies overridden)
+	// TurboSwitch is the pipeline's LIVE turbo switch: the console flips it
+	// per task while the campaign runs. Nil = a fresh switch seeded from
+	// Turbo.
+	TurboSwitch *policy.TurboSwitch
 	// SharedBrowser (governance C): when wired, the workers' browser tool
 	// rides the console's shared tab under the agent/operator lease — the
 	// console's take-over acts on the SAME tab the agent works in. Nil =
@@ -244,6 +248,12 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// Config: ZERQON_MCP_CONFIG or ~/.zerqon/mcp-servers.json. A broken
 	// server degrades to a warning, never a failed campaign.
 	mcpAttach(ctx, reg, warnSink.warn)
+	// The turbo switch is the console's live handle: seed it from the run's
+	// initial state when the caller did not bring one.
+	turboSwitch := rc.TurboSwitch
+	if turboSwitch == nil {
+		turboSwitch = policy.NewTurboSwitch(rc.Turbo)
+	}
 	pipe, err := policy.New(policy.Options{
 		Sandbox:       runner,
 		InProcess:     &tools.InProcessRunner{Reg: reg, Env: env},
@@ -252,6 +262,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Budgets:       BudgetsFor(taskID, cfg),
 		Traces:        traces,
 		WrapUpReserve: cfg.WrapUpReserve,
+		Turbo:         turboSwitch,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("orchestrator: pipeline: %w", err)

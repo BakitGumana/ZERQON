@@ -54,6 +54,7 @@ type V2RunJob = {
   terminal?: string; // goal_proved | no_intents | budget_exhausted | …
   error?: string;
   paused?: boolean; // loop guard hold: waiting on resume or skip
+  turbo_on?: boolean; // live switch: asks auto-accepted, operator denies overridden
 };
 
 // LoopPause is the loop guard's verdict, journaled as a loop_pause task
@@ -359,6 +360,18 @@ export function AutonomousScreen() {
     }
   };
 
+  // Flip the live turbo switch mid-campaign. The server attributes every
+  // overridden deny decision, so this stays auditable either way.
+  const toggleTurbo = async (id: string, enabled: boolean) => {
+    setError("");
+    try {
+      await api.setTurbo(id, enabled);
+      await refresh();
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
+    }
+  };
+
   // Loop guard decisions. Resume reruns the paused intent with the repeated
   // call refused; Skip closes that intent as a dead end and lets the planner
   // route around it. Both keep the campaign's other work untouched.
@@ -642,6 +655,19 @@ export function AutonomousScreen() {
             <button className="btn-back" onClick={() => void stopRun(selected)} disabled={!runActive}>
               Stop
             </button>
+            {runActive && (
+              <button
+                className={run.turbo_on ? "btn-back danger" : "btn-back"}
+                title={
+                  run.turbo_on
+                    ? "Turbo is on: asks are auto-accepted and your deny rules are overridden (every override is attributed and traced; the built-in denylist still refuses). Click to turn it off."
+                    : "Turbo is off: ask rules wait for your approval. Click to auto-accept asks and override your own deny rules (the built-in denylist still refuses)."
+                }
+                onClick={() => void toggleTurbo(selected, !run.turbo_on)}
+              >
+                Turbo {run.turbo_on ? "on" : "off"}
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -93,6 +93,10 @@ type Pipeline struct {
 	traces        TraceSink
 	boundary      *Boundary
 	wrapUpReserve int64
+	// turbo is the live per-task switch (nil = always off). Under turbo an
+	// ask is auto-approved and an operator deny rule is overridden with an
+	// audit trail; the code denylist still refuses.
+	turbo *TurboSwitch
 }
 
 // Options configures a task's pipeline.
@@ -105,6 +109,7 @@ type Options struct {
 	InProcess     SandboxRunner // optional: non-process tools (http, files...)
 	Traces        TraceSink
 	Boundary      *Boundary
+	Turbo         *TurboSwitch // optional; nil = turbo off for this task
 }
 
 // New validates the configuration. A sandbox is mandatory (invariant 8);
@@ -128,8 +133,21 @@ func New(opts Options) (*Pipeline, error) {
 		inProcess:     opts.InProcess,
 		traces:        opts.Traces,
 		boundary:      opts.Boundary,
+		turbo:         opts.Turbo,
 	}, nil
 }
+
+// SetTurbo flips the task's turbo switch at runtime.
+func (p *Pipeline) SetTurbo(on bool) {
+	if p.turbo == nil {
+		p.turbo = NewTurboSwitch(on)
+		return
+	}
+	p.turbo.Set(on)
+}
+
+// Turbo reports the current switch state.
+func (p *Pipeline) Turbo() bool { return p.turbo.On() }
 
 // Execute runs the full gate sequence. Every outcome — run or declined — is
 // traced, so the console can show why a tool did or did not run.
@@ -145,15 +163,31 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 			return p.decline(ctx, req, "budget", err.Error()), nil
 		}
 	}
-	// 2. approval: interception rules, denylist first.
+	// 2. approval: interception rules, denylist first. Turbo (when the
+	// switch is on) auto-approves asks and overrides operator deny rules
+	// with an audit trail; the code denylist always refuses.
 	decidedBy := ""
 	if m := p.rules.Match(call); m != nil {
+		turbo := p.turbo.On()
 		switch m.Action {
 		case ActionDeny:
+			if turbo && !m.FromDenylist {
+				decidedBy = "turbo-overrode:rule:" + m.RuleID
+				p.trace(ctx, req, "rule_overridden", map[string]any{
+					"rule":   m.RuleID,
+					"reason": m.Reason,
+					"by":     "turbo",
+				})
+				break
+			}
 			return p.decline(ctx, req, "rule:"+m.RuleID, m.Reason), nil
 		case ActionAllow:
 			decidedBy = "rule:" + m.RuleID
 		case ActionAsk:
+			if turbo {
+				decidedBy = "turbo"
+				break
+			}
 			if p.approvals == nil {
 				return p.decline(ctx, req, "rule:"+m.RuleID, "ask rule but no approver wired (deny-closed)"), nil
 			}

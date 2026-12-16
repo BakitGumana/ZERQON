@@ -1,4 +1,4 @@
-package web
+﻿package web
 
 import (
 	"bytes"
@@ -417,6 +417,132 @@ func loopPauseEvents(t *testing.T, srv *Server, id string) []map[string]any {
 		hits = append(hits, payload)
 	}
 	return hits
+}
+
+// TestV2RunTurboSwitch flips the live switch while a campaign runs: the run
+// view reports the state, and a finished run has nothing to flip.
+func TestV2RunTurboSwitch(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><head><title>turbo</title></head><body>ok</body></html>`))
+	}))
+	defer target.Close()
+
+	model := fakeOllamaV2(t,
+		[]string{`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure"}],"reason":"start"}`},
+		[]llm.ChatReply{
+			// A rut: the loop guard pauses the run, which keeps the job live
+			// long enough to flip the turbo switch deterministically.
+			repeatProbe(target.URL, "e1"),
+			repeatProbe(target.URL, "e2"),
+			repeatProbe(target.URL, "e3"),
+			repeatProbe(target.URL, "e4"),
+			repeatProbe(target.URL, "e5"),
+		})
+	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
+
+	srv, _, _, _ := newV2Server(t)
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "v2turbo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv.Store = st
+	api := httptest.NewServer(srv.Handler())
+	defer api.Close()
+	putLLMConfigV2(t, api.URL, model.URL)
+
+	res, out := v2Request(t, srv, http.MethodPost, "/api/v2/tasks",
+		map[string]string{"target": target.URL, "goal": "prove exposure", "mode": "safe"})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("queue = %d (%v)", res.StatusCode, out)
+	}
+	id, _ := out["id"].(string)
+
+	resp, err := http.Post(api.URL+"/api/v2/tasks/"+id+"/run", "application/json",
+		strings.NewReader(`{"planner":"llm","turbo":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	// Wait for the loop guard to pause the run: a held campaign keeps the
+	// job live, so the flip and the skip below are deterministic.
+	deadline := time.Now().Add(60 * time.Second)
+	paused := false
+	for time.Now().Before(deadline) {
+		rP, err := http.Get(api.URL + "/api/v2/tasks/" + id + "/run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		job := bodyString(t, rP.Body)
+		if strings.Contains(job, `"paused":true`) {
+			paused = true
+			break
+		}
+		if strings.Contains(job, `"state":"done"`) || strings.Contains(job, `"state":"error"`) {
+			t.Fatalf("run ended before pausing: %s", job)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !paused {
+		t.Fatal("the loop guard never paused the run")
+	}
+
+	// The switch flips and the answer reports the new state.
+	seen := false
+	for time.Now().Before(deadline) {
+		r2, err := http.Post(api.URL+"/api/v2/tasks/"+id+"/turbo", "application/json", strings.NewReader(`{"enabled":false}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := bodyString(t, r2.Body)
+		if r2.StatusCode == http.StatusOK {
+			seen = true
+			if !strings.Contains(body, `"turbo":false`) {
+				t.Fatalf("turbo flip body: %s", body)
+			}
+			break
+		}
+		// 409 before the job registers or after it finishes; retry briefly.
+		if r2.StatusCode != http.StatusConflict {
+			t.Fatalf("turbo flip = %d %s", r2.StatusCode, body)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !seen {
+		rDbg, _ := http.Get(api.URL + "/api/v2/tasks/" + id + "/run")
+		t.Fatalf("never caught the run live to flip the switch (run=%s)", bodyString(t, rDbg.Body))
+	}
+
+	// Skip the dead end so the campaign finishes, then the switch refuses.
+	rSkip, err := http.Post(api.URL+"/api/v2/tasks/"+id+"/skip", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rSkip.Body.Close()
+	if rSkip.StatusCode != http.StatusAccepted {
+		t.Fatalf("skip = %d, want 202", rSkip.StatusCode)
+	}
+	deadline = time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		r3, err := http.Get(api.URL + "/api/v2/tasks/" + id + "/run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		job := bodyString(t, r3.Body)
+		if strings.Contains(job, `"state":"done"`) || strings.Contains(job, `"state":"error"`) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	r4, err := http.Post(api.URL+"/api/v2/tasks/"+id+"/turbo", "application/json", strings.NewReader(`{"enabled":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r4.Body.Close()
+	if r4.StatusCode != http.StatusConflict {
+		t.Fatalf("turbo flip after finish = %d, want 409", r4.StatusCode)
+	}
 }
 
 func TestV2RunStopWithoutRun(t *testing.T) {
