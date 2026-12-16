@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -136,6 +137,19 @@ func New(profiles []Profile) *Pool {
 		return ordered[i].Priority < ordered[j].Priority
 	})
 	return &Pool{profiles: ordered, client: &http.Client{Timeout: llmTimeout()}}
+}
+
+// ollamaNumCtx is the Ollama context window (tokens). The chat stack
+// (playbook + grounding + compacted transcript + auto-probe evidence)
+// legitimately reaches ~6-7k tokens; 16384 leaves headroom without pushing
+// a 9B model's KV cache fully out of an 8GB GPU. ZERQON_OLLAMA_CTX overrides.
+func ollamaNumCtx() int {
+	if v := strings.TrimSpace(os.Getenv("ZERQON_OLLAMA_CTX")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 2048 {
+			return n
+		}
+	}
+	return 16384
 }
 
 // llmTimeout is the per-completion HTTP timeout. Local inference on long
@@ -518,10 +532,10 @@ func ollamaRequest(ctx context.Context, prof Profile, req *Request, maxTokens in
 	}
 	// Ollama defaults num_ctx to ~4k tokens: the chat loop's grounding block
 	// plus tool results overflow it and get truncated silently — the model
-	// then forgets its own earlier calls and repeats them. 8192 fits the
-	// grounding + compacted transcript without pushing a 9B model's KV cache
-	// out of a 6GB GPU (which offloads to CPU and crawls).
-	options := map[string]any{"num_ctx": 8192}
+	// then forgets its own earlier calls and repeats them. The default here
+	// must also hold the pinned playbook, the synthesis notes and the
+	// auto-probe evidence a long extraction run accumulates.
+	options := map[string]any{"num_ctx": ollamaNumCtx()}
 	if maxTokens > 0 {
 		options["num_predict"] = maxTokens
 	}

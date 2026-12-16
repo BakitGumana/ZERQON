@@ -54,6 +54,7 @@ type Corpus struct {
 	wordsSeen map[string]bool
 	templates []urlTemplate
 	urls      []string // real URLs that were actually fetched
+	bundles   []string // JS bundle paths seen in page sources
 	lastNote  string
 	harvCount int
 }
@@ -79,6 +80,10 @@ var (
 	// (getPageNameFromPath(path) || "home"): a slot's own fallback value is
 	// the best fill for that slot.
 	defaultLiteralRe = regexpMustCompile(`\|\|\s*"([a-z][a-z0-9_\-]{1,30})"`)
+
+	// scriptSrcRe harvests the page's JS bundle paths (rung 4: route names
+	// and entity vocabularies live in the bundle, not the rendered page).
+	scriptSrcRe = regexpMustCompile(`<script[^>]+src="(/[^"]+\.js)"`)
 
 	// specPathRe harvests OpenAPI path keys
 	// ("/api/apps/{app_id}/entities/User"): the REAL route inventory of the
@@ -136,11 +141,25 @@ func (c *Corpus) harvest(out string) bool {
 	// A spec document's EXAMPLE values (ids, emails, sample rows) are
 	// placeholders - harvesting them would poison the corpus with the exact
 	// invented ids the id guard exists to catch. Only the PATHS are real,
-	// and they are the target's full route inventory.
+	// and they are the target's full route inventory. Data-entity routes
+	// rank first; the management/API-plumbing routes are capped out.
 	if looksLikeAPISpec(out) {
+		var entityPaths, otherPaths []string
 		for _, m := range specPathRe.FindAllStringSubmatch(out, -1) {
 			raw := specBrace.ReplaceAllString(m[1], "$${$1}")
+			if strings.Contains(raw, "/entities/") {
+				entityPaths = append(entityPaths, raw)
+			} else {
+				otherPaths = append(otherPaths, raw)
+			}
+		}
+		added := 0
+		for _, raw := range append(entityPaths, otherPaths...) {
+			if added >= 12 || c.seenTemplate(raw) {
+				continue
+			}
 			if c.addTemplate(raw, "", idx, "spec") {
+				added++
 				newFacts = true
 			}
 		}
@@ -206,7 +225,32 @@ func (c *Corpus) harvest(out string) bool {
 			newFacts = true
 		}
 	}
+	for _, m := range scriptSrcRe.FindAllStringSubmatch(out, -1) {
+		if !containsStr(c.bundles, m[1]) {
+			c.bundles = append(c.bundles, m[1])
+			newFacts = true
+		}
+	}
 	return newFacts
+}
+
+// unfetchedBundles returns the JS bundles seen in page sources that no tool
+// has fetched yet (rung 4: the route and entity vocabulary lives there).
+func (c *Corpus) unfetchedBundles() []string {
+	var out []string
+	for _, b := range c.bundles {
+		fetched := false
+		for _, u := range c.urls {
+			if strings.HasSuffix(u, b) {
+				fetched = true
+				break
+			}
+		}
+		if !fetched {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 func (c *Corpus) seenTemplate(raw string) bool {
@@ -617,6 +661,24 @@ func (c *Corpus) idFills(cap int) []string {
 	return out
 }
 
+// entityVocabulary renders the harvested entity-type names (PascalCase
+// words from the bundle's generated client) as the guess list for
+// /entities/{Guess} enumeration.
+func (c *Corpus) entityVocabulary(cap int) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, wf := range c.words {
+		if strings.ToUpper(wf.word[:1]) == wf.word[:1] && !stopWords[strings.ToLower(wf.word)] {
+			out = append(out, wf.word)
+		}
+		if len(out) >= cap {
+			break
+		}
+	}
+	return out
+}
+
 // memberFills names members of a collection for an entity-style slot:
 // PascalCase words when the corpus has them (generated clients name entity
 // types in PascalCase), else lowercase words.
@@ -858,17 +920,27 @@ func (c *Corpus) Note(origin, lastURL, out string) string {
 	}
 	// The template section ALWAYS renders when templates exist: a template
 	// whose slots are not observed yet is an instruction ("fetch the login
-	// page, copy the id"), not a dead candidate. Candidates render below.
+	// page, copy the id"), not a dead candidate. Capped so a large spec's
+	// route inventory cannot flood the transcript.
 	templates := c.Templates()
+	if len(templates) > 6 {
+		templates = templates[:6]
+	}
+	// Rung 4 instruction: the bundles seen in page sources carry the route
+	// and entity vocabulary - name them explicitly until they are fetched.
+	bundles := c.unfetchedBundles()
 	cands := c.Synthesize(origin)
 	if lastURL != "" {
 		cands = append(cands, c.detailCandidates(lastURL, out)...)
 	}
-	if len(templates) == 0 && len(cands) == 0 {
+	if len(templates) == 0 && len(cands) == 0 && len(bundles) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString("[chat note] URL templates and probe candidates (verify each with http; report the real status; 401/403 means the endpoint needs a session):\n")
+	if len(bundles) > 0 {
+		fmt.Fprintf(&b, "  BUNDLES to fetch first (route and entity names live in the bundle, not this page): %s\n", strings.Join(bundles, ", "))
+	}
 	for _, t := range templates {
 		slots := []string{}
 		unfilled := []string{}
@@ -888,6 +960,11 @@ func (c *Corpus) Note(origin, lastURL, out string) string {
 		} else {
 			fmt.Fprintf(&b, "  %s %s\n", orDefaultStr(t.Method, "GET"), t.Raw)
 		}
+	}
+	// The harvested entity vocabulary: the model guesses from THIS list, not
+	// from its imagination.
+	if vocab := c.entityVocabulary(12); len(vocab) > 0 {
+		fmt.Fprintf(&b, "  ENTITY NAMES harvested from the target's own bundle (try these against /entities/{Guess}): %s\n", strings.Join(vocab, ", "))
 	}
 	for i, cand := range cands {
 		if i >= 8 {
@@ -968,6 +1045,23 @@ func (c *Corpus) FillCandidates(origin string, limit int) []string {
 	out := append(entityFirst, rest...)
 	if len(out) > limit {
 		out = out[:limit]
+	}
+	return out
+}
+
+// entityProbes narrows fill candidates to the DATA routes (entity
+// collections): speculative segment swaps and analytics paths are noise for
+// the auto-probe. Nil until an entity route has actually resolved - the
+// caller then retries on the next tool result.
+func entityProbes(candidates []string) []string {
+	var out []string
+	for _, u := range candidates {
+		if strings.Contains(u, "/entities/") && !strings.Contains(u, "<") {
+			out = append(out, u)
+		}
+	}
+	if len(out) > 4 {
+		out = out[:4]
 	}
 	return out
 }

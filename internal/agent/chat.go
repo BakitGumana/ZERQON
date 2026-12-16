@@ -770,19 +770,31 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 			// executes the top synthesized GET candidates itself and feeds
 			// the real responses to the model - a weak model cannot be
 			// trusted to copy candidate URLs, and the responses become real
-			// evidence the fabrication gate can anchor on. One round per run.
+			// evidence the fabrication gate can anchor on. Only candidates
+			// that resolved (no unfilled slots) and point at entity/data
+			// collections are probed; until then the note keeps teaching.
 			if !autoProbed && actionRequest(userMsg) && call.Tool == "http" {
-				if probes := corpus.FillCandidates(callOrigin(call), 4); len(probes) > 0 {
+				probes := entityProbes(corpus.FillCandidates(callOrigin(call), 8))
+				if len(probes) > 0 {
 					autoProbed = true
 					for _, u := range probes {
-						pcall := &policy.Call{Tool: "http", URL: u}
+						pcall := &policy.Call{Tool: "http", URL: u, InProcess: call.InProcess}
+						// The http tool reads its target from Args (the same
+						// shape fillCall produces for model calls).
+						args, _ := json.Marshal(map[string]string{"method": "GET", "url": u})
+						pcall.Args = args
+						if c.Registry != nil {
+							if entry, ok := c.Registry.Get("http"); ok && entry.InProcess {
+								pcall.InProcess = true
+							}
+						}
 						pres, perr := c.execWithPending(ctx, pcall, emit)
 						var line string
 						if perr != nil {
 							line = "auto-probe GET " + u + " -> error: " + perr.Error()
 						} else {
 							line = "auto-probe GET " + u + " -> exit=" + fmt.Sprint(pres.ExitCode) +
-								" " + oneLine(pres.Summary) + ": " + clip(string(pres.Output), 400)
+								" " + oneLine(pres.Summary) + ": " + clip(string(pres.Output), 200)
 							corpus.harvest(string(pres.Output))
 						}
 						emit(ChatEvent{Type: "tool_result", Tool: "http", Body: oneLine(line), Detail: line, Summary: "auto-probe"})
@@ -1595,17 +1607,25 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 		// Auto-probe (F2), same rule as the JSON loop: the harness executes
 		// the top synthesized candidates and feeds the real responses.
 		if !autoProbed && actionRequest(userMsg) && call.Tool == "http" {
-			if probes := corpus.FillCandidates(callOrigin(call), 4); len(probes) > 0 {
+			probes := entityProbes(corpus.FillCandidates(callOrigin(call), 8))
+			if len(probes) > 0 {
 				autoProbed = true
 				for _, u := range probes {
-					pcall := &policy.Call{Tool: "http", URL: u}
+					pcall := &policy.Call{Tool: "http", URL: u, InProcess: call.InProcess}
+					args, _ := json.Marshal(map[string]string{"method": "GET", "url": u})
+					pcall.Args = args
+					if c.Registry != nil {
+						if entry, ok := c.Registry.Get("http"); ok && entry.InProcess {
+							pcall.InProcess = true
+						}
+					}
 					pres, perr := c.execWithPending(ctx, pcall, emit)
 					var line string
 					if perr != nil {
 						line = "auto-probe GET " + u + " -> error: " + perr.Error()
 					} else {
 						line = "auto-probe GET " + u + " -> exit=" + fmt.Sprint(pres.ExitCode) +
-							" " + oneLine(pres.Summary) + ": " + clip(string(pres.Output), 400)
+							" " + oneLine(pres.Summary) + ": " + clip(string(pres.Output), 200)
 						corpus.harvest(string(pres.Output))
 					}
 					emit(ChatEvent{Type: "tool_result", Tool: "http", Body: oneLine(line), Detail: line, Summary: "auto-probe"})
