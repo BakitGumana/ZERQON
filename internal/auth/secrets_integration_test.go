@@ -39,6 +39,11 @@ func TestPostgresSecrets(t *testing.T) {
 	if err := migrate.Apply(ctx, db, dbschema.Migrations, "migrations"); err != nil {
 		t.Fatalf("migrations: %v", err)
 	}
+	// Disposable-DB contract: a previous run's sealed rows would trip the
+	// wrong-key startup check below, so the test starts from an empty table.
+	if _, err := db.ExecContext(ctx, `DELETE FROM engine.secrets`); err != nil {
+		t.Fatalf("clear secrets: %v", err)
+	}
 
 	dir := t.TempDir()
 	key, err := LoadOrCreateKey(dir)
