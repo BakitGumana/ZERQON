@@ -44,10 +44,21 @@ func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 		Timeout    float64 `json:"timeout"`
 		Cookie     string  `json:"cookie"`
 		Bearer     string  `json:"bearer"`
+		SessionID  string  `json:"session_id,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Target) == "" {
 		writeErr(w, http.StatusBadRequest, "need target")
 		return
+	}
+	// Saved-session handoff: a stored login fills the scrape's session when
+	// no inline paste is given (the scraper's gated-path rewalk uses it).
+	if body.SessionID != "" && strings.TrimSpace(body.Cookie) == "" && strings.TrimSpace(body.Bearer) == "" {
+		cookie, bearer, _, _, err := s.applySavedSession(r.Context(), body.SessionID)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "saved session: "+err.Error())
+			return
+		}
+		body.Cookie, body.Bearer = cookie, bearer
 	}
 	var collections []scraper.CollectionSpec
 	for _, c := range body.Collections {

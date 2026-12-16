@@ -32,6 +32,37 @@ import (
 const hammerMaxWordlistBytes = 10 << 20
 
 // launchHammerBody is the console's POST /api/hammer/jobs body.
+// mergeSessionIntoTemplate appends a saved session's credentials to a
+// Hammer template as headers. Names the template already carries (any
+// case) are never overridden: an explicit header wins, the same rule the
+// engine's session injection uses.
+func (s *Server) mergeSessionIntoTemplate(ctx context.Context, sessionID string, tpl hammer.Template) (hammer.Template, error) {
+	cookie, bearer, extra, _, err := s.applySavedSession(ctx, sessionID)
+	if err != nil {
+		return tpl, err
+	}
+	has := func(name string) bool {
+		for _, h := range tpl.Headers {
+			if strings.EqualFold(h.Name, name) {
+				return true
+			}
+		}
+		return false
+	}
+	if cookie != "" && !has("Cookie") {
+		tpl.Headers = append(tpl.Headers, hammer.KV{Name: "Cookie", Value: cookie})
+	}
+	if bearer != "" && !has("Authorization") {
+		tpl.Headers = append(tpl.Headers, hammer.KV{Name: "Authorization", Value: "Bearer " + bearer})
+	}
+	for k, v := range extra {
+		if k != "" && !has(k) {
+			tpl.Headers = append(tpl.Headers, hammer.KV{Name: k, Value: v})
+		}
+	}
+	return tpl, nil
+}
+
 type launchHammerBody struct {
 	Name              string            `json:"name"`
 	Target            string            `json:"target"`
@@ -51,6 +82,9 @@ type launchHammerBody struct {
 	Insecure          bool              `json:"insecure"`
 	Proxy             string            `json:"proxy"`
 	ScanID            string            `json:"scan_id"` // promotion target
+	// SessionID loads a saved (encrypted-at-rest) session into the template's
+	// headers: names the template already carries are never overridden.
+	SessionID string `json:"session_id,omitempty"`
 }
 
 // postHammerJob validates the launch body, persists the job row, and runs
@@ -100,6 +134,16 @@ func (s *Server) postHammerJob(w http.ResponseWriter, r *http.Request) {
 		threads = 200 // defensive clamp; the operator owns throughput
 	}
 	timeout := time.Duration(body.TimeoutSeconds * float64(time.Second))
+	// Saved-session handoff: the stored login rides every fuzzed request as
+	// template headers, unless the operator's template already sets a name.
+	if body.SessionID != "" {
+		tpl, err := s.mergeSessionIntoTemplate(r.Context(), body.SessionID, body.Template)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "saved session: "+err.Error())
+			return
+		}
+		body.Template = tpl
+	}
 	job := hammer.Job{
 		Name:              body.Name,
 		Target:            body.Target,

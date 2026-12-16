@@ -37,6 +37,7 @@ func (s *Server) sendRepeater(w http.ResponseWriter, r *http.Request) {
 		URL         string            `json:"url"`
 		Headers     map[string]string `json:"headers"`
 		Body        string            `json:"body"`
+		SessionID   string            `json:"session_id,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.URL) == "" {
 		writeErr(w, http.StatusBadRequest, "need url")
@@ -44,6 +45,26 @@ func (s *Server) sendRepeater(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Headers == nil {
 		body.Headers = map[string]string{}
+	}
+	// Saved-session handoff: the operator's stored login fills in the header
+	// names the tab does not already carry (explicit headers win everywhere).
+	if body.SessionID != "" {
+		cookie, bearer, extra, _, err := s.applySavedSession(r.Context(), body.SessionID)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "saved session: "+err.Error())
+			return
+		}
+		if body.Headers["Cookie"] == "" && cookie != "" {
+			body.Headers["Cookie"] = cookie
+		}
+		if body.Headers["Authorization"] == "" && bearer != "" {
+			body.Headers["Authorization"] = "Bearer " + bearer
+		}
+		for k, v := range extra {
+			if body.Headers[k] == "" {
+				body.Headers[k] = v
+			}
+		}
 	}
 	body.Method = strings.ToUpper(strings.TrimSpace(body.Method))
 	if !replayMethods[body.Method] {
