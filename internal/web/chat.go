@@ -14,6 +14,9 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 
 	"github.com/IloveSinigang666/zerqon/internal/agent"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
@@ -332,12 +335,35 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 	for _, m := range history {
 		turns = append(turns, agent.ChatTurnRecord{Role: m.Role, Body: m.Body})
 	}
+	// Usage ledger: record which profile/model actually served every call
+	// (failover makes the active profile a lie unless it is measured).
+	var usageMu sync.Mutex
+	var usageRows []*storage.LLMUsageRow
+	pool.OnAttempt = func(attempt llmpool.Attempt) {
+		usageMu.Lock()
+		defer usageMu.Unlock()
+		usageRows = append(usageRows, &storage.LLMUsageRow{
+			ProfileID: attempt.Profile.ID, Role: "chat",
+			Model: attempt.Profile.Model,
+		})
+	}
 	chatAgent := &agent.ChatAgent{
 		Pool: pool, Exec: &agent.PipelineTools{Pipe: pipe}, Registry: reg,
 		Grounding: s.chatGrounding(session),
 		Corpus:    s.chatCorpus(session.ID),
 	}
-	return chatAgent.Run(ctx, turns, userMsg, emit)
+	answer, err := chatAgent.Run(ctx, turns, userMsg, emit)
+	usageMu.Lock()
+	rows := usageRows
+	usageMu.Unlock()
+	if st := s.llmProfiles(); st != nil {
+		recordCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		for _, row := range rows {
+			_ = st.RecordUsage(recordCtx, row) // ledger best-effort
+		}
+	}
+	return answer, err
 }
 
 // chatCorpus returns the session's fact corpus, creating it on first use:

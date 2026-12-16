@@ -191,8 +191,9 @@ func poolFromProfiles(ctx context.Context, st storage.LLMProfileStore) (*llmpool
 	chain := make([]llmpool.Profile, 0, len(profiles))
 	for _, p := range profiles {
 		lp := llmpool.Profile{
-			Name: p.Name, Format: llmpool.Format(p.Format),
+			ID: p.ID, Name: p.Name, Format: llmpool.Format(p.Format),
 			BaseURL: p.BaseURL, Model: p.Model, Priority: p.Priority,
+			Active: p.Active,
 		}
 		if p.Format != storage.LLMFormatOllama {
 			key, err := st.APIKey(ctx, p.ID)

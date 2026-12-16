@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,12 +31,14 @@ const (
 
 // Profile is one configured provider endpoint.
 type Profile struct {
+	ID       string // the store's profile id (empty for ad-hoc chains)
 	Name     string
 	Format   Format
 	BaseURL  string // e.g. https://api.anthropic.com (no trailing slash)
 	Model    string
 	APIKey   string // empty for keyless Ollama
-	Priority int    // lower runs first
+	Priority int    // lower runs first among non-active profiles
+	Active   bool   // the operator's chosen profile: ALWAYS first in the chain, ahead of priority
 }
 
 // Request is one completion call.
@@ -104,19 +108,33 @@ type Pool struct {
 	profiles []Profile
 	client   *http.Client
 	start    int // rotation offset for A/B worker spread
+	// OnAttempt is called after every profile attempt (success or failure):
+	// the observability hook that makes failover visible (which profile was
+	// tried, which actually served). Nil = no telemetry.
+	OnAttempt func(attempt Attempt)
 }
 
-// New builds the chain, ordered by priority (stable for equal priorities).
-// The client timeout is generous by default: a local model processing a
+// Attempt is one profile try inside a Complete call.
+type Attempt struct {
+	Profile Profile
+	OK      bool
+	Err     string // failure reason when OK is false
+}
+
+// New builds the chain, ordered active-first then by priority (stable for
+// equal priorities). The ACTIVE profile always runs first: it is the one the
+// operator chose, and priority is the order of the failback options behind
+// it. The client timeout is generous by default: a local model processing a
 // long grounded prompt legitimately takes minutes. ZERQON_LLM_TIMEOUT
 // overrides it (Go duration, e.g. 30m).
 func New(profiles []Profile) *Pool {
 	ordered := append([]Profile(nil), profiles...)
-	for i := 1; i < len(ordered); i++ {
-		for j := i; j > 0 && ordered[j].Priority < ordered[j-1].Priority; j-- {
-			ordered[j], ordered[j-1] = ordered[j-1], ordered[j]
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].Active != ordered[j].Active {
+			return ordered[i].Active // active first
 		}
-	}
+		return ordered[i].Priority < ordered[j].Priority
+	})
 	return &Pool{profiles: ordered, client: &http.Client{Timeout: llmTimeout()}}
 }
 
@@ -164,11 +182,24 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 		prof := chain[(start+i)%len(chain)]
 		resp, err := complete(ctx, p.client, prof, req)
 		if err == nil {
+			p.attempted(prof, true, "")
 			return resp, nil
 		}
+		p.attempted(prof, false, err.Error())
 		attempts = append(attempts, fmt.Sprintf("%s: %v", prof.Name, err))
 	}
 	return nil, fmt.Errorf("%w: %s", ErrAllFailed, strings.Join(attempts, " | "))
+}
+
+// attempted reports one profile try to the telemetry hook and the log:
+// silent failover is why an operator cannot tell which model served.
+func (p *Pool) attempted(prof Profile, ok bool, errText string) {
+	if p.OnAttempt != nil {
+		p.OnAttempt(Attempt{Profile: prof, OK: ok, Err: errText})
+	}
+	if !ok {
+		log.Printf("llmpool: profile %q (%s) failed, failing over: %s", prof.Name, prof.Model, errText)
+	}
 }
 
 // Health probes every profile concurrently.

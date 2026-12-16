@@ -61,6 +61,9 @@ type LLMProfileStore interface {
 	APIKey(ctx context.Context, id string) (string, error)
 	// RecentUsage is the console's ledger view (engine.llm_usage rows).
 	RecentUsage(ctx context.Context, limit int) ([]LLMUsageRow, error)
+	// RecordUsage appends one ledger row: which profile/model actually
+	// served a call, with token counts. The memory twin stores nothing.
+	RecordUsage(ctx context.Context, row *LLMUsageRow) error
 }
 
 // LLMUsageRow is one ledger entry.
@@ -256,6 +259,19 @@ func (p *LLMProfilePostgresStore) APIKey(ctx context.Context, id string) (string
 	return string(b), nil
 }
 
+// RecordUsage appends one usage ledger row.
+func (p *LLMProfilePostgresStore) RecordUsage(ctx context.Context, row *LLMUsageRow) error {
+	if row == nil {
+		return nil
+	}
+	_, err := p.db.ExecContext(ctx,
+		`INSERT INTO engine.llm_usage (task_id, profile_id, role, model, tokens_in, tokens_out, cache_read, at)
+		 VALUES (NULLIF($1,'')::uuid, NULLIF($2,'')::uuid, NULLIF($3,''), NULLIF($4,''), $5, $6, $7,
+		 COALESCE($8, now()))`,
+		row.TaskID, row.ProfileID, row.Role, row.Model, row.TokensIn, row.TokensOut, row.CacheRead, row.At)
+	return err
+}
+
 func (p *LLMProfilePostgresStore) RecentUsage(ctx context.Context, limit int) ([]LLMUsageRow, error) {
 	if limit <= 0 {
 		limit = 100
@@ -288,6 +304,7 @@ func (p *LLMProfilePostgresStore) RecentUsage(ctx context.Context, limit int) ([
 type memoryLLMProfiles struct {
 	profiles map[string]LLMProfile
 	keys     map[string]string
+	usage    []LLMUsageRow
 }
 
 // NewMemoryLLMProfiles builds the hermetic twin.
@@ -365,5 +382,13 @@ func (m *memoryLLMProfiles) APIKey(_ context.Context, id string) (string, error)
 }
 
 func (m *memoryLLMProfiles) RecentUsage(_ context.Context, limit int) ([]LLMUsageRow, error) {
-	return []LLMUsageRow{}, nil
+	return m.usage, nil
+}
+
+func (m *memoryLLMProfiles) RecordUsage(_ context.Context, row *LLMUsageRow) error {
+	if row == nil {
+		return nil
+	}
+	m.usage = append(m.usage, *row)
+	return nil
 }
