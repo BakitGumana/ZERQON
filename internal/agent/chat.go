@@ -494,6 +494,12 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 	// envFailures counts per-tool execution-layer failures: the first one
 	// earns the full unavailability notice, later ones a one-line refusal.
 	envFailures := map[string]int{}
+	// toolErrCounts / disabledTools: a tool that fails STRUCTURALLY (same
+	// tool, same error, three times - "no task directory wired", "not
+	// available in chat") is disabled for the session, so the model stops
+	// burning turns on a tool that can never work here.
+	toolErrCounts := map[string]int{}
+	disabledTools := map[string]bool{}
 	// corpus accumulates this run's typed facts (ids, templates, resource
 	// words) and synthesizes concrete endpoint candidates from them (F).
 	corpus := newSessionCorpus()
@@ -566,7 +572,7 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 			}
 			// Force-a-tool-turn gate (D): a CLEAN answer to an action request
 			// with zero attempts is pushed to the tools.
-			if actionLazy(userMsg, toolTurns, malformedNudges, announceNudges, len(envFailures), fabricationNudged) && gateDTries < maxGateDTries && !finalMode {
+			if actionLazy(userMsg, toolTurns, malformedNudges, announceNudges, len(envFailures), fabricationNudged, answerNudges) && gateDTries < maxGateDTries && !finalMode {
 				gateDTries++
 				emit(ChatEvent{Type: "tool_result", Tool: "none", Body: "no tool call yet", Summary: "action requested, nothing run"})
 				msgs = append(msgs,
@@ -575,14 +581,18 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 				continue
 			}
 			if guard := chatAnswerGuard(text, knownIDs.String()); guard != "" {
-				if answerNudges >= maxAnswerNudges || finalMode {
-					return "", fmt.Errorf("chat: refusing an ungrounded final answer (unverified id or schema-only evidence)")
+				if answerNudges < maxAnswerNudges && !finalMode {
+					answerNudges++
+					msgs = append(msgs,
+						llmpool.Message{Role: "assistant", Content: oneLine(text)},
+						llmpool.Message{Role: "system", Content: guard})
+					continue
 				}
-				answerNudges++
-				msgs = append(msgs,
-					llmpool.Message{Role: "assistant", Content: oneLine(text)},
-					llmpool.Message{Role: "system", Content: guard})
-				continue
+				// Budget exhausted (or final mode): the operator always gets
+				// an answer - the guard's concern travels with it, annotated.
+				warn := "[unverified] this answer cites ids or values no tool produced; treat it as unconfirmed."
+				emit(ChatEvent{Type: "error", Body: warn, Summary: "unverified answer"})
+				text = warn + "\n\n" + text
 			}
 			emit(ChatEvent{Type: "answer", Body: text})
 			return text, nil
@@ -663,6 +673,20 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 					continue
 				}
 			}
+			// A tool disabled earlier this session (structural failures) is
+			// refused before dispatch: the model already got the reason.
+			if disabledTools[call.Tool] {
+				stuck++
+				if stuck >= maxStuck {
+					finalMode = true
+				}
+				nudge := call.Tool + " is not available in this session (it failed the same way three times earlier). Do not call it again; use other tools or answer."
+				emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: call.Tool + " unavailable"})
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", ToolCalls: []llmpool.ToolCall{*tc}},
+					llmpool.Message{Role: "tool", ToolName: tc.Name, Content: nudge})
+				continue
+			}
 			identity := fmt.Sprintf("%s %s", call.Tool, call.Render())
 			if ranCalls[identity] {
 				stuck++
@@ -682,7 +706,18 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 				if ctx.Err() != nil {
 					return "", ctx.Err()
 				}
+				// A tool failing the SAME way three times is structurally
+				// unavailable in this session ("no task directory wired"):
+				// disable it, or the model burns every turn retrying.
+				errKey := call.Tool + "|" + oneLine(execErr.Error())
+				toolErrCounts[errKey]++
+				if toolErrCounts[errKey] >= 3 {
+					disabledTools[call.Tool] = true
+				}
 				body := "tool error: " + execErr.Error()
+				if disabledTools[call.Tool] && toolErrCounts[errKey] >= 3 {
+					body = call.Tool + " is not available in this session (" + oneLine(execErr.Error()) + "). Do not call it again; continue with other tools or answer."
+				}
 				emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: body, Summary: "error"})
 				msgs = append(msgs,
 					llmpool.Message{Role: "assistant", Content: rawContent, ToolCalls: []llmpool.ToolCall{*tc}},
@@ -771,14 +806,17 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 			continue
 		}
 		if guard := chatAnswerGuard(ans, knownIDs.String()); guard != "" {
-			if answerNudges >= maxAnswerNudges || finalMode {
-				return "", fmt.Errorf("chat: refusing an ungrounded final answer (unverified id or schema-only evidence)")
+			if answerNudges < maxAnswerNudges && !finalMode {
+				answerNudges++
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: oneLine(ans)},
+					llmpool.Message{Role: "system", Content: guard})
+				continue
 			}
-			answerNudges++
-			msgs = append(msgs,
-				llmpool.Message{Role: "assistant", Content: oneLine(ans)},
-				llmpool.Message{Role: "system", Content: guard})
-			continue
+			// Budget exhausted (or final mode): annotated passthrough.
+			warn := "[unverified] this answer cites ids or values no tool produced; treat it as unconfirmed."
+			emit(ChatEvent{Type: "error", Body: warn, Summary: "unverified answer"})
+			ans = warn + "\n\n" + ans
 		}
 		// Fabrication gate (C): claims no tool in this session produced get
 		// one nudge; a second offense passes visibly annotated, never as
@@ -797,7 +835,7 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 		}
 		// Force-a-tool-turn gate (D): a CLEAN answer to an action request
 		// with zero attempts is pushed to the tools.
-		if actionLazy(userMsg, toolTurns, malformedNudges, announceNudges, len(envFailures), fabricationNudged) && gateDTries < maxGateDTries && !finalMode {
+		if actionLazy(userMsg, toolTurns, malformedNudges, announceNudges, len(envFailures), fabricationNudged, answerNudges) && gateDTries < maxGateDTries && !finalMode {
 			gateDTries++
 			emit(ChatEvent{Type: "tool_result", Tool: "none", Body: "no tool call yet", Summary: "action requested, nothing run"})
 			msgs = append(msgs,
@@ -1212,7 +1250,13 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 	ranCalls := map[string]bool{}
 	// envFailures counts per-tool execution-layer failures: the first one
 	// earns the full unavailability notice, later ones a one-line refusal.
-	envFailures := map[string]int{} // every call already executed in this Run
+	envFailures := map[string]int{}
+	// toolErrCounts / disabledTools: a tool that fails STRUCTURALLY (same
+	// tool, same error, three times - "no task directory wired", "not
+	// available in chat") is disabled for the session, so the model stops
+	// burning turns on a tool that can never work here.
+	toolErrCounts := map[string]int{}
+	disabledTools := map[string]bool{} // every call already executed in this Run
 	// corpus accumulates this run's typed facts (ids, templates, resource
 	// words) and synthesizes concrete endpoint candidates from them (F).
 	corpus := newSessionCorpus()
@@ -1297,14 +1341,17 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 					continue
 				}
 				if guard := chatAnswerGuard(ans, knownIDs.String()); guard != "" {
-					if answerNudges >= maxAnswerNudges || finalMode {
-						return "", fmt.Errorf("chat: refusing an ungrounded final answer (unverified id or schema-only evidence)")
+					if answerNudges < maxAnswerNudges && !finalMode {
+						answerNudges++
+						conv = append(conv,
+							ChatTurnRecord{Role: "assistant", Body: oneLine(ans)},
+							ChatTurnRecord{Role: "system", Body: guard})
+						continue
 					}
-					answerNudges++
-					conv = append(conv,
-						ChatTurnRecord{Role: "assistant", Body: oneLine(ans)},
-						ChatTurnRecord{Role: "system", Body: guard})
-					continue
+					// Budget exhausted (or final mode): annotated passthrough.
+					warn := "[unverified] this answer cites ids or values no tool produced; treat it as unconfirmed."
+					emit(ChatEvent{Type: "error", Body: warn, Summary: "unverified answer"})
+					ans = warn + "\n\n" + ans
 				}
 				// Fabrication gate (C): one nudge, then annotated passthrough.
 				// Checked BEFORE the lazy gate: fabricated answers are the
@@ -1323,7 +1370,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 				}
 				// Force-a-tool-turn gate (D): a CLEAN answer to an action
 				// request with zero attempts is pushed to the tools.
-				if actionLazy(userMsg, toolTurns, malformedNudges, announceNudges, len(envFailures), fabricationNudged) && gateDTries < maxGateDTries && !finalMode {
+				if actionLazy(userMsg, toolTurns, malformedNudges, announceNudges, len(envFailures), fabricationNudged, answerNudges) && gateDTries < maxGateDTries && !finalMode {
 					gateDTries++
 					emit(ChatEvent{Type: "tool_result", Tool: "none", Body: "no tool call yet", Summary: "action requested, nothing run"})
 					conv = append(conv,
@@ -1422,6 +1469,20 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 				continue
 			}
 		}
+		// A tool disabled earlier this session (structural failures) is
+		// refused before dispatch: the model already got the reason.
+		if disabledTools[call.Tool] {
+			stuck++
+			if stuck >= maxStuck {
+				finalMode = true
+			}
+			nudge := call.Tool + " is not available in this session (it failed the same way three times earlier). Do not call it again; use other tools or answer."
+			emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: call.Tool + " unavailable"})
+			conv = append(conv,
+				ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
+				ChatTurnRecord{Role: "tool", Body: nudge})
+			continue
+		}
 		identity := fmt.Sprintf("%s %s", call.Tool, call.Render())
 		if ranCalls[identity] {
 			stuck++
@@ -1442,9 +1503,17 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			// the tool itself failed (bad args, transport, ...): the model
-			// sees the error and adapts — a tool failure is not a chat failure
+			// A tool failing the SAME way three times is structurally
+			// unavailable in this session: disable it (see the JSON loop).
+			errKey := call.Tool + "|" + oneLine(execErr.Error())
+			toolErrCounts[errKey]++
+			if toolErrCounts[errKey] >= 3 {
+				disabledTools[call.Tool] = true
+			}
 			body := "tool error: " + execErr.Error()
+			if disabledTools[call.Tool] && toolErrCounts[errKey] >= 3 {
+				body = call.Tool + " is not available in this session (" + oneLine(execErr.Error()) + "). Do not call it again; continue with other tools or answer."
+			}
 			emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: body, Summary: "error"})
 			conv = append(conv,
 				ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},

@@ -298,6 +298,71 @@ func TestChatAgentCorpusDrivesNextCall(t *testing.T) {
 	_ = ans
 }
 
+// TestChatAgentDisablesStructurallyBrokenTool: a tool that fails the same
+// way three times (files has no task dir in chat) is disabled for the
+// session instead of eating every remaining turn.
+func TestChatAgentDisablesStructurallyBrokenTool(t *testing.T) {
+	sp := newScriptedProvider(t,
+		toolReply("files", `{"op":"read","path":"/x"}`),
+		toolReply("files", `{"op":"read","path":"/x"}`),
+		toolReply("files", `{"op":"read","path":"/x"}`),
+		toolReply("files", `{"op":"read","path":"/x"}`),
+		`{"answer":"the files tool does not work here; from the page source I have no ids."}`)
+	attempts := 0
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		attempts++
+		return nil, fmt.Errorf("files: no task directory wired")
+	})
+
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: exec, MaxTurns: 8}
+	ans, err := ca.Run(context.Background(), nil, "read the scan results", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exactly three real attempts, then the refusal path takes over.
+	if attempts != 3 {
+		t.Fatalf("dispatches = %d, want 3 (then the tool is disabled)", attempts)
+	}
+	refusals := 0
+	for _, ev := range events {
+		if strings.Contains(ev.Summary, "unavailable") {
+			refusals++
+		}
+	}
+	if refusals == 0 {
+		t.Fatal("no per-tool refusal reached the operator feed")
+	}
+	_ = ans
+}
+
+// TestChatAgentAnswerGateAnnotatesInsteadOfFailing: when the unverified-id
+// nudge budget is exhausted, the run annotates the answer instead of
+// returning an error - the operator always gets something.
+func TestChatAgentAnswerGateAnnotatesInsteadOfFailing(t *testing.T) {
+	const example = "6820f3a4e7b91d003c45a1f2"
+	sp := newScriptedProvider(t,
+		`{"answer":"The spec lists users at /api/apps/`+example+`/entities/User - the id came from the schema."}`,
+		`{"answer":"The spec lists users at /api/apps/`+example+`/entities/User - the id came from the schema."}`)
+	history := []ChatTurnRecord{
+		{Role: "tool", Body: `http: exit=0` + "\n" + `{"openapi":"3.1.0","paths":{"/api/apps/` + example + `/entities/User":{}}}`},
+	}
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: &fakeExecutor{}, MaxTurns: 4}
+	var events []ChatEvent
+	ans, err := ca.Run(context.Background(), history, "extract users", emitter(&events))
+	if err != nil {
+		t.Fatalf("the run must not fail once the gate budget is spent: %v", err)
+	}
+	if !strings.HasPrefix(ans, "[unverified]") {
+		t.Fatalf("the answer must pass annotated, got %q", ans)
+	}
+	if !strings.Contains(ans, example) {
+		t.Fatalf("the model's text must stay visible: %q", ans)
+	}
+}
+
+func events2() *[]ChatEvent { return &[]ChatEvent{} }
+
 func containsSummaries(events []ChatEvent, want string) bool {
 	for _, ev := range events {
 		if strings.Contains(ev.Summary, want) {

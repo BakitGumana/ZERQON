@@ -27,8 +27,11 @@ func actionRequest(msg string) bool {
 }
 
 // actionLazy reports whether an action request went unanswered: the model
-// made no tool attempt of any kind this run.
-func actionLazy(userMsg string, toolTurns, malformed, announce, envFails, fabrications int) bool {
+// made no tool attempt of any kind this run, and no other gate has already
+// nudged it (an answer-gate nudge means the model was told to ground its
+// answer - piling "call a tool" on top would contradict that).
+func actionLazy(userMsg string, toolTurns, malformed, announce, envFails, fabrications, answerNudges int) bool {
 	return actionRequest(userMsg) &&
-		toolTurns == 0 && malformed == 0 && announce == 0 && envFails == 0 && fabrications == 0
+		toolTurns == 0 && malformed == 0 && announce == 0 && envFails == 0 &&
+		fabrications == 0 && answerNudges == 0
 }
