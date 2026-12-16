@@ -329,6 +329,10 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 	// operator IS the boundary here, and the posture is explicit rather
 	// than an accident of the env default.
 	chatRunner.Net = sandbox.NetOpen
+	// One boundary instance shared by the pipeline and the agent: shaped
+	// tools re-frame their parsed output with the SAME nonce sequence the
+	// pipeline frames use.
+	framer := policy.NewBoundary()
 	pipe, err := policy.New(policy.Options{
 		// chat has no fixed target: the empty host gate allows every host,
 		// the operator's scope rules and approvals stay in charge. TaskID
@@ -338,6 +342,7 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		InProcess: &tools.InProcessRunner{Reg: reg, Env: &tools.Env{Traffic: deps.Traffic, Operator: deps.Approvals}},
 		Rules:     policy.NewRules(rules, nil),
 		Approvals: deps.Approvals,
+		Boundary:  framer,
 	})
 	if err != nil {
 		return "", fmt.Errorf("policy pipeline: %w", err)
@@ -363,6 +368,7 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		Pool: pool, Exec: &agent.PipelineTools{Pipe: pipe}, Registry: reg,
 		Grounding: s.chatGrounding(session),
 		Corpus:    s.chatCorpus(session.ID),
+		Framer:    framer,
 	}
 	answer, err := chatAgent.Run(ctx, turns, userMsg, emit)
 	usageMu.Lock()

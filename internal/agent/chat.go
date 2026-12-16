@@ -83,6 +83,11 @@ type ChatAgent struct {
 	Registry   *tools.Registry // model-facing catalog
 	MaxTurns   int             // per user message; default 6
 	MaxHistory int             // transcript messages kept verbatim; default 24
+	// Framer re-frames parsed shaped-tool output inside the untrusted
+	// boundary. The web tier shares the pipeline's boundary instance so the
+	// nonce sequence stays single across a run; nil (tests) = the loop
+	// creates one lazily.
+	Framer *policy.Boundary
 	// Grounding is the operator's real data (workspace, recent scans and
 	// their findings) injected into every completion. The chat tool call
 	// "findings" can read deeper; this block is the baseline awareness that
@@ -752,6 +757,10 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 					llmpool.Message{Role: "tool", ToolName: tc.Name, Content: msg})
 				continue
 			}
+			// Shaped tools parse raw scanner output into compact JSON before
+			// the model sees it, and the untrusted frame is rebuilt around
+			// the parsed bytes.
+			c.shapeToolOutput(call, res)
 			body := res.Framed
 			if res.DeclinedBy != "" {
 				body = "declined by " + res.DeclinedBy + ": " + res.Reason
@@ -1588,6 +1597,10 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 				ChatTurnRecord{Role: "tool", Body: msg})
 			continue
 		}
+		// Shaped tools parse raw scanner output into compact JSON before
+		// the model sees it, and the untrusted frame is rebuilt around
+		// the parsed bytes.
+		c.shapeToolOutput(call, res)
 		body := res.Framed
 		if res.DeclinedBy != "" {
 			body = "declined by " + res.DeclinedBy + ": " + res.Reason
@@ -1669,6 +1682,24 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 // fillCall maps the model's args onto the pipeline Call shape (URL/command),
 // mirroring orchestrator.toolArgs.
 func (c *ChatAgent) fillCall(call *policy.Call, args json.RawMessage) error {
+	// Shaped tools: structured args -> deterministic argv. The wrapper owns
+	// the output-format flags (-json, -oX, -jsonl); the model cannot bypass
+	// the structure with a raw command field (the structure IS the
+	// contract), and command-shaped calls always hit the sandbox
+	// (invariant 8).
+	if c.Registry != nil {
+		if entry, ok := c.Registry.Get(call.Tool); ok {
+			if cb, shaped := entry.Tool.(tools.CommandBuilder); shaped {
+				argv, err := cb.BuildCommand(args)
+				if err != nil {
+					return fmt.Errorf("%s: %w", call.Tool, err)
+				}
+				call.Command = argv
+				call.InProcess = false
+				return nil
+			}
+		}
+	}
 	if len(args) == 0 {
 		return nil
 	}
@@ -1701,6 +1732,34 @@ func (c *ChatAgent) fillCall(call *policy.Call, args json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+// shapeToolOutput applies the tool's OutputParser (shaped tools return
+// structured JSON instead of raw scanner text) and re-frames the result so
+// the untrusted boundary wraps the PARSED bytes the model actually sees.
+// Parse failure keeps the raw output: the tool ran; only the presentation
+// degrades.
+func (c *ChatAgent) shapeToolOutput(call *policy.Call, res *policy.Result) {
+	if res == nil || len(res.Output) == 0 || c.Registry == nil {
+		return
+	}
+	entry, ok := c.Registry.Get(call.Tool)
+	if !ok {
+		return
+	}
+	op, ok := entry.Tool.(tools.OutputParser)
+	if !ok {
+		return
+	}
+	parsed, err := op.ParseOutput(res.Output)
+	if err != nil || len(parsed) == 0 {
+		return
+	}
+	res.Output = parsed
+	if c.Framer == nil {
+		c.Framer = policy.NewBoundary()
+	}
+	res.Framed = c.Framer.Frame("tool", call.Tool, parsed)
 }
 
 // execWithPending runs the gated call; if it is still running after
