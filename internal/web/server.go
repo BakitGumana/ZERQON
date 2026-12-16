@@ -372,9 +372,11 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path != "/" {
-		p := path.Clean("/" + r.URL.Path)
-		if st, err := fs.Stat(static, p); err == nil && !st.IsDir() {
-			http.ServeFileFS(w, r, static, p)
+		// io/fs paths must be UNROOTED: "/assets/x" is an invalid fs path
+		// and would silently fall back to index.html for every asset.
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if st, err := fs.Stat(static, name); err == nil && !st.IsDir() {
+			http.ServeFileFS(w, r, static, name)
 			return
 		}
 	}

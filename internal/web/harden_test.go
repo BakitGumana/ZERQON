@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -179,6 +180,27 @@ func TestStaticEmbeddedFallback(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "embed-token-xyz") {
 		t.Error("the embedded index must get the per-launch token injected")
+	}
+	// An ASSET must serve as JavaScript, not the SPA-fallback index.html: a
+	// leading-slash fs path bug served HTML inside <script> and blanked the
+	// whole console.
+	index, ok := webembed.IndexHTML()
+	if !ok {
+		t.Skip("no built console UI embedded in this tree")
+	}
+	m := regexp.MustCompile(`assets/index-([^"]+)\.js`).FindSubmatch(index)
+	if m == nil {
+		t.Fatal("the built index.html references no JS bundle")
+	}
+	asset := "assets/index-" + string(m[1]) + ".js"
+	recA := httptest.NewRecorder()
+	h.ServeHTTP(recA, httptest.NewRequest("GET", "/"+asset, nil))
+	if recA.Code != 200 {
+		t.Fatalf("embedded asset must be served, got %d", recA.Code)
+	}
+	ct := recA.Header().Get("Content-Type")
+	if strings.Contains(ct, "text/html") {
+		t.Fatalf("the asset was served as HTML (SPA fallback): %s", ct)
 	}
 }
 

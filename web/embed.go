@@ -28,3 +28,13 @@ func UI() (fs.FS, bool) {
 	}
 	return sub, true
 }
+
+// IndexHTML returns the built console's index.html (for tests that need
+// the real bundle's hashed asset names).
+func IndexHTML() ([]byte, bool) {
+	data, err := dist.ReadFile("dist/index.html")
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
