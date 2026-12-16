@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, defaultScanOptions, type LLMConfig, type LLMTestResult, type ScanOptions } from "../api";
+import { api, defaultScanOptions, type LLMConfig, type LLMTestResult, type SandboxPosture, type ScanOptions } from "../api";
 import { Select } from "../components/select";
 import { getTheme, setTheme, type ThemeName } from "../theme";
 
@@ -10,7 +10,7 @@ import { getTheme, setTheme, type ThemeName } from "../theme";
 // target. Workspaces live on their own screen (Session 6) - they are a
 // first-class concept, not a setting.
 
-type Tab = "defaults" | "stealth" | "auth" | "network" | "ai" | "appearance";
+type Tab = "defaults" | "stealth" | "auth" | "network" | "ai" | "sandbox" | "appearance";
 
 type SetOpt = <K extends keyof ScanOptions>(k: K, v: ScanOptions[K]) => void;
 
@@ -34,7 +34,7 @@ export function SettingsScreen(props: {
         </div>
       </header>
       <div className="tabs">
-        {([["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"], ["ai", "Local AI"], ["appearance", "Appearance"]] as Array<[Tab, string]>).map(([k, label]) => (
+        {([["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"], ["ai", "Local AI"], ["sandbox", "Docker sandbox"], ["appearance", "Appearance"]] as Array<[Tab, string]>).map(([k, label]) => (
           <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{label}</div>
         ))}
       </div>
@@ -46,7 +46,99 @@ export function SettingsScreen(props: {
       {tab === "auth" && <AuthTab opts={opts} setOpt={setOpt} lastTarget={props.lastTarget} />}
       {tab === "network" && <NetworkTab opts={opts} setOpt={setOpt} />}
       {tab === "ai" && <LocalAITab />}
+      {tab === "sandbox" && <SandboxTab />}
     </>
+  );
+}
+
+// SandboxTab: the docker level every bash/exec tier depends on - daemon,
+// images, network headroom - with the build and clean actions.
+function SandboxTab() {
+  const [posture, setPosture] = useState<SandboxPosture | null>(null);
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState("");
+
+  const load = useCallback(() => {
+    api.sandboxPosture().then(setPosture).catch((e) => setNote(String(e).replace(/^\d+: /, "")));
+  }, []);
+  useEffect(() => {
+    load();
+    const t = window.setInterval(load, 5000);
+    return () => window.clearInterval(t);
+  }, [load]);
+
+  const setup = async () => {
+    setBusy("setup");
+    setNote("");
+    try {
+      await api.sandboxSetup();
+    } catch (e) {
+      setNote(String(e).replace(/^\d+: /, ""));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const clean = async () => {
+    setBusy("clean");
+    setNote("");
+    try {
+      const r = await api.sandboxClean();
+      setNote(`swept ${r.count} orphan network(s)`);
+      load();
+    } catch (e) {
+      setNote(String(e).replace(/^\d+: /, ""));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const row = (ok: boolean, okText: string, badText: string) => (
+    <div className="set-card-label">
+      <span className={`chip ${ok ? "ok" : "err"}`}>{ok ? "ok" : "missing"}</span>{" "}
+      <span className="small">{ok ? okText : badText}</span>
+    </div>
+  );
+
+  return (
+    <div className="set-grid">
+      <Card title="Docker sandbox">
+        <p className="muted small" style={{ marginTop: 0 }}>
+          bash, nmap, sqlmap and every offensive tool run inside this image; the egress sidecar is
+          the task network's only exit. Anything broken here shows up as refused tools in the AI tiers.
+        </p>
+        {!posture ? (
+          <p className="muted small">checking the daemon...</p>
+        ) : (
+          <>
+            {row(posture.daemon, "Docker daemon is up", "Docker daemon is down: start Docker Desktop, or set ZERQON_SANDBOX=off")}
+            {row(posture.worker_image, "Worker image built (zerqon-worker:dev)", "Worker image missing: bash/exec tools refuse until Setup builds it")}
+            {row(posture.egress_image, "Egress sidecar built (zerqon-egress-proxy:dev)", "Egress sidecar missing: enforced egress downgrades to the open bridge")}
+            <div className="set-card-label">
+              <span className={`chip ${posture.headroom_ok ? "ok" : "err"}`}>{posture.task_networks} task networks</span>{" "}
+              <span className="small">
+                {posture.headroom_ok
+                  ? "network headroom is fine"
+                  : "network headroom exhausted: campaigns cannot create networks until orphans are swept"}
+              </span>
+            </div>
+            {posture.building && <p className="muted small">building sandbox images... this can take a few minutes on a cold machine</p>}
+            {posture.notes?.map((n, i) => (
+              <p key={i} className="muted small" style={{ margin: "4px 0" }}>{n}</p>
+            ))}
+            {note && <p className="mono small">{note}</p>}
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <button className="btn-primary" disabled={busy !== "" || posture.building} onClick={() => void setup()}>
+                Build images
+              </button>
+              <button className="btn-back" disabled={busy !== ""} onClick={() => void clean()}>
+                Sweep orphan networks
+              </button>
+            </div>
+          </>
+        )}
+      </Card>
+    </div>
   );
 }
 

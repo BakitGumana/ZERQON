@@ -719,6 +719,17 @@ export type CorpusReport = {
   }>;
 };
 
+// Sandbox posture: the docker level every sandboxed tier depends on.
+export type SandboxPosture = {
+  daemon: boolean;
+  worker_image: boolean;
+  egress_image: boolean;
+  task_networks: number;
+  headroom_ok: boolean;
+  building?: boolean;
+  notes?: string[];
+};
+
 export type ScrapeStartBody = {
   target: string;
   workspace_id?: string;
@@ -1205,6 +1216,11 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled }),
     }),
+
+  // Sandbox posture (docker level): daemon, images, network headroom.
+  sandboxPosture: () => req<SandboxPosture>("/api/sandbox/posture"),
+  sandboxSetup: () => req<{ building: boolean }>("/api/sandbox/setup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) }),
+  sandboxClean: () => req<{ removed: string[]; count: number }>("/api/sandbox/clean", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) }),
 
   // standalone website scraper (docs/scraper-plan.md): read-only, same-host
   scrapeStart: (body: ScrapeStartBody) =>

@@ -55,6 +55,20 @@ func (d *Docker) Ping(ctx context.Context) error {
 	return nil
 }
 
+// ImageExists reports whether a docker image is present locally.
+func (d *Docker) ImageExists(ctx context.Context, image string) bool {
+	return exec.CommandContext(ctx, d.bin(), "image", "inspect", image).Run() == nil
+}
+
+// BuildImage builds one image from a Dockerfile inside a build context.
+func (d *Docker) BuildImage(ctx context.Context, image, dockerfile, buildCtx string) error {
+	out, err := exec.CommandContext(ctx, d.bin(), "build", "-q", "-t", image, "-f", dockerfile, buildCtx).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("sandbox: image build: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // Exec runs one spec in a fresh container.
 func (d *Docker) Exec(ctx context.Context, spec *Spec) (*Result, error) {
 	if err := Validate(spec); err != nil {

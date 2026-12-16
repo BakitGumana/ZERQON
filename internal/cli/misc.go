@@ -1,15 +1,20 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
+	"github.com/IloveSinigang666/zerqon/internal/egress"
 	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
 	"github.com/IloveSinigang666/zerqon/internal/report"
+	"github.com/IloveSinigang666/zerqon/internal/sandbox"
 	"github.com/IloveSinigang666/zerqon/internal/templates"
 	"github.com/IloveSinigang666/zerqon/internal/tui"
 	"github.com/IloveSinigang666/zerqon/internal/web"
@@ -165,8 +170,47 @@ var doctorCmd = &cobra.Command{
 		} else {
 			fmt.Printf("  database ........ ERROR (%v)\n", err)
 		}
+
+		// docker sandbox posture (bash/exec tier + enforced egress)
+		printSandboxPosture()
 		return nil
 	},
+}
+
+// printSandboxPosture reports the docker-level facts every sandboxed tier
+// depends on: daemon, worker image, egress sidecar image, and network
+// headroom (orphan zerqon-task-* networks exhaust docker's address pools).
+func printSandboxPosture() {
+	d := &sandbox.Docker{}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := d.Ping(ctx); err != nil {
+		fmt.Printf("  docker daemon ... DOWN (%v)\n", err)
+		fmt.Println("                    bash/exec tools refuse; start Docker Desktop, or set ZERQON_SANDBOX=off")
+		return
+	}
+	fmt.Println("  docker daemon ... ok")
+
+	image := sandbox.WorkerImageFromEnv()
+	if d.ImageExists(ctx, image) {
+		fmt.Printf("  worker image .... ok (%s)\n", image)
+	} else {
+		fmt.Printf("  worker image .... MISSING (%s) - built automatically on the next campaign; manual: docker build -t %s -f containers/worker/Dockerfile .\n", image, image)
+	}
+	egressImage := egress.DefaultImage
+	if d.ImageExists(ctx, egressImage) {
+		fmt.Printf("  egress image .... ok (%s)\n", egressImage)
+	} else {
+		fmt.Printf("  egress image .... MISSING (%s) - built automatically on the next campaign; manual: docker build -t %s -f containers/egress/Dockerfile .\n", egressImage, egressImage)
+	}
+
+	if out, err := exec.Command("docker", "network", "ls", "--format", "{{.Name}}", "--filter", "name=zerqon-task-").Output(); err == nil {
+		n := len(strings.Fields(string(out)))
+		fmt.Printf("  task networks ... %d (orphans are swept at console startup and hourly; manual: docker network rm $(docker network ls --filter \"name=zerqon-task-\" -q))\n", n)
+		if n >= 28 {
+			fmt.Println("                    WARNING: docker's default address pools hold ~31 /24s - run the sweep or campaigns will fail to create networks")
+		}
+	}
 }
 
 func init() {

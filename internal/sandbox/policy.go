@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/egress"
@@ -31,7 +32,9 @@ type PolicyRunner struct {
 	// Nil = stderr.
 	Warn func(msg string)
 
-	egress *egress.Task
+	egress   *egress.Task
+	onceImg  sync.Once
+	imgKnown bool // image verified (present or built) this process
 }
 
 // Exec implements policy.SandboxRunner.
@@ -49,7 +52,15 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 	if net == NetAllowlist && (r.ProxyAddr == "" || r.Network == "") {
 		// Fail closed: an enforced posture without its boundary is a
 		// posture lie. EnforceEgress normally wires both before the run.
-		return nil, fmt.Errorf("sandbox: allowlist posture needs EnforceEgress (proxy + internal network) — set ZERQON_WORKER_NET=open to opt out")
+		return nil, fmt.Errorf("sandbox: allowlist posture needs EnforceEgress (proxy + internal network) - set ZERQON_WORKER_NET=open to opt out")
+	}
+	// D2: the worker image must exist before the first exec. A missing
+	// image is docker's exit-125 class; building once from containers/worker
+	// removes that failure class entirely (the egress sidecar already
+	// self-builds the same way). Posture checks come first: they fail
+	// closed without touching the daemon.
+	if err := r.ensureImage(ctx); err != nil {
+		return nil, err
 	}
 	timeout := r.Timeout
 	if timeout <= 0 {
@@ -79,6 +90,126 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 		Output:   append(append([]byte{}, res.Stdout...), res.Stderr...),
 		ExitCode: res.ExitCode,
 	}, nil
+}
+
+// ensureImage verifies the worker image exists, building it from
+// containers/worker once per process if it does not. The build takes
+// minutes on a cold machine; progress rides the Warn channel so callers
+// surface it instead of leaving a silent gap. Errors fail the call loudly
+// (the chat tier's environment-failure path reports them as "unavailable").
+func (r *PolicyRunner) ensureImage(ctx context.Context) error {
+	r.onceImg.Do(func() {
+		img := r.Image
+		if img == "" {
+			img = WorkerImageFromEnv()
+		}
+		// Auto-build is for the standard image name only: a runner wired
+		// with a custom image in tests or exotic builds must not trigger a
+		// real docker build inside a unit test.
+		if img != WorkerImageFromEnv() {
+			r.imgKnown = true
+			return
+		}
+		if err := EnsureWorkerImage(ctx, r.warn); err != nil {
+			r.warn("sandbox image build FAILED: bash/exec tools will refuse until 'docker build -t " + img + " -f containers/worker/Dockerfile .' succeeds (" + err.Error() + ")")
+			return
+		}
+		r.imgKnown = true
+		r.warn("sandbox image " + img + " built")
+	})
+	if !r.imgKnown {
+		img := r.Image
+		if img == "" {
+			img = WorkerImageFromEnv()
+		}
+		return fmt.Errorf("sandbox: worker image %q is missing and could not be built - bash/exec tools refuse (http tools still work)", img)
+	}
+	return nil
+}
+
+// EnsureWorkerImage verifies the sandbox image exists, building it from
+// containers/worker once if it does not. The build takes minutes on a cold
+// machine; progress rides warn (nil-safe). Exported for the console's
+// sandbox setup endpoint.
+func EnsureWorkerImage(ctx context.Context, warn func(string)) error {
+	img := WorkerImageFromEnv()
+	d := &Docker{}
+	if d.ImageExists(ctx, img) {
+		return nil
+	}
+	if warn != nil {
+		warn("sandbox image " + img + " missing - building from containers/worker (a few minutes on a cold machine)")
+	}
+	buildCtx := strings.TrimSpace(os.Getenv("ZERQON_SANDBOX_BUILDCTX"))
+	if buildCtx == "" {
+		buildCtx = "."
+	}
+	buildCtx, cancel := resolveBuildContext(buildCtx)
+	defer cancel()
+	if err := d.BuildImage(ctx, img, "containers/worker/Dockerfile", buildCtx); err != nil {
+		return fmt.Errorf("worker image %s missing and the build failed: %w", img, err)
+	}
+	if warn != nil {
+		warn("sandbox image " + img + " built")
+	}
+	return nil
+}
+
+// resolveBuildContext picks the docker build context for the worker image:
+// the repo root by default (the panel's working directory), overridable via
+// ZERQON_SANDBOX_BUILDCTX. The returned cancel releases a temp copy when
+// the working directory is not a usable context (e.g. the console started
+// elsewhere) - containers/ is copied in so the build works from anywhere.
+func resolveBuildContext(preferred string) (string, func()) {
+	if fi, err := os.Stat(filepath.Join(preferred, "containers", "worker", "Dockerfile")); err == nil && !fi.IsDir() {
+		return preferred, func() {}
+	}
+	// Fall back to a temp context with just what the Dockerfile needs.
+	tmp, err := os.MkdirTemp("", "zerqon-worker-ctx")
+	if err != nil {
+		return preferred, func() {}
+	}
+	for _, item := range []string{"containers", "go.mod", "go.sum", "cmd", "internal"} {
+		if err := copyPath(filepath.Join(preferred, item), filepath.Join(tmp, item)); err != nil {
+			os.RemoveAll(tmp)
+			return preferred, func() {}
+		}
+	}
+	return tmp, func() { os.RemoveAll(tmp) }
+}
+
+// copyPath copies one file or directory tree (best-effort, small trees).
+func copyPath(src, dst string) error {
+	fi, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(dst, data, fi.Mode())
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() && (e.Name() == "node_modules" || strings.HasPrefix(e.Name(), ".")) {
+			continue
+		}
+		if err := copyPath(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // EnforceEgress brings up the task's egress boundary when the posture is
