@@ -109,7 +109,7 @@ func (r *PolicyRunner) ensureImage(ctx context.Context) error {
 		if img == "" {
 			img = WorkerImageFromEnv()
 		}
-		// Auto-build is for the standard image name only: a runner wired
+		// Auto-build is for the standard image names only: a runner wired
 		// with a custom image in tests or exotic builds must not trigger a
 		// real docker build inside a unit test.
 		if img != WorkerImageFromEnv() {
@@ -117,7 +117,7 @@ func (r *PolicyRunner) ensureImage(ctx context.Context) error {
 			return
 		}
 		if err := EnsureWorkerImage(ctx, r.warn); err != nil {
-			r.warn("sandbox image build FAILED: bash/exec tools will refuse until 'docker build -t " + img + " -f containers/worker/Dockerfile .' succeeds (" + err.Error() + ")")
+			r.warn("sandbox image build FAILED: bash/exec tools will refuse until 'docker build -t " + img + " -f " + workerDockerfileFor(img) + " .' succeeds (" + err.Error() + ")")
 			return
 		}
 		r.imgKnown = true
@@ -139,20 +139,21 @@ func (r *PolicyRunner) ensureImage(ctx context.Context) error {
 // sandbox setup endpoint.
 func EnsureWorkerImage(ctx context.Context, warn func(string)) error {
 	img := WorkerImageFromEnv()
+	dockerfile := workerDockerfileFor(img)
 	d := &Docker{}
 	if d.ImageExists(ctx, img) {
 		return nil
 	}
 	if warn != nil {
-		warn("sandbox image " + img + " missing - building from containers/worker (a few minutes on a cold machine)")
+		warn("sandbox image " + img + " missing - building from " + dockerfile + " (a few minutes on a cold machine)")
 	}
 	buildCtx := strings.TrimSpace(os.Getenv("ZERQON_SANDBOX_BUILDCTX"))
 	if buildCtx == "" {
 		buildCtx = "."
 	}
-	buildCtx, cancel := resolveBuildContext(buildCtx)
+	buildCtx, cancel := resolveBuildContext(buildCtx, dockerfile)
 	defer cancel()
-	if err := d.BuildImage(ctx, img, "containers/worker/Dockerfile", buildCtx); err != nil {
+	if err := d.BuildImage(ctx, img, dockerfile, buildCtx); err != nil {
 		return fmt.Errorf("worker image %s missing and the build failed: %w", img, err)
 	}
 	if warn != nil {
@@ -161,13 +162,24 @@ func EnsureWorkerImage(ctx context.Context, warn func(string)) error {
 	return nil
 }
 
+// workerDockerfileFor picks the Dockerfile for a worker image name: the
+// heavy tier has its own image definition (kali base, the AD/exploit
+// suite). Any name carrying "heavy" maps to the heavy Dockerfile; the
+// standard name keeps containers/worker.
+func workerDockerfileFor(img string) string {
+	if strings.Contains(strings.ToLower(img), "heavy") {
+		return "containers/worker-heavy/Dockerfile"
+	}
+	return "containers/worker/Dockerfile"
+}
+
 // resolveBuildContext picks the docker build context for the worker image:
 // the repo root by default (the panel's working directory), overridable via
 // ZERQON_SANDBOX_BUILDCTX. The returned cancel releases a temp copy when
 // the working directory is not a usable context (e.g. the console started
 // elsewhere) - containers/ is copied in so the build works from anywhere.
-func resolveBuildContext(preferred string) (string, func()) {
-	if fi, err := os.Stat(filepath.Join(preferred, "containers", "worker", "Dockerfile")); err == nil && !fi.IsDir() {
+func resolveBuildContext(preferred, dockerfile string) (string, func()) {
+	if fi, err := os.Stat(filepath.Join(preferred, filepath.FromSlash(dockerfile))); err == nil && !fi.IsDir() {
 		return preferred, func() {}
 	}
 	// Fall back to a temp context with just what the Dockerfile needs.
