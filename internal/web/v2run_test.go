@@ -250,6 +250,175 @@ func TestV2RunResolvesTargetFromGraphTask(t *testing.T) {
 	}
 }
 
+// TestV2RunLoopPauseResumeAndSkip walks the loop guard end to end: a pass
+// that repeats one call holds the campaign with a journaled verdict, Resume
+// re-runs the intent with that call refused (the scripted model insists, so
+// the guard holds again), and Skip closes the dead end and lets the campaign
+// finish.
+func TestV2RunLoopPauseResumeAndSkip(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><head><title>loopguard</title></head><body>ok</body></html>`))
+	}))
+	defer target.Close()
+
+	model := fakeOllamaV2(t,
+		[]string{
+			// An exploit-kind intent reaches the exploiter worker (recon
+			// kinds ride the deterministic module ladder and never see the
+			// tool loop).
+			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure"}],"reason":"start"}`,
+		},
+		[]llm.ChatReply{
+			// The same identical probe every turn: five entries cover pass 1
+			// (three identical results trip the repeat guard) and pass 2
+			// (the refused call trips the failure guard on the second
+			// insistence). Each entry gets its own id so the transcript's
+			// tool-call ids stay unique.
+			repeatProbe(target.URL, "e1"),
+			repeatProbe(target.URL, "e2"),
+			repeatProbe(target.URL, "e3"),
+			repeatProbe(target.URL, "e4"),
+			repeatProbe(target.URL, "e5"),
+		})
+	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
+
+	srv, _, _, _ := newV2Server(t)
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "v2loop.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv.Store = st // BuildRuntime wires its findings store from here
+	api := httptest.NewServer(srv.Handler())
+	defer api.Close()
+	putLLMConfigV2(t, api.URL, model.URL)
+
+	res, out := v2Request(t, srv, http.MethodPost, "/api/v2/tasks",
+		map[string]string{"target": target.URL, "goal": "prove exposure", "mode": "safe"})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("queue = %d (%v)", res.StatusCode, out)
+	}
+	id, _ := out["id"].(string)
+
+	resp, err := http.Post(api.URL+"/api/v2/tasks/"+id+"/run", "application/json",
+		strings.NewReader(`{"planner":"llm"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("run = %d, want 202", resp.StatusCode)
+	}
+
+	type runView struct {
+		State    string `json:"state"`
+		Paused   bool   `json:"paused"`
+		Error    string `json:"error"`
+		Terminal string `json:"terminal"`
+	}
+	getRun := func() runView {
+		t.Helper()
+		r, err := http.Get(api.URL + "/api/v2/tasks/" + id + "/run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var job runView
+		_ = json.NewDecoder(r.Body).Decode(&job)
+		return job
+	}
+	waitFor := func(desc string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(60 * time.Second)
+		for time.Now().Before(deadline) {
+			if ok() {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s (run=%+v)", desc, getRun())
+	}
+
+	// First hold: the repeated call journals the verdict.
+	waitFor("the loop guard to pause the run", func() bool { return getRun().Paused })
+
+	events := loopPauseEvents(t, srv, id)
+	if len(events) != 1 {
+		t.Fatalf("loop_pause events = %d, want 1", len(events))
+	}
+	if events[0]["tool"] != "http_probe" || events[0]["fingerprint"] == "" || events[0]["intent_id"] == "" {
+		t.Fatalf("verdict payload: %+v", events[0])
+	}
+
+	// Resume: the repeated call is refused now, and the scripted model's
+	// insistence ends the pass again.
+	resp, err = http.Post(api.URL+"/api/v2/tasks/"+id+"/resume", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("resume = %d, want 202", resp.StatusCode)
+	}
+	waitFor("the resumed pass to trip the guard again", func() bool { return getRun().Paused })
+	if events := loopPauseEvents(t, srv, id); len(events) != 2 {
+		t.Fatalf("loop_pause events after resume = %d, want 2", len(events))
+	}
+
+	// Skip: the dead end closes and the campaign finishes.
+	resp, err = http.Post(api.URL+"/api/v2/tasks/"+id+"/skip", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("skip = %d, want 202", resp.StatusCode)
+	}
+	waitFor("the campaign to finish after the skip", func() bool {
+		job := getRun()
+		return job.State == "done" || job.State == "error" || job.State == "cancelled"
+	})
+
+	// Nothing is waiting on a loop pause anymore.
+	resp, err = http.Post(api.URL+"/api/v2/tasks/"+id+"/skip", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("second skip = %d, want 409", resp.StatusCode)
+	}
+}
+
+// repeatProbe is one scripted model turn: probe the target's root again.
+func repeatProbe(target, id string) llm.ChatReply {
+	return llm.ChatReply{
+		ToolCalls: []llm.ToolCall{{ID: id, Name: "http_probe",
+			Args: json.RawMessage(`{"url":"` + target + `/","command":["curl","-sS","` + target + `/"]}`)}},
+		FinishReason: llm.FinishToolCalls,
+	}
+}
+
+// loopPauseEvents reads the task's loop_pause verdicts from the events feed.
+func loopPauseEvents(t *testing.T, srv *Server, id string) []map[string]any {
+	t.Helper()
+	res, out := v2Request(t, srv, http.MethodGet, "/api/v2/tasks/"+id+"/events", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("events = %d", res.StatusCode)
+	}
+	raw, _ := out["events"].([]any)
+	var hits []map[string]any
+	for _, e := range raw {
+		m, ok := e.(map[string]any)
+		if !ok || m["kind"] != "loop_pause" {
+			continue
+		}
+		payload, _ := m["payload"].(map[string]any)
+		hits = append(hits, payload)
+	}
+	return hits
+}
+
 func TestV2RunStopWithoutRun(t *testing.T) {
 	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
 	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "v2stop.db"))

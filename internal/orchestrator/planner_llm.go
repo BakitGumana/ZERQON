@@ -109,6 +109,17 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 	}
 
 	switch strings.ToLower(strings.TrimSpace(d.Action)) {
+	case "noop":
+		// The prompt's documented "wait for in-flight work". Honored only
+		// when there is something to wait for: on an empty queue the model
+		// has nothing to point at, and waiting there parks the engine
+		// forever (planner asleep, no claimable work), so the ladder
+		// decides instead.
+		if noopWorthWaitingFor(view) {
+			return Decision{Kind: DecisionNoop}, nil
+		}
+		return p.heuristicFallback(ctx, view, "noop with an empty queue")
+
 	case "finish":
 		// Honest reasons only: the budget guard above runs FIRST, so if we
 		// reach the model the budget is NOT exhausted — a model reply that
@@ -194,6 +205,22 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 	default:
 		return p.heuristicFallback(ctx, view, fmt.Sprintf("unknown action %q", d.Action))
 	}
+}
+
+// noopWorthWaitingFor reports whether the queue view has work a model's
+// "wait" could reasonably wait on: a claimed intent, or pending work the
+// todolist gate actually releases. A blocked intent needs a planner
+// decision, not patience.
+func noopWorthWaitingFor(view *PlanView) bool {
+	for i := range view.Intents {
+		switch {
+		case view.Intents[i].State == core.IntentClaimed:
+			return true
+		case view.Intents[i].State == core.IntentPending && !view.Intents[i].Blocked:
+			return true
+		}
+	}
+	return false
 }
 
 // planGoals is the todolist for a plan view. PlanView embeds a possibly nil

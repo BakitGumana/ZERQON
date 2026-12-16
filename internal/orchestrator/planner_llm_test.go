@@ -99,6 +99,29 @@ func TestLLMPlannerFinishAndNoopFallsBack(t *testing.T) {
 	if !strings.Contains(d3.Hint, "heuristic ladder") {
 		t.Fatalf("fallback hint missing: %q", d3.Hint)
 	}
+
+	// A noop with work in flight is the honest wait the prompt documents:
+	// no fallback, the engine's stagnation guard bounds the waiting.
+	p4 := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"noop"}`,
+	}}}
+	d4, err := p4.Decide(context.Background(), &PlanView{TokensLeft: 100_000,
+		Intents: []core.Intent{{State: core.IntentClaimed}}})
+	if err != nil || d4.Kind != DecisionNoop || d4.Hint != "" {
+		t.Fatalf("noop with in-flight work must wait: %v %+v", err, d4)
+	}
+
+	// Waiting on a BLOCKED intent is not waiting: the gate needs a planner
+	// decision (prove a dependency), so the ladder is consulted (it may
+	// still noop, but through its own read of the view, with a hint).
+	p5 := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"noop"}`,
+	}}}
+	d5, err := p5.Decide(context.Background(), &PlanView{TokensLeft: 100_000,
+		Intents: []core.Intent{{State: core.IntentPending, Blocked: true}}})
+	if err != nil || !strings.Contains(d5.Hint, "noop with an empty queue") {
+		t.Fatalf("noop on blocked work must consult the ladder: %v %+v", err, d5)
+	}
 }
 
 func TestLLMPlannerNormalizesModelKinds(t *testing.T) {

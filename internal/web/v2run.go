@@ -32,10 +32,16 @@ type v2RunJob struct {
 	StartedAt time.Time `json:"started_at"`
 	// Pointer so a live run omits the field entirely: `omitempty` is a no-op
 	// on a time.Time struct, and a zero value rendered "finished 12/31/1".
-	FinishedAt *time.Time         `json:"finished_at,omitempty"`
-	Terminal   string             `json:"terminal,omitempty"` // core.TerminalReason
-	Error      string             `json:"error,omitempty"`
-	cancel     context.CancelFunc `json:"-"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Terminal   string     `json:"terminal,omitempty"` // core.TerminalReason
+	Error      string     `json:"error,omitempty"`
+	// Paused is the loop guard's hold: the campaign is waiting on the
+	// operator (resume or skip), not finished and not idle.
+	Paused bool               `json:"paused,omitempty"`
+	cancel context.CancelFunc `json:"-"`
+	// eng is the live engine, so the operator can pause decisions
+	// (resume/skip) reach the loop that is actually running.
+	eng *orchestrator.Engine
 }
 
 // v2RunStartBody is the POST /api/v2/tasks/{id}/run payload. The task row
@@ -56,6 +62,10 @@ func (s *Server) registerV2Run(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/tasks/{id}/run", s.postV2Run)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/run", s.getV2Run)
 	mux.HandleFunc("POST /api/v2/tasks/{id}/run/stop", s.postV2RunStop)
+	// Loop guard decisions: resume the campaign after a paused pass, or
+	// close the repeated intent and let the planner route around it.
+	mux.HandleFunc("POST /api/v2/tasks/{id}/resume", s.postV2RunResume)
+	mux.HandleFunc("POST /api/v2/tasks/{id}/skip", s.postV2RunSkip)
 }
 
 func (s *Server) v2RunState() map[string]*v2RunJob {
@@ -205,6 +215,9 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			return
 		}
 		task.ID = taskID
+		s.analysisMu.Lock()
+		job.eng = eng
+		s.analysisMu.Unlock()
 		if rerr := eng.Run(ctx, task); rerr != nil {
 			s.finishV2Run(job, "error", rerr.Error())
 			return
@@ -246,12 +259,64 @@ func (s *Server) getV2Run(w http.ResponseWriter, r *http.Request) {
 	jobs := s.v2RunState()
 	s.analysisMu.Lock()
 	job := jobs[r.PathValue("id")]
+	var out v2RunJob
+	if job != nil {
+		out = *job // value copy: the snapshot is what the operator sees
+	}
 	s.analysisMu.Unlock()
 	if job == nil {
 		writeErr(w, http.StatusNotFound, "no v2 run for this task")
 		return
 	}
-	writeJSON(w, http.StatusOK, job)
+	if out.eng != nil && out.eng.Status() == core.TaskPaused {
+		out.Paused = true
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// activeV2Engine resolves the live engine behind an active run. A finished
+// (or never started) run has nothing to resume, so the decision endpoints
+// refuse instead of pretending.
+func (s *Server) activeV2Engine(taskID string) *orchestrator.Engine {
+	jobs := s.v2RunState() // takes analysisMu itself
+	s.analysisMu.Lock()
+	defer s.analysisMu.Unlock()
+	job := jobs[taskID]
+	if job == nil || (job.State != "queued" && job.State != "running") {
+		return nil
+	}
+	return job.eng
+}
+
+// postV2RunResume releases a loop pause: the campaign continues and the call
+// that tripped the guard stays refused for the next pass.
+func (s *Server) postV2RunResume(w http.ResponseWriter, r *http.Request) {
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	if eng.Status() != core.TaskPaused {
+		writeErr(w, http.StatusConflict, "the run is not paused")
+		return
+	}
+	eng.Resume()
+	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": r.PathValue("id"), "status": "resumed"})
+}
+
+// postV2RunSkip closes the intent that tripped the loop guard and resumes the
+// campaign, so a dead-end attempt does not need a human to re-run it.
+func (s *Server) postV2RunSkip(w http.ResponseWriter, r *http.Request) {
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	if !eng.SkipLoopIntent(r.Context()) {
+		writeErr(w, http.StatusConflict, "no intent is waiting on a loop pause")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": r.PathValue("id"), "status": "skipped"})
 }
 
 func (s *Server) postV2RunStop(w http.ResponseWriter, r *http.Request) {

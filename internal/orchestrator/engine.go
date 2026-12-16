@@ -109,7 +109,31 @@ const (
 	ActionTool   ActionKind = "tool"
 	ActionWrite  ActionKind = "write"
 	ActionFinish ActionKind = "finish"
+	// ActionPause is the loop guard's verdict: the worker stopped because a
+	// call stopped being work, and the campaign waits for the operator to
+	// resume (fresh pass, skipped call refused) or skip the intent.
+	ActionPause ActionKind = "pause"
 )
+
+// LoopPause is the loop guard's stop, lifted out of the worker so the engine
+// can journal it and hold the campaign. It carries the fingerprint so the
+// next pass refuses the same call, and a readable call line for the console.
+type LoopPause struct {
+	Fingerprint string `json:"fingerprint"`
+	Tool        string `json:"tool"`
+	Call        string `json:"call,omitempty"`
+	Kind        string `json:"kind"` // repeat | poll | failure
+	Count       int    `json:"count"`
+	Reason      string `json:"reason"`
+}
+
+// Summary is the intent result line for a paused pass.
+func (p *LoopPause) Summary() string {
+	if p == nil {
+		return "loop paused"
+	}
+	return fmt.Sprintf("loop paused: %s %s", p.Tool, p.Reason)
+}
 
 // Action is one worker turn.
 type Action struct {
@@ -117,6 +141,7 @@ type Action struct {
 	Name    string          // tool name for ActionTool
 	Args    json.RawMessage // tool arguments
 	Write   *Write          // ActionWrite
+	Pause   *LoopPause      // ActionPause
 	Summary string          // Charge result / finish reason
 	Tokens  int64           // tokens charged by this turn
 }
@@ -166,6 +191,10 @@ type WorkContext struct {
 	Overview *graph.Overview
 	Traces   []core.Trace
 	Turn     int
+	// LoopSkips are the calls the operator skipped after a loop pause. The
+	// next pass refuses them, so a resumed intent does not immediately
+	// rediscover the same rut.
+	LoopSkips []LoopPause
 }
 
 // ToolCall is one invocation handed to the policy/sandbox pipeline in later
@@ -254,6 +283,14 @@ type Engine struct {
 	drainReason core.TerminalReason
 	// planTraces buffers planner decisions for the graph (see planTrace).
 	planTraces []core.Trace
+	// loopSkips is the operator's loop-pause memory: fingerprint -> the
+	// paused call. Every later pass on this task refuses those calls.
+	loopSkips map[string]*LoopPause
+	// loopIntent is the intent waiting on the operator after a loop pause.
+	loopIntent string
+	// pendingPause is the guard verdict that lands after the worker's
+	// Complete (never before: the hold must not race the queue state).
+	pendingPause *pendingLoopPause
 }
 
 // New validates the config and returns an engine without dependencies. It is
@@ -546,7 +583,8 @@ func (e *Engine) Drain() {
 	e.wakePlanner()
 }
 
-// Resume wakes paused workers and the planner.
+// Resume wakes paused workers and the planner. After a loop pause the skipped
+// call stays refused: the resumed pass has to try something else.
 func (e *Engine) Resume() {
 	e.mu.Lock()
 	if e.status != core.TaskPaused {
@@ -557,6 +595,101 @@ func (e *Engine) Resume() {
 	taskID := e.task.ID
 	e.mu.Unlock()
 	_ = e.deps.Graph.SetStatus(context.Background(), taskID, core.TaskRunning, "")
+	e.wakePlanner()
+	e.signalQueue()
+}
+
+// SkipLoopIntent closes the intent that tripped the loop guard and resumes the
+// campaign. "Skip" is the operator saying the repeated attempt is a dead end:
+// the intent is done with that summary, the call stays refused for later
+// passes, and the planner is free to route around it. When the skip emptied
+// the queue there is nothing to resume into - workers would park in Claim
+// while the planner has nothing queued - so the campaign ends honestly.
+// Reports false when no intent is waiting on a loop pause.
+func (e *Engine) SkipLoopIntent(ctx context.Context) bool {
+	e.mu.Lock()
+	intentID := e.loopIntent
+	e.loopIntent = ""
+	paused := e.status == core.TaskPaused
+	taskID := e.task.ID
+	e.mu.Unlock()
+	if intentID == "" {
+		return false
+	}
+	_ = e.deps.Queue.Complete(ctx, intentID, core.IntentDone, "skipped by operator after a loop pause")
+	pending, claimed, _ := e.deps.Queue.Counts(ctx, taskID)
+	if pending == 0 && claimed == 0 {
+		e.finish(core.ReasonOperator, core.TaskDone)
+		return true
+	}
+	if paused {
+		e.Resume()
+	}
+	return true
+}
+
+// pendingLoopPause is the guard's verdict waiting to be applied. It is
+// separate from the intent's queue state so the hold can land AFTER the
+// worker's Complete: a console "Skip" click must never be overwritten by a
+// late pending write.
+type pendingLoopPause struct {
+	intentID string
+	pause    *LoopPause
+}
+
+// queueLoopPause parks the verdict for flushLoopPause.
+func (e *Engine) queueLoopPause(intentID string, p *LoopPause) {
+	e.mu.Lock()
+	e.pendingPause = &pendingLoopPause{intentID: intentID, pause: p}
+	e.mu.Unlock()
+}
+
+// flushLoopPause applies a parked verdict: remember the skipped call, journal
+// the event the console reads, and hold the campaign.
+func (e *Engine) flushLoopPause(ctx context.Context) {
+	e.mu.Lock()
+	pending := e.pendingPause
+	e.pendingPause = nil
+	if pending == nil {
+		e.mu.Unlock()
+		return
+	}
+	if e.loopSkips == nil {
+		e.loopSkips = map[string]*LoopPause{}
+	}
+	p := pending.pause
+	if p.Fingerprint != "" {
+		cp := *p
+		e.loopSkips[p.Fingerprint] = &cp
+	}
+	e.loopIntent = pending.intentID
+	taskID := e.task.ID
+	// Pause here rather than through Pause(): that guard only fires from
+	// TaskRunning, and a drain that trips the guard must still hold the
+	// campaign instead of re-claiming the same intent in a busy loop.
+	if e.status == core.TaskRunning || e.status == core.TaskDraining {
+		e.status = core.TaskPaused
+	}
+	e.mu.Unlock()
+
+	if e.deps.Graph == nil {
+		e.wakePlanner()
+		return
+	}
+	_ = e.deps.Graph.SetStatus(ctx, taskID, core.TaskPaused, "")
+	_ = e.deps.Graph.Store().AddEvent(ctx, &core.TaskEvent{
+		TaskID: taskID,
+		Kind:   "loop_pause",
+		Payload: map[string]any{
+			"intent_id":   pending.intentID,
+			"fingerprint": p.Fingerprint,
+			"tool":        p.Tool,
+			"call":        p.Call,
+			"kind":        p.Kind,
+			"count":       p.Count,
+			"reason":      p.Reason,
+		},
+	})
 	e.wakePlanner()
 }
 
@@ -815,10 +948,39 @@ func (e *Engine) addIntent(ctx context.Context, view *PlanView, in *core.Intent)
 }
 
 func (e *Engine) noteStagnation() {
+	// A pass in flight or claimable work is progress: planner noops decided
+	// while workers run must not accumulate toward the stall limit, or three
+	// wakes during one long tool call would cancel a live campaign.
+	if e.workInFlight() {
+		e.stagnant = 0
+		return
+	}
 	e.stagnant++
 	if e.cfg.StagnationLimit > 0 && e.stagnant >= e.cfg.StagnationLimit {
 		e.finish(core.ReasonNoIntents, core.TaskDone)
 	}
+}
+
+// workInFlight reports whether the queue has claimed work or claimable
+// pending work. Blocked intents do not count: they need a planner decision
+// (a goal proved, a dependency added), and noop-ing past them forever is
+// exactly the stall the stagnation limit exists to end.
+func (e *Engine) workInFlight() bool {
+	ctx := context.Background()
+	_, claimed, _ := e.deps.Queue.Counts(ctx, e.task.ID)
+	if claimed > 0 {
+		return true
+	}
+	intents, err := e.deps.Queue.Pending(ctx, e.task.ID)
+	if err != nil {
+		return true // fail open: never cancel live work on a read error
+	}
+	for i := range intents {
+		if intents[i].State == core.IntentPending && !intents[i].Blocked {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- worker loop ---------------------------------------------------------
@@ -837,6 +999,7 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		if state == core.IntentDone {
 			_ = e.deps.Graph.SetStatus(ctx, e.task.ID, core.TaskRunning, "")
 		}
+		e.flushLoopPause(ctx)  // the hold lands after the queue state, never before it
 		e.flushPlanTraces(ctx) // planner decisions ride worker completions
 		e.wakePlanner()
 	}
@@ -878,6 +1041,35 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 			}
 			_ = e.appendTrace(ctx, in, step, owner, "finish", "", map[string]any{"summary": summary})
 			return core.IntentDone, summary
+
+		case ActionPause:
+			// Loop guard: the pass stopped making progress. The trace and the
+			// hold are recorded by flushLoopPause AFTER the queue knows the
+			// intent is back to pending, so the console never shows a paused
+			// task whose intent is still claimed (and a Skip click can never
+			// be overwritten by the worker's own Complete).
+			//
+			// A paused pass does not spend the intent's turn either: the
+			// operator's resume must actually re-run it, not find the turn
+			// budget already spent. Tokens stay charged (zero turns
+			// persisted), so a resume cannot launder spend.
+			in.TurnsUsed--
+			e.persistProgressTurns(ctx, in, turnTokens, 0)
+			if action.Pause == nil {
+				action.Pause = &LoopPause{Tool: "worker", Reason: "repeated call", Kind: "repeat"}
+			}
+			_ = e.appendTrace(ctx, in, step, owner, "loop_pause", action.Pause.Tool, map[string]any{
+				"intent_id":   in.ID,
+				"fingerprint": action.Pause.Fingerprint,
+				"tool":        action.Pause.Tool,
+				"call":        action.Pause.Call,
+				"kind":        action.Pause.Kind,
+				"count":       action.Pause.Count,
+				"reason":      action.Pause.Reason,
+				"step":        step,
+			})
+			e.queueLoopPause(in.ID, action.Pause)
+			return core.IntentPending, action.Pause.Summary()
 
 		case ActionWrite:
 			if action.Write == nil {
@@ -924,8 +1116,15 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 // persistProgress records the turn's spend on the durable intent so a
 // reclaimed lease (expired worker) resumes with the budget already burned.
 func (e *Engine) persistProgress(ctx context.Context, in *core.Intent, tokens int64) {
+	e.persistProgressTurns(ctx, in, tokens, 1)
+}
+
+// persistProgressTurns is persistProgress with an explicit turn count: the
+// loop guard's pause persists spend but no turn, so resuming the intent
+// re-runs the pass instead of finding the budget spent.
+func (e *Engine) persistProgressTurns(ctx context.Context, in *core.Intent, tokens int64, turns int64) {
 	in.TokensUsed += tokens
-	_ = e.deps.Queue.Progress(ctx, in.ID, tokens, 1)
+	_ = e.deps.Queue.Progress(ctx, in.ID, tokens, turns)
 }
 
 func (e *Engine) applyWrite(ctx context.Context, in *core.Intent, w *Write) error {
@@ -1025,7 +1224,22 @@ func (e *Engine) workView(ctx context.Context, in *core.Intent, step int) (*Work
 		return nil, err
 	}
 	traces, _ := e.deps.Graph.Traces(ctx, in.TaskID, 20)
-	return &WorkContext{Task: task, Intent: in, Overview: ov, Traces: traces, Turn: step}, nil
+	return &WorkContext{Task: task, Intent: in, Overview: ov, Traces: traces, Turn: step,
+		LoopSkips: e.skippedCalls()}, nil
+}
+
+// skippedCalls snapshots the operator's loop-pause decisions for a pass.
+func (e *Engine) skippedCalls() []LoopPause {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.loopSkips) == 0 {
+		return nil
+	}
+	out := make([]LoopPause, 0, len(e.loopSkips))
+	for _, p := range e.loopSkips {
+		out = append(out, *p)
+	}
+	return out
 }
 
 func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
