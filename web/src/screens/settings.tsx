@@ -357,7 +357,8 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
       setOpt("auth_cookie", r.result.cookie_header);
       setOpt("auth_login_url", ""); // captured sessions are cookie sessions
       if (capUA && r.result.user_agent) setOpt("user_agent", r.result.user_agent);
-      setResult({ logged_in: true, notes: `captured ${r.result.cookie_names.length} cookies for ${r.result.host}` });
+      const savedNote = r.saved?.session_id ? " and saved encrypted for later runs" : "";
+      setResult({ logged_in: true, notes: `captured ${r.result.cookie_names.length} cookies for ${r.result.host}${savedNote}` });
     } catch (e: unknown) {
       setCapErr(e instanceof Error ? e.message : String(e));
     }

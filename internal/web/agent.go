@@ -94,16 +94,27 @@ type agentStartBody struct {
 	SessionCookieB string            `json:"session_cookie_b"`
 	Bearer         string            `json:"bearer"`
 	SessionHeaders map[string]string `json:"session_headers"`
-	LoginURL       string            `json:"login_url"`
-	LoginUsername  string            `json:"login_username"`
-	LoginPassword  string            `json:"login_password"`
-	Roles          []string          `json:"roles"` // a | a,b | a,b,anon (A/B diffing)
+	// SessionID loads a saved session (encrypted at rest) when no inline
+	// paste is given.
+	SessionID     string   `json:"session_id,omitempty"`
+	LoginURL      string   `json:"login_url"`
+	LoginUsername string   `json:"login_username"`
+	LoginPassword string   `json:"login_password"`
+	Roles         []string `json:"roles"` // a | a,b | a,b,anon (A/B diffing)
 }
 
 // launchAgent validates, registers and starts one agent run.
 func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, error) {
 	maxSteps, allowWrites := body.MaxSteps, body.AllowWrites
 	hub := s.agentHub
+	// Saved-session handoff (same rule as v2 runs: inline paste wins).
+	if body.SessionID != "" && body.SessionCookie == "" && body.Bearer == "" && len(body.SessionHeaders) == 0 {
+		cookie, bearer, headers, _, err := s.applySavedSession(context.Background(), body.SessionID)
+		if err != nil {
+			return nil, &analysisError{http.StatusBadRequest, "saved session: " + err.Error()}
+		}
+		body.SessionCookie, body.Bearer, body.SessionHeaders = cookie, bearer, headers
+	}
 	scan, err := s.Store.GetScan(scanID)
 	if err != nil {
 		return nil, &analysisError{http.StatusInternalServerError, err.Error()}

@@ -103,18 +103,46 @@ func NewSecretsStore(db *sql.DB, key []byte) (*SecretsStore, error) {
 }
 
 func (s *SecretsStore) seal(plain []byte) ([]byte, error) {
-	nonce := make([]byte, s.gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, err
-	}
-	return s.gcm.Seal(nonce, nonce, plain, nil), nil
+	return SealWithKey(s.key, plain)
 }
 
 func (s *SecretsStore) open(sealed []byte) ([]byte, error) {
-	if len(sealed) < s.gcm.NonceSize() {
+	return OpenWithKey(s.key, sealed)
+}
+
+// SealWithKey seals one value under a derived AES-256-GCM key (fresh nonce
+// per call). Shared with the file-backed session store so every secret at
+// rest uses the same envelope.
+func SealWithKey(key, plain []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, err
+	}
+	return gcm.Seal(nonce, nonce, plain, nil), nil
+}
+
+// OpenWithKey opens a value sealed by SealWithKey.
+func OpenWithKey(key, sealed []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	if len(sealed) < gcm.NonceSize() {
 		return nil, errors.New("auth: sealed blob too short")
 	}
-	return s.gcm.Open(nil, sealed[:s.gcm.NonceSize()], sealed[s.gcm.NonceSize():], nil)
+	return gcm.Open(nil, sealed[:gcm.NonceSize()], sealed[gcm.NonceSize():], nil)
 }
 
 // Set seals and stores one secret.

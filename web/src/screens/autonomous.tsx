@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, authedURL, type Category, type EgressView, type TaskRelation, type Template } from "../api";
+import { api, authedURL, type Category, type EgressView, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
 
 // The Autonomous screen (phase 7): the v2 engine's task queue and its read
 // surface - overview counts, worker traces, findings and captured traffic.
@@ -142,6 +142,10 @@ export function AutonomousScreen() {
   // A challenged host or a login wall needs the operator's own session.
   const [sessCookie, setSessCookie] = useState("");
   const [sessBearer, setSessBearer] = useState("");
+  // Saved sessions (encrypted at rest): the run sends the id and the server
+  // loads the secrets, so a stored cookie never detours through the form.
+  const [savedSessions, setSavedSessions] = useState<SavedSessionSummary[]>([]);
+  const [savedSessionID, setSavedSessionID] = useState("");
   const [run, setRun] = useState<V2RunJob | null>(null);
   // Latest loop guard verdict per task (status paused only). Keyed by task
   // so switching selection never shows another task's verdict.
@@ -454,11 +458,34 @@ export function AutonomousScreen() {
   const loopPause = pausedTaskID ? loopPauses[pausedTaskID] ?? null : null;
 
   // sessionBody never persists: the values live in React state and are sent
-  // only with the run that uses them.
-  const sessionBody = () => ({
-    ...(sessCookie.trim() ? { session_cookie: sessCookie.trim() } : {}),
-    ...(sessBearer.trim() ? { bearer: sessBearer.trim() } : {}),
-  });
+  // only with the run that uses them. A saved session rides by id when the
+  // inline fields are empty.
+  const sessionBody = () => {
+    if (sessCookie.trim() || sessBearer.trim()) {
+      return {
+        ...(sessCookie.trim() ? { session_cookie: sessCookie.trim() } : {}),
+        ...(sessBearer.trim() ? { bearer: sessBearer.trim() } : {}),
+      };
+    }
+    return savedSessionID ? { session_id: savedSessionID } : {};
+  };
+
+  const loadSavedSessions = useCallback(() => {
+    api.savedSessions()
+      .then((r) => setSavedSessions(r.sessions ?? []))
+      .catch(() => setSavedSessions([]));
+  }, []);
+  useEffect(() => { loadSavedSessions(); }, [loadSavedSessions]);
+
+  const dropSavedSession = async (id: string) => {
+    try {
+      await api.deleteSession(id);
+      if (savedSessionID === id) setSavedSessionID("");
+      loadSavedSessions();
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
+    }
+  };
 
   const header = (
     <header className="page-head">
@@ -541,9 +568,38 @@ export function AutonomousScreen() {
             />
           </label>
         </div>
+        {savedSessions.length > 0 && (
+          <div className="form-2" style={{ alignItems: "end", marginTop: 8 }}>
+            <label className="set-card-label">
+              <span>Saved session <span className="muted">(encrypted at rest)</span></span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <select
+                  value={savedSessionID}
+                  onChange={(e) => setSavedSessionID(e.target.value)}
+                  disabled={!!sessCookie.trim() || !!sessBearer.trim()}
+                >
+                  <option value="">- none -</option>
+                  {savedSessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.host} · {s.source}{s.has_cookie ? " · cookie" : ""}{s.has_bearer ? " · bearer" : ""}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="btn-back small danger"
+                  disabled={!savedSessionID}
+                  onClick={() => { if (savedSessionID) void dropSavedSession(savedSessionID); }}
+                >
+                  Delete
+                </button>
+              </div>
+            </label>
+          </div>
+        )}
         <p className="muted small" style={{ marginTop: 6 }}>
-          A bot-mitigated or login-walled host needs your own session. The campaign
-          carries it into the ladder and the scrape; it is never stored or exported.
+          A bot-mitigated or login-walled host needs your own session. Paste it here for this
+          run only, or pick a saved one: captured sessions are stored encrypted on this machine
+          and handed to the run by id. Inline values win over a saved session.
         </p>
         <div className="queue-foot">
           <p className="muted small">

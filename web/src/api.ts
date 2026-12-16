@@ -683,6 +683,24 @@ export type ScrapeRow = {
 export type ScrapePageMeta = { id: number; url: string; kind: string; code: number; digest: string };
 export type ScrapeItem = { id: number; type: string; url?: string; data: string };
 
+// Saved sessions (encrypted at rest). The summary is what listings show:
+// no cookie, bearer or header values ever ride it.
+export type SavedSessionSummary = {
+  id: string;
+  host: string;
+  source: string; // browser | extension | manual
+  ua?: string;
+  has_cookie: boolean;
+  has_bearer: boolean;
+  extra_headers: number;
+  created_at: string;
+};
+export type SavedSessionFull = SavedSessionSummary & {
+  cookie?: string;
+  bearer?: string;
+  headers?: Record<string, string>;
+};
+
 export type ScrapeStartBody = {
   target: string;
   workspace_id?: string;
@@ -1149,12 +1167,18 @@ export const api = {
     }),
   captureStatus: () => req<{ status: string; target_host?: string; cookie_count: number; user_agent?: string }>("/api/auth/capture"),
   captureFinish: () =>
-    req<{ result: { cookie_header: string; user_agent: string; host: string; cookie_names: string[] }; status: { status: string; cookie_count: number } }>("/api/auth/capture/finish", {
+    req<{ result: { cookie_header: string; user_agent: string; host: string; cookie_names: string[] }; status: { status: string; cookie_count: number }; saved?: { session_id?: string } }>("/api/auth/capture/finish", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     }),
   captureAbort: () => req<{ status: string }>("/api/auth/capture", { method: "DELETE" }),
+
+  // saved sessions (encrypted at rest): the redacted listing feeds the
+  // pickers; the full record only loads through an explicit read
+  savedSessions: () => req<{ sessions: SavedSessionSummary[] }>("/api/sessions"),
+  savedSession: (id: string) => req<SavedSessionFull>(`/api/sessions/${encodeURIComponent(id)}`),
+  deleteSession: (id: string) => req<{ deleted: string }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // standalone website scraper (docs/scraper-plan.md): read-only, same-host
   scrapeStart: (body: ScrapeStartBody) =>

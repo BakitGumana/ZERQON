@@ -56,6 +56,9 @@ type v2RunStartBody struct {
 	SessionCookie  string            `json:"session_cookie"`    // memory-only
 	Bearer         string            `json:"bearer"`
 	SessionHeaders map[string]string `json:"session_headers"`
+	// SessionID loads a saved (encrypted-at-rest) session instead of pasting
+	// secrets through the form. Inline values above win when present.
+	SessionID string `json:"session_id,omitempty"`
 }
 
 func (s *Server) registerV2Run(mux *http.ServeMux) {
@@ -176,6 +179,16 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			CookieA: strings.TrimSpace(body.SessionCookie),
 			Bearer:  strings.TrimSpace(body.Bearer),
 			Headers: body.SessionHeaders,
+		}
+		// Saved-session handoff: an inline paste wins; otherwise the record's
+		// credentials ride the run exactly as if they had been pasted.
+		if body.SessionID != "" && strings.TrimSpace(body.SessionCookie) == "" && strings.TrimSpace(body.Bearer) == "" && len(body.SessionHeaders) == 0 {
+			cookie, bearer, headers, _, err := s.applySavedSession(context.Background(), body.SessionID)
+			if err != nil {
+				s.finishV2Run(job, "error", "saved session: "+err.Error())
+				return
+			}
+			session = &tools.SessionCreds{CookieA: cookie, Bearer: bearer, Headers: headers}
 		}
 		if session.Empty() {
 			session = nil

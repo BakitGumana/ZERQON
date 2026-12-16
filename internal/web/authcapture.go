@@ -37,14 +37,21 @@ func (s *Server) captureStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.Captures.Status())
 }
 
-// finishCapture harvests the final cookies and closes the window.
+// finishCapture harvests the final cookies and closes the window. The
+// capture is also saved into the encrypted session store (source "browser")
+// so it can hand off to later runs; the response carries the session id.
 func (s *Server) finishCapture(w http.ResponseWriter, r *http.Request) {
 	res, st, err := s.Captures.Finish()
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"result": res, "status": st})
+	saved := map[string]any{}
+	if id, summary := s.saveCapturedSession(res.Host, res.CookieHeader, res.UA); id != "" {
+		saved["session_id"] = id
+		saved["session"] = summary
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": res, "status": st, "saved": saved})
 }
 
 // abortCapture closes the window and discards everything.
