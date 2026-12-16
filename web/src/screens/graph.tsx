@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type CoverageRow, type GraphAsset, type GraphGoal, type GraphNode, type GraphTrace, type V2TaskLite } from "../api";
+import { api, type CorpusReport, type CoverageRow, type GraphAsset, type GraphGoal, type GraphNode, type GraphTrace, type V2TaskLite } from "../api";
 
 // Graph views (gap-closure G3): the v2 engine's exploration graph and the
 // per-task coverage ledger on one dependency-free canvas. A naive O(n²)
@@ -116,6 +116,12 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
   const [traces, setTraces] = useState<GraphTrace[]>([]);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
+  // Corpus import (reference parity): paste a list, preview, then import.
+  const [corpusText, setCorpusText] = useState("");
+  const [corpusContain, setCorpusContain] = useState("");
+  const [corpusOpen, setCorpusOpen] = useState(false);
+  const [corpusBusy, setCorpusBusy] = useState(false);
+  const [corpusReport, setCorpusReport] = useState<CorpusReport | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const simRef = useRef<SimNode[]>([]);
   const edgeRef = useRef<Array<[number, number]>>([]);
@@ -410,6 +416,77 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
     </div>
   ) : null;
 
+  // Corpus import: the same canonicalization a worker's observation goes
+  // through, with a dry run that never writes.
+  const importCorpus = async (dryRun: boolean) => {
+    if (!taskId || !corpusText.trim()) return;
+    setCorpusBusy(true);
+    setError("");
+    try {
+      const contain = corpusContain.split(",").map((c) => c.trim()).filter(Boolean);
+      setCorpusReport(await api.importAssets(taskId, { text: corpusText, contain, dry_run: dryRun }));
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
+    } finally {
+      setCorpusBusy(false);
+    }
+  };
+
+  const corpusPanel = taskId ? (
+    <div className="panel panel-pad" style={{ marginTop: 16 }}>
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
+        <h3 style={{ margin: 0 }}>Import assets</h3>
+        <button className="btn-back small" onClick={() => setCorpusOpen((v) => !v)}>
+          {corpusOpen ? "Hide" : "Open"}
+        </button>
+      </div>
+      {corpusOpen && (
+        <>
+          <p className="muted small" style={{ margin: "6px 0 8px" }}>
+            One asset per line (subdomain sweep, amass output, scope sheet). Lines are canonicalized
+            exactly like a worker's observations, duplicates collapse, and a host allowlist drops
+            anything outside the engagement. Preview writes nothing.
+          </p>
+          <textarea
+            value={corpusText}
+            onChange={(e) => setCorpusText(e.target.value)}
+            placeholder={"app.example.com\nhttps://app.example.com:8443/admin\n# comments are ignored"}
+            rows={5}
+            style={{ width: "100%", fontFamily: "var(--mono, monospace)" }}
+          />
+          <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "end", flexWrap: "wrap" }}>
+            <label className="set-card-label" style={{ minWidth: 260 }}>
+              <span>Contain to hosts <span className="muted">(comma separated)</span></span>
+              <input value={corpusContain} onChange={(e) => setCorpusContain(e.target.value)} placeholder="example.com, example.org" />
+            </label>
+            <button className="btn-back" disabled={corpusBusy || !corpusText.trim()} onClick={() => void importCorpus(true)}>
+              Preview
+            </button>
+            <button className="btn-primary" disabled={corpusBusy || !corpusText.trim()} onClick={() => void importCorpus(false)}>
+              Import
+            </button>
+          </div>
+          {corpusReport && (
+            <div style={{ marginTop: 10 }}>
+              <p className="mono small" style={{ margin: 0 }}>
+                {corpusReport.dry_run ? "preview: " : "imported: "}
+                {corpusReport.created} new, {corpusReport.duplicate} duplicate, {corpusReport.contained} contained,
+                {" "}{corpusReport.invalid} invalid of {corpusReport.total}
+              </p>
+              {(corpusReport.lines ?? [])
+                .filter((l) => l.state !== "created")
+                .map((l) => (
+                  <div key={l.line} className="muted small mono" style={{ marginTop: 2 }}>
+                    line {l.line} {l.state}: {l.raw}{l.reason ? ` (${l.reason})` : ""}
+                  </div>
+                ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  ) : null;
+
   return (
     <>
       {header}
@@ -503,6 +580,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
         </div>
       </div>
       {todolist}
+      {corpusPanel}
     </>
   );
 }

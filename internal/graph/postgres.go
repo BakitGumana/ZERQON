@@ -297,6 +297,24 @@ RETURNING id, company_id, kind, key, value, parent_id, dedup_key, created_at, up
 	return a, inserted, nil
 }
 
+// AssetByDedup is the corpus import's dry-run lookup.
+func (p *PostgresStore) AssetByDedup(ctx context.Context, dedup string) (*core.GraphAsset, error) {
+	const q = `
+SELECT id, company_id, kind, key, value, parent_id, dedup_key, created_at, updated_at
+FROM engine.assets WHERE dedup_key = $1`
+	row := p.db.QueryRowContext(ctx, q, dedup)
+	a := &core.GraphAsset{}
+	var company, value, parent sql.NullString
+	if err := row.Scan(&a.ID, &company, &a.Kind, &a.Key, &value, &parent, &a.DedupKey, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	a.CompanyID, a.Value, a.ParentID = company.String, value.String, parent.String
+	return a, nil
+}
+
 func (p *PostgresStore) ListAssets(ctx context.Context, companyID string) ([]core.GraphAsset, error) {
 	// company_id is a uuid column while the Go side carries a string: cast
 	// both sides explicitly so the empty-filter parameter cannot be resolved

@@ -234,6 +234,17 @@ func (m *MemoryStore) UpsertAsset(ctx context.Context, candidate AssetCandidate)
 	return &cp, true, nil
 }
 
+// AssetByDedup is the corpus import's dry-run lookup.
+func (m *MemoryStore) AssetByDedup(_ context.Context, dedup string) (*core.GraphAsset, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if a, ok := m.assets[dedup]; ok {
+		cp := *a
+		return &cp, nil
+	}
+	return nil, ErrNotFound
+}
+
 func (m *MemoryStore) ListCompanies(_ context.Context) ([]core.Company, error) {
 	// the memory twin has no company table: tests seed assets directly
 	return nil, nil

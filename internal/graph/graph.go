@@ -53,6 +53,9 @@ type Store interface {
 	ListEdges(ctx context.Context, taskID string) ([]core.ExplorationEdge, error)
 
 	UpsertAsset(ctx context.Context, candidate AssetCandidate) (*core.GraphAsset, bool, error)
+	// AssetByDedup is the dry-run half of the corpus import: existence by
+	// dedup key, so a preview never writes. graph.ErrNotFound = absent.
+	AssetByDedup(ctx context.Context, dedup string) (*core.GraphAsset, error)
 	ListAssets(ctx context.Context, companyID string) ([]core.GraphAsset, error)
 	ListCompanies(ctx context.Context) ([]core.Company, error)
 	LinkAnchor(ctx context.Context, nodeID, assetID string) error

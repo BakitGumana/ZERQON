@@ -58,6 +58,7 @@ func (s *Server) registerV2(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/tasks", s.v2CreateTask)
 	mux.HandleFunc("GET /api/v2/tasks", s.v2ListTasks)
 	mux.HandleFunc("DELETE /api/v2/tasks/{id}", s.v2DeleteTask)
+	mux.HandleFunc("POST /api/v2/tasks/{id}/import-assets", s.v2ImportAssets)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/overview", s.v2Overview)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/traces", s.v2Traces)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/findings", s.v2Findings)

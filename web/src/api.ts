@@ -701,6 +701,24 @@ export type SavedSessionFull = SavedSessionSummary & {
   headers?: Record<string, string>;
 };
 
+// Corpus import report: one verdict per line, counts the console renders.
+export type CorpusReport = {
+  dry_run: boolean;
+  total: number;
+  created: number;
+  duplicate: number;
+  contained: number;
+  invalid: number;
+  lines?: Array<{
+    line: number;
+    raw: string;
+    state: string; // created | duplicate | contained | invalid
+    kind?: string;
+    key?: string;
+    reason?: string;
+  }>;
+};
+
 export type ScrapeStartBody = {
   target: string;
   workspace_id?: string;
@@ -1532,6 +1550,12 @@ export const api = {
   v2Tasks: () => req<{ tasks: V2TaskLite[] | null }>("/api/v2/tasks?limit=50").then((r) => r.tasks ?? []),
   graphExploration: (taskId: string) => req<GraphExploration>(`/api/v2/tasks/${taskId}/graph/exploration`),
   graphCoverage: (taskId: string) => req<GraphCoverage>(`/api/v2/tasks/${taskId}/graph/coverage`),
+  importAssets: (taskID: string, body: { assets?: string[]; text?: string; contain?: string[]; dry_run?: boolean }) =>
+    req<CorpusReport>(`/api/v2/tasks/${taskID}/import-assets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   taskTraces: (taskId: string, limit = 200) => req<{ traces: GraphTrace[] }>(`/api/v2/tasks/${taskId}/traces?limit=${limit}`),
 
   // ---- chat stack (G4) ----
