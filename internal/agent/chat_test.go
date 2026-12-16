@@ -200,6 +200,62 @@ func TestChatAgentEnvironmentFailureIsNotAResult(t *testing.T) {
 	}
 }
 
+// TestChatAgentForcesToolTurn: a clean-but-lazy answer to an action request
+// (zero attempts) is pushed to the tools twice, then passes — the gate
+// teaches without deadlocking.
+func TestChatAgentForcesToolTurn(t *testing.T) {
+	sp := newScriptedProvider(t,
+		`{"answer":"The finding is about an exposed application id in the client asset."}`,
+		`{"answer":"The finding is about an exposed application id in the client asset."}`,
+		`{"answer":"The finding is about an exposed application id in the client asset."}`)
+	calls := 0
+	exec := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {
+		calls++
+		return &policy.Result{Framed: "page source", ExitCode: 0, Output: []byte("appId=abc")}, nil
+	})
+
+	var events []ChatEvent
+	ca := &ChatAgent{Pool: sp.pool(t), Exec: exec, MaxTurns: 6}
+	ans, err := ca.Run(context.Background(), nil, "extract the student data now", emitter(&events))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ans, "exposed application id") {
+		t.Fatalf("answer: %q", ans)
+	}
+	if calls != 0 {
+		t.Fatalf("the model never called a tool; the executor saw %d", calls)
+	}
+	nudges := 0
+	for _, ev := range events {
+		if ev.Summary == "action requested, nothing run" {
+			nudges++
+		}
+	}
+	if nudges != 2 {
+		t.Fatalf("lazy-gate nudges = %d, want 2", nudges)
+	}
+	// A fabrication answer on the same imperative message takes the
+	// fabrication path instead: the lazy gate stays quiet.
+	sp2 := newScriptedProvider(t,
+		`{"answer":"We confirmed the query returns a single row: alice@example.com."}`,
+		`{"answer":"We confirmed the query returns a single row: alice@example.com."}`)
+	var events2 []ChatEvent
+	ca2 := &ChatAgent{Pool: sp2.pool(t), Exec: exec, MaxTurns: 4}
+	ans2, err := ca2.Run(context.Background(), nil, "extract the student data now", emitter(&events2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(ans2, "[unverified]") {
+		t.Fatalf("fabrication must win the turn: %q", ans2)
+	}
+	for _, ev := range events2 {
+		if ev.Summary == "action requested, nothing run" {
+			t.Fatal("the lazy gate fired on a fabricated answer")
+		}
+	}
+}
+
 func containsSummaries(events []ChatEvent, want string) bool {
 	for _, ev := range events {
 		if strings.Contains(ev.Summary, want) {

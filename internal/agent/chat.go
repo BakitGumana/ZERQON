@@ -490,10 +490,11 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 	envFailures := map[string]int{}
 	var executed []string
 	stuck, toolTurns, finalTries, announceNudges, answerNudges := 0, 0, 0, 0, 0
-	fabricationNudged := 0
+	fabricationNudged, gateDTries, malformedNudges := 0, 0, 0
 	finalMode := false
 	lastSpec := false
 	const maxStuck, maxFinalTries, maxNudges, maxAnswerNudges = 3, 2, 2, 1
+	const maxGateDTries = 2
 
 	for iter := 0; iter < maxTurns+maxFinalTries+4; iter++ {
 		if err := ctx.Err(); err != nil {
@@ -540,6 +541,29 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 				msgs = append(msgs,
 					llmpool.Message{Role: "assistant", Content: oneLine(text)},
 					llmpool.Message{Role: "system", Content: "you announced an action instead of doing it. Call the tool now if work remains; otherwise call answer with the final result from evidence you already have."})
+				continue
+			}
+			// Fabrication gate (C) first: fabricated answers own this turn.
+			if unverified := fabricatedClaims(text, knownIDs.String()); len(unverified) > 0 {
+				if fabricationNudged == 0 && !finalMode {
+					fabricationNudged++
+					msgs = append(msgs,
+						llmpool.Message{Role: "assistant", Content: oneLine(text)},
+						llmpool.Message{Role: "system", Content: "your reply cites results no tool in this session produced (" + strings.Join(unverified, "; ") + "). Never invent evidence: call the tools (http) for anything you assert and report only what actually comes back, or answer with what you have and say plainly what was not run."})
+					continue
+				}
+				warn := "[unverified] no tool in this session produced: " + strings.Join(unverified, "; ")
+				emit(ChatEvent{Type: "error", Body: warn, Summary: "unverified claims"})
+				text = warn + "\n\n" + text
+			}
+			// Force-a-tool-turn gate (D): a CLEAN answer to an action request
+			// with zero attempts is pushed to the tools.
+			if actionLazy(userMsg, toolTurns, malformedNudges, announceNudges, len(envFailures), fabricationNudged) && gateDTries < maxGateDTries && !finalMode {
+				gateDTries++
+				emit(ChatEvent{Type: "tool_result", Tool: "none", Body: "no tool call yet", Summary: "action requested, nothing run"})
+				msgs = append(msgs,
+					llmpool.Message{Role: "assistant", Content: oneLine(text)},
+					llmpool.Message{Role: "system", Content: "the operator asked you to act (" + oneLine(userMsg) + ") and you have not made a single tool call since their request. Call the http tool now against the target and report what it actually returns; answer only after running something or once you honestly cannot."})
 				continue
 			}
 			if guard := chatAnswerGuard(text, knownIDs.String(), lastSpec && !finalMode); guard != "" {
@@ -757,6 +781,16 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 			warn := "[unverified] no tool in this session produced: " + strings.Join(unverified, "; ")
 			emit(ChatEvent{Type: "error", Body: warn, Summary: "unverified claims"})
 			ans = warn + "\n\n" + ans
+		}
+		// Force-a-tool-turn gate (D): a CLEAN answer to an action request
+		// with zero attempts is pushed to the tools.
+		if actionLazy(userMsg, toolTurns, malformedNudges, announceNudges, len(envFailures), fabricationNudged) && gateDTries < maxGateDTries && !finalMode {
+			gateDTries++
+			emit(ChatEvent{Type: "tool_result", Tool: "none", Body: "no tool call yet", Summary: "action requested, nothing run"})
+			msgs = append(msgs,
+				llmpool.Message{Role: "assistant", Content: oneLine(ans)},
+				llmpool.Message{Role: "system", Content: "the operator asked you to act (" + oneLine(userMsg) + ") and you have not made a single tool call since their request. Call the http tool now against the target and report what it actually returns; answer only after running something or once you honestly cannot."})
+			continue
 		}
 		emit(ChatEvent{Type: "answer", Body: ans})
 		return ans, nil
@@ -1168,11 +1202,12 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 	envFailures := map[string]int{} // every call already executed in this Run
 	var executed []string           // human-auditable ledger for the closing prompt
 	announceNudges, malformedNudges, answerNudges := 0, 0, 0
-	fabricationNudged := 0
+	fabricationNudged, gateDTries := 0, 0
 	stuck, toolTurns, finalTries := 0, 0, 0
 	finalMode := false
 	lastSpec := false
 	const maxNudges, maxStuck, maxFinalTries, maxAnswerNudges = 2, 3, 2, 1
+	const maxGateDTries = 2
 
 	for iter := 0; iter < maxTurns+maxFinalTries+2; iter++ {
 		if err := ctx.Err(); err != nil {
@@ -1257,6 +1292,8 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 					continue
 				}
 				// Fabrication gate (C): one nudge, then annotated passthrough.
+				// Checked BEFORE the lazy gate: fabricated answers are the
+				// more severe failure and own this turn.
 				if unverified := fabricatedClaims(ans, knownIDs.String()); len(unverified) > 0 {
 					if fabricationNudged == 0 && !finalMode {
 						fabricationNudged++
@@ -1268,6 +1305,16 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 					warn := "[unverified] no tool in this session produced: " + strings.Join(unverified, "; ")
 					emit(ChatEvent{Type: "error", Body: warn, Summary: "unverified claims"})
 					ans = warn + "\n\n" + ans
+				}
+				// Force-a-tool-turn gate (D): a CLEAN answer to an action
+				// request with zero attempts is pushed to the tools.
+				if actionLazy(userMsg, toolTurns, malformedNudges, announceNudges, len(envFailures), fabricationNudged) && gateDTries < maxGateDTries && !finalMode {
+					gateDTries++
+					emit(ChatEvent{Type: "tool_result", Tool: "none", Body: "no tool call yet", Summary: "action requested, nothing run"})
+					conv = append(conv,
+						ChatTurnRecord{Role: "assistant", Body: oneLine(ans)},
+						ChatTurnRecord{Role: "system", Body: "the operator asked you to act (" + oneLine(userMsg) + ") and you have not made a single tool call since their request. Call the http tool now against the target and report what it actually returns; answer only after running something or once you honestly cannot."})
+					continue
 				}
 				emit(ChatEvent{Type: "answer", Body: ans})
 				return ans, nil
