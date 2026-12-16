@@ -131,11 +131,15 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 
 	// Internal network: create if missing (idempotent across resumes).
 	if _, err := runner.Output(ctx, "network", "inspect", network); err != nil {
-		if _, cerr := runner.Output(ctx, "network", "create",
-			"--internal",
-			"--label", "zerqon.task="+taskID,
-			network); cerr != nil {
-			return nil, fmt.Errorf("egress: create internal network %s: %v", network, cerr)
+		cerr := createNetwork(ctx, runner, network, taskID)
+		if cerr != nil {
+			// The common cause is address-pool exhaustion: killed runs leave
+			// their internal networks behind, and docker's default pools hold
+			// a few dozen /24s. Sweep the orphans and retry once.
+			removed := m.SweepOrphans(ctx)
+			if cerr2 := createNetwork(ctx, runner, network, taskID); cerr2 != nil {
+				return nil, fmt.Errorf("egress: create internal network %s: %v (orphan sweep removed %d networks; first failure: %v)", network, cerr2, len(removed), cerr)
+			}
 		}
 	}
 
@@ -248,6 +252,45 @@ func (m *Manager) Sweep(ctx context.Context, taskID string) []string {
 		removed = append(removed, networkPrefix+short)
 	}
 	return removed
+}
+
+// SweepOrphans removes zerqon-task-* internal networks with no attached
+// containers. Campaigns killed before CloseEgress (process death, console
+// restart, cancelled tests) leave their networks behind; docker's default
+// address pools hold a few dozen /24s, so enough orphans exhaust the pool
+// and every future "network create" fails. Returns the removed names.
+func (m *Manager) SweepOrphans(ctx context.Context) []string {
+	runner := m.Runner
+	if runner == nil {
+		runner = NewCLIRunner()
+	}
+	out, err := runner.Output(ctx, "network", "ls", "--format", "{{.Name}}", "--filter", "name="+networkPrefix)
+	if err != nil {
+		return nil // no daemon or no docker: nothing to sweep
+	}
+	var removed []string
+	for _, name := range strings.Fields(string(out)) {
+		if !strings.HasPrefix(name, networkPrefix) {
+			continue
+		}
+		attached, ierr := runner.Output(ctx, "network", "inspect", name, "--format", "{{len .Containers}}")
+		if ierr == nil && strings.TrimSpace(string(attached)) != "0" {
+			continue // in use: leave it alone
+		}
+		if _, rmErr := runner.Output(ctx, "network", "rm", name); rmErr == nil {
+			removed = append(removed, name)
+		}
+	}
+	return removed
+}
+
+// createNetwork creates one internal task network with the task label.
+func createNetwork(ctx context.Context, runner CLIRunner, network, taskID string) error {
+	_, err := runner.Output(ctx, "network", "create",
+		"--internal",
+		"--label", "zerqon.task="+taskID,
+		network)
+	return err
 }
 
 func (t *Task) close(runner CLIRunner, removeNetwork bool) {

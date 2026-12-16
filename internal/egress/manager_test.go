@@ -26,13 +26,15 @@ func mustParseURL(raw string) *url.URL {
 }
 
 type fakeDocker struct {
-	mu      sync.Mutex
-	calls   [][]string
-	netOK   bool // network inspect succeeds
-	imageOK bool // image inspect succeeds
-	buildOK bool // image build succeeds
-	execN   int  // exec attempts so far
-	execOK  bool // exec succeeds
+	mu          sync.Mutex
+	calls       [][]string
+	netOK       bool              // network inspect succeeds
+	imageOK     bool              // image inspect succeeds
+	buildOK     bool              // image build succeeds
+	execN       int               // exec attempts so far
+	execOK      bool              // exec succeeds
+	netList     []string          // networks returned by `network ls`
+	netAttached map[string]string // name -> attached-container count
 }
 
 func (f *fakeDocker) Output(_ context.Context, args ...string) ([]byte, error) {
@@ -50,6 +52,17 @@ func (f *fakeDocker) Output(_ context.Context, args ...string) ([]byte, error) {
 			return nil, errors.New("build failed")
 		}
 	case "network":
+		if len(args) > 1 && args[1] == "ls" {
+			return []byte(strings.Join(f.netList, "\n")), nil
+		}
+		if len(args) > 1 && args[1] == "inspect" && f.netAttached != nil {
+			for _, a := range args {
+				if cnt, ok := f.netAttached[a]; ok {
+					return []byte(cnt), nil
+				}
+			}
+			return nil, errors.New("no such network")
+		}
 		if len(args) > 1 && args[1] == "inspect" && !f.netOK {
 			return nil, errors.New("no such network")
 		}
@@ -75,6 +88,96 @@ func (f *fakeDocker) did(verb string, name string) bool {
 		}
 	}
 	return false
+}
+
+// removedNetwork reports whether `network rm <name>` was called.
+func (f *fakeDocker) removedNetwork(name string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if len(c) >= 3 && c[0] == "network" && c[1] == "rm" && c[2] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// TestSweepOrphansRemovesEmptyNetworks: killed campaigns leave their
+// internal networks behind; the sweep removes only the EMPTY ones (an
+// attached container means the boundary is live) and never touches foreign
+// networks.
+func TestSweepOrphansRemovesEmptyNetworks(t *testing.T) {
+	fd := &fakeDocker{
+		netList: []string{"zerqon-task-aaa", "zerqon-task-bbb", "bridge", "zerqon-task-ccc"},
+		netAttached: map[string]string{
+			"zerqon-task-aaa": "0", // orphan: removed
+			"zerqon-task-bbb": "2", // live boundary: kept
+			"zerqon-task-ccc": "0", // orphan: removed
+			"bridge":          "1", // foreign: never inspected for removal
+		},
+	}
+	m := newTestManager(t, fd)
+
+	removed := m.SweepOrphans(context.Background())
+	if len(removed) != 2 {
+		t.Fatalf("removed = %v, want the two empty zerqon-task networks", removed)
+	}
+	if !fd.removedNetwork("zerqon-task-aaa") || !fd.removedNetwork("zerqon-task-ccc") {
+		t.Fatalf("orphans were not removed: %v", removed)
+	}
+	if fd.removedNetwork("zerqon-task-bbb") {
+		t.Fatal("a network with attached containers was removed")
+	}
+	if fd.removedNetwork("bridge") {
+		t.Fatal("a foreign network was removed")
+	}
+}
+
+// The self-healing path: a network create that fails (pool exhaustion) is
+// followed by an orphan sweep and one retry.
+func TestManagerStartSweepsAndRetriesOnCreateFailure(t *testing.T) {
+	fd := &fakeDocker{
+		netOK:       false, // network inspect fails -> create runs
+		imageOK:     true,
+		execOK:      true,
+		netList:     []string{"zerqon-task-old"},
+		netAttached: map[string]string{"zerqon-task-old": "0"},
+	}
+	// First create fails (pool exhausted), the retry succeeds.
+	m := newTestManager(t, fd)
+	createAttempts := 0
+	// Wrap the runner: fail the first create, then succeed.
+	m.Runner = runnerFunc(func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[0] == "network" && args[1] == "create" {
+			createAttempts++
+			if createAttempts == 1 {
+				return nil, errors.New("all predefined address pools have been fully subnetted")
+			}
+		}
+		return fd.Output(ctx, args...)
+	})
+
+	task, err := m.Start(context.Background(), "task-sweep-1", AllowlistForTarget("https://t.example"))
+	if err != nil {
+		t.Fatalf("start after sweep+retry: %v", err)
+	}
+	if task == nil || task.Network == "" {
+		t.Fatalf("task: %+v", task)
+	}
+	if createAttempts != 2 {
+		t.Fatalf("network create attempts = %d, want 2 (fail, then retry after the sweep)", createAttempts)
+	}
+	if !fd.removedNetwork("zerqon-task-old") {
+		t.Fatal("the orphan was not swept before the retry")
+	}
+	// Release the audit file so the test's TempDir cleanup can remove it.
+	m.Close("task-sweep-1")
+}
+
+type runnerFunc func(ctx context.Context, args ...string) ([]byte, error)
+
+func (f runnerFunc) Output(ctx context.Context, args ...string) ([]byte, error) {
+	return f(ctx, args...)
 }
 
 func newTestManager(t *testing.T, fd *fakeDocker) *Manager {

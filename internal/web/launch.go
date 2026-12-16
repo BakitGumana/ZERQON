@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/IloveSinigang666/zerqon/internal/egress"
 	"github.com/IloveSinigang666/zerqon/web"
 
 	"github.com/IloveSinigang666/zerqon/internal/storage"
@@ -86,6 +87,27 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 
 	console := NewWithToken(st, staticDir, token)
 	console.AttachV2(st, DefaultTrafficBlobDir())
+
+	// Orphan network sweep at startup and hourly (docker level, D1): killed
+	// campaigns leave their internal networks behind, and docker's default
+	// address pools hold a few dozen /24s - enough orphans break every
+	// future campaign with "all predefined address pools have been fully
+	// subnetted". The sweep removes only empty zerqon-task-* networks.
+	go func() {
+		sweepCtx, sweepCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		if n := len(egress.NewManager().SweepOrphans(sweepCtx)); n > 0 {
+			fmt.Fprintf(stdout, "  swept %d orphan task network(s) left by killed campaigns\n", n)
+		}
+		sweepCancel()
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			egress.NewManager().SweepOrphans(ctx)
+			cancel()
+		}
+	}()
+
 	srv := &http.Server{Addr: addr, Handler: console.Handler()}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
