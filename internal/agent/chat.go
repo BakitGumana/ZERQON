@@ -166,6 +166,12 @@ const reconToolGuidance = `RECON TOOLS (shaped, structured JSON out): for target
 - whatweb {url}: tech fingerprint. katana_crawl {url,depth}: endpoint discovery (depth 1-3). dns_lookup {names,qtypes}: DNS records.
 Chain them instead of guessing: sub_enum -> http_probe the live hosts -> port_scan the interesting ones -> whatweb/katana for detail. Results arrive as JSON already; never re-run a tool through bash "for parsing". Only test targets the operator is authorized to test.
 
+DISCOVERY TOOLS (shaped, JSON out; state-changing ones ask the operator first):
+- vuln_scan {url,tags,severity_floor}: nuclei templates - highest value per token. dir_fuzz {url,wordlist}: content discovery. param_probe {url}: hidden parameters (feeds dir_fuzz and sqli).
+- sploit_search {query}: LOCAL ExploitDB, offline, instant - search it before assuming anything. jwt_tool {token}: decode a JWT offline.
+- xss_scan and sqli INJECT PAYLOADS into the target: each call waits for an approval card; run them only on parameters you have reason to test, and say so in your answer.
+- nikto and wpscan are LOUD: the target can tell it is being scanned. Use them when the operator's scope is explicit.
+
 `
 
 // chatSystemPrompt pins the contract. The graph-write prohibition is a
@@ -368,6 +374,16 @@ var chatToolDescriptions = map[string]string{
 	"whatweb":      "Fingerprint a URL's web technology. Args {\"url\":\"https://...\"}. Returns whatweb's plugin report.",
 	"katana_crawl": "Crawl a site for endpoints (depth 1-3). Args {\"url\":\"https://...\",\"depth\":2}. Returns {url,method,source}[].",
 	"wayback":      "Historical URLs for a domain (gau + waybackurls merged, deduped). Args {\"domain\":\"example.com\"}. Returns a URL array. Filter before probing - lists are large.",
+
+	"vuln_scan":     "Nuclei template scan with tag filter and severity floor. Args {\"url\":\"https://...\",\"tags\":[\"cve\"],\"severity_floor\":\"medium\"}. Returns findings as JSON. Highest value-per-token for 'is it vulnerable'.",
+	"dir_fuzz":      "Content discovery with ffuf. Args {\"url\":\"https://host/app/FUZZ\",\"wordlist\":\"/opt/wordlists/common.txt\"}. The FUZZ keyword is appended to the path if missing.",
+	"param_probe":   "Discover hidden HTTP parameters (arjun). Args {\"url\":\"https://...\"}. Feeds dir_fuzz and sqli.",
+	"xss_scan":      "XSS scan (dalfox). Args {\"url\":\"https://.../?q=x\"}. INJECTS PAYLOADS into the target - each call waits for an approval. Deep DOM XSS stays off (slow).",
+	"sqli":          "SQL injection test (sqlmap, batch, level 2 risk 2). Args {\"url\":\"https://.../?id=1\"}. CAN CHANGE TARGET STATE - each call waits for an approval.",
+	"nikto":         "Web server scan. Args {\"url\":\"https://...\"}. LOUD - the target can tell it is being scanned.",
+	"wpscan":        "WordPress scan. Args {\"url\":\"https://...\"}. LOUD and WordPress-only.",
+	"sploit_search": "Search the LOCAL ExploitDB index (offline, instant). Args {\"query\":\"nginx 1.24\"}. Search before assuming anything.",
+	"jwt_tool":      "Decode and inspect a JWT (offline). Args {\"token\":\"eyJ...\"}.",
 }
 
 func (c *ChatAgent) nativeToolSpecs() []llmpool.ToolSpec {

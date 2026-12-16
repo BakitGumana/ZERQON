@@ -9,6 +9,29 @@ package policy
 // match the rendered call (tool + argv/URL/args), so they cover the shell
 // tools without constraining HTTP probing.
 
+// DefaultAsklist is the code-owned ask set: calls that inject into the
+// target or reach into systems beyond the web tier ask the operator first.
+// Unlike the denylist these are regular rules - turbo (the operator's own
+// live switch) auto-approves them with an audit trail; without turbo every
+// call blocks on the approvals queue. Patterns are argv-prefix arrays
+// (RuleArgv): they match the actual binary the sandbox will run, positionally.
+func DefaultAsklist() []Rule {
+	return []Rule{
+		{
+			ID:      "ask-sqli",
+			Kind:    RuleArgv,
+			Pattern: `["sqlmap"]`,
+			Action:  ActionAsk,
+		},
+		{
+			ID:      "ask-xss",
+			Kind:    RuleArgv,
+			Pattern: `["dalfox"]`,
+			Action:  ActionAsk,
+		},
+	}
+}
+
 // DefaultDenylist returns a fresh copy so callers can append without
 // mutating a package-level slice. Action is set to deny explicitly (NewRules
 // would force it anyway) so the console's read-only view renders truthfully.

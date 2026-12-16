@@ -17,6 +17,7 @@ func ChatKit() (*Registry, error) {
 		return nil, err
 	}
 	for _, t := range []Tool{
+		// tier 1 recon (shaped)
 		SubEnum{},
 		DNSLookup{},
 		PortScan{},
@@ -24,6 +25,16 @@ func ChatKit() (*Registry, error) {
 		WhatWebTool{},
 		KatanaCrawl{},
 		WaybackTool{},
+		// tier 2 discovery (shaped; sqli/xss_scan are RiskWrite -> asks)
+		VulnScan{},
+		DirFuzz{},
+		ParamProbe{},
+		XSSScan{},
+		SQLiTool{},
+		NiktoTool{},
+		WPScanTool{},
+		SploitSearch{},
+		JWTTool{},
 	} {
 		if err := r.Register(t, false); err != nil { // command-shaped: always the sandbox
 			return nil, err
