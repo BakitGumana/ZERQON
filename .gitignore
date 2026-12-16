@@ -260,3 +260,4 @@ $RECYCLE.BIN/
 !docker-compose.yml
 !.dockerignore
 !Dockerfile
+internal/web/data/

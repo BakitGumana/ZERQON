@@ -641,10 +641,63 @@ func looksPlural(seg string) bool {
 	return strings.HasSuffix(l, "s") && !strings.HasSuffix(l, "ss") && len(l) >= 4
 }
 
+// operativeID returns the id the session actually used in its requests:
+// the 24-hex id that appears in the most fetched URLs. Data bodies flood
+// the general id list with record ids (a 716-row dump carries hundreds of
+// id-shaped values, and every harvest PREPENDS its ids), but only the app
+// id recurs across real request paths. UUID targets fall back to the same
+// frequency rule; with no fetched URLs at all, the OLDEST observed id wins
+// (page-source ids beat later data-body ids). Lock-free: callers either
+// hold c.mu (idFills) or call before locking (Discovered).
+func (c *Corpus) operativeID() string {
+	if best := mostFrequentID(c.urls, hex24Re); best != "" {
+		return best
+	}
+	if best := mostFrequentID(c.urls, uuidRe); best != "" {
+		return best
+	}
+	for i := len(c.ids) - 1; i >= 0; i-- {
+		if hex24Re.MatchString(c.ids[i]) || uuidRe.MatchString(c.ids[i]) {
+			return c.ids[i]
+		}
+	}
+	return ""
+}
+
+// mostFrequentID returns the id shape-match that appears in the most
+// URLs; ties break toward the id seen first.
+func mostFrequentID(urls []string, re interface{ FindAllString(string, int) []string }) string {
+	counts := map[string]int{}
+	best, bestN := "", 0
+	for _, u := range urls {
+		for _, m := range findAll(re, u) {
+			counts[m]++
+			if counts[m] > bestN {
+				best, bestN = m, counts[m]
+			}
+		}
+	}
+	return best
+}
+
 // idFills returns observed ids for id-shaped slots, strongest shape first.
+// The operative id (the one used in request paths) leads, so a data-body
+// flood of record ids cannot displace the app id from slot fills - the
+// note's appId display and the synthesized probe candidates keep pointing
+// at the id that actually works.
 func (c *Corpus) idFills(cap int) []string {
-	var out []string
+	out := []string{}
+	op := c.operativeID()
+	if op != "" {
+		out = append(out, op)
+		if len(out) >= cap {
+			return out
+		}
+	}
 	for _, id := range c.ids {
+		if id == op {
+			continue
+		}
 		if hex24Re.MatchString(id) || uuidRe.MatchString(id) {
 			out = append(out, id)
 			if len(out) >= cap {
@@ -653,6 +706,9 @@ func (c *Corpus) idFills(cap int) []string {
 		}
 	}
 	for _, id := range c.pathIDs {
+		if id == op {
+			continue
+		}
 		out = append(out, id)
 		if len(out) >= cap {
 			return out
@@ -682,19 +738,12 @@ func (c *Corpus) entityVocabulary(cap int) []string {
 // Discovered returns what the session learned: entity names, the app id
 // (24-hex preferred) and the origin — enough to drive a dump or download.
 func (c *Corpus) Discovered() map[string]any {
+	appID := c.operativeID()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := map[string]any{"entities": c.entityVocabularyLocked(20)}
-	if len(c.ids) > 0 {
-		for _, id := range c.ids {
-			if hex24Re.MatchString(id) {
-				out["app_id"] = id
-				break
-			}
-		}
-		if out["app_id"] == nil && len(c.ids) > 0 {
-			out["app_id"] = c.ids[0]
-		}
+	if appID != "" {
+		out["app_id"] = appID
 	}
 	if len(c.urls) > 0 {
 		out["origin"] = callOriginFromURL(c.urls[0])

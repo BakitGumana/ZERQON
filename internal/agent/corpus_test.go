@@ -154,3 +154,53 @@ func TestSynthesisIsGeneric(t *testing.T) {
 		}
 	}
 }
+
+// The operative app id must survive a data-body flood: a large extraction
+// (hundreds of rows, each carrying id-shaped field values) floods the id
+// list, but Discovered and the id slot fills must keep returning the id
+// the session actually used in its request paths - the dump-download
+// regression (the button dumped with a record id and got 404s).
+func TestCorpusOperativeIDSurvivesDataFlood(t *testing.T) {
+	const appID = "000000000000000000000000"
+	const rogueID = "6a6371e4c322f951ac57c9c1"
+	c := NewCorpus()
+	c.harvest(`<link href="https://media.example.com/images/public/` + appID + `/logo.png">`)
+	c.harvestCall("https://t.example/api/app-logs/" + appID + "/log-user-in-app/home")
+	c.harvestCall("https://t.example/api/apps/" + appID + "/entities/Student")
+	// The data dump: the rogue id is a record-field value from inside the
+	// response, harvested after (and therefore prepended ahead of) the app id.
+	var rows []string
+	for i := 0; i < 60; i++ {
+		rows = append(rows, `{"created_by_id":"`+rogueID+`"}`)
+	}
+	c.harvest(strings.Join(rows, "\n"))
+
+	if d := c.Discovered(); d["app_id"] != appID {
+		t.Fatalf("Discovered app_id = %v, want the operative %s", d["app_id"], appID)
+	}
+	// Synthesized probe candidates fill id slots from the same list: the
+	// auto-probes must never fire at a record id.
+	c.harvest("const list = `/api/apps/${appId}/entities/${entity}`;")
+	for _, cand := range c.Synthesize("https://t.example") {
+		if strings.Contains(cand, rogueID) {
+			t.Fatalf("synthesized candidate carries a record id: %s", cand)
+		}
+	}
+}
+
+// With nothing fetched yet, the OLDEST observed id wins: the page-source
+// id beats the later data-body ids even though every harvest prepends.
+func TestCorpusOperativeIDFallbackOldest(t *testing.T) {
+	const appID = "000000000000000000000000"
+	const rogueID = "6a6371e4c322f951ac57c9c1"
+	c := NewCorpus()
+	c.harvest(`<link href="https://media.example.com/images/public/` + appID + `/logo.png">`)
+	var rows []string
+	for i := 0; i < 60; i++ {
+		rows = append(rows, `{"created_by_id":"`+rogueID+`"}`)
+	}
+	c.harvest(strings.Join(rows, "\n"))
+	if d := c.Discovered(); d["app_id"] != appID {
+		t.Fatalf("Discovered app_id = %v, want the page-source %s", d["app_id"], appID)
+	}
+}
