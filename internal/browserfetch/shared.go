@@ -178,18 +178,20 @@ func (s *SharedBrowser) Extend() (LeaseState, error) {
 	return s.lease, nil
 }
 
-// TabContext returns the shared tab's lifetime context for callers that
-// drive CDP actions directly (the browser tool's eval/click/fill).
-func (s *SharedBrowser) TabContext() (context.Context, error) {
+// WithTab runs fn on the shared tab, serialized with every other renderer
+// operation and refused while the operator holds the lease. Direct CDP
+// actions (the browser tool's eval/click/fill) must go through this rather
+// than a raw tab context: concurrent chromedp.Run calls on one context panic
+// inside chromedp ("close of closed channel") and kill the console.
+func (s *SharedBrowser) WithTab(ctx context.Context, fn func(context.Context) error) error {
+	if err := s.AgentGuard(); err != nil {
+		return err
+	}
 	sess, err := s.boot()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	ctx := sess.TabContext()
-	if ctx == nil {
-		return nil, errors.New("browserfetch: browser did not boot")
-	}
-	return ctx, nil
+	return sess.WithTab(ctx, fn)
 }
 
 // boot lazily starts the underlying session. s.mu must NOT be held (the

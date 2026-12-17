@@ -10,7 +10,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -175,6 +178,15 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	s.analysisMu.Unlock()
 
 	go func() {
+		// A panic anywhere in campaign setup/teardown must not take the
+		// console down: record it on the run and keep serving. The stack is
+		// in the console log for diagnosis.
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("v2 run panic (%s): %v\n%s", taskID, r, debug.Stack())
+				s.finishV2Run(job, "error", fmt.Sprintf("run panic: %v", r))
+			}
+		}()
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():

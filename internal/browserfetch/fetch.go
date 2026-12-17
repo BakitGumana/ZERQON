@@ -370,17 +370,33 @@ func (s *Session) Close() {
 	s.allocCtx = nil
 }
 
-// TabContext exposes the session's long-lived tab context for callers that
-// drive extra CDP actions (screenshots, input relay) outside RenderPage.
-// The context is the browser's lifetime context — actions on it live as
-// long as the session does. It boots the browser first so it is never nil.
-func (s *Session) TabContext() context.Context {
+// WithTab runs fn with the session's tab context while holding the session
+// lock, so direct CDP actions (the browser tool's eval/click/fill) are
+// serialized with RenderPage, CaptureScreenshot and every operator action.
+//
+// chromedp contexts are NOT safe for concurrent use: two goroutines calling
+// Run on the same tab context both observe c.Browser == nil, both Allocate,
+// and the losing allocator's exit goroutine panics with "close of closed
+// channel" (allocate.go:361) inside chromedp's own goroutine - unrecoverable,
+// and it kills the whole console. Observed live: the console's live-view
+// screenshot poll (every 1.5s) raced the campaign's browser tool the moment
+// an autonomous run started.
+//
+// The context handed to fn is derived from the tab's lifetime context with
+// the session timeout; fn must not call back into the session.
+func (s *Session) WithTab(ctx context.Context, fn func(context.Context) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ensureLocked(); err != nil {
-		return nil
+		return err
 	}
-	return s.tabCtx
+	runCtx, runCancel := context.WithTimeout(s.tabCtx, s.timeout)
+	defer runCancel()
+	if ctx != nil {
+		stop := context.AfterFunc(ctx, runCancel)
+		defer stop()
+	}
+	return fn(runCtx)
 }
 
 // navigateAndSettle drives one navigation on the given tab context: UA tell

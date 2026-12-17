@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -710,6 +712,15 @@ func (e *Engine) TerminalReason() core.TerminalReason {
 // ---- planner loop --------------------------------------------------------
 
 func (e *Engine) plannerLoop(ctx context.Context) {
+	// A panic in the planner goroutine would take the whole console process
+	// down with it (Go cannot recover another goroutine's panic). Fail the
+	// task cleanly and keep the stack in the console log instead.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("orchestrator: planner panic: %v\n%s", r, debug.Stack())
+			e.finish(core.ReasonError, core.TaskFailed)
+		}
+	}()
 	for {
 		if !e.takeWake() {
 			select {
@@ -986,6 +997,14 @@ func (e *Engine) workInFlight() bool {
 // ---- worker loop ---------------------------------------------------------
 
 func (e *Engine) workerLoop(ctx context.Context, owner string) {
+	// Same guard as the planner: one worker's panic must fail the task, not
+	// kill the console.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("orchestrator: %s panic: %v\n%s", owner, r, debug.Stack())
+			e.finish(core.ReasonError, core.TaskFailed)
+		}
+	}()
 	for {
 		if !e.waitIfPaused(ctx) {
 			return

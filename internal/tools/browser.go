@@ -213,25 +213,38 @@ func (b *Browser) runShared(ctx context.Context, env *Env, a browserArgs) (*Resu
 				"Do not retry browser actions; continue other work or use ask_operator to ask for the browser back."),
 		}, nil
 	}
-	tabCtx, err := sb.TabContext()
-	if err != nil {
-		return nil, fmt.Errorf("browser: shared tab: %w", err)
-	}
 	ctx, cancel := context.WithTimeout(ctx, browserTimeout)
 	defer cancel()
+
+	// Every direct CDP action on the shared tab goes through sb.WithTab: the
+	// session lock serializes it with RenderPage and the console's 1.5s
+	// live-view screenshot poll. Calling chromedp.Run on the raw tab context
+	// raced that poll, both callers Allocated the same chromedp context, and
+	// the losing allocator panicked with "close of closed channel" inside a
+	// chromedp goroutine - which killed the whole console process.
+	fail := func(err error, format string, args ...any) (*Result, error) {
+		if errors.Is(err, browserfetch.ErrOperatorHold) {
+			return b.runSharedRefused(), nil
+		}
+		args = append(args, err)
+		return nil, fmt.Errorf(format, args...)
+	}
 
 	// Session cookies still apply on the shared tab (authed runs).
 	if env.Session != nil && !env.Session.Empty() && a.URL != "" {
 		u, _ := url.Parse(a.URL)
 		for _, pair := range ParseCookieHeader(env.Session.CookieA) {
 			p := pair
-			if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Func(func(c context.Context, tt *chromedp.Target) error {
-				_, err := cdp.Call(c, tt, network.SetCookie, network.SetCookieParams{
-					Name: p[0], Value: p[1], Domain: u.Hostname(), Path: "/",
-				})
-				return err
-			})); err != nil {
-				return nil, fmt.Errorf("browser: session cookie %q: %w", p[0], err)
+			if err := sb.WithTab(ctx, func(tabCtx context.Context) error {
+				_, cerr := chromedp.Run[chromedp.Void](tabCtx, chromedp.Func(func(c context.Context, tt *chromedp.Target) error {
+					_, err := cdp.Call(c, tt, network.SetCookie, network.SetCookieParams{
+						Name: p[0], Value: p[1], Domain: u.Hostname(), Path: "/",
+					})
+					return err
+				}))
+				return cerr
+			}); err != nil {
+				return fail(err, "browser: session cookie %q: %w", p[0])
 			}
 		}
 	}
@@ -243,24 +256,24 @@ func (b *Browser) runShared(ctx context.Context, env *Env, a browserArgs) (*Resu
 		}
 		// RenderPage re-checks the lease and settles the DOM.
 		status, _, _, rerr := sb.RenderPage(ctx, a.URL)
-		if errors.Is(rerr, browserfetch.ErrOperatorHold) {
-			return b.runSharedRefused(), nil
-		}
 		if rerr != nil {
-			return nil, fmt.Errorf("browser: navigate: %w", rerr)
+			return fail(rerr, "browser: navigate: %w")
 		}
-		title, _ := chromedp.Run[string](tabCtx, chromedp.Title())
+		title, terr := sharedTabRun(sb, ctx, chromedp.Title())
+		if terr != nil {
+			return fail(terr, "browser: navigate: %w")
+		}
 		return &Result{Summary: fmt.Sprintf("navigated to %s (status %d, title %q)", a.URL, status, title),
 			Output: []byte(title)}, nil
 	case "content":
 		if a.URL != "" {
 			if _, _, _, rerr := sb.RenderPage(ctx, a.URL); rerr != nil {
-				return nil, fmt.Errorf("browser: navigate: %w", rerr)
+				return fail(rerr, "browser: navigate: %w")
 			}
 		}
-		html, err := chromedp.Run[string](tabCtx, chromedp.OuterHTML("html"))
+		html, err := sharedTabRun(sb, ctx, chromedp.OuterHTML("html"))
 		if err != nil {
-			return nil, fmt.Errorf("browser: content: %w", err)
+			return fail(err, "browser: content: %w")
 		}
 		if len(html) > 512*1024 {
 			html = html[:512*1024] + "\n…(truncated at 512 KiB)"
@@ -270,36 +283,36 @@ func (b *Browser) runShared(ctx context.Context, env *Env, a browserArgs) (*Resu
 		if strings.TrimSpace(a.JS) == "" {
 			return nil, fmt.Errorf("browser: eval needs js")
 		}
-		out, err := chromedp.Run[string](tabCtx, chromedp.Evaluate[string](a.JS))
+		out, err := sharedTabRun(sb, ctx, chromedp.Evaluate[string](a.JS))
 		if err != nil {
-			return nil, fmt.Errorf("browser: eval: %w", err)
+			return fail(err, "browser: eval: %w")
 		}
 		return &Result{Summary: fmt.Sprintf("eval -> %d chars", len(out)), Output: []byte(out)}, nil
 	case "click":
 		if a.Selector == "" {
 			return nil, fmt.Errorf("browser: click needs selector")
 		}
-		if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Click(a.Selector)); err != nil {
-			return nil, fmt.Errorf("browser: click: %w", err)
+		if _, err := sharedTabRun(sb, ctx, chromedp.Click(a.Selector)); err != nil {
+			return fail(err, "browser: click: %w")
 		}
 		return &Result{Summary: "clicked " + a.Selector, Output: []byte("ok")}, nil
 	case "fill":
 		if a.Selector == "" || a.Text == "" {
 			return nil, fmt.Errorf("browser: fill needs selector and text")
 		}
-		if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.SendKeys(a.Selector, a.Text)); err != nil {
-			return nil, fmt.Errorf("browser: fill: %w", err)
+		if _, err := sharedTabRun(sb, ctx, chromedp.SendKeys(a.Selector, a.Text)); err != nil {
+			return fail(err, "browser: fill: %w")
 		}
 		return &Result{Summary: fmt.Sprintf("filled %s (%d chars)", a.Selector, len(a.Text)), Output: []byte("ok")}, nil
 	case "screenshot":
 		if a.URL != "" {
 			if _, _, _, rerr := sb.RenderPage(ctx, a.URL); rerr != nil {
-				return nil, fmt.Errorf("browser: navigate: %w", rerr)
+				return fail(rerr, "browser: navigate: %w")
 			}
 		}
-		shot, err := chromedp.Run[[]byte](tabCtx, chromedp.FullScreenshot(100))
+		shot, err := sharedTabRun(sb, ctx, chromedp.FullScreenshot(100))
 		if err != nil {
-			return nil, fmt.Errorf("browser: screenshot: %w", err)
+			return fail(err, "browser: screenshot: %w")
 		}
 		dir := filepath.Join(env.TaskDir, "screenshots")
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -314,6 +327,19 @@ func (b *Browser) runShared(ctx context.Context, env *Env, a browserArgs) (*Resu
 	default:
 		return nil, fmt.Errorf("browser: unknown action %q", a.Action)
 	}
+}
+
+// sharedTabRun runs one typed chromedp action on the shared tab under the
+// session lock (see SharedBrowser.WithTab). A free function because Go
+// methods cannot have type parameters.
+func sharedTabRun[T any](sb *browserfetch.SharedBrowser, ctx context.Context, a chromedp.Action[T]) (T, error) {
+	var out T
+	err := sb.WithTab(ctx, func(tabCtx context.Context) error {
+		v, rerr := chromedp.Run[T](tabCtx, a)
+		out = v
+		return rerr
+	})
+	return out, err
 }
 
 func (b *Browser) runSharedRefused() *Result {
