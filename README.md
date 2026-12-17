@@ -18,10 +18,10 @@ By downloading, building, or running ZERQON you accept every term above.
 
 ## Features
 
-- 42 modules: recon (DNS, subdomains, crawl, tech, ports, secrets, JS analysis) + 33 vulnerability checks (SQLi, XSS, DOM XSS, SSRF, IDOR, CORS, CSRF, GraphQL, takeover, exposed files, auth, and more)
+- 59 modules: 9 recon (DNS, subdomains, CT logs, Wayback, crawl, tech fingerprinting, ports, secrets, JS analysis) + 50 vulnerability checks (SQLi, XSS, DOM XSS, SSRF, IDOR, CORS, CSRF, GraphQL, subdomain takeover, exposed files, auth, business logic, and more)
 - Verification engine: baseline diffing, soft-404 suppression, WAF detection, re-send reproducibility - findings are `vulnerable`, `suspected`, `inconclusive`, or `filtered`
 - DOM XSS by real execution in headless Chrome/Edge (canaries confirmed twice)
-- Autonomous campaign engine: planner, workers, intent queue, evidence-bound findings
+- Autonomous campaign engine (`--engine v2`): planner, workers, intent queue, evidence-bound findings
 - Chat tier: ask questions, run tools, operator approval for anything risky
 - Local web console (binds to `127.0.0.1` only): live scan view, evidence drawer, browser live view, reports in HTML / JSON / Markdown / SARIF
 - Rate-limiting and pacing options to keep authorized scans low-noise
@@ -42,6 +42,7 @@ Run it:
 
 ```bash
 dist/zerqon.exe scan https://target.example --mode safe   # CLI scan
+dist/zerqon.exe scan https://target.example --engine v2   # autonomous campaign
 dist/zerqon.exe web                                       # web console (http://127.0.0.1:8080)
 dist/zerqon.exe console                                   # terminal UI
 dist/zerqon.exe roast https://target.example              # full pipeline
@@ -63,22 +64,25 @@ Open **http://127.0.0.1:8080**. If SmartScreen blocks the exe, it is unsigned: _
 
 ## Scan modes (CLI)
 
+Each module declares its minimum mode; a mode runs everything at or below it.
+
 | Mode | Runs |
 | --- | --- |
-| `passive` | DNS, subdomains, CT, Wayback, tech, ports, crawl, secrets |
-| `safe` | passive + headers, exposed files, TLS, CVEs, API discovery, cloud, email security, CORS, CSRF, GraphQL, session, takeover |
-| `active` | safe + injection, XSS, SSRF, IDOR, open redirect, host header, cache deception |
-| `aggressive` | active + auth, browser, DOM XSS |
-| `roast` | full aggressive pipeline |
+| `passive` | the 9 recon modules only (no active probing) |
+| `safe` | recon + 14 checks: headers, exposed files, TLS, CVEs, API discovery, cloud, email security, CORS, CSRF, GraphQL, session, takeover, API security, cache deception |
+| `active` | safe + 27 injection-family checks: SQLi, XSS, SSRF, IDOR, open redirect, host header, cache poisoning, CRLF, LFI, NoSQL, SSTI, prototype pollution, mass assignment, business logic, and more |
+| `aggressive` | active + 9 checks: auth, auth matrix, browser rendering, DOM XSS, and more |
+| `roast` | aggressive, all at once |
 
 Pacing options (`--jitter`, `--rotate-ua`, `--proxy-pool`, `--auto-backoff`, `--tls-rotate`, and more) keep authorized scans low-noise. `--fail-on high --format sarif` turns a scan into a CI quality gate.
 
 ## Notes
 
 - Findings are _potential_ issues - verify before acting.
-- Scan data lives in `%APPDATA%\zerqon\zerqon.db` (SQLite).
+- Scan data lives in the OS config dir (`%APPDATA%\zerqon\zerqon.db` on Windows).
 - The Python v1 implementation is archived under `legacy/` for reference.
 - Docs: `docs/` (architecture, overview, provenance).
+- `doctor` checks the environment; `--enforce-scope` confines probes to the declared target (+subdomains).
 
 ## License
 
