@@ -13,6 +13,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -42,23 +43,51 @@ const MaxPlannerIntents = 3
 // The model references goals by 1-based index or by exact title, never by
 // UUID (models cannot copy ids reliably).
 type plannerIntent struct {
-	Kind      string `json:"kind"`
-	Objective string `json:"objective"`
-	Goal      string `json:"goal"` // goal index or title; empty = unassigned
+	Kind      string     `json:"kind"`
+	Objective string     `json:"objective"`
+	Goal      flexString `json:"goal"` // goal index or title; empty = unassigned
 }
 
 type plannerGoal struct {
-	Title string   `json:"title"`
-	Body  string   `json:"body"`
-	After []string `json:"after"` // goals this one waits for (index or title)
+	Title string       `json:"title"`
+	Body  string       `json:"body"`
+	After []flexString `json:"after"` // goals this one waits for (index or title)
 }
 
 type plannerDecision struct {
 	Action  string          `json:"action"` // add_goals | prove_goal | add_intents | finish | noop
 	Intents []plannerIntent `json:"intents"`
 	Goal    *plannerGoal    `json:"goal"`     // add_goals
-	GoalRef string          `json:"goal_ref"` // prove_goal: index or title
+	GoalRef flexString      `json:"goal_ref"` // prove_goal: index or title
 	Reason  string          `json:"reason"`
+}
+
+// flexString accepts a JSON string OR number. The prompt lets the model
+// reference todolist goals by 1-based index or by exact title, and the model
+// uses that freedom literally: the 9b replied "goal": 1, the string-typed
+// field failed to unmarshal, and the WHOLE decision was discarded - every
+// turn degraded to the heuristic ladder even though the model had decided
+// something perfectly usable.
+type flexString string
+
+func (f *flexString) UnmarshalJSON(b []byte) error {
+	t := strings.TrimSpace(string(b))
+	if t == "" || t == "null" {
+		*f = ""
+		return nil
+	}
+	if t[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*f = flexString(s)
+		return nil
+	}
+	// A bare number keeps its literal text ("1"), which resolveGoalRef
+	// already maps onto the 1-based todolist index.
+	*f = flexString(t)
+	return nil
 }
 
 const plannerSystemPrompt = `You are the planner of ZERQON v2, an authorized-scanning tool.
@@ -146,9 +175,9 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		}
 		var deps []string
 		for _, ref := range d.Goal.After {
-			id := resolveGoalRef(planGoals(view), ref)
+			id := resolveGoalRef(planGoals(view), string(ref))
 			if id == "" {
-				return p.heuristicFallback(ctx, view, "add_goals referenced an unknown goal: "+truncateStr(ref, 40))
+				return p.heuristicFallback(ctx, view, "add_goals referenced an unknown goal: "+truncateStr(string(ref), 40))
 			}
 			deps = append(deps, id)
 		}
@@ -157,12 +186,12 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			Status: core.GoalOpen, DependsOn: deps,
 		}}, nil
 	case "prove_goal":
-		if strings.TrimSpace(d.GoalRef) == "" {
+		if strings.TrimSpace(string(d.GoalRef)) == "" {
 			return p.heuristicFallback(ctx, view, "prove_goal without a goal reference")
 		}
-		id := resolveGoalRef(planGoals(view), d.GoalRef)
+		id := resolveGoalRef(planGoals(view), string(d.GoalRef))
 		if id == "" {
-			return p.heuristicFallback(ctx, view, "prove_goal referenced an unknown goal: "+truncateStr(d.GoalRef, 40))
+			return p.heuristicFallback(ctx, view, "prove_goal referenced an unknown goal: "+truncateStr(string(d.GoalRef), 40))
 		}
 		return Decision{Kind: DecisionProveGoal, GoalID: id}, nil
 
@@ -185,7 +214,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 				continue
 			}
 			goalID := ""
-			if ref := strings.TrimSpace(pi.Goal); ref != "" {
+			if ref := strings.TrimSpace(string(pi.Goal)); ref != "" {
 				goalID = resolveGoalRef(planGoals(view), ref)
 				if goalID == "" {
 					// An intent hung off an invented goal would sit

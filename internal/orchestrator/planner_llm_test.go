@@ -337,3 +337,50 @@ func TestPlannerCaseFileCarriesTodolist(t *testing.T) {
 		}
 	}
 }
+
+// TestLLMPlannerAcceptsNumericGoalRefs pins the live 9b failure: the prompt
+// offers "index or exact title", the model answers with a bare number
+// ("goal": 1), and the string-typed field threw away the WHOLE decision -
+// every turn degraded to the heuristic ladder. Numbers must parse.
+func TestLLMPlannerAcceptsNumericGoalRefs(t *testing.T) {
+	view := todolistView(
+		core.Goal{ID: "goal-a", Title: "recon", Status: core.GoalOpen},
+		core.Goal{ID: "goal-b", Title: "exploit", Status: core.GoalOpen},
+	)
+
+	// An intent hung off todolist index 2.
+	p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove SSRF","goal":2}],"reason":"r"}`,
+	}}}
+	d, err := p.Decide(context.Background(), view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != DecisionAddIntent || d.Intent == nil || d.Intent.GoalID != "goal-b" {
+		t.Fatalf("numeric intent goal: %+v (want goal-b)", d)
+	}
+
+	// A prove_goal by index.
+	p = &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"prove_goal","goal_ref":1,"reason":"r"}`,
+	}}}
+	d, err = p.Decide(context.Background(), view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != DecisionProveGoal || d.GoalID != "goal-a" {
+		t.Fatalf("numeric prove_goal: %+v (want goal-a)", d)
+	}
+
+	// A dependency chain by numeric indexes.
+	p = &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"add_goals","goal":{"title":"pivot","body":"prove","after":[1]},"reason":"r"}`,
+	}}}
+	d, err = p.Decide(context.Background(), view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != DecisionAddGoal || d.Goal == nil || len(d.Goal.DependsOn) != 1 || d.Goal.DependsOn[0] != "goal-a" {
+		t.Fatalf("numeric after: %+v (want depends on goal-a)", d)
+	}
+}

@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -219,31 +218,20 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			}
 		}()
 		// Usage ledger: record which profile/model actually served every
-		// engine call. Failover makes the active star a lie unless it is
-		// measured (the same reason the chat ledger exists).
+		// engine call, written as each call lands so a long campaign is
+		// observable while it runs. Failover makes the active star a lie
+		// unless it is measured (the same reason the chat ledger exists).
 		if pool != nil {
-			var usageMu sync.Mutex
-			var usageRows []*storage.LLMUsageRow
-			pool.OnAttempt = func(attempt llmpool.Attempt) {
-				usageMu.Lock()
-				defer usageMu.Unlock()
-				usageRows = append(usageRows, &storage.LLMUsageRow{
-					TaskID: taskID, ProfileID: attempt.Profile.ID, Role: "v2",
-					Model: attempt.Profile.Model,
-				})
-			}
-			defer func() {
-				usageMu.Lock()
-				rows := usageRows
-				usageMu.Unlock()
-				if st := s.llmProfiles(); st != nil && len(rows) > 0 {
+			if st := s.llmProfiles(); st != nil {
+				pool.OnAttempt = func(attempt llmpool.Attempt) {
 					rctx, rcancel := context.WithTimeout(context.Background(), 15*time.Second)
 					defer rcancel()
-					for _, row := range rows {
-						_ = st.RecordUsage(rctx, row) // ledger best-effort
-					}
+					_ = st.RecordUsage(rctx, &storage.LLMUsageRow{ // ledger best-effort
+						TaskID: taskID, ProfileID: attempt.Profile.ID, Role: "v2",
+						Model: attempt.Profile.Model,
+					})
 				}
-			}()
+			}
 		}
 		select {
 		case sem <- struct{}{}:
