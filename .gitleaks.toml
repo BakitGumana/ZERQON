@@ -1,0 +1,37 @@
+# Gitleaks configuration: ZERQON is a security scanner, and its DETECTOR
+# tests must embed fake secret-shaped values - a PEM detector needs PEM
+# text to detect, a token detector needs token-shaped strings. Every value
+# in the allowlisted files below was audited and is a deliberate test
+# fixture (the AWS docs example key, the RFC 6455 sample WebSocket key,
+# alg-none JWTs, planted passwords for detection stats). Nothing here is a
+# real credential.
+#
+# The allowlist is file-scoped ON PURPOSE and narrow: only the detector
+# fixtures and the archived legacy v1 (whose auth module carries a public
+# default-credential wordlist; two paths because the file moved from src/
+# to legacy/ during the Go rewrite). A real secret committed anywhere else
+# still fails the scan.
+#
+# Verify over the full history:
+#   go run github.com/zricethezav/gitleaks/v8@latest detect --log-opts="--all"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Detector test fixtures: deliberately fake secret-shaped values (audited, see SECURITY.md)"
+paths = [
+  '''^internal/modules/recon/pem_test\.go$''',
+  '''^internal/modules/recon/secrets_test\.go$''',
+  '''^internal/tools/discovery_test\.go$''',
+  '''^internal/scraper/generalization_test\.go$''',
+  '''^internal/scraper/integration_test\.go$''',
+  '''^internal/scraper/challenge_test\.go$''',
+  '''^internal/scraper/scraper_test\.go$''',
+  '''^internal/engine/vuln_target_test\.go$''',
+  '''^internal/web/runner_parity_test\.go$''',
+  '''^internal/web/harden_test\.go$''',
+  '''^internal/bench/fixture\.go$''',
+  '''^legacy/src/roastmywebsite/vuln/auth\.py$''',
+  '''^src/roastmywebsite/vuln/auth\.py$''',
+]

@@ -4,7 +4,7 @@ package httpclient
 // in ALPN, but a custom DialTLSContext silently disables Go's automatic
 // HTTP/2 — without ForceAttemptHTTP2 a server that picks h2 answers with
 // binary HTTP/2 frames the HTTP/1.1 loop reads as "malformed HTTP response
-// \x00\x00\x12\x04..." (seen live against target.example).
+// \x00\x00\x12\x04..." (seen live against a base44-hosted SPA).
 
 import (
 	"context"

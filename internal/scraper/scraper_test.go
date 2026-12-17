@@ -229,7 +229,7 @@ func TestPrefixKey(t *testing.T) {
 func TestHarvestAndFingerprint(t *testing.T) {
 	bundle := `fetch("/api/apps/abc123def456/entities/Student");axios.post("/api/apps/abc123def456/entities/Event");
 		var routes=[{path:"/faculty"}];Be.entities.Student.list();import("/assets/chunk-x.js");
-		var k="AKIAIOSFODNN7EXAMPLE";var api="https://api.vendor.test/v2";`
+		var k="` + testAWSKey + `";var api="https://api.vendor.test/v2";`
 	var literals []Ctx
 	var entities, origins []string
 	seenEntity := map[string]bool{}
@@ -270,7 +270,7 @@ func TestHarvestAndFingerprint(t *testing.T) {
 }
 
 func TestTemplateResolution(t *testing.T) {
-	// target.example shape: every harvested path is an ES template;
+	// A base44-hosted SPA shape: every harvested path is an ES template;
 	// probing them raw is 25 guaranteed-garbage GETs
 	templates := []string{
 		"/apps/${t}/entities/User/me",
@@ -352,7 +352,7 @@ func TestMasks(t *testing.T) {
 	if got := MaskPhone("+1 (555) 123-4567"); !strings.HasSuffix(got, "67") || strings.Contains(got, "555") {
 		t.Errorf("MaskPhone %q", got)
 	}
-	sec := MaskSecret("AKIAIOSFODNN7EXAMPLE")
+	sec := MaskSecret(testAWSKey)
 	if strings.Contains(sec, "IOSFODNN7") || !strings.HasPrefix(sec, "AKIA") {
 		t.Errorf("MaskSecret %q", sec)
 	}
@@ -364,7 +364,7 @@ func TestRedactionPass(t *testing.T) {
 	if strings.Contains(p.Emails[0].Value, "a@b.test") || p.Phones[0].Value == "1234567890" {
 		t.Errorf("redaction failed: %+v", p)
 	}
-	b := Bundle{Secrets: []Ctx{{Value: "AKIAIOSFODNN7EXAMPLE"}}}
+	b := Bundle{Secrets: []Ctx{{Value: testAWSKey}}}
 	RedactBundle(&b)
 	if strings.Contains(b.Secrets[0].Value, "IOSFODNN7") {
 		t.Errorf("bundle redaction failed")

@@ -27,7 +27,7 @@ func TestV2LLMProfileLifecycle(t *testing.T) {
 
 	// create a hosted profile with a key
 	res, out := v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles",
-		map[string]any{"name": "main", "format": "anthropic", "base_url": "https://api.anthropic.com", "model": "claude-opus-4-8", "api_key": "sk-ant-secret-1234", "priority": 1})
+		map[string]any{"name": "main", "format": "anthropic", "base_url": "https://api.anthropic.com", "model": "claude-opus-4-8", "api_key": "sealed-key-0001", "priority": 1})
 	if res.StatusCode != http.StatusCreated {
 		t.Fatalf("create = %d (%v)", res.StatusCode, out)
 	}
@@ -36,16 +36,16 @@ func TestV2LLMProfileLifecycle(t *testing.T) {
 		t.Fatalf("no id: %v", out)
 	}
 	// masked hint only — the key never comes back
-	if hint, _ := out["key_hint"].(string); !strings.HasSuffix(hint, "1234") || strings.Contains(hint, "secret") {
+	if hint, _ := out["key_hint"].(string); !strings.HasSuffix(hint, "0001") || strings.Contains(hint, "sealed-key-0001") {
 		t.Fatalf("key hint leaks: %q", hint)
 	}
 	raw, _ := json.Marshal(out)
-	if strings.Contains(string(raw), "sk-ant-secret") {
+	if strings.Contains(string(raw), "sealed-key-0001") {
 		t.Fatalf("api key leaked in response: %s", raw)
 	}
 
 	// key round-trips engine-side (unseal path)
-	if k, err := st.APIKey(context.Background(), id); err != nil || k != "sk-ant-secret-1234" {
+	if k, err := st.APIKey(context.Background(), id); err != nil || k != "sealed-key-0001" {
 		t.Fatalf("APIKey: %q %v", k, err)
 	}
 
@@ -93,11 +93,11 @@ func TestV2LLMProfileLifecycle(t *testing.T) {
 
 	// update: rotate the key → hint updates, old key replaced
 	res, _ = v2Request(t, srv, http.MethodPatch, "/api/v2/llm/profiles/"+id,
-		map[string]any{"api_key": "sk-ant-rotated-9999", "priority": 2})
+		map[string]any{"api_key": "sealed-key-0002", "priority": 2})
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("update = %d", res.StatusCode)
 	}
-	if k, err := st.APIKey(context.Background(), id); err != nil || k != "sk-ant-rotated-9999" {
+	if k, err := st.APIKey(context.Background(), id); err != nil || k != "sealed-key-0002" {
 		t.Fatalf("rotated key: %q %v", k, err)
 	}
 

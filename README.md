@@ -4,6 +4,13 @@
 | --------------------------------------------- | -------------------------------------------------------- |
 | ![Landing page](docs/screenshots/landing.png) | ![Web console dashboard](docs/screenshots/dashboard.png) |
 
+> **Authorized use only.** ZERQON sends real requests - scanner probes,
+> fuzzing, exploit proofs - to real targets. Run it only against systems you
+> own or have written permission to test. Scope is enforced by default
+> (out-of-scope URLs are refused) and every operator-visible verdict is
+> evidence-backed, but the operator owns authorization. The target can see
+> and log everything this tool sends.
+
 ## What it does
 
 - **42 modules** — 9 recon (DNS, subdomains, CT logs, Wayback, crawl, tech, ports, secrets, JS analysis) + 33 vulnerability checks (headers, CVEs, TLS, API discovery, cloud buckets, email security, SQLi, XSS, DOM XSS, SSRF, IDOR, open redirect, CORS, CSRF, GraphQL, subdomain takeover, exposed files, auth, host header, cache deception, session, browser rendering, brain, playbooks, SSTI, prototype pollution, mass assignment, header reflection, reset poisoning, race detection, business logic, auth matrix)

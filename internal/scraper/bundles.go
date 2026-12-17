@@ -201,7 +201,7 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 	}
 
 	// id priority: config anchor > path-embedded > head intel > bare hex
-	// (the comment lied before: hex ran BEFORE head, and on scrubbed-target
+	// (the comment lied before: hex ran BEFORE head, and on a live target
 	// it picked a build hash while the correct id sat in the page head)
 	switch {
 	case ctxID != "":
@@ -225,7 +225,7 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 	}
 	// candidates: adapter-derived entity paths + RESOLVED templates +
 	// concrete path-shaped literals. Raw `${...}` templates are never
-	// probed as-is (25 garbage GETs on target.example taught that):
+	// probed as-is (25 garbage GETs against a live target taught that):
 	// the first placeholder is resolved with the discovered app id when
 	// one exists, and templates that stay unresolved are dropped.
 	derived := deriveFor(fingerprint, appID, entityNames, allPaths, r.headPrefixesSnapshot())
