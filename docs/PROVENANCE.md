@@ -1,9 +1,9 @@
 # Provenance and clean-room statement
 
-ZERQON's v2 engine is inspired by the **mechanics** of
-[reference project](https://github.com/example/reference-project): planner-only intent generation, a
-leased intent queue, N workers, a dual graph, evidence-bound findings, a single
-policy pipeline, budgets, a sandbox boundary and untrusted-output framing.
+ZERQON's v2 engine is inspired by the **mechanics** of an earlier AGPL-3.0
+planner project: planner-only intent generation, a leased intent queue, N
+workers, a dual graph, evidence-bound findings, a single policy pipeline,
+budgets, a sandbox boundary and untrusted-output framing.
 
 ## What we copied
 
@@ -21,17 +21,13 @@ We copied **behaviour and contracts**, not source files:
 
 ## What we did not copy
 
-No reference project source file has been vendored, translated line-for-line, or pasted
-into this repository. Names, file layout and Go APIs are ZERQON's own and were
-chosen to fit the existing scanner.
+No source file from the reference project has been vendored, translated
+line-for-line, or pasted into this repository. Names, file layout and Go APIs
+are ZERQON's own and were chosen to fit the existing scanner.
 
 ## Licensing
 
-Both projects are AGPL-3.0. If a future change does vendor an reference project file, that
-file must keep its original copyright header and the change must be recorded
-here. Until then, this document is the clean-room record.
-
-## Upstream
-
-reference project — <https://github.com/example/reference-project> — AGPL-3.0.
-ZERQON — <https://github.com/IloveSinigang666/zerqon> — AGPL-3.0.
+The reference project and ZERQON are both AGPL-3.0. If a future change does
+vendor a file from it, that file must keep its original copyright header and
+the change must be recorded here. Until then, this document is the clean-room
+record.

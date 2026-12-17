@@ -93,7 +93,7 @@ go run ./cmd/zerqon migrate status --dsn "$ZERQON_PG_DSN"
 ```
 
 The ten skipped tests in `internal/orchestrator/parity_test.go` are the
-contract for the reference project mechanics; they turn green phase by phase.
+contract for the reference mechanics; they turn green phase by phase.
 
 ## Deliberately not in Phase 0
 

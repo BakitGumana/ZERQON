@@ -1,6 +1,6 @@
 package orchestrator
 
-// Parity tests for the ten reference project mechanics ZERQON is copying. Phase 1 fills
+// Parity tests for the ten reference mechanics ZERQON implements. Phase 1 fills
 // the first four and the event-driven test; later phases keep their contract
 // recorded here so the implementation cannot quietly drift.
 
