@@ -126,6 +126,11 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
   const simRef = useRef<SimNode[]>([]);
   const edgeRef = useRef<Array<[number, number]>>([]);
   const alphaRef = useRef(1);
+  // Last known positions per node id: the graph polls every 2.5s, and a
+  // naive rebuild re-randomizes every dot's position each poll - the canvas
+  // becomes unreadable motion. Positions persist across polls instead; only
+  // NEW nodes get a fresh random spot.
+  const posRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const rafRef = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -176,12 +181,16 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
       const index = new Map<string, number>();
       sims = visible.map((item, i) => {
         index.set(item.id, i);
+        const prev = posRef.current.get(item.id);
+        const x = prev ? prev.x : 300 + (Math.random() - 0.5) * 160;
+        const y = prev ? prev.y : 220 + (Math.random() - 0.5) * 120;
+        posRef.current.set(item.id, { x, y });
         return {
           id: item.id,
           label: item.title.length > 28 ? item.title.slice(0, 27) + "…" : item.title,
           kind: item.kind,
-          x: 300 + (Math.random() - 0.5) * 160,
-          y: 220 + (Math.random() - 0.5) * 120,
+          x,
+          y,
           vx: 0,
           vy: 0,
           pinned: item.pinned,
@@ -198,12 +207,16 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
       const index = new Map<string, number>();
       sims = visible.map((r, i) => {
         index.set(r.asset.id, i);
+        const prev = posRef.current.get(r.asset.id);
+        const x = prev ? prev.x : 300 + (Math.random() - 0.5) * 200;
+        const y = prev ? prev.y : 220 + (Math.random() - 0.5) * 140;
+        posRef.current.set(r.asset.id, { x, y });
         return {
           id: r.asset.id,
           label: r.asset.value.length > 30 ? r.asset.value.slice(0, 29) + "…" : r.asset.value,
           kind: r.state,
-          x: 300 + (Math.random() - 0.5) * 200,
-          y: 220 + (Math.random() - 0.5) * 140,
+          x,
+          y,
           vx: 0,
           vy: 0,
           pinned: false,
@@ -217,6 +230,12 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
     simRef.current = sims;
     edgeRef.current = simEdges;
     alphaRef.current = 1;
+    // Prune positions for nodes that left the view (filters, deleted
+    // assets): the map must not grow over a long campaign.
+    const live = new Set(sims.map((s) => s.id));
+    for (const id of posRef.current.keys()) {
+      if (!live.has(id)) posRef.current.delete(id);
+    }
   }, [mode, nodes, goals, edges, coverage, hidden]);
 
   // render loop: run the simulation hot for ~2s after each data change, then
@@ -236,6 +255,11 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
         if (alpha > 0.005) {
           tick(simRef.current, edgeRef.current, alpha);
           alphaRef.current = alpha * 0.985;
+          // Persist the sim's own motion: the next data poll rebuilds the
+          // node list, and every node keeps the position it settled at.
+          for (const node of simRef.current) {
+            posRef.current.set(node.id, { x: node.x, y: node.y });
+          }
         }
         ctx.clearRect(0, 0, cw, ch);
         const styles = getComputedStyle(canvas);
