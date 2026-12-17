@@ -48,6 +48,9 @@ type Request struct {
 	Prompt      string
 	MaxTokens   int
 	Temperature float64
+	// JSON asks the provider for strict-JSON output (Ollama's format=json):
+	// the planner's contract, where a fenced reply would fail to parse.
+	JSON bool
 	// Messages and Tools request native tool calling. When Messages is set,
 	// providers that support native tools use it instead of System/Prompt.
 	Messages []Message
@@ -545,6 +548,9 @@ func ollamaRequest(ctx context.Context, prof Profile, req *Request, maxTokens in
 	payload := map[string]any{
 		"model": prof.Model, "messages": messages, "stream": false,
 		"think": ollamaThink(), "options": options,
+	}
+	if req.JSON {
+		payload["format"] = "json"
 	}
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(req.Tools))

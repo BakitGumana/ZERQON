@@ -15,12 +15,14 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
@@ -112,18 +114,47 @@ func (s *Server) postV2Run(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, job)
 }
 
-func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStartBody) (*v2RunJob, error) {
+// v2EngineModel resolves the model the autonomous engine runs on. The LLM
+// profile registry is authoritative when it has profiles: the ACTIVE profile
+// (the operator's star) runs first and the rest fail over behind it - the
+// same chain the chat screen uses. The single-model Local AI config is the
+// fallback for installs without profiles. The registry wins because the star
+// is the operator's explicit model choice; llm.json's model field predates
+// profiles and silently outranked them (observed live: the 9b was starred,
+// every autonomous run still served the 4b).
+func (s *Server) v2EngineModel() (llm.ChatClient, *llmpool.Pool, error) {
+	if st := s.llmProfiles(); st != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		pool, err := poolFromProfiles(ctx, st)
+		cancel()
+		if err != nil {
+			log.Printf("v2 model: profile chain unavailable (%v); falling back to the Local AI config", err)
+		} else if len(pool.Profiles()) > 0 {
+			m := llmpool.NewChainModel(pool)
+			log.Printf("v2 model: profile chain active-first=%s profiles=%d", m.Model(), len(pool.Profiles()))
+			return m, pool, nil
+		}
+	}
 	cfg, err := llm.Resolve()
 	if err != nil {
-		return nil, &analysisError{http.StatusInternalServerError, err.Error()}
+		return nil, nil, &analysisError{http.StatusInternalServerError, err.Error()}
 	}
 	if !cfg.Enabled {
-		return nil, &analysisError{http.StatusConflict, "engine v2 needs a model — enable it under Settings → Local AI"}
+		return nil, nil, &analysisError{http.StatusConflict,
+			"engine v2 needs a model - activate a profile on the AI screen or enable it under Settings Local AI"}
 	}
 	cfg.Normalize()
-	model, err := llm.New(cfg)
+	client, err := llm.New(cfg)
 	if err != nil {
-		return nil, &analysisError{http.StatusBadRequest, err.Error()}
+		return nil, nil, &analysisError{http.StatusBadRequest, err.Error()}
+	}
+	return client, nil, nil
+}
+
+func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStartBody) (*v2RunJob, error) {
+	model, pool, err := s.v2EngineModel()
+	if err != nil {
+		return nil, err
 	}
 
 	// Target resolution: the body first, then the relational scan row, then
@@ -187,6 +218,33 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 				s.finishV2Run(job, "error", fmt.Sprintf("run panic: %v", r))
 			}
 		}()
+		// Usage ledger: record which profile/model actually served every
+		// engine call. Failover makes the active star a lie unless it is
+		// measured (the same reason the chat ledger exists).
+		if pool != nil {
+			var usageMu sync.Mutex
+			var usageRows []*storage.LLMUsageRow
+			pool.OnAttempt = func(attempt llmpool.Attempt) {
+				usageMu.Lock()
+				defer usageMu.Unlock()
+				usageRows = append(usageRows, &storage.LLMUsageRow{
+					TaskID: taskID, ProfileID: attempt.Profile.ID, Role: "v2",
+					Model: attempt.Profile.Model,
+				})
+			}
+			defer func() {
+				usageMu.Lock()
+				rows := usageRows
+				usageMu.Unlock()
+				if st := s.llmProfiles(); st != nil && len(rows) > 0 {
+					rctx, rcancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer rcancel()
+					for _, row := range rows {
+						_ = st.RecordUsage(rctx, row) // ledger best-effort
+					}
+				}
+			}()
+		}
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
