@@ -2571,11 +2571,24 @@ tr.row-hit td:first-child { box-shadow: inset 2px 0 0 var(--ok); }
 .plan-steps li { margin-bottom: 8px; }
 /* empty note as the last child of an unpadded panel list */
 .pane-empty { margin: 0; padding: 0 16px 14px; }
-/* full-viewport advisory overlays (payload draft) */
-.overlay { position: fixed; inset: 0; z-index: 100; margin: 0; border-radius: 0; overflow-y: auto; }
+/* full-viewport advisory overlays (payload draft). The overlay is a SCRIM,
+   not a glass panel: it inherits .panel, so the glass background/backdrop
+   filter are overridden here. Otherwise the page behind reads straight
+   through the draft text and nothing is legible. */
+.overlay {
+  position: fixed; inset: 0; z-index: 100; margin: 0; border-radius: 0;
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  border: none; box-shadow: none;
+}
+:root[data-theme="light"] .overlay { background: rgba(20, 20, 20, 0.38); }
+/* the card is opaque: the advisory is read on its own surface, never
+   through it, whatever the page behind the scrim is doing */
 .overlay-card {
   max-width: 820px; margin: 40px auto; padding: 20px;
-  background: var(--glass-soft); border: 1px solid var(--glass-border); border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--glass-border-strong); border-radius: 12px;
+  box-shadow: var(--shadow-hover);
 }
 .set-card-label .evpre { margin: 4px 0 10px; }
 .set-card-label .desc { margin-top: 4px; }
