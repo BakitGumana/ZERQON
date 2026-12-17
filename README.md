@@ -1,9 +1,5 @@
 # ZERQON
 
-| Landing                                       | Web console                                              |
-| --------------------------------------------- | -------------------------------------------------------- |
-| ![Landing page](docs/screenshots/landing.png) | ![Web console dashboard](docs/screenshots/dashboard.png) |
-
 > **Authorized use only.** ZERQON sends real requests - scanner probes,
 > fuzzing, exploit proofs - to real targets. Run it only against systems you
 > own or have written permission to test. Scope is enforced by default
