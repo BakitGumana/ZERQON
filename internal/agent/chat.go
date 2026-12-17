@@ -132,6 +132,7 @@ func chatToolCatalog(reg *tools.Registry) string {
 	if reg == nil {
 		return ""
 	}
+	hidden := ChatHiddenTools()
 	raw := reg.Describe()
 	var list []json.RawMessage
 	if err := json.Unmarshal(raw, &list); err != nil {
@@ -142,7 +143,7 @@ func chatToolCatalog(reg *tools.Registry) string {
 		var meta struct {
 			Name string `json:"name"`
 		}
-		if json.Unmarshal(item, &meta) == nil && (meta.Name == "ask_operator" || meta.Name == "webfetch") {
+		if json.Unmarshal(item, &meta) == nil && hidden[meta.Name] {
 			continue
 		}
 		out = append(out, item)
@@ -157,6 +158,17 @@ func chatToolCatalog(reg *tools.Registry) string {
 // ChatPromptVersion pins the chat prompt contract (v3: the heavy-tier
 // guidance and descriptions).
 const ChatPromptVersion = 3
+
+// ChatHiddenTools lists the registry tools the chat loop hides from the
+// model's catalog. The capabilities panel applies the same filter so what
+// the console shows the operator is exactly what the model can call:
+//   - ask_operator: chat IS the operator channel (a hidden call would block
+//     the turn on a queue nobody watches);
+//   - webfetch: its tag-stripping throws away the inline page source a
+//     security chat needs (http returns the raw bytes).
+func ChatHiddenTools() map[string]bool {
+	return map[string]bool{"ask_operator": true, "webfetch": true}
+}
 
 // reconToolGuidance teaches the shaped recon tools' usage pattern: JSON out,
 // no bash re-wrapping, and the chain order that converges fastest.

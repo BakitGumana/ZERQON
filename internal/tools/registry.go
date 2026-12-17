@@ -145,6 +145,34 @@ func (r *Registry) Describe() json.RawMessage {
 // Count returns how many tools are registered.
 func (r *Registry) Count() int { return len(r.order) }
 
+// Capability is one tool's OPERATOR-facing description: what the console's
+// capabilities panel shows. Describe() is the model's schema; this is the
+// human sentence (Summary(), one line, no target/platform specifics).
+type Capability struct {
+	Name      string `json:"name"`
+	Summary   string `json:"summary"`
+	Risk      Risk   `json:"risk"`
+	InProcess bool   `json:"in_process"`
+}
+
+// Capabilities renders the registry as the operator's view of what the AI
+// can call: name, plain sentence, risk grade and execution path. Tools
+// without a Summary() degrade honestly to their name (nothing invented).
+func (r *Registry) Capabilities() []Capability {
+	out := make([]Capability, 0, len(r.order))
+	for _, n := range r.order {
+		e := r.byName[n]
+		cap := Capability{Name: n, Risk: e.Tool.Risk(), InProcess: e.InProcess}
+		if s, ok := e.Tool.(Summarizer); ok {
+			cap.Summary = s.Summary()
+		} else {
+			cap.Summary = n
+		}
+		out = append(out, cap)
+	}
+	return out
+}
+
 // Standard assembles the shipped tool set: the in-process tools (http,
 // webfetch, files, ask_operator) plus sandboxed bash. The engine's runner
 // and the console's agent registry both build from here so the UI always

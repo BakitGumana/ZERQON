@@ -1565,6 +1565,8 @@ export const api = {
 
   // ---- agent registry (G2.3) ----
   agentRegistry: () => req<AgentRegistry>(`/api/v2/agents`),
+  dumpPrefill: (taskId: string) => req<DumpPrefill>(`/api/v2/tasks/${taskId}/dump-prefill`),
+  chatCapabilities: () => req<ToolCapabilities>(`/api/v2/chat/capabilities`),
 
   // ---- graph views (G3) ----
   v2Tasks: () => req<{ tasks: V2TaskLite[] | null }>("/api/v2/tasks?limit=50").then((r) => r.tasks ?? []),
@@ -1632,6 +1634,35 @@ export type AgentTool = {
 };
 
 export type AgentRegistry = { agents: AgentDescriptor[]; tools: AgentTool[] };
+
+// ---- Entity dump (Autonomous screen) ----
+
+export type DumpPrefillEntity = {
+  name: string;
+  path?: string;
+};
+
+export type DumpPrefill = {
+  platform?: string;
+  app_id?: string;
+  origin?: string;
+  entities: DumpPrefillEntity[];
+};
+
+// ---- AI capabilities (chat tier + engine tiers) ----
+
+export type ToolCapability = {
+  name: string;
+  summary: string;
+  risk: "read" | "write" | "network" | "destructive";
+  in_process: boolean;
+};
+
+export type ToolCapabilities = { tools: ToolCapability[] };
+
+export type AgentRegistryTiers = AgentRegistry & {
+  tiers?: { chat?: ToolCapability[]; autonomous?: ToolCapability[] };
+};
 
 // ---- Graph views (G3, v2 engine) ----
 

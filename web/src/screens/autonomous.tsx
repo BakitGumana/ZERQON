@@ -1,30 +1,80 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, authedURL, type Category, type EgressView, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
+import { api, authedURL, type Category, type DumpPrefill, type DumpPrefillEntity, type EgressView, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
 
-// Entity dump: the download form for the exposed-endpoint data.
+// Entity dump: the download form for the exposed-endpoint data. Starts
+// FILLED from what the campaign's reconn scrape discovered (origin, app id,
+// platform grammar, proven collection routes) - the operator edits facts
+// instead of retyping them, and nothing here knows a specific target.
+
+// dumpHost derives a neutral download name from the target origin, so the
+// file on disk names the TARGET, not a remembered one.
+function dumpHost(origin: string): string {
+  try {
+    return new URL(origin).hostname.replace(/[^a-z0-9.-]/gi, "") || "target";
+  } catch {
+    return "target";
+  }
+}
+
 function DumpEntitiesDialog(props: { taskId: string; onClose: () => void }) {
   const [baseUrl, setBaseUrl] = useState("");
   const [appId, setAppId] = useState("");
-  const [entities, setEntities] = useState("Student,Section,Program,Department,Venue,Event,EventSession,AttendanceLog");
+  const [platform, setPlatform] = useState("");
+  const [entities, setEntities] = useState<DumpPrefillEntity[]>([]);
+  const [prefillNote, setPrefillNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+
+  // The campaign already mapped the surface: prefill everything it found.
+  useEffect(() => {
+    let alive = true;
+    api.dumpPrefill(props.taskId).then((p: DumpPrefill) => {
+      if (!alive) return;
+      setBaseUrl(p.origin ?? "");
+      setAppId(p.app_id ?? "");
+      setPlatform(p.platform ?? "");
+      setEntities(p.entities ?? []);
+      if ((p.entities ?? []).length > 0) {
+        setPrefillNote((p.platform ? `${p.platform} · ` : "") + `${(p.entities ?? []).length} collection(s) discovered`);
+      } else {
+        setPrefillNote("no collections discovered yet - add entity names or paths");
+      }
+    }).catch(() => {
+      if (alive) setPrefillNote("discovery data unavailable - fill the form manually");
+    });
+    return () => { alive = false; };
+  }, [props.taskId]);
+
+  // Entity names as typed text; discovered ones arrive with proven paths.
+  const entitiesText = entities.map((e) => e.name).join(",");
+  const setEntitiesText = (text: string) => {
+    const names = text.split(",").map((e) => e.trim()).filter(Boolean);
+    setEntities((prev) => {
+      const paths = new Map(prev.map((e) => [e.name.toLowerCase(), e.path]));
+      return names.map((n) => ({ name: n, path: paths.get(n.toLowerCase()) ?? "" }));
+    });
+  };
 
   const dump = async () => {
     setBusy(true);
     setErr("");
     try {
-      const entityList = entities.split(",").map((e) => e.trim()).filter(Boolean);
       const res = await fetch(authedURL(`/api/v2/tasks/${props.taskId}/dump-data`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ base_url: baseUrl.trim(), app_id: appId.trim(), entities: entityList }),
+        body: JSON.stringify({
+          base_url: baseUrl.trim(),
+          app_id: appId.trim(),
+          platform: platform.trim() || undefined,
+          entities: entities.filter((e) => e.name.trim()),
+        }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "scrubbed-target-dump.zip";
+      a.download = `${dumpHost(baseUrl)}-dump.zip`;
       a.click();
       URL.revokeObjectURL(url);
       props.onClose();
@@ -39,7 +89,8 @@ function DumpEntitiesDialog(props: { taskId: string; onClose: () => void }) {
     <div className="panel panel-pad" style={{ marginTop: 12, border: "1px solid var(--line)" }}>
       <h4 style={{ margin: "0 0 8px" }}>Dump exposed entities</h4>
       <p className="muted small" style={{ margin: "0 0 8px" }}>
-        Paginates every entity server-side and downloads a zip with JSON + CSV per table plus a manifest.
+        Paginates every collection server-side (the platform's own paging scheme) and downloads a zip with
+        JSON + CSV per table plus a manifest. {prefillNote && <span className="mono">{prefillNote}</span>}
       </p>
       <div className="form-2" style={{ alignItems: "end" }}>
         <label className="set-card-label">
@@ -47,17 +98,28 @@ function DumpEntitiesDialog(props: { taskId: string; onClose: () => void }) {
           <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://target.example" />
         </label>
         <label className="set-card-label">
-          App ID
-          <input value={appId} onChange={(e) => setAppId(e.target.value)} placeholder="24-char hex from the page source" />
+          App ID <span className="muted">(when the platform needs one)</span>
+          <input value={appId} onChange={(e) => setAppId(e.target.value)} placeholder="from the page source / discovery" />
         </label>
       </div>
       <label className="set-card-label" style={{ marginTop: 8 }}>
-        Entities <span className="muted">(comma-separated, PascalCase singular)</span>
-        <input value={entities} onChange={(e) => setEntities(e.target.value)} />
+        Platform <span className="muted">(route grammar; blank = page harvested paths with generic paging)</span>
+        <input value={platform} onChange={(e) => setPlatform(e.target.value)} placeholder={platform || "base44, supabase, wordpress, pocketbase, ..."} />
       </label>
+      <label className="set-card-label" style={{ marginTop: 8 }}>
+        Entities <span className="muted">(comma-separated; discovered ones carry their proven path)</span>
+        <input value={entitiesText} onChange={(e) => setEntitiesText(e.target.value)} />
+      </label>
+      {entities.some((e) => e.path) && (
+        <div className="muted small mono" style={{ marginTop: 4 }}>
+          {entities.filter((e) => e.path).map((e) => (
+            <div key={e.name}>{e.name}: {e.path}</div>
+          ))}
+        </div>
+      )}
       {err && <p className="err mono small">{err}</p>}
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <button className="btn-primary" disabled={busy || !baseUrl.trim() || !appId.trim()} onClick={() => void dump()}>
+        <button className="btn-primary" disabled={busy || !baseUrl.trim() || entities.length === 0} onClick={() => void dump()}>
           {busy ? "Dumping..." : "Download dump"}
         </button>
         <button className="btn-back" disabled={busy} onClick={props.onClose}>Cancel</button>

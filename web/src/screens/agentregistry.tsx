@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type AgentRegistry } from "../api";
+import { api, type AgentRegistryTiers } from "../api";
+import { CapabilitiesList } from "../components/capabilities";
 import { t } from "../i18n";
 
 // Agent registry (gap-closure G2.3): the engine's built-in agent cast and
@@ -17,7 +18,7 @@ function riskChip(risk: string): string {
 }
 
 export function AgentRegistryScreen() {
-  const [reg, setReg] = useState<AgentRegistry | null>(null);
+  const [reg, setReg] = useState<AgentRegistryTiers | null>(null);
   const [unavailable, setUnavailable] = useState(false);
 
   const load = useCallback(async () => {
@@ -88,6 +89,28 @@ export function AgentRegistryScreen() {
             </table>
           </div>
         </div>
+      )}
+
+      {reg?.tiers && (
+        <>
+          <div className="panel panel-pad">
+            <h3>What the chat AI can call ({reg.tiers.chat?.length ?? 0})</h3>
+            <p className="muted small" style={{ marginTop: 0 }}>
+              The HITL chat tier's registry - the exact set a chat turn registers, including the heavy
+              tier when the heavy worker image is selected. Write and destructive tools surface an
+              approval card before they run.
+            </p>
+            <CapabilitiesList tools={reg.tiers.chat ?? []} />
+          </div>
+          <div className="panel panel-pad">
+            <h3>What an autonomous campaign can call ({reg.tiers.autonomous?.length ?? 0})</h3>
+            <p className="muted small" style={{ marginTop: 0 }}>
+              The engine tier's registry: the offensive toolkit the exploiter pass drives through the
+              same pipeline, sandboxed for command-shaped tools.
+            </p>
+            <CapabilitiesList tools={reg.tiers.autonomous ?? []} />
+          </div>
+        </>
       )}
     </>
   );

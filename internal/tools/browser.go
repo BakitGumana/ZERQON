@@ -43,6 +43,12 @@ type Browser struct {
 func (b *Browser) Name() string { return "browser" }
 func (b *Browser) Risk() Risk   { return RiskNetwork }
 
+// Summary is the operator-facing one-liner (the capabilities panel reads
+// it; Describe is the model's schema).
+func (b *Browser) Summary() string {
+	return "drive a real browser: navigate, render, eval JS, click, fill and screenshot (shared tab with operator take-over)"
+}
+
 func (b *Browser) Describe() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, authedURL, type ChatMessage, type ChatSession, type PendingApproval } from "../api";
+import { api, authedURL, type ChatMessage, type ChatSession, type PendingApproval, type ToolCapability } from "../api";
+import { CapabilitiesList } from "../components/capabilities";
 import { Md } from "../md";
 
 // Chat (gap-closure G4.4): the operator's HITL console against the engine's
@@ -30,8 +31,22 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
   const [liveEvents, setLiveEvents] = useState<Array<{ kind: string; text: string }>>([]);
   const [pending, setPending] = useState<PendingApproval[]>([]);
   const [error, setError] = useState("");
+  const [caps, setCaps] = useState<ToolCapability[] | null>(null);
+  const [capsOpen, setCapsOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
+
+  // The capabilities panel reads the SAME registry a chat turn builds, so
+  // what it lists is what the agent can actually call.
+  useEffect(() => {
+    let alive = true;
+    api.chatCapabilities().then((c) => {
+      if (alive) setCaps(c.tools ?? []);
+    }).catch(() => {
+      if (alive) setCaps([]);
+    });
+    return () => { alive = false; };
+  }, []);
 
   const loadSessions = useCallback(async () => {
     try {
@@ -271,6 +286,30 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
     <>
       {header}
       {error && <div className="panel err mono small" style={{ marginBottom: 14 }}>{error}</div>}
+      {/* What can the AI do here: the chat tier's real tool registry. */}
+      <div className="panel panel-pad" style={{ marginBottom: 12 }}>
+        <button
+          className="btn-back small"
+          style={{ width: "100%", textAlign: "left" }}
+          onClick={() => setCapsOpen(!capsOpen)}
+        >
+          What can the AI do here? {caps ? `(${caps.length} tools)` : ""}
+        </button>
+        {capsOpen && (
+          <div style={{ marginTop: 10 }}>
+            {caps === null ? (
+              <p className="muted small">loading...</p>
+            ) : (
+              <CapabilitiesList tools={caps} />
+            )}
+            <p className="muted small" style={{ marginTop: 8 }}>
+              Write and destructive tools never run silently: they surface an approval card here and
+              wait for your decision. Heavy tier-3 tools appear only when the heavy worker image is
+              selected.
+            </p>
+          </div>
+        )}
+      </div>
       {activeId && (
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
           <button className="btn-back small" disabled={dumpBusy} onClick={() => void downloadDump()}>

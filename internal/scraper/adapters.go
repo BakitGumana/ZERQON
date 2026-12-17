@@ -45,6 +45,12 @@ type Grammar struct {
 	// pathShape: the mount the grammar's derived paths speak, for the
 	// router-fallback drop ("", = no drop).
 	pathShape string
+	// collection resolves one entity's CLEAN collection path (no paging
+	// params) for a live re-dump: the same route shape derive probes,
+	// minus the probe query. Nil = the grammar derives nothing (stub
+	// grammars whose collections are whole harvested paths) or needs
+	// harvested routes.
+	collection func(appID, entity string) string
 }
 
 // grammars is the adapter registry, keyed by fingerprint name.
@@ -58,6 +64,31 @@ func registerGrammar(name string, g *Grammar) {
 // grammarFor returns the adapter for a fingerprint name, or nil (generic:
 // harvested path-shaped literals are the only candidates).
 func grammarFor(fingerprint string) *Grammar { return grammars[fingerprint] }
+
+// KnownGrammar reports whether the fingerprint has a registered adapter.
+func KnownGrammar(fingerprint string) bool { return grammarFor(fingerprint) != nil }
+
+// CollectionPath resolves one entity's clean collection path under the
+// named platform grammar (no paging params; the dump pages it with
+// DumpPageURL). Harvested paths - routes the API walk already PROVED -
+// override this derivation at the caller. "" when the grammar derives
+// nothing (the stub grammars), needs an app id and got none, or the
+// fingerprint is unknown.
+func CollectionPath(fingerprint, appID, entity string) string {
+	g := grammarFor(fingerprint)
+	if g == nil || g.collection == nil {
+		return ""
+	}
+	return g.collection(appID, entity)
+}
+
+// DumpPageURL addresses one page of a collection with the platform's
+// NATIVE paging scheme (base44 limit/skip, pocketbase perPage/page, the
+// number-based schemes, ...). An unknown or empty fingerprint falls back
+// to the generic limit/skip paging - the shape the dump defaults to.
+func DumpPageURL(fingerprint, collectionURL string, skip, limit int) string {
+	return pageParams(grammarFor(fingerprint), collectionURL, skip, limit)
+}
 
 // headPrefixMountAPI reports whether a head prefix proves the stack's API
 // mount (used by grammars whose derive needs the /api/ decision).
@@ -113,6 +144,14 @@ func init() {
 		configField: "public_settings",
 		configOpenV: "public_without_login",
 		pathShape:   "/apps/",
+		// the API mount the methodology curls; a harvested path (the API
+		// walk proved /apps/ mounts there) overrides at the caller.
+		collection: func(appID, entity string) string {
+			if appID == "" {
+				return ""
+			}
+			return "/api/apps/" + appID + "/entities/" + entity
+		},
 		derive: func(appID string, entities, bundlePaths, headPrefixes []string) []string {
 			if appID == "" {
 				return nil
@@ -134,6 +173,7 @@ func init() {
 		derive: func(appID string, entities, bundlePaths, headPrefixes []string) []string {
 			return deriveEntities(func(e string) string { return "/rest/v1/" + e + "?select=*" }, entities)
 		},
+		collection: func(appID, entity string) string { return "/rest/v1/" + entity },
 		countBody: func(body string) (int64, bool) {
 			// PostgREST: Content-Range carries the count; a cheap body
 			// probe with limit=1 has no count without the header - sizing
@@ -154,6 +194,7 @@ func init() {
 		derive: func(appID string, entities, bundlePaths, headPrefixes []string) []string {
 			return deriveEntities(func(e string) string { return "/api/collections/" + e + "/records" }, entities)
 		},
+		collection: func(appID, entity string) string { return "/api/collections/" + entity + "/records" },
 		countBody: func(body string) (int64, bool) {
 			var r struct {
 				TotalItems int64 `json:"totalItems"`
@@ -176,6 +217,7 @@ func init() {
 		derive: func(appID string, entities, bundlePaths, headPrefixes []string) []string {
 			return deriveEntities(func(e string) string { return "/items/" + e + "?limit=1" }, entities)
 		},
+		collection: func(appID, entity string) string { return "/items/" + entity },
 		countBody: func(body string) (int64, bool) {
 			var r struct {
 				Meta struct {
@@ -201,6 +243,7 @@ func init() {
 		derive: func(appID string, entities, bundlePaths, headPrefixes []string) []string {
 			return deriveEntities(func(e string) string { return "/wp-json/wp/v2/" + e + "?per_page=1" }, entities)
 		},
+		collection: func(appID, entity string) string { return "/wp-json/wp/v2/" + entity },
 		pageQuery: func(skip, limit int) url.Values {
 			v := url.Values{}
 			v.Set("per_page", fmt.Sprint(limit))
@@ -214,6 +257,7 @@ func init() {
 		derive: func(appID string, entities, bundlePaths, headPrefixes []string) []string {
 			return deriveEntities(func(e string) string { return "/v1/" + e + "?limit=1" }, entities)
 		},
+		collection: func(appID, entity string) string { return "/v1/" + entity },
 		countBody: func(body string) (int64, bool) {
 			var r struct {
 				Total int64 `json:"total"`
@@ -231,24 +275,27 @@ func init() {
 	})
 	// firebase: whole-path pulls from harvested literals, nothing to derive
 	registerGrammar("firebase", &Grammar{
-		tells:     []string{"firebaseio.com", "firebasedatabase.app"},
-		derive:    func(appID string, entities, bundlePaths, headPrefixes []string) []string { return nil },
-		pageQuery: func(skip, limit int) url.Values { return url.Values{} },
-		countBody: func(body string) (int64, bool) { return 0, false },
+		tells:      []string{"firebaseio.com", "firebasedatabase.app"},
+		derive:     func(appID string, entities, bundlePaths, headPrefixes []string) []string { return nil },
+		pageQuery:  func(skip, limit int) url.Values { return url.Values{} },
+		countBody:  func(body string) (int64, bool) { return 0, false },
+		collection: nil, // collections are whole harvested paths, never derived
 	})
 	// hasura: GET-only ceiling - GraphQL needs POST, so this stays a stub
 	registerGrammar("hasura", &Grammar{
-		tells:     []string{"/v1/graphql"},
-		derive:    func(appID string, entities, bundlePaths, headPrefixes []string) []string { return nil },
-		pageQuery: func(skip, limit int) url.Values { return url.Values{} },
-		countBody: func(body string) (int64, bool) { return 0, false },
+		tells:      []string{"/v1/graphql"},
+		derive:     func(appID string, entities, bundlePaths, headPrefixes []string) []string { return nil },
+		pageQuery:  func(skip, limit int) url.Values { return url.Values{} },
+		countBody:  func(body string) (int64, bool) { return 0, false },
+		collection: nil,
 	})
 	// sanity: query-based; the GROQ stub derives nothing yet
 	registerGrammar("sanity", &Grammar{
-		tells:     []string{"api.sanity.io"},
-		derive:    func(appID string, entities, bundlePaths, headPrefixes []string) []string { return nil },
-		pageQuery: func(skip, limit int) url.Values { return url.Values{} },
-		countBody: func(body string) (int64, bool) { return 0, false },
+		tells:      []string{"api.sanity.io"},
+		derive:     func(appID string, entities, bundlePaths, headPrefixes []string) []string { return nil },
+		pageQuery:  func(skip, limit int) url.Values { return url.Values{} },
+		countBody:  func(body string) (int64, bool) { return 0, false },
+		collection: nil,
 	})
 }
 

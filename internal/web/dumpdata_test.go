@@ -42,7 +42,9 @@ func TestDumpDataEndpoint(t *testing.T) {
 	defer api.Close()
 
 	srv := New(nil, "")
-	body := `{"base_url":"` + api.URL + `","app_id":"app1","entities":["Student","Event","NoSuch"]}`
+	// The route grammar comes from the platform fingerprint; plain-string
+	// entities stay accepted (the chat flow's shape).
+	body := `{"base_url":"` + api.URL + `","app_id":"app1","platform":"base44","entities":["Student","Event","NoSuch"]}`
 	req := httptest.NewRequest("POST", "/api/v2/tasks/t1/dump-data", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -126,4 +128,101 @@ func fileNames(files map[string][]byte) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// TestDumpDataGenericPlatformPagesHarvestedPaths pins the any-target
+// contract: an UNKNOWN platform pages the harvested collection paths with
+// generic limit/skip paging - the dump is never tied to one platform's
+// route shape (a wordpress-style fixture proves it).
+func TestDumpDataGenericPlatformPagesHarvestedPaths(t *testing.T) {
+	var gotPaths []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPaths = append(gotPaths, r.URL.Path+"?"+r.URL.RawQuery)
+		if !strings.HasPrefix(r.URL.Path, "/wp-json/wp/v2/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 7, "title": "hello"}})
+	}))
+	defer api.Close()
+
+	srv := New(nil, "")
+	body := `{"base_url":"` + api.URL + `","platform":"wordpress","entities":[{"name":"posts"}]}`
+	req := httptest.NewRequest("POST", "/api/v2/tasks/t1/dump-data", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dump = %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(gotPaths) == 0 || gotPaths[0] != "/wp-json/wp/v2/posts?page=1&per_page=1000" {
+		t.Fatalf("wordpress route not paged by its native scheme: %v", gotPaths)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range zr.File {
+		if f.Name == "posts.csv" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("zip missing posts.csv")
+	}
+}
+
+// TestDumpDataPocketBasePageScheme pins a second grammar's NATIVE paging:
+// pocketbase pages by page/perPage (not skip), and the dump follows it.
+func TestDumpDataPocketBasePageScheme(t *testing.T) {
+	var gotQuery []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = append(gotQuery, r.URL.Path+"?"+r.URL.RawQuery)
+		if r.URL.Path != "/api/collections/posts/records" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "p1"}})
+	}))
+	defer api.Close()
+
+	srv := New(nil, "")
+	body := `{"base_url":"` + api.URL + `","platform":"pocketbase","entities":[{"name":"posts"}]}`
+	req := httptest.NewRequest("POST", "/api/v2/tasks/t1/dump-data", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dump = %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(gotQuery) == 0 || gotQuery[0] != "/api/collections/posts/records?page=1&perPage=1000" {
+		t.Fatalf("pocketbase paging scheme not honored: %v", gotQuery)
+	}
+}
+
+// TestDumpDataUnknownPlatformWithoutPathFails: a bare entity name with no
+// platform and no harvested path has no route - the dump says so instead of
+// silently returning an empty zip.
+func TestDumpDataUnknownPlatformWithoutPathFails(t *testing.T) {
+	srv := New(nil, "")
+	body := `{"base_url":"https://x.example","entities":["Student"]}`
+	req := httptest.NewRequest("POST", "/api/v2/tasks/t1/dump-data", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dump = %d", rec.Code)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range zr.File {
+		if f.Name == "Student.json" || f.Name == "Student.csv" {
+			t.Fatal("an unresolvable entity must not produce files")
+		}
+	}
 }

@@ -151,6 +151,7 @@ func (s *Server) Handler() http.Handler {
 
 	// v2 autonomous engine (phase 7): task queue + dual-graph read surface
 	s.registerV2(mux)
+	s.registerCapabilities(mux)
 	s.registerV2Run(mux)
 	s.registerV2Retest(mux)
 	s.registerBrowser(mux)

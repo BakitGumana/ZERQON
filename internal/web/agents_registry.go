@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/IloveSinigang666/zerqon/internal/agent"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
 )
 
@@ -52,7 +53,10 @@ func (s *Server) registerAgentsRegistry(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/agents", s.v2AgentsRegistry)
 }
 
-// v2AgentsRegistry returns the built-in cast + the standard tool catalog.
+// v2AgentsRegistry returns the built-in cast + the standard tool catalog,
+// plus BOTH tiers' capabilities (chat vs autonomous) so the registry screen
+// can show what each tier can actually call - plain summaries, not just the
+// model schemas.
 func (s *Server) v2AgentsRegistry(w http.ResponseWriter, r *http.Request) {
 	deps := s.v2()
 	if deps == nil {
@@ -64,8 +68,29 @@ func (s *Server) v2AgentsRegistry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	chatCaps := registry.Capabilities()
+	if chatReg, cerr := tools.ChatKit(); cerr == nil {
+		// The same hidden-tool filter the chat loop applies to its model
+		// catalog: the panel must show what the chat model can CALL.
+		hidden := agent.ChatHiddenTools()
+		chatCaps = chatCaps[:0:0]
+		for _, c := range chatReg.Capabilities() {
+			if !hidden[c.Name] {
+				chatCaps = append(chatCaps, c)
+			}
+		}
+	}
+	autonomousCaps := registry.Capabilities()
+	if offReg, oerr := tools.Offensive(); oerr == nil {
+		autonomousCaps = offReg.Capabilities()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"agents": builtinAgents(registry.Count()),
 		"tools":  json.RawMessage(registry.Describe()),
+		"tiers": map[string]any{
+			"chat":       chatCaps,
+			"autonomous": autonomousCaps,
+		},
+		"heavy": tools.HeavyImageSelected(),
 	})
 }
