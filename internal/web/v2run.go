@@ -351,11 +351,30 @@ func (s *Server) activeV2Engine(taskID string) *orchestrator.Engine {
 }
 
 // postV2RunResume releases a loop pause: the campaign continues and the call
-// that tripped the guard stays refused for the next pass.
+// that tripped the guard stays refused for the next pass. When no engine is
+// active (the console restarted since the task paused), the loop-pause
+// context is gone - resume then means CONTINUE: a fresh launch from the
+// persisted goals and findings.
 func (s *Server) postV2RunResume(w http.ResponseWriter, r *http.Request) {
 	eng := s.activeV2Engine(r.PathValue("id"))
 	if eng == nil {
-		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		// A finished or cancelled task has nothing to continue.
+		t, terr := s.v2GraphTask(r.Context(), r.PathValue("id"))
+		if terr == nil && t != nil && (string(t.Status) == string(core.TaskDone) || string(t.Status) == string(core.TaskCancelled)) {
+			writeErr(w, http.StatusConflict, "this task already finished - start a new campaign instead")
+			return
+		}
+		job, lerr := s.launchV2Run(r.Context(), r.PathValue("id"), v2RunStartBody{})
+		if lerr != nil {
+			var aerr *analysisError
+			if errors.As(lerr, &aerr) {
+				writeErr(w, aerr.status, aerr.msg)
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, lerr.Error())
+			return
+		}
+		writeJSON(w, http.StatusAccepted, job)
 		return
 	}
 	if eng.Status() != core.TaskPaused {
