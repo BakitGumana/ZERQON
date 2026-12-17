@@ -152,13 +152,22 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 		return nil, fmt.Errorf("egress: open audit file: %w", err)
 	}
 
+	// Windows: docker rejects a backslash RELATIVE path as a volume name
+	// ("data\sandbox\audit\..." -> invalid characters) - the same class the
+	// task-dir mount hit. An absolute forward-slash path is a valid bind
+	// mount on every platform.
+	auditMount := auditDir(auditPath)
+	if abs, aerr := filepath.Abs(auditMount); aerr == nil {
+		auditMount = filepath.ToSlash(abs)
+	}
+
 	// A stale sidecar from a crashed run must not block the port binding.
 	_, _ = runner.Output(ctx, "rm", "-f", proxy)
 	if out, err := runner.Output(ctx, "run", "-d",
 		"--name", proxy,
 		"--label", "zerqon.task="+taskID,
 		"--network", network,
-		"-v", auditDir(auditPath)+":/audit",
+		"-v", auditMount+":/audit",
 		"-e", "ZERQON_EGRESS_ALLOW="+strings.Join(allowlist, ","),
 		image,
 		"-addr", ":"+defaultPort,
