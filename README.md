@@ -14,7 +14,7 @@
 - **Honest verdicts** — `vulnerable`, `suspected`, `inconclusive`, or `filtered`, each with a calibrated confidence score
 - **DOM XSS by execution** — the `dom_xss` module renders pages in headless Chrome/Edge and only reports canaries that actually execute in a DOM sink, confirmed twice
 - **YAML templates** — write your own path/match checks without code (see `templates/example-admin-panel.yaml`)
-- **Stealth kit** — WAF-evasion preset bundle, proxy pool, UA/Referer rotation, browser-realistic header noise, human timing, auto-backoff, CAPTCHA handling, payload encoding, parameter pollution, path normalization, HTTP/1.1⇄2 rotation, chunked + padded bodies, DNS-over-HTTPS, TLS/JA3 fingerprint rotation
+- **Polite-scan kit** — rate-limiting and pacing preset bundle, proxy pool, UA/Referer rotation, browser-realistic header noise, human timing, auto-backoff, CAPTCHA handling, payload encoding, parameter pollution, path normalization, HTTP/1.1⇄2 rotation, chunked + padded bodies, DNS-over-HTTPS, TLS/JA3 fingerprint variety — keeps authorized scans from tripping the target's defenses accidentally
 - **Local web console** — live scan view (module rail, event stream, findings feed), evidence drawer (request / response / diff / timeline), triage, modules browser, template manager, per-scan settings. Binds to `127.0.0.1` only.
 - **Reports** — HTML, JSON, Markdown, SARIF
 - **Storage** — SQLite, with triage memory that remembers false positives across scans
@@ -134,9 +134,9 @@ No permission flags or confirmations: launching a scan is the operator's decisio
 confinement to the declared target is opt-in via `--enforce-scope` (or `enforce_scope` in
 the API); by default probes, redirects and crawls follow wherever the target's pages lead.
 
-## Stealth flags
+## Polite-scan flags
 
-`--waf-evasion` enables the full bundle. Individual techniques: `--jitter`, `--rotate-ua`, `--proxy-pool`, `--randomize-headers`, `--rotate-referer`, `--human-timing`, `--payload-encoding`, `--waf-adapt`, `--auto-backoff`, `--captcha-action`, `--rotate-protocol`, `--chunked`, `--pad-requests`, `--param-pollution`, `--normalize-paths`, `--doh`, `--tls-rotate`. All are also available as toggles in the console Settings screen.
+`--waf-evasion` enables the full bundle. Individual options: `--jitter`, `--rotate-ua`, `--proxy-pool`, `--randomize-headers`, `--rotate-referer`, `--human-timing`, `--payload-encoding`, `--waf-adapt`, `--auto-backoff`, `--captcha-action`, `--rotate-protocol`, `--chunked`, `--pad-requests`, `--param-pollution`, `--normalize-paths`, `--doh`, `--tls-rotate`. All are also available as toggles in the console Settings screen. Use them on targets you are authorized to test to keep the scan low-noise and to avoid tripping rate limits or defenses mid-run.
 
 ## Rebuilding the web console
 

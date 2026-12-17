@@ -34,7 +34,7 @@ The v1 Python implementation is archived under `legacy/`.
 | `modules/vuln` | The probing checks (headers, injection, xss, ssrf, …) |
 | `detection` | Candidate verification pipeline and the chaining engine |
 | `brain` | Target model built between the waves: parameter classification, noise profiling, auth picture, playbooks |
-| `httpclient` | Rate-limited client every in-scope request goes through (stealth techniques live here) |
+| `httpclient` | Rate-limited client every in-scope request goes through (the polite-scan pacing options live here) |
 | `storage` | SQLite persistence: scans, findings, assets, evidence, triage memory, workspaces |
 | `report` | HTML / JSON / Markdown / SARIF renderers |
 | `cli` | Cobra command tree (`scan`, `recon`, `roast`, `web`, `console`, `hammer`, `report`, …) |

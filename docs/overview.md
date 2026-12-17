@@ -14,8 +14,8 @@ archived under `legacy/` for reference only.
   re-send reproducibility rounds
 - **Honest verdicts** — `vulnerable`, `suspected`, `inconclusive`, or
   `filtered`, each with a calibrated confidence score
-- **Stealth kit** — WAF-evasion preset, proxy pool, UA/Referer rotation,
-  payload encoding, DNS-over-HTTPS, TLS/JA3 rotation, and more
+- **Polite-scan kit** — rate-limiting preset, proxy pool, UA/Referer rotation,
+  payload encoding, DNS-over-HTTPS, TLS/JA3 variety, and more
 - **Local web console** — live scan view, evidence drawer, triage,
   recon/brain/extracted screens. Binds to `127.0.0.1` only
 - **ffuf-parity hammer** — `zerqon hammer` for content discovery
