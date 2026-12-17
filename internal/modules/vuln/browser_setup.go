@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os/exec"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -101,6 +102,10 @@ var errBrowserDead = errors.New("browser context dead - stop rendering")
 // be discarded, which is exactly how a retry re-allocated the context) and
 // then refuses every further call.
 type browserSession struct {
+	// mu serializes every chromedp entry point of this session. Concurrent
+	// first calls on one context both race Allocate and panic inside
+	// chromedp's exit goroutine just like a poisoned-context retry does.
+	mu   sync.Mutex
 	dead atomic.Bool
 }
 
@@ -122,6 +127,8 @@ func newBrowserSession(parent context.Context, execPath string, extra ...chromed
 
 // Do runs render steps on the shared tab.
 func (s *browserSession) Do(ctx context.Context, steps ...chromedp.Action[chromedp.Void]) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.dead.Load() {
 		return errBrowserDead
 	}
@@ -134,6 +141,8 @@ func (s *browserSession) Do(ctx context.Context, steps ...chromedp.Action[chrome
 
 // Listen registers an event listener. Like Do it may allocate the browser.
 func (s *browserSession) Listen(ctx context.Context, fn func(ev any)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.dead.Load() {
 		return errBrowserDead
 	}
@@ -148,6 +157,8 @@ func (s *browserSession) Listen(ctx context.Context, fn func(ev any)) error {
 // cannot have type parameters.
 func browserRun[T any](s *browserSession, ctx context.Context, a chromedp.Action[T]) (T, error) {
 	var zero T
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.dead.Load() {
 		return zero, errBrowserDead
 	}

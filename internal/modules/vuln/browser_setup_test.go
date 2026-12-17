@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -63,4 +64,36 @@ func TestBrowserSessionPoisonedAfterFailedAllocate(t *testing.T) {
 	}
 	// give any would-be async panic time to fire if the guard ever regresses
 	time.Sleep(500 * time.Millisecond)
+}
+
+// TestBrowserSessionConcurrentFirstCallsAreSerialized: two goroutines calling
+// chromedp on the same unallocated context both enter Allocate and panic in
+// the losing exit goroutine. The session lock must serialize them and the
+// dead flag must bounce the rest after the first failed allocation.
+func TestBrowserSessionConcurrentFirstCallsAreSerialized(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sess, root, teardown := newBrowserSession(parent, fakeBrowserPath(t),
+		chromedp.WSURLReadTimeout(time.Second))
+	defer func() {
+		sess.dead.Store(true)
+		teardown()
+	}()
+	bctx, bcancel := context.WithTimeout(root, 10*time.Second)
+	defer bcancel()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = sess.Do(bctx, chromedp.Navigate("http://127.0.0.1:1/"))
+		}()
+	}
+	wg.Wait()
+	time.Sleep(500 * time.Millisecond)
+	if !sess.Dead() {
+		t.Fatal("session must be dead after the first allocation failure")
+	}
 }

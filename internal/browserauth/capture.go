@@ -69,6 +69,13 @@ type capture struct {
 	targetHost string
 	loginURL   string
 
+	// cdpMu serializes every Action/Run/Listen/Call on the capture's single
+	// chromedp context. chromedp contexts are not safe for concurrent use:
+	// two goroutines entering Allocate together (or a retry after a failed
+	// Allocate) make the second exit goroutine panic with "close of closed
+	// channel" in chromedp's own goroutine, killing the console.
+	cdpMu sync.Mutex
+
 	mu          sync.Mutex
 	status      string
 	cookieCount int
@@ -144,36 +151,60 @@ func (m *Manager) StartWithSink(target, loginURL string, sink TrafficSink) (Stat
 		}
 	}
 
-	// Network recording rides the login window: enable the domain before
-	// navigation so the login POST and its redirects are all captured.
+	// Boot the browser synchronously with ONE call before any goroutine can
+	// touch the context. A failed first Allocate poisons a chromedp context
+	// (see capture.cdpMu); aborting here means no later call can retry it.
+	if _, berr := chromedp.Run(ctx, chromedp.Evaluate[int]("1")); berr != nil {
+		c.teardown()
+		return Status{}, fmt.Errorf("browser window failed: %w", berr)
+	}
+
+	// Network recording rides the login window: register the listener and
+	// enable the domain before navigation so the login POST and its
+	// redirects are all captured. Listen runs on the already-booted context
+	// (no allocation) and is registered synchronously before navigation.
 	steps := []chromedp.Action[chromedp.Void]{chromedp.Navigate(loginURL)}
 	if sink != nil {
 		steps = append([]chromedp.Action[chromedp.Void]{enableNetworkAction()}, steps...)
 		collector := newNetCollector(host, sink)
+		// body fetches also call CDP; serialize them with navigation/polls.
+		fetchBody := collector.fetchBodyCDP
+		collector.fetchBody = func(fctx context.Context, id network.RequestID) []byte {
+			c.cdpMu.Lock()
+			defer c.cdpMu.Unlock()
+			return fetchBody(fctx, id)
+		}
 		bodies := make(chan network.RequestID, 256)
-		go func() {
-			// Listen runs until the context is cancelled; events feed the
-			// collector and finished requests queue for their body fetch.
-			_ = chromedp.Listen(ctx, func(ev any) {
-				if id, ok := collector.handleEvent(ev); ok {
-					select {
-					case bodies <- id:
-					default: // a flooded buffer drops the body, not the record
-					}
+		if lerr := chromedp.Listen(ctx, func(ev any) {
+			if id, ok := collector.handleEvent(ev); ok {
+				select {
+				case bodies <- id:
+				default: // a flooded buffer drops the body, not the record
 				}
-			})
-		}()
+			}
+		}); lerr != nil {
+			c.teardown()
+			return Status{}, fmt.Errorf("browser window listener failed: %w", lerr)
+		}
 		go func() {
-			for id := range bodies {
-				collector.emitWithBody(ctx, id)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case id := <-bodies:
+					collector.emitWithBody(ctx, id)
+				}
 			}
 		}()
 	}
 
 	// navigate to the login page (headed window appears on the operator's screen)
-	if err := chromedp.Do(ctx, steps...); err != nil {
+	c.cdpMu.Lock()
+	nerr := chromedp.Do(ctx, steps...)
+	c.cdpMu.Unlock()
+	if nerr != nil {
 		c.teardown()
-		return Status{}, fmt.Errorf("browser window failed: %w", err)
+		return Status{}, fmt.Errorf("browser window failed: %w", nerr)
 	}
 
 	// poller: sample cookies + UA while the operator works
@@ -185,13 +216,16 @@ func (m *Manager) StartWithSink(target, loginURL string, sink TrafficSink) (Stat
 			case <-c.ctx.Done():
 				return
 			case <-ticker.C:
-				if ua, err := chromedp.Run(c.ctx, chromedp.Evaluate[string]("navigator.userAgent")); err == nil && ua != "" {
+				c.cdpMu.Lock()
+				ua, uerr := chromedp.Run(c.ctx, chromedp.Evaluate[string]("navigator.userAgent"))
+				cookies, cerr := currentCookies(c.ctx)
+				c.cdpMu.Unlock()
+				if uerr == nil && ua != "" {
 					c.mu.Lock()
 					c.ua = ua
 					c.mu.Unlock()
 				}
-				cookies, err := currentCookies(c.ctx)
-				if err != nil {
+				if cerr != nil {
 					continue
 				}
 				mine := FilterCookies(cookies, c.targetHost)
@@ -238,7 +272,9 @@ func (m *Manager) Finish() (Result, Status, error) {
 	if c == nil || c.status != "open" {
 		return Result{}, m.SnapshotLocked(), fmt.Errorf("no open capture to finish")
 	}
+	c.cdpMu.Lock()
 	cookies, err := currentCookies(c.ctx)
+	c.cdpMu.Unlock()
 	if err != nil {
 		return Result{}, m.SnapshotLocked(), fmt.Errorf("could not read the browser's cookies: %w", err)
 	}

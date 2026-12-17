@@ -12,6 +12,8 @@ package browserfetch
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -20,6 +22,50 @@ import (
 
 	"github.com/chromedp/chromedp"
 )
+
+// TestLiveFetcherConcurrentCallsDoNotRace: the v1 module ladder runs its
+// modules in parallel and each challenge-walled fetch shares one Fetcher.
+// Every Fetch gets its own allocator/context, so concurrent calls must each
+// allocate independently without chromedp double-allocating a context.
+func TestLiveFetcherConcurrentCallsDoNotRace(t *testing.T) {
+	if os.Getenv("ZERQON_LIVE_BROWSER") == "" {
+		t.Skip("set ZERQON_LIVE_BROWSER=1 to run the live fetcher race test")
+	}
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><head><title>fetch-race</title></head><body><p id="ok">ok</p></body></html>`))
+	}))
+	defer page.Close()
+
+	f, err := New()
+	if err != nil {
+		t.Skipf("no browser installed: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	var ok, firstErr int32
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			br, ferr := f.Fetch(ctx, page.URL, nil)
+			if ferr != nil {
+				if atomic.AddInt32(&firstErr, 1) == 1 {
+					t.Logf("Fetch error: %v", ferr)
+				}
+				return
+			}
+			if br != nil && br.Status == 200 {
+				atomic.AddInt32(&ok, 1)
+			}
+		}()
+	}
+	wg.Wait()
+	if ok != 6 {
+		t.Fatalf("concurrent Fetcher.Fetch: %d/6 succeeded (survived, no chromedp panic)", ok)
+	}
+}
 
 func TestLiveSharedTabScreenshotAndAgentActionsDoNotRace(t *testing.T) {
 	if os.Getenv("ZERQON_LIVE_BROWSER") == "" {

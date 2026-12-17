@@ -71,7 +71,10 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		return nil
 	}
 	sess, root, teardown := newBrowserSession(ctx, execPath)
-	defer teardown()
+	defer func() {
+		sess.dead.Store(true) // teardown cancels the context: never reuse it
+		teardown()
+	}()
 	max := m.MaxRenders
 	if max <= 0 {
 		max = 15

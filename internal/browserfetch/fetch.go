@@ -42,6 +42,16 @@ type Fetcher struct {
 	timeout  time.Duration
 }
 
+// fetcherConcurrency caps simultaneous one-shot browser launches
+// PROCESS-WIDE. The v1 ladder runs challenged modules in parallel, and each
+// Fetch starts its own browser; without a cap a campaign could launch one
+// Edge per module at the same instant. A launch storm is the realistic way a
+// first Allocate fails, and a failed first Allocate is what poisons a
+// chromedp context (see navigateAndSettle).
+const fetcherConcurrency = 2
+
+var fetcherSlots = make(chan struct{}, fetcherConcurrency)
+
 // New discovers an installed Chrome/Edge. It returns an error when none is
 // available so the caller can report the wall honestly.
 func New() (*Fetcher, error) {
@@ -57,6 +67,12 @@ func New() (*Fetcher, error) {
 func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]string) (*scraper.BrowserResponse, error) {
 	if strings.TrimSpace(rawURL) == "" {
 		return nil, fmt.Errorf("browserfetch: empty url")
+	}
+	select {
+	case fetcherSlots <- struct{}{}:
+		defer func() { <-fetcherSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(f.execPath),
@@ -406,11 +422,26 @@ func (s *Session) WithTab(ctx context.Context, fn func(context.Context) error) e
 func navigateAndSettle(runCtx context.Context, rawURL string, headers map[string]string, uaStripped *bool) (status int, finalURL, contentType, body string, err error) {
 	// Headless UA is a bot tell: Vercel hands HeadlessChrome the checkpoint.
 	// Report the same browser minus the "Headless" token — once per session.
+	//
+	// This is the FIRST chromedp call on a freshly created context, so an
+	// error here may be a failed Allocate. chromedp v0.23 leaves that context
+	// POISONED: the allocator consumed the context's allocation token and
+	// spawned its process-exit goroutine before failing, so ANY later Run on
+	// the same context re-allocates and the second exit goroutine panics with
+	// "close of closed channel" (allocate.go:361) inside chromedp's own
+	// goroutine - unrecoverable and fatal to the whole console. A failed first
+	// call must therefore abort this context, never be ignored and retried.
 	if uaStripped != nil && !*uaStripped {
-		if ua, uerr := chromedp.Run(runCtx, chromedp.Evaluate[string]("navigator.userAgent")); uerr == nil && ua != "" {
+		ua, uerr := chromedp.Run(runCtx, chromedp.Evaluate[string]("navigator.userAgent"))
+		if uerr != nil {
+			return 0, "", "", "", fmt.Errorf("browserfetch user-agent: %w", uerr)
+		}
+		if ua != "" {
 			if realUA := strings.ReplaceAll(ua, "Headless", ""); realUA != ua {
-				_ = chromedp.Do(runCtx, voidCommand(emulation.SetUserAgentOverride,
-					emulation.SetUserAgentOverrideParams{UserAgent: realUA}))
+				if derr := chromedp.Do(runCtx, voidCommand(emulation.SetUserAgentOverride,
+					emulation.SetUserAgentOverrideParams{UserAgent: realUA})); derr != nil {
+					return 0, "", "", "", fmt.Errorf("browserfetch user-agent override: %w", derr)
+				}
 			}
 		}
 		*uaStripped = true

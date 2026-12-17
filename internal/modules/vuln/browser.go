@@ -43,7 +43,10 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 
 	sess, root, teardown := newBrowserSession(ctx, execPath)
-	defer teardown()
+	defer func() {
+		sess.dead.Store(true) // teardown cancels the context: never reuse it
+		teardown()
+	}()
 
 	// one tab + module deadline: per-render cancellation poisons a shared
 	// tab (chromedp v0.23)

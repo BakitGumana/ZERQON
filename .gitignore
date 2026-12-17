@@ -265,3 +265,7 @@ $RECYCLE.BIN/
 !containers/
 !containers/**
 internal/web/data/
+
+# Runtime residue, not source: egress audit files the orchestrator's tests
+# write under the working directory when they enforce a task network.
+internal/orchestrator/data/
