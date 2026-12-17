@@ -247,6 +247,16 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	if err := runner.EnforceEgress(ctx, taskID, egressAllowlist); err != nil {
 		return nil, nil, fmt.Errorf("orchestrator: egress boundary: %w", err)
 	}
+	// The boundary is up. Until the engine owns its Cleanup (below), ANY
+	// early return from assembly must close it here, or the proxy sidecar
+	// and its internal network leak (observed: containers piled up one per
+	// failed/partially-built runtime).
+	boundaryOwnedByEngine := false
+	defer func() {
+		if !boundaryOwnedByEngine {
+			runner.CloseEgress()
+		}
+	}()
 	warnSink := &campaignWarnings{graph: campaignGraph, taskID: taskID}
 	runner.Warn = warnSink.warn
 	// MCP servers (B5): remote tools attach to the SAME registry, behind the
@@ -324,6 +334,8 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	if err != nil {
 		return nil, nil, err
 	}
+	// Terminal-state teardown is the engine's job from here on.
+	boundaryOwnedByEngine = true
 
 	task := &core.Task{
 		ID: taskID, Target: rc.Target,

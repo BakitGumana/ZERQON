@@ -242,6 +242,18 @@ func (m *Manager) Close(taskID string) {
 	t.close(runner, true)
 }
 
+// Close tears this task's boundary down through its OWNING manager. A fresh
+// Manager instance cannot do this: its live map is empty, so a Close by
+// taskID would silently no-op and leak the sidecar + network - which is
+// exactly how 22 zerqon-egress containers piled up (every run end leaked
+// one). The runner's CloseEgress must go through HERE.
+func (t *Task) Close() {
+	if t == nil || t.mgr == nil {
+		return
+	}
+	t.mgr.Close(t.ID)
+}
+
 // Sweep force-removes every container and network labeled for the task —
 // the kill switch for a crashed or refused run.
 func (m *Manager) Sweep(ctx context.Context, taskID string) []string {

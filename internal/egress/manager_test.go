@@ -415,3 +415,33 @@ func TestProxyDeniesAndAudits(t *testing.T) {
 		t.Fatalf("allowlist grew to %v", p.Allowlist)
 	}
 }
+
+// TestTaskCloseGoesThroughOwningManager pins the egress leak: CloseEgress
+// used to build a FRESH Manager whose live map was empty, so Close-by-id
+// silently no-opped and every run end leaked the sidecar + its network
+// (22 zerqon-egress containers accumulated across campaigns and test runs).
+// The Task must tear down through its OWNING manager.
+func TestTaskCloseGoesThroughOwningManager(t *testing.T) {
+	fd := &fakeDocker{netOK: false, imageOK: true, execOK: true}
+	m := newTestManager(t, fd)
+
+	task, err := m.Start(context.Background(), "task-close-regression", AllowlistForTarget("https://target.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// What CloseEgress does: close the Task handle it holds (never a fresh
+	// manager instance).
+	task.Close()
+
+	if !fd.did("rm", task.Proxy) {
+		t.Fatalf("sidecar %s was not removed", task.Proxy)
+	}
+	if !fd.removedNetwork(task.Network) {
+		t.Fatalf("network %s was not removed", task.Network)
+	}
+
+	// A second Close is a safe no-op (the live entry is already gone and
+	// the docker calls are best-effort rm -f / network rm).
+	task.Close()
+}

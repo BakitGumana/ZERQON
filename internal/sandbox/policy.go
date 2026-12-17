@@ -264,12 +264,16 @@ func (r *PolicyRunner) EnforceEgress(ctx context.Context, taskID string, allowli
 
 // CloseEgress tears down the task's proxy sidecar and internal network.
 // Safe to call when EnforceEgress was never called.
+//
+// It routes through the task's OWNING manager: a fresh Manager instance has
+// an empty live map, so Close-by-id would silently no-op and leak the
+// sidecar + network on every run end (observed: 22 leaked zerqon-egress
+// containers across campaigns and test runs).
 func (r *PolicyRunner) CloseEgress() {
 	if r == nil || r.egress == nil {
 		return
 	}
-	m := egress.NewManager()
-	m.Close(r.egress.ID)
+	r.egress.Close()
 	r.egress = nil
 }
 

@@ -1,0 +1,31 @@
+# Example user template. Drop *.yaml files like this one into
+#   ./templates  (next to rmw.exe)  or  %APPDATA%\roastmywebsite\templates
+# and they run as regular scan modules.
+id: exposed-admin-panel
+name: Exposed admin panel
+category: vuln
+mode: safe
+severity: medium
+
+# Paths are GET-probed on the scan target (relative to the root).
+paths:
+  - /admin
+  - /administrator
+  - /admin/login
+
+# A path matches when (strategy: any) one of the body substrings appears,
+# or (strategy: all) all of them do. Optional status / headers rules too.
+match:
+  strategy: any
+  status: 200
+  body:
+    - "admin login"
+    - "administrator login"
+    - "sign in to the admin"
+
+description: >
+  A reachable admin login page at a common path widens the attack surface:
+  credential stuffing and default-password attempts land here first.
+remediation: >
+  Move admin interfaces off predictable paths and require VPN, IP
+  allowlisting or SSO before the login page is even served.
