@@ -273,3 +273,50 @@ internal/orchestrator/data/
 # Local design-tool memory, not source: it accumulates mockups with example
 # data from live sessions and is meaningless to a fresh clone.
 .impeccable/
+
+# =============================================================================
+# Local-only hardening (publishing pass): the default-deny above already
+# hides these, but they are pinned EXPLICITLY (anchored to the repo root)
+# so `git add .` can never pick them up. Everything here lives only on this
+# machine.
+# =============================================================================
+
+# The secrets-store master key: it unseals every sealed credential on disk
+# (LLM profile API keys, saved sessions). NEVER commit this file.
+/keys/
+
+# Runtime data written under the repo when the console runs with CWD=repo
+# (sandbox task dirs, egress audits, traffic captures). The real store is
+# %AppData%/zerqon and PostgreSQL; kept locally by operator choice.
+/data/
+
+# Local agent-session state, machine config and local tooling.
+/AGENTS.md
+/CONTRIBUTING.md
+/.golangci.yml
+/.opencode/
+/.playwright-mcp/
+/.vscode/
+/opencode.json
+/design/
+/examples/
+/extension/
+/skills/
+/docker-compose.ghidra.yml
+
+# Recurrence patterns for tool/test residue.
+/audit-out*/
+/shots-*/
+/benchdata/
+/.tmp-*/
+*.log
+
+# =============================================================================
+# Shipped content re-included for the product: the knowledge packs the
+# load_skill tool serves (internal/skills loads templates/skills by default)
+# and the template example the README links.
+# =============================================================================
+!templates/
+!templates/skills/
+!templates/skills/**
+!templates/example-admin-panel.yaml
