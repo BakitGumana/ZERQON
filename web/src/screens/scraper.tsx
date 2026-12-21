@@ -1273,9 +1273,18 @@ function PageDrawer(props: { data: { meta: ScrapePageMeta; page: ScrapeDigest; h
           </div>
         </div>
         <div className="drawer-body">
-          <div className="tabs" style={{ margin: "0 0 10px" }}>
+          <div className="tabs" role="tablist" aria-label="Page details" style={{ margin: "0 0 12px" }}>
             {DRAWER_TABS.map((t) => (
-              <span key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>{t}</span>
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                className={`tab ${tab === t ? "active" : ""}`}
+                onClick={() => setTab(t)}
+              >
+                {t}
+              </button>
             ))}
           </div>
           {tab === "Overview" && (

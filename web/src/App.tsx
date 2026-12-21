@@ -116,7 +116,7 @@ async function copyAsCurl(f: Finding) {
   }
 }
 
-const TAB_ORDER = ["story", "attack", "request", "response", "diff", "confidence", "timeline", "note"] as const;
+const TAB_ORDER = ["reasoning", "attack", "request", "response", "diff", "confidence", "timeline", "note"] as const;
 
 // requestFromFinding pre-fills the Repeater from a finding's request
 // evidence: "METHOD <url> HTTP/1.1" + header lines.
@@ -330,7 +330,7 @@ function EvidenceDrawer({
   notes?: Note[];
   onAddNote?: (body: string) => void;
 }) {
-  const [tab, setTab] = useState<string>("story");
+  const [tab, setTab] = useState<string>("reasoning");
   const [copied, setCopied] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
 
@@ -394,6 +394,7 @@ function EvidenceDrawer({
             <div className="note-add">
               <input
                 type="text"
+                aria-label="Add a note on this finding"
                 placeholder="hunter's note on this finding (flows into reports + bounty)…"
                 value={noteDraft}
                 onChange={(e) => setNoteDraft(e.target.value)}
@@ -405,6 +406,7 @@ function EvidenceDrawer({
                 }}
               />
               <button
+                type="button"
                 className="btn-curl"
                 onClick={() => {
                   if (noteDraft.trim()) {
@@ -418,94 +420,108 @@ function EvidenceDrawer({
             </div>
           </div>
         )}
-        <div className="tabs">
-          {tabs.map((t) => (
-            <div key={t} className={`tab ${effectiveTab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-              {t === "note" ? "Notes" : t === "story" ? "Story" : t === "attack" ? "Attack path" : t === "confidence" ? "Confidence" : t === "analyst" ? "AI analyst" : t[0].toUpperCase() + t.slice(1)}
-            </div>
-          ))}
-        </div>
-        {tabs.map((t) =>
-          effectiveTab === t ? (
-            <div key={t} className="tabpane active">
-              {t === "story" && (
-                <ul className="echain">
-                  {evFor("reasoning").map((e, i) => (
-                    <li key={i}><Redacted text={e.content} /></li>
-                  ))}
-                </ul>
-              )}
-              {t === "attack" && (
-                <div className="attack-wrap">
-                  <div className="ribbon">⚠ Authorised testing only - steps derived from your own scan evidence; the defender's priority closes every path.</div>
-                  <ul className="echain attack">
-                    {(evFor("attack")[0]?.content ?? "").split("\n").filter(Boolean).map((step, i) => (
-                      <li key={i}><Redacted text={step} /></li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {t === "confidence" && (
-                <pre className="evpre">{evFor("confidence").map((e) => e.content).join("\n\n")}</pre>
-              )}
-              {t === "analyst" && finding.analysis && (
-                <div className="analyst-pane">
-                  <div className="ribbon">✦ Advisory output from a local model ({finding.analysis.model}, prompt v{finding.analysis.prompt_version}{finding.analysis.pass === "deep" ? ", deep review" : ""}). The engine's verdict above is unchanged.</div>
-                  <p style={{ margin: "10px 0 6px" }}>
-                    <b>{finding.analysis.assessment.replace("_", " ")}</b>
-                    <span className="muted small"> · priority {finding.analysis.priority}/5 · model confidence {Math.round(finding.analysis.confidence * 100)}%</span>
-                  </p>
-                  <p className="desc">{finding.analysis.why}</p>
-                  {(finding.analysis.next_checks ?? []).length > 0 && (
-                    <>
-                      <div className="muted small" style={{ marginTop: 10 }}><b>Suggested manual checks</b></div>
-                      <ul className="echain">
-                        {(finding.analysis.next_checks ?? []).map((c, i) => <li key={i}>{c}</li>)}
-                      </ul>
-                    </>
-                  )}
-                  {finding.analysis.report_note && (
-                    <p className="muted small" style={{ marginTop: 10 }}>Report note: {finding.analysis.report_note}</p>
-                  )}
-                </div>
-              )}
-              {t !== "story" && t !== "confidence" && t !== "analyst" && evFor(t).map((e, i) => (
-                <pre key={i} className={`evpre ${t === "diff" ? "diffpre" : ""}`}>
-                  {t === "diff"
-                    ? e.content.split("\n").map((line, j) => (
-                        <div
-                          key={j}
-                          className={line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : ""}
-                        >
-                          <Redacted text={line || " "} />
-                        </div>
-                      ))
-                    : <Redacted text={e.content} />}
-                </pre>
+        {tabs.length > 0 ? (
+          <>
+            <div className="tabs" role="tablist" aria-label="Evidence sections">
+              {tabs.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveTab === t}
+                  className={`tab ${effectiveTab === t ? "active" : ""}`}
+                  onClick={() => setTab(t)}
+                >
+                  {t === "note" ? "Notes" : t === "reasoning" ? "Story" : t === "attack" ? "Attack path" : t === "confidence" ? "Confidence" : t === "analyst" ? "AI analyst" : t[0].toUpperCase() + t.slice(1)}
+                </button>
               ))}
-              {t === "request" && (
-                <div className="row-actions">
-                  <button
-                    className="btn-curl"
-                    onClick={() => void copyAsCurl(finding).then(() => setCopied(true))}
-                  >
-                    {copied ? "Copied ✓" : "Copy as cURL"}
-                  </button>
-                </div>
-              )}
             </div>
-          ) : null,
+            {tabs.map((t) =>
+              effectiveTab === t ? (
+                <div key={t} className="tabpane active" role="tabpanel">
+                  {t === "reasoning" && (
+                    <ul className="echain">
+                      {evFor("reasoning").map((e, i) => (
+                        <li key={i}><Redacted text={e.content} /></li>
+                      ))}
+                    </ul>
+                  )}
+                  {t === "attack" && (
+                    <div className="attack-wrap">
+                      <div className="ribbon">⚠ Authorised testing only - steps derived from your own scan evidence; the defender's priority closes every path.</div>
+                      <ul className="echain attack">
+                        {(evFor("attack")[0]?.content ?? "").split("\n").filter(Boolean).map((step, i) => (
+                          <li key={i}><Redacted text={step} /></li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {t === "confidence" && (
+                    <pre className="evpre">{evFor("confidence").map((e) => e.content).join("\n\n")}</pre>
+                  )}
+                  {t === "analyst" && finding.analysis && (
+                    <div className="analyst-pane">
+                      <div className="ribbon">✦ Advisory output from a local model ({finding.analysis.model}, prompt v{finding.analysis.prompt_version}{finding.analysis.pass === "deep" ? ", deep review" : ""}). The engine's verdict above is unchanged.</div>
+                      <p style={{ margin: "12px 0 8px" }}>
+                        <b>{finding.analysis.assessment.replace("_", " ")}</b>
+                        <span className="muted small"> · priority {finding.analysis.priority}/5 · model confidence {Math.round(finding.analysis.confidence * 100)}%</span>
+                      </p>
+                      <p className="desc">{finding.analysis.why}</p>
+                      {(finding.analysis.next_checks ?? []).length > 0 && (
+                        <>
+                          <div className="muted small" style={{ marginTop: 12 }}><b>Suggested manual checks</b></div>
+                          <ul className="echain">
+                            {(finding.analysis.next_checks ?? []).map((c, i) => <li key={i}>{c}</li>)}
+                          </ul>
+                        </>
+                      )}
+                      {finding.analysis.report_note && (
+                        <p className="muted small" style={{ marginTop: 12 }}>Report note: {finding.analysis.report_note}</p>
+                      )}
+                    </div>
+                  )}
+                  {t !== "reasoning" && t !== "attack" && t !== "confidence" && t !== "analyst" && evFor(t).map((e, i) => (
+                    <pre key={i} className={`evpre ${t === "diff" ? "diffpre" : ""}`}>
+                      {t === "diff"
+                        ? e.content.split("\n").map((line, j) => (
+                            <div
+                              key={j}
+                              className={line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : ""}
+                            >
+                              <Redacted text={line || " "} />
+                            </div>
+                          ))
+                        : <Redacted text={e.content} />}
+                    </pre>
+                  ))}
+                  {t === "request" && (
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="btn-curl"
+                        onClick={() => void copyAsCurl(finding).then(() => setCopied(true))}
+                      >
+                        {copied ? "Copied ✓" : "Copy as cURL"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : null,
+            )}
+          </>
+        ) : (
+          <p className="empty-note">No evidence was captured for this finding.</p>
         )}
       </div>
       <div className="drawer-foot">
-        <button className="btn-tri" title="open this request in the Repeater workbench" onClick={() => onSendToRepeater(finding)}>⇥ Repeater</button>
-        <button className="btn-tri" title="ask the local model to draft one test request (draft only - nothing is sent)" onClick={() => onSuggestPayload(finding)}>✦ Payload</button>
+        <button type="button" className="btn-tri" title="open this request in the Repeater workbench" onClick={() => onSendToRepeater(finding)}>⇥ Repeater</button>
+        <button type="button" className="btn-tri" title="ask the local model to draft one test request (draft only - nothing is sent)" onClick={() => onSuggestPayload(finding)}>✦ Payload</button>
         {onAskChat && (
-          <button className="btn-tri" title="open a chat session about this finding - grounded in this workspace's scans" onClick={() => onAskChat(finding)}>Chat</button>
+          <button type="button" className="btn-tri" title="open a chat session about this finding - grounded in this workspace's scans" onClick={() => onAskChat(finding)}>Chat</button>
         )}
-        <button className={`btn-tri confirm ${finding.triage_status === "confirmed" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "confirmed")}>Confirm</button>
-        <button className={`btn-tri fp ${finding.triage_status === "false_positive" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "false_positive")}>FP</button>
-        <button className={`btn-tri ignore ${finding.triage_status === "ignored" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "ignored")}>Ignore</button>
+        <button type="button" className={`btn-tri confirm ${finding.triage_status === "confirmed" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "confirmed")}>Confirm</button>
+        <button type="button" className={`btn-tri fp ${finding.triage_status === "false_positive" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "false_positive")}>FP</button>
+        <button type="button" className={`btn-tri ignore ${finding.triage_status === "ignored" ? "on" : ""}`} onClick={() => onTriage(finding.fingerprint, "ignored")}>Ignore</button>
         <span className="kbd-hints">
           <kbd>Enter</kbd><kbd>F</kbd><kbd>I</kbd><kbd>C</kbd><kbd>Esc</kbd>
         </span>

@@ -72,6 +72,7 @@ export function Palette(props: {
         <input
           ref={inputRef}
           type="text"
+          aria-label="Search commands, screens, and scans"
           placeholder="jump to… (screen, scan, action)"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -82,17 +83,20 @@ export function Palette(props: {
             else if (e.key === "Escape") { props.onClose(); }
           }}
         />
-        <div className="palette-list">
+        <div className="palette-list" role="listbox" aria-label="Commands">
           {filtered.map((it, i) => (
-            <div
+            <button
+              type="button"
               key={i}
+              role="option"
+              aria-selected={i === sel}
               className={`palette-item ${i === sel ? "sel" : ""}`}
               onMouseEnter={() => setSel(i)}
               onClick={() => run(it)}
             >
               <span>{it.label}</span>
               <span className="muted small">{it.hint}</span>
-            </div>
+            </button>
           ))}
           {filtered.length === 0 && <div className="muted small pad">no matches</div>}
         </div>

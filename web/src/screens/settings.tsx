@@ -33,9 +33,18 @@ export function SettingsScreen(props: {
           </p>
         </div>
       </header>
-      <div className="tabs">
+      <div className="tabs" role="tablist" aria-label="Settings sections">
         {([["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"], ["ai", "Local AI"], ["sandbox", "Docker sandbox"], ["appearance", "Appearance"]] as Array<[Tab, string]>).map(([k, label]) => (
-          <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{label}</div>
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            className={`tab ${tab === k ? "active" : ""}`}
+            onClick={() => setTab(k)}
+          >
+            {label}
+          </button>
         ))}
       </div>
 

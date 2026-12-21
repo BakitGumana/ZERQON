@@ -112,9 +112,19 @@ export function ExportScreen(props: {
           </p>
         </div>
       </header>
-      <div className="tabs">
+      <div className="tabs" role="tablist" aria-label="Export format">
         {([["bounty", "Bounty", BOUNTY_HINT], ["report", "Report", "per-scan reports"], ["delta", "Delta", "what changed between two scans"]] as Array<[Tab, string, string]>).map(([k, label, hint]) => (
-          <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)} title={hint}>{label}</div>
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            className={`tab ${tab === k ? "active" : ""}`}
+            onClick={() => setTab(k)}
+            title={hint}
+          >
+            {label}
+          </button>
         ))}
       </div>
 

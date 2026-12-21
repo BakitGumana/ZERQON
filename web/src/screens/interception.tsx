@@ -256,9 +256,18 @@ export function ApprovalsScreen() {
         </div>
       </header>
 
-      <div className="tabs">
+      <div className="tabs" role="tablist" aria-label="Approval queue state">
         {QUEUE_STATES.map((s) => (
-          <div key={s} className={`tab ${state === s ? "active" : ""}`} onClick={() => setState(s)}>{s}</div>
+          <button
+            key={s}
+            type="button"
+            role="tab"
+            aria-selected={state === s}
+            className={`tab ${state === s ? "active" : ""}`}
+            onClick={() => setState(s)}
+          >
+            {s}
+          </button>
         ))}
       </div>
       {error && <p className="chip err" style={{ display: "inline-block", marginBottom: 8 }}>{error}</p>}

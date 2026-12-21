@@ -102,9 +102,19 @@ export function ExtractedScreen(props: { workspaceId: string | null; scanId: str
           </p>
         </div>
       </header>
-      <div className="tabs" style={{ marginBottom: 16 }}>
+      <div className="tabs" role="tablist" aria-label="Extracted inventory" style={{ marginBottom: 16 }}>
         {TAB_DEFS.map(([k, label, hint]) => (
-          <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)} title={hint}>{label}</div>
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            className={`tab ${tab === k ? "active" : ""}`}
+            onClick={() => setTab(k)}
+            title={hint}
+          >
+            {label}
+          </button>
         ))}
       </div>
 

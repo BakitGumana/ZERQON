@@ -31,17 +31,21 @@ export function ExportDropdown(props: {
   }, [open]);
 
   return (
-    <div className="dropdown" ref={ref}>
+    <div className={`dropdown${open ? " open" : ""}`} ref={ref}>
       <button
+        type="button"
         className="btn small primary"
         onClick={() => setOpen((v) => !v)}
         title="export the report or open the AI analyst"
+        aria-haspopup="menu"
         aria-expanded={open}
       >
         ⬒ Export
       </button>
       <div className="menu" role="menu">
         <button
+          type="button"
+          role="menuitem"
           onClick={() => {
             setOpen(false);
             props.onExported();
@@ -53,6 +57,8 @@ export function ExportDropdown(props: {
           <span className="chip ok">impact</span>
         </button>
         <button
+          type="button"
+          role="menuitem"
           onClick={() => {
             setOpen(false);
             props.onExported();
@@ -64,6 +70,8 @@ export function ExportDropdown(props: {
           <span className="muted small">.md</span>
         </button>
         <button
+          type="button"
+          role="menuitem"
           onClick={() => {
             setOpen(false);
             props.onExported();
@@ -75,6 +83,8 @@ export function ExportDropdown(props: {
           <span className="muted small">.html</span>
         </button>
         <button
+          type="button"
+          role="menuitem"
           onClick={() => {
             setOpen(false);
             props.onExported();
@@ -86,6 +96,8 @@ export function ExportDropdown(props: {
           <span className="muted small">.pdf</span>
         </button>
         <button
+          type="button"
+          role="menuitem"
           onClick={() => {
             setOpen(false);
             props.onExported();
@@ -98,6 +110,8 @@ export function ExportDropdown(props: {
         </button>
         <div className="menu-sep" />
         <button
+          type="button"
+          role="menuitem"
           onClick={() => {
             setOpen(false);
             props.onOpenAnalyst();
