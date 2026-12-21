@@ -95,7 +95,7 @@ function DumpEntitiesDialog(props: { taskId: string; onClose: () => void }) {
       <div className="form-2" style={{ alignItems: "end" }}>
         <label className="set-card-label">
           Base URL
-          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://target.example" />
+          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://your-target.example" />
         </label>
         <label className="set-card-label">
           App ID <span className="muted">(when the platform needs one)</span>
@@ -670,7 +670,7 @@ export function AutonomousScreen() {
             Target
             <input
               type="text"
-              placeholder="https://target.example"
+              placeholder="https://your-target.example"
               value={target}
               onChange={(e) => setTarget(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") void create(); }}
@@ -680,7 +680,7 @@ export function AutonomousScreen() {
             <span>Goal <span className="muted">(optional)</span></span>
             <input
               type="text"
-              placeholder="e.g. prove admin panel exposure"
+              placeholder="e.g. inspect protected routes"
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") void create(); }}

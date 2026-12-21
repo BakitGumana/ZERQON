@@ -8,16 +8,16 @@ import { useScrollReveal } from "./hooks/useScrollReveal";
 // stay under ~52 chars so the window never wraps mid-story. Written
 // mission-agnostic; Phase 6 re-words the log lines to mission language.
 const termScript = (modules: number | null | string): Array<[string, string]> => [
-  ["in", "$ zerqon roast https://target.example"],
+  ["in", "$ zerqon roast https://your-target.example"],
   ["start", `mission · analyst · ${modules} modules queued`],
   ["info", "brain · 14 params classified · 2 object-ids"],
   ["info", "brain · noise p50 42ms · variance 3%"],
-  ["info", "workspace · Acme LMS · 40,000 student PII records"],
+  ["info", "workspace · Example workspace · 40,000 sample records"],
   ["ok", "playbook · /wp-json/wp/v2/users exposed"],
   ["info", "injection · /search split 0.41 vs floor 0.06"],
   ["ok", "injection · SQLi (mysql) · verified 0.92"],
   ["warn", "idor · anonymous read blocked · prior lowered"],
-  ["ok", "chain · bulk extraction · impact first: 40k PII"],
+  ["ok", "chain · bulk extraction · impact first: sample records"],
   ["ok", "scan complete · 12 findings · evidence on each"],
 ];
 
@@ -509,7 +509,7 @@ export default function Landing({
             </div>
             <b className="mono">SQL injection in /search</b>
             <pre className="evpre">{`GET /search?q=1' HTTP/1.1
-Host: target.example
+Host: your-target.example
 
 --- response diff ---
 + 500 Internal Server Error

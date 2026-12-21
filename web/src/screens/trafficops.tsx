@@ -112,7 +112,7 @@ export function TrafficOpsSection() {
         </p>
         <div className="grid" style={{ gridTemplateColumns: "180px 150px 1fr 150px auto", gap: 8, alignItems: "end" }}>
           <label className="muted small">name
-            <input value={name} onChange={(e) => setName(e.target.value)} style={{ width: "100%" }} placeholder="swap admin token" />
+            <input value={name} onChange={(e) => setName(e.target.value)} style={{ width: "100%" }} placeholder="swap token" />
           </label>
           <label className="muted small">action
             <select value={action} onChange={(e) => setAction(e.target.value as RewriteRule["action"])} style={{ width: "100%" }}>
@@ -120,7 +120,7 @@ export function TrafficOpsSection() {
             </select>
           </label>
           <label className="muted small">match path (substring, optional)
-            <input className="mono" value={matchPath} onChange={(e) => setMatchPath(e.target.value)} style={{ width: "100%" }} placeholder="/api/admin" />
+            <input className="mono" value={matchPath} onChange={(e) => setMatchPath(e.target.value)} style={{ width: "100%" }} placeholder="/api/protected" />
           </label>
           <label className="muted small">{needs === "header" ? "header" : needs === "delay" ? "delay ms" : "find"}
             {needs === "header" && <input className="mono" value={header} onChange={(e) => setHeader(e.target.value)} style={{ width: "100%" }} placeholder="Authorization" />}

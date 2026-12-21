@@ -154,7 +154,7 @@ function SteerPanel(props: { runID: string; frontierQueued: number }) {
     <div className="panel" style={{ padding: "8px 12px", marginBottom: 8, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
       <b className="small">Steer:</b>
       <input type="text" className="mono" style={{ maxWidth: 240, padding: "3px 8px", fontSize: 12 }}
-        placeholder="pin URL fragment, e.g. /admin" value={pin}
+        placeholder="pin URL fragment, e.g. /protected" value={pin}
         onChange={(e) => setPin(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && void doPin()} />
       <button className="btn-curl" style={{ padding: "3px 10px", fontSize: 12 }} disabled={busy} onClick={() => void doPin()}>📌 Pin to front</button>
@@ -299,7 +299,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         </label>
         <label className="set-card-label">
           Objective (optional - shapes what the model looks for)
-          <input type="text" value={objective} placeholder="e.g. find admin panels and leaked configs"
+          <input type="text" value={objective} placeholder="e.g. find sensitive files and endpoints"
             onChange={(e) => setObjective(e.target.value)} />
         </label>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -377,7 +377,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
           </label>
           <label className="set-card-label">
             Login URL (optional - the canary re-authenticates here when the session dies)
-            <input type="text" value={loginURL} placeholder="https://target/login" onChange={(e) => setLoginURL(e.target.value)} />
+            <input type="text" value={loginURL} placeholder="https://your-target.example/login" onChange={(e) => setLoginURL(e.target.value)} />
           </label>
           <div style={{ display: "flex", gap: 8 }}>
             <label className="set-card-label" style={{ flex: 1 }}>

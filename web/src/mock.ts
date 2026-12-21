@@ -20,7 +20,7 @@ const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
 const sessions: ChatSession[] = [
   { id: "c0ffee00-0000-4000-8000-000000000001", title: "login page questions", archived: false, created_at: ago(52) },
-  { id: "c0ffee00-0000-4000-8000-000000000002", title: "admin panel follow-up", archived: false, created_at: ago(18) },
+  { id: "c0ffee00-0000-4000-8000-000000000002", title: "protected area follow-up", archived: false, created_at: ago(18) },
 ];
 
 const messages: Record<string, ChatMessage[]> = {
@@ -30,24 +30,24 @@ const messages: Record<string, ChatMessage[]> = {
     { id: "m3", session_id: sessions[0].id, role: "assistant", body: "Two findings touch the login page, both medium: a **rate-limit bypass** (X-Forwarded-For rotates the bucket) and a **reflected parameter** in ?next= that the filter misses. Neither has a proven impact chain yet - theRepeater tab has the captured exchanges.", tokens: 180, created_at: ago(49) },
   ],
   "c0ffee00-0000-4000-8000-000000000002": [
-    { id: "m4", session_id: sessions[1].id, role: "user", body: "is the admin panel reachable without auth?", tokens: 0, created_at: ago(17) },
-    { id: "m5", session_id: sessions[1].id, role: "assistant", body: "Not from the evidence I have: /admin returns a login form and the session cookie is required for every later probe. The graph has one open hypothesis (H-3) waiting on a bypass attempt that needs an approval to run.", tokens: 90, created_at: ago(16) },
+    { id: "m4", session_id: sessions[1].id, role: "user", body: "is the protected area reachable without auth?", tokens: 0, created_at: ago(17) },
+    { id: "m5", session_id: sessions[1].id, role: "assistant", body: "Not from the evidence I have: /protected returns a login form and the session cookie is required for every later probe. The graph has one open hypothesis (H-3) waiting on a bypass attempt that needs an approval to run.", tokens: 90, created_at: ago(16) },
   ],
 };
 
 const tasks: V2TaskLite[] = [
-  { id: "e31f66a8-2162-4bc8-baa3-ae2da04d9467", target: "https://g1test.example", goal: "prove admin panel exposure", mode: "safe", status: "queued", created_at: ago(240) },
+  { id: "e31f66a8-2162-4bc8-baa3-ae2da04d9467", target: "https://your-target.example", goal: "inspect protected routes", mode: "safe", status: "queued", created_at: ago(240) },
 ];
 
 const exploration: GraphExploration = {
   goals: [
     { id: "g-1", title: "map the attack surface", status: "proved", created_at: ago(230) },
-    { id: "g-2", title: "prove admin panel exposure", status: "open", created_at: ago(228) },
+    { id: "g-2", title: "inspect protected routes", status: "open", created_at: ago(228) },
   ],
   nodes: [
-    { id: "n-intent", task_id: tasks[0].id, kind: "intent", title: "probe admin paths", body: "enumerate /admin, /administrator", status: "done", created_by: "planner", created_at: ago(200) },
-    { id: "n-fact", task_id: tasks[0].id, kind: "fact", title: "admin panel at /admin", body: "HTTP 200 with a login form", status: "recorded", created_by: "worker-1", created_at: ago(198) },
-    { id: "n-hint", task_id: tasks[0].id, kind: "hint", title: "try default creds admin:admin", status: "open", created_by: "operator", created_at: ago(97) },
+    { id: "n-intent", task_id: tasks[0].id, kind: "intent", title: "probe protected paths", body: "enumerate /protected, /private", status: "done", created_by: "planner", created_at: ago(200) },
+    { id: "n-fact", task_id: tasks[0].id, kind: "fact", title: "protected area at /protected", body: "HTTP 200 with a login form", status: "recorded", created_by: "worker-1", created_at: ago(198) },
+    { id: "n-hint", task_id: tasks[0].id, kind: "hint", title: "try documented default credentials", status: "open", created_by: "operator", created_at: ago(97) },
   ],
   edges: [{ task_id: tasks[0].id, src: "n-intent", dst: "n-fact", edge: "yields" }],
   anchors: { "n-fact": ["a-1"] },
@@ -55,10 +55,10 @@ const exploration: GraphExploration = {
 
 const coverage: GraphCoverage = {
   rows: [
-    { asset: { id: "a-1", kind: "root_domain", key: "g1test.example", value: "g1test.example", company_id: "", created_at: ago(300), updated_at: ago(200) }, state: "tested", last_intent_id: "n-intent", updated_at: ago(199) },
-    { asset: { id: "a-2", kind: "subdomain", key: "admin.g1test.example", value: "admin.g1test.example", parent_id: "a-1", company_id: "", created_at: ago(299), updated_at: ago(299) }, state: "untested" },
-    { asset: { id: "a-3", kind: "app", key: "https://g1test.example", value: "https://g1test.example", parent_id: "a-1", company_id: "", created_at: ago(298), updated_at: ago(298) }, state: "tested", last_intent_id: "n-intent", updated_at: ago(198) },
-    { asset: { id: "a-4", kind: "endpoint", key: "https://g1test.example/admin", value: "/admin", parent_id: "a-3", company_id: "", created_at: ago(197), updated_at: ago(197) }, state: "out_of_scope" },
+    { asset: { id: "a-1", kind: "root_domain", key: "your-target.example", value: "your-target.example", company_id: "", created_at: ago(300), updated_at: ago(200) }, state: "tested", last_intent_id: "n-intent", updated_at: ago(199) },
+    { asset: { id: "a-2", kind: "subdomain", key: "protected.your-target.example", value: "protected.your-target.example", parent_id: "a-1", company_id: "", created_at: ago(299), updated_at: ago(299) }, state: "untested" },
+    { asset: { id: "a-3", kind: "app", key: "https://your-target.example", value: "https://your-target.example", parent_id: "a-1", company_id: "", created_at: ago(298), updated_at: ago(298) }, state: "tested", last_intent_id: "n-intent", updated_at: ago(198) },
+    { asset: { id: "a-4", kind: "endpoint", key: "https://your-target.example/protected", value: "/protected", parent_id: "a-3", company_id: "", created_at: ago(197), updated_at: ago(197) }, state: "out_of_scope" },
   ],
   counts: { tested: 2, untested: 1, out_of_scope: 1 },
 };
@@ -85,8 +85,8 @@ const registry: AgentRegistry = {
 };
 
 const logs: LogEntry[] = [
-  { at: ago(2), level: "info", source: "planner", msg: "task e31f66a8: goal 'prove admin panel exposure' decomposed into 2 intents" },
-  { at: ago(1), level: "warn", source: "worker-1", msg: "http probe to /admin hit the ask rule - waiting for the operator" },
+  { at: ago(2), level: "info", source: "planner", msg: "task e31f66a8: goal 'inspect protected routes' decomposed into 2 intents" },
+  { at: ago(1), level: "warn", source: "worker-1", msg: "http probe to /protected hit the ask rule - waiting for the operator" },
   { at: ago(1), level: "info", source: "policy", msg: "approval 5f6a15e7 approved by operator" },
   { at: now, level: "info", source: "guard", msg: "egress proxy: 44 requests in the last window, 0 refused" },
 ];

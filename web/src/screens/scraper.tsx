@@ -222,7 +222,7 @@ export function ScraperScreen(props: {
         <div className="scanbar" style={{ marginBottom: 14, padding: 0 }}>
           <input
             type="text"
-            placeholder="https://target.com - same-host crawl"
+            placeholder="https://your-target.example - same-host crawl"
             value={target}
             onChange={(e) => setTarget(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !running) void start(); }}
@@ -293,12 +293,12 @@ export function ScraperScreen(props: {
             <div className="form-group-title"><span>Collection options</span><span className="rule" /></div>
             <label className="set-card-label">
               List select name (optional)
-              <input type="text" placeholder="examid" value={collSelect} disabled={running}
+              <input type="text" placeholder="list-id" value={collSelect} disabled={running}
                 onChange={(e) => setCollSelect(e.target.value)} />
             </label>
             <label className="set-card-label">
               View templates (one per line, kind=URL with {"{id}"})
-              <textarea rows={2} placeholder={"exam=testview.php?examid={id}&fontsize=12"} value={collViews} disabled={running}
+              <textarea rows={2} placeholder={"view=page.php?id={id}"} value={collViews} disabled={running}
                 className="mono" style={{ fontSize: 12, resize: "vertical" }}
                 onChange={(e) => setCollViews(e.target.value)} />
             </label>

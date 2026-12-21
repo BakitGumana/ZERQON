@@ -1191,7 +1191,7 @@ export default function App() {
             <div className="panel scanbar">
               <input
                 type="text"
-                placeholder="https://target.com"
+                placeholder="https://your-target.example"
                 spellCheck={false}
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}

@@ -449,7 +449,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
               value={form.url}
               onChange={(e) => set("url", e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !busy) void launch(); }}
-              placeholder="https://target.example/FUZZ"
+              placeholder="https://your-target.example/FUZZ"
             />
             <button className="btn-go" disabled={busy} onClick={() => void launch()}>
               {busy ? "Launching…" : "Launch"}
@@ -466,7 +466,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
               <label className="set-card-label">
                 Name
                 <input className="mono" value={form.name} onChange={(e) => set("name", e.target.value)}
-                  placeholder="admin dirs" />
+                  placeholder="common paths" />
               </label>
               <label className="set-card-label">
                 Method
@@ -515,7 +515,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
                 One word per line (# comments ignored)
                 <textarea className="mono" rows={6} value={form.words}
                   onChange={(e) => set("words", e.target.value)}
-                  placeholder={"admin\nbackup\n.git\nconfig"}
+                  placeholder={"login\nbackup\nconfig\nassets"}
                   style={{ fontSize: 12, width: "100%", resize: "vertical" }} />
               </label>
             ) : (

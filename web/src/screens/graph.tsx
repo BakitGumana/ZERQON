@@ -474,7 +474,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
           <textarea
             value={corpusText}
             onChange={(e) => setCorpusText(e.target.value)}
-            placeholder={"app.example.com\nhttps://app.example.com:8443/admin\n# comments are ignored"}
+            placeholder={"app.example.com\nhttps://app.example.com:8443/protected\n# comments are ignored"}
             rows={5}
             style={{ width: "100%", fontFamily: "var(--mono, monospace)" }}
           />

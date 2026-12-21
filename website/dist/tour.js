@@ -1,7 +1,7 @@
 const items=`Overview|Dashboard|See open issues, severity and weekly trends for the selected workspace.
-Overview|Workspaces|Keep project history, evidence and notes together.|Selected project:Portal QA;Environment:Staging;Owner:QA team;Retention:Local history
+Overview|Workspaces|Keep project history, evidence and notes together.|Selected project:Example workspace;Environment:Staging;Owner:QA team;Retention:Local history
 Overview|Chat|Ask questions about assessment results and review tool requests.|Question:What changed this week?;Sample answer:Eight issues closed and three appeared.;Source:Monday and Sunday reports
-Tasks|New task|Review the authorized scope and assessment limits before a task begins.|Workspace:Portal QA;Scope:portal.example;Mode:Safe;Status:Draft only
+Tasks|New task|Review the authorized scope and assessment limits before a task begins.|Workspace:Example workspace;Scope:your-target.example;Mode:Safe;Status:Draft only
 Tasks|Autonomous|Follow a campaign from planning through worker activity and approval gates.|Planner:Plan recorded;Workers:Idle;Human review:1 pending decision;Storage:PostgreSQL
 Tasks|Live|Watch progress, module state and activity during an assessment.|09:00:Workspace loaded;09:02:Scope confirmed;09:04:Evidence review;09:05:Report ready
 Tasks|History|Revisit previous assessments and compare outcomes over time.|Monday:17 open;Wednesday:15 open;Sunday:12 open
@@ -13,10 +13,10 @@ Findings|Reports|Preview a summary and explore HTML, Markdown, JSON and SARIF ex
 Assets|Target|Read the workspace profile and the boundaries of the assessment.|Application:Customer portal;Environment:Staging;Scope:One approved host
 Assets|Recon|Review the recorded asset inventory and technology categories.|Hosts:1 in scope;Pages:24 recorded;Technologies:React and Go
 Assets|Extracted|Inspect categorized artifacts with sensitive values omitted.|Page references:24;Script references:6;Sensitive fields:Redacted
-Assets|Graph|Explore connections among assets, records and evidence.|Portal QA:1 application;Application:24 pages;Account page:Cache policy observation
+Assets|Graph|Explore connections among assets, records and evidence.|Example workspace:1 application;Application:24 pages;Account page:Cache policy observation
 Assets|Coverage|Distinguish completed checks from skipped or inconclusive results.|Eligible:23;Completed:20;Skipped:3;Reason:Required context unavailable
 Investigate|Traffic|Review recorded exchanges, response status and timing.|09:03:Account page · 200 · 84 ms;09:04:Help page · 200 · 61 ms;09:05:Logo · 304 · 24 ms
-Investigate|Brain|Review the engine’s working model of an application and its decisions.|Context:Portal QA;Observed behavior:Repeated page layout;Review note:Duplicate records grouped
+Investigate|Brain|Review the engine’s working model of an application and its decisions.|Context:Example workspace;Observed behavior:Repeated page layout;Review note:Duplicate records grouped
 Investigate|Scraper|Browse a saved inventory of pages, scripts and API references.|Pages:24;Scripts:6;References:11;Source:Archived sample
 Investigate|Hammer|Review job history and grouped content discovery results.|Job:QA content inventory;Status:Archived;Results:24 pages;Duplicates:4 grouped
 Investigate|Repeater|Compare saved request and response pairs side by side.|Original:Account page · 200;Follow-up:Account page · 200;Difference:Cache policy added

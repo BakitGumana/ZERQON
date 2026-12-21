@@ -200,18 +200,18 @@ function ImportSection(props: { wsID: string }) {
     <div className="ws-edit">
       <label className="set-card-label">
         Name
-        <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme program" />
+        <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Example workspace" />
       </label>
       <label className="set-card-label">
         Scope document
-        <input type="text" value={scopeDoc} onChange={(e) => setScopeDoc(e.target.value)} placeholder="*.acme.com + api.acme.com (authorized)" />
+        <input type="text" value={scopeDoc} onChange={(e) => setScopeDoc(e.target.value)} placeholder="*.your-target.example + api.your-target.example (authorized)" />
       </label>
       <label className="set-card-label">
         Asset-value context (impact economics)
         <textarea
           value={assetCtx}
           onChange={(e) => setAssetCtx(e.target.value)}
-          placeholder="fintech LMS holding 40,000 student PII records"
+          placeholder="fintech LMS holding 40,000 sample records"
           rows={2}
         />
         <span className="muted small">What the target holds - the engine phrases chain narratives, reports and bounty submissions against this.</span>
@@ -219,9 +219,9 @@ function ImportSection(props: { wsID: string }) {
       <details>
         <summary className="muted small" style={{ cursor: "pointer" }}>Scope enforcement (opt-in - confines the workspace's runs)</summary>
         <label className="set-card-label">
-          In scope (comma-separated: acme.com, *.acme.com, acme.com/api/*)
+          In scope (comma-separated: your-target.example, *.your-target.example, your-target.example/api/*)
           <input type="text" value={scopeAllow} onChange={(e) => setScopeAllow(e.target.value)}
-            placeholder="acme.com, *.acme.com" />
+            placeholder="your-target.example, *.your-target.example" />
         </label>
         <label className="set-card-label">
           Out of scope (deny wins: /logout, /delete/*)

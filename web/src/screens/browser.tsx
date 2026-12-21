@@ -241,7 +241,7 @@ export function BrowserScreen() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && held && navURL.trim()) void op("navigate", { url: navURL.trim() });
               }}
-              placeholder="https://target.example/login"
+              placeholder="https://your-target.example/login"
               disabled={!held}
             />
           </label>

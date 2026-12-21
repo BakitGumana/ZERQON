@@ -489,7 +489,7 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
             <label className="set-card-label">
               Cookie header value (role A)
               <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
-                <input type="password" placeholder="MoodleSession=abc123; other=x" value={opts.auth_cookie}
+                <input type="password" placeholder="session cookie from your authorized session" value={opts.auth_cookie}
                   onChange={(e) => setOpt("auth_cookie", e.target.value)} disabled={!opts.auth_enabled} />
               </form>
             </label>
@@ -519,7 +519,7 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
                 <div>
                   <div className="set-card-label" style={{ marginBottom: 8 }}>
                     Login page URL (defaults to the target itself)
-                    <input type="text" placeholder="https://target.com/login" value={capLoginUrl}
+                    <input type="text" placeholder="https://your-target.example/login" value={capLoginUrl}
                       onChange={(e) => setCapLoginUrl(e.target.value)} />
                   </div>
                   <button className="btn-curl" disabled={capBusy} onClick={() => void openCapture()}>
@@ -557,7 +557,7 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
           <>
             <label className="set-card-label">
               Login page URL
-              <input type="text" placeholder="https://target/login" value={opts.auth_login_url}
+              <input type="text" placeholder="https://your-target.example/login" value={opts.auth_login_url}
                 onChange={(e) => setOpt("auth_login_url", e.target.value)} disabled={!opts.auth_enabled} />
             </label>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
@@ -579,7 +579,7 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
       <Card title="Verify - no scan needed">
         <label className="set-card-label">
           Target to test against
-          <input type="text" placeholder="https://target.example" value={testTarget}
+          <input type="text" placeholder="https://your-target.example" value={testTarget}
             onChange={(e) => setTestTarget(e.target.value)} disabled={!opts.auth_enabled} />
         </label>
         <button className="btn-go" style={{ padding: "10px 22px", width: "100%" }}
