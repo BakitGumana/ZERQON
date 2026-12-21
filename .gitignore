@@ -339,3 +339,8 @@ internal/orchestrator/data/
 /docs/PHASE8.md
 /docs/scraper-plan.md
 /docs/scraper-v2-methodology.md
+
+# Static marketing/demo website shipped in-repo.
+!/website/
+!/website/**
+
