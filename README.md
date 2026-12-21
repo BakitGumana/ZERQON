@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="web/public/favicon.svg" width="84" alt="ZERQON logo" />
+<img src="web/public/zerqon-logo.svg" width="84" alt="ZERQON logo" />
 
 # ZERQON
 
