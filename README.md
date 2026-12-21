@@ -21,7 +21,7 @@ By downloading, building, or running ZERQON you accept every term above.
 - 59 modules: 9 recon (DNS, subdomains, CT logs, Wayback, crawl, tech fingerprinting, ports, secrets, JS analysis) + 50 vulnerability checks (SQLi, XSS, DOM XSS, SSRF, IDOR, CORS, CSRF, GraphQL, subdomain takeover, exposed files, auth, business logic, and more)
 - Verification engine: baseline diffing, soft-404 suppression, WAF detection, re-send reproducibility - findings are `vulnerable`, `suspected`, `inconclusive`, or `filtered`
 - DOM XSS by real execution in headless Chrome/Edge (canaries confirmed twice)
-- Autonomous campaign engine (`--engine v2`): planner, workers, intent queue, evidence-bound findings
+- Autonomous campaign engine (`--engine v2`, PostgreSQL-backed): planner, workers, intent queue, evidence-bound findings
 - Chat tier: ask questions, run tools, operator approval for anything risky
 - Local web console (binds to `127.0.0.1` only): live scan view, evidence drawer, browser live view, reports in HTML / JSON / Markdown / SARIF
 - Rate-limiting and pacing options to keep authorized scans low-noise
@@ -29,7 +29,9 @@ By downloading, building, or running ZERQON you accept every term above.
 
 ## Quick start
 
-Requires [Go 1.27+](https://go.dev/dl/) and Node.js/npm (once, to build the console UI). Chrome or Edge is needed for the browser modules.
+Requires [Go 1.27.3+](https://go.dev/dl/) and Node.js/npm (once, to build the console UI). Chrome or Edge is needed only for the browser-based modules.
+
+ZERQON uses PostgreSQL as its default store. Start it with Docker Compose (`docker compose up -d postgres`) or point the `ZERQON_PG_*` variables at your own instance. `ZERQON_DB=sqlite` is the local-file escape hatch.
 
 ```bash
 git clone https://github.com/IloveSinigang666/zerqon.git
@@ -41,12 +43,15 @@ go build -o dist/zerqon.exe ./cmd/zerqon
 Run it:
 
 ```bash
+dist/zerqon.exe doctor                                    # environment check
 dist/zerqon.exe scan https://target.example --mode safe   # CLI scan
-dist/zerqon.exe scan https://target.example --engine v2   # autonomous campaign
-dist/zerqon.exe web                                       # web console (http://127.0.0.1:8080)
+dist/zerqon.exe scan https://target.example --engine v2   # autonomous campaign (needs PostgreSQL)
+dist/zerqon.exe web                                       # web console (prints URL + token)
 dist/zerqon.exe console                                   # terminal UI
 dist/zerqon.exe roast https://target.example              # full pipeline
 ```
+
+The console binds to `127.0.0.1` and picks a free port by default. Pin it with `--addr 127.0.0.1:8787`, or use `--pg-auto` to let it start the bundled PostgreSQL container.
 
 ## Windows install (short version)
 
@@ -60,7 +65,7 @@ go build -o dist\zerqon.exe .\cmd\zerqon
 .\dist\zerqon.exe web
 ```
 
-Open **http://127.0.0.1:8080**. If SmartScreen blocks the exe, it is unsigned: _More info_ → _Run anyway_ (or build it yourself, as above). If port 8080 is taken: `--addr 127.0.0.1:9000`.
+Open the URL the command prints. It binds to `127.0.0.1` on a free port and includes a per-launch token. If SmartScreen blocks the exe, it is unsigned: _More info_ → _Run anyway_ (or build it yourself, as above).
 
 ## Scan modes (CLI)
 
@@ -74,15 +79,15 @@ Each module declares its minimum mode; a mode runs everything at or below it.
 | `aggressive` | active + 9 checks: auth, auth matrix, browser rendering, DOM XSS, and more |
 | `roast` | aggressive, all at once |
 
-Pacing options (`--jitter`, `--rotate-ua`, `--proxy-pool`, `--auto-backoff`, `--tls-rotate`, and more) keep authorized scans low-noise. `--fail-on high --format sarif` turns a scan into a CI quality gate.
+Pacing options (`--human-timing`, `--rotate-referer`, `--proxy-pool`, `--auto-backoff`, `--tls-rotate`, `--randomize-headers`, and more) keep authorized scans low-noise. `--waf-evasion` bundles the stealth preset. `--fail-on high --format sarif` turns a scan into a CI quality gate.
 
 ## Notes
 
 - Findings are _potential_ issues - verify before acting.
-- Scan data lives in the OS config dir (`%APPDATA%\zerqon\zerqon.db` on Windows).
+- **Storage:** PostgreSQL is the default system of record. `ZERQON_DB=sqlite` uses the legacy local file. An old SQLite database can be brought over with `zerqon migrate import`.
 - **Bring your own LLM:** ZERQON ships with no LLM provider, endpoint, model, or API key configured. To use the optional advisory AI, enter your own endpoint and model in the console under Settings → Local AI (or set `ZERQON_LLM_*` variables). The scanner and verification engine work without an LLM.
 - The Python v1 implementation is archived under `legacy/` for reference.
-- Docs: `docs/` (architecture, overview, provenance).
+- Docs: `docs/` (architecture, modules, safety, releasing, provenance).
 - `doctor` checks the environment; `--enforce-scope` confines probes to the declared target (+subdomains).
 
 ## License
