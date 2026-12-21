@@ -151,7 +151,7 @@ func printAnalyses(st *storage.Store, scanID string) error {
 
 func init() {
 	analyzeCmd.Flags().StringVar(&analyzeOpts.scanID, "scan-id", "", "stored scan to analyze")
-	analyzeCmd.Flags().BoolVar(&analyzeOpts.deep, "deep", false, "use the deep-review model (qwen3.5:9b) — slower, deliberate")
+	analyzeCmd.Flags().BoolVar(&analyzeOpts.deep, "deep", false, "use the configured deep-review model - slower, deliberate")
 	analyzeCmd.Flags().BoolVar(&analyzeOpts.force, "force", false, "re-analyze findings that already have an analysis")
 	analyzeCmd.Flags().BoolVar(&analyzeOpts.all, "all", false, "include vulnerable/filtered findings, not just suspected + inconclusive")
 	analyzeCmd.Flags().BoolVar(&analyzeOpts.plan, "plan", false, "also generate the advisory next-step plan (one model call)")

@@ -71,7 +71,7 @@ func (e *BadJSONError) Unwrap() error { return e.Err }
 // result as a Client.
 func New(c Config) (ChatClient, error) {
 	c.Normalize()
-	if err := c.Validate(); err != nil {
+	if err := c.ValidateForUse(); err != nil {
 		return nil, err
 	}
 	hc := &http.Client{Timeout: c.Timeout()}

@@ -107,7 +107,7 @@ func (s *Server) launchAnalysis(scanID string, body analyzeBody) (*analysisJob, 
 	features := resolveFeatures(cfg, body.Features)
 
 	cfg.Normalize()
-	if body.Deep {
+	if body.Deep && cfg.DeepModel != "" {
 		cfg.Model = cfg.DeepModel
 	}
 	client, err := llm.New(cfg)

@@ -2,11 +2,17 @@ package llm
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-func TestDefaultConfigIsOff(t *testing.T) {
+func validConfig() Config {
+	c := DefaultConfig()
+	c.BaseURL = "http://127.0.0.1:11434"
+	c.Model = "test-model"
+	return c
+}
+
+func TestDefaultConfigIsOffAndUnconfigured(t *testing.T) {
 	c := DefaultConfig()
 	if c.Enabled {
 		t.Fatal("default config must be disabled")
@@ -14,14 +20,56 @@ func TestDefaultConfigIsOff(t *testing.T) {
 	if !c.Redact {
 		t.Fatal("redaction must default to on")
 	}
-	if c.Provider != ProviderOllama || c.Model != DefaultModel {
-		t.Fatalf("unexpected defaults: %+v", c)
+	if c.Provider != ProviderOllama {
+		t.Fatalf("unexpected default provider: %+v", c)
+	}
+	if c.BaseURL != "" || c.Model != "" || c.DeepModel != "" || c.EmbedModel != "" {
+		t.Fatalf("defaults must not preconfigure an endpoint or model: %+v", c)
 	}
 	if !c.Features.Triage || c.Features.Scraper || c.Features.Report || c.Features.Plan {
 		t.Fatalf("only triage should default on: %+v", c.Features)
 	}
 	if err := c.Validate(); err != nil {
-		t.Fatalf("defaults must validate: %v", err)
+		t.Fatalf("blank disabled defaults must validate: %v", err)
+	}
+}
+
+func TestEnableRequiresOwnEndpointAndModel(t *testing.T) {
+	c := DefaultConfig()
+	c.Enabled = true
+	if err := c.Validate(); err == nil {
+		t.Fatal("enabling without an endpoint must fail")
+	}
+	c.BaseURL = "http://127.0.0.1:11434"
+	if err := c.Validate(); err == nil {
+		t.Fatal("enabling without a model must fail")
+	}
+	c.Model = "my-model"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("complete config should validate: %v", err)
+	}
+	c.Features.Embeddings = true
+	if err := c.Validate(); err == nil {
+		t.Fatal("enabling embeddings without an embedding model must fail")
+	}
+	c.EmbedModel = "my-embed-model"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("embeddings config with its own model should validate: %v", err)
+	}
+}
+
+func TestValidateForUseRequiresEndpointAndModelEvenWhenDisabled(t *testing.T) {
+	c := DefaultConfig()
+	if err := c.ValidateForUse(); err == nil {
+		t.Fatal("a blank config must not be usable as a client")
+	}
+	c.BaseURL = "http://127.0.0.1:11434"
+	if err := c.ValidateForUse(); err == nil {
+		t.Fatal("a config without a model must not be usable as a client")
+	}
+	c.Model = "my-model"
+	if err := c.ValidateForUse(); err != nil {
+		t.Fatalf("complete disabled config should be testable: %v", err)
 	}
 }
 
@@ -30,16 +78,18 @@ func TestLoadMissingFileReturnsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("missing file must not error: %v", err)
 	}
-	if c.Enabled {
-		t.Fatal("missing file must stay disabled")
+	if c.Enabled || c.BaseURL != "" || c.Model != "" {
+		t.Fatalf("missing file must leave the install unconfigured: %+v", c)
 	}
 }
 
 func TestSaveLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "llm.json")
-	want := DefaultConfig()
+	want := validConfig()
 	want.Enabled = true
-	want.Model = "qwen3.5:9b"
+	want.Model = "my-model"
+	want.DeepModel = "my-deep-model"
+	want.EmbedModel = "my-embed-model"
 	want.Features.Report = true
 	if err := SaveFile(path, want); err != nil {
 		t.Fatalf("save: %v", err)
@@ -48,13 +98,14 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if !got.Enabled || got.Model != want.Model || !got.Features.Report {
+	if !got.Enabled || got.Model != want.Model || got.DeepModel != want.DeepModel ||
+		got.EmbedModel != want.EmbedModel || !got.Features.Report {
 		t.Fatalf("round trip lost fields: %+v", got)
 	}
 }
 
 func TestValidateRejectsRemoteByDefault(t *testing.T) {
-	c := DefaultConfig()
+	c := validConfig()
 	c.BaseURL = "http://192.168.1.10:11434"
 	if err := c.Validate(); err == nil {
 		t.Fatal("remote endpoint must be rejected without allow_remote")
@@ -71,7 +122,7 @@ func TestValidateAcceptsLoopbackVariants(t *testing.T) {
 		"http://localhost:11434",
 		"http://[::1]:11434",
 	} {
-		c := DefaultConfig()
+		c := validConfig()
 		c.BaseURL = base
 		if err := c.Validate(); err != nil {
 			t.Fatalf("%s should validate: %v", base, err)
@@ -92,7 +143,8 @@ func TestValidateRejectsBadValues(t *testing.T) {
 		func(c *Config) { c.BudgetTokens = -1 },
 	}
 	for i, mutate := range cases {
-		c := DefaultConfig()
+		c := validConfig()
+		c.Enabled = true
 		mutate(&c)
 		if err := c.Validate(); err == nil {
 			t.Fatalf("case %d should fail validation: %+v", i, c)
@@ -100,11 +152,11 @@ func TestValidateRejectsBadValues(t *testing.T) {
 	}
 }
 
-func TestNormalizeFillsBlanksWithoutEnabling(t *testing.T) {
+func TestNormalizeKeepsBlankModelFieldsAndDoesNotEnable(t *testing.T) {
 	c := Config{Enabled: false}
 	c.Normalize()
-	if c.Provider != DefaultProvider || c.BaseURL != DefaultBaseURL || c.Model != DefaultModel {
-		t.Fatalf("normalize did not fill defaults: %+v", c)
+	if c.Provider != DefaultProvider || c.BaseURL != "" || c.Model != "" || c.DeepModel != "" || c.EmbedModel != "" {
+		t.Fatalf("normalize must not invent an endpoint or models: %+v", c)
 	}
 	if c.Enabled {
 		t.Fatal("normalize must never enable")
@@ -112,16 +164,19 @@ func TestNormalizeFillsBlanksWithoutEnabling(t *testing.T) {
 	if c.Timeout() <= 0 {
 		t.Fatal("timeout must be positive")
 	}
+	if c.TimeoutSec != DefaultTimeoutSec || c.MaxTokens != DefaultMaxTokens || c.BudgetTokens != DefaultBudget {
+		t.Fatalf("optional limits should still default: %+v", c)
+	}
 }
 
 func TestApplyEnvOverlay(t *testing.T) {
 	t.Setenv("ZERQON_LLM_ENABLED", "true")
 	t.Setenv("ZERQON_LLM_URL", "http://127.0.0.1:9999/")
-	t.Setenv("ZERQON_LLM_MODEL", "granite4.2:3b")
+	t.Setenv("ZERQON_LLM_MODEL", "my-model")
 	t.Setenv("ZERQON_LLM_PROVIDER", "openai")
 	c := DefaultConfig()
 	c.ApplyEnv()
-	if !c.Enabled || c.BaseURL != "http://127.0.0.1:9999" || c.Model != "granite4.2:3b" || c.Provider != ProviderOpenAI {
+	if !c.Enabled || c.BaseURL != "http://127.0.0.1:9999" || c.Model != "my-model" || c.Provider != ProviderOpenAI {
 		t.Fatalf("env overlay not applied: %+v", c)
 	}
 }
@@ -138,8 +193,5 @@ func TestEnabledFor(t *testing.T) {
 	}
 	if c.EnabledFor("plan") || c.EnabledFor("nonsense") {
 		t.Fatal("unexpected feature enabled")
-	}
-	if !strings.Contains(DefaultModel, "4b") {
-		t.Fatalf("default model should be the 4B tag, got %q", DefaultModel)
 	}
 }

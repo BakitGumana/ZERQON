@@ -103,8 +103,8 @@ export function LLMScreen() {
     }
   };
 
-  // One click from an installed tag to a prefilled ollama profile: the tag
-  // (both ablations included) already runs, it just needs to join the chain.
+  // One click from an installed tag to a prefilled ollama profile for the
+  // model installed on the operator's own endpoint.
   const startFrom = (tag: string) => {
     const base = tag.includes("/") ? tag.slice(tag.lastIndexOf("/") + 1) : tag;
     const taken = new Set((profiles ?? []).map((p) => p.name));
@@ -137,6 +137,7 @@ export function LLMScreen() {
           <p className="muted small">
             The provider chain every engine agent calls. Lower priority runs first; on failure the next
             profile takes over (A/B rotation spreads workers). Keys are sealed at rest - only a hint is shown.
+            ZERQON ships with no profiles, providers, models or API keys; add your own below.
           </p>
         </div>
         <div className="row-actions">
@@ -160,7 +161,7 @@ export function LLMScreen() {
               </select>
             </label>
             <label className="muted small">base url
-              <input className="mono" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder="https://api.anthropic.com" style={{ width: "100%" }} />
+              <input className="mono" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder="https://your-provider.example/v1" style={{ width: "100%" }} />
             </label>
             <label className="muted small">model
               <input className="mono" list="zerqon-profile-models" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} style={{ width: "100%" }} />
@@ -189,7 +190,11 @@ export function LLMScreen() {
       {profiles === null && <p className="muted small">loading…</p>}
       {profiles !== null && profiles.length === 0 && (
         <div className="panel">
-          <p className="muted small">No profiles yet - add one above. The v1 advisory AI (Settings → Local AI) is independent and keeps working.</p>
+          <p className="muted small">
+            No profiles yet - add your own provider above. ZERQON ships with no LLM provider,
+            model or API key configured. The v1 advisory AI (Settings → Local AI) is
+            independent and also requires your own endpoint and model.
+          </p>
         </div>
       )}
 

@@ -98,7 +98,7 @@ func (s *Server) postLLMTest(w http.ResponseWriter, r *http.Request) {
 		cfg.TimeoutSec = body.TimeoutSec
 	}
 	cfg.Normalize()
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.ValidateForUse(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

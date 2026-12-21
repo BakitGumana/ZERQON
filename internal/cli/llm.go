@@ -62,7 +62,7 @@ func runLLMTest(cmd *cobra.Command, _ []string) error {
 	start := time.Now()
 	if err := client.Health(ctx); err != nil {
 		fmt.Printf("health ......... FAIL (%v)\n", err)
-		fmt.Println("hint ........... is Ollama running? try `ollama serve` or start the desktop app")
+		fmt.Println("hint ........... is your endpoint running? For Ollama try `ollama serve` or start the desktop app")
 		return nil
 	}
 	fmt.Printf("health ......... ok (%s)\n", time.Since(start).Round(time.Millisecond))
@@ -116,7 +116,7 @@ func runLLMModels(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if len(tags) == 0 {
-		fmt.Println("no models installed — run `ollama pull qwen3.5:4b`")
+		fmt.Println("no models installed yet - pull a model on your endpoint (for Ollama: `ollama pull <model>`)")
 		return nil
 	}
 	for _, tag := range tags {

@@ -25,13 +25,10 @@ const (
 	ProviderOpenAI = "openai"
 )
 
-// Defaults used when llm.json is absent or a field is left empty.
+// Defaults for optional limits. Endpoint and model are intentionally blank:
+// the operator supplies their own local or hosted model before enabling AI.
 const (
 	DefaultProvider   = ProviderOllama
-	DefaultBaseURL    = "http://127.0.0.1:11434"
-	DefaultModel      = "qwen3.5:4b"
-	DefaultDeepModel  = "qwen3.5:9b"
-	DefaultEmbedModel = "embeddinggemma"
 	DefaultTimeoutSec = 60
 	DefaultMaxTokens  = 512
 	DefaultBudget     = 200000
@@ -91,14 +88,13 @@ type Config struct {
 	Features     Features `json:"features"`
 }
 
-// DefaultConfig returns the conservative, off-by-default configuration.
+// DefaultConfig returns the conservative, off-by-default configuration. It
+// deliberately carries no endpoint, model, deep model or embedding model so a
+// fresh install cannot call an LLM until the operator configures their own.
 func DefaultConfig() Config {
 	return Config{
 		Enabled:      false,
 		Provider:     DefaultProvider,
-		BaseURL:      DefaultBaseURL,
-		Model:        DefaultModel,
-		DeepModel:    DefaultDeepModel,
 		TimeoutSec:   DefaultTimeoutSec,
 		MaxTokens:    DefaultMaxTokens,
 		BudgetTokens: DefaultBudget,
@@ -178,29 +174,18 @@ func SaveFile(path string, c Config) error {
 	return nil
 }
 
-// Normalize fills empty fields with defaults and trims whitespace. It never
-// enables anything: Enabled stays exactly as loaded.
+// Normalize trims whitespace and fills optional limits. It never enables
+// anything (Enabled stays exactly as loaded) and never invents an endpoint or
+// model: those must come from the operator's config or the environment.
 func (c *Config) Normalize() {
 	c.Provider = strings.ToLower(strings.TrimSpace(c.Provider))
 	if c.Provider == "" {
 		c.Provider = DefaultProvider
 	}
 	c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	if c.BaseURL == "" {
-		c.BaseURL = DefaultBaseURL
-	}
 	c.Model = strings.TrimSpace(c.Model)
-	if c.Model == "" {
-		c.Model = DefaultModel
-	}
 	c.DeepModel = strings.TrimSpace(c.DeepModel)
-	if c.DeepModel == "" {
-		c.DeepModel = DefaultDeepModel
-	}
 	c.EmbedModel = strings.TrimSpace(c.EmbedModel)
-	if c.EmbedModel == "" {
-		c.EmbedModel = DefaultEmbedModel
-	}
 	if c.TimeoutSec == 0 {
 		c.TimeoutSec = DefaultTimeoutSec
 	}
@@ -226,25 +211,38 @@ func (c Config) EnabledFor(feature string) bool {
 }
 
 // Validate rejects unsafe or nonsensical settings. A non-loopback endpoint
-// requires AllowRemote to be explicitly true.
+// requires AllowRemote to be explicitly true. A disabled config may be blank
+// (fresh install); enabling it requires the operator's own endpoint and model.
 func (c Config) Validate() error {
 	switch c.Provider {
 	case ProviderOllama, ProviderOpenAI:
 	default:
 		return fmt.Errorf("llm: unknown provider %q (want ollama or openai)", c.Provider)
 	}
-	u, err := url.Parse(c.BaseURL)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return fmt.Errorf("llm: base_url %q is not a valid URL", c.BaseURL)
+	base := strings.TrimSpace(c.BaseURL)
+	if base != "" {
+		u, err := url.Parse(base)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return fmt.Errorf("llm: base_url %q is not a valid URL", c.BaseURL)
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return fmt.Errorf("llm: base_url scheme must be http or https")
+		}
+		if !c.AllowRemote && !isLoopback(u.Hostname()) {
+			return fmt.Errorf("llm: base_url %q is not loopback (set allow_remote to use a remote endpoint)", c.BaseURL)
+		}
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("llm: base_url scheme must be http or https")
-	}
-	if !c.AllowRemote && !isLoopback(u.Hostname()) {
-		return fmt.Errorf("llm: base_url %q is not loopback (set allow_remote to use a remote endpoint)", c.BaseURL)
-	}
-	if strings.TrimSpace(c.Model) == "" {
-		return fmt.Errorf("llm: model is required")
+	model := strings.TrimSpace(c.Model)
+	if c.Enabled {
+		if base == "" {
+			return fmt.Errorf("llm: base_url is required")
+		}
+		if model == "" {
+			return fmt.Errorf("llm: model is required")
+		}
+		if c.Features.Embeddings && strings.TrimSpace(c.EmbedModel) == "" {
+			return fmt.Errorf("llm: embed_model is required when semantic page index is enabled")
+		}
 	}
 	if c.TimeoutSec < 5 || c.TimeoutSec > 300 {
 		return fmt.Errorf("llm: timeout_seconds must be 5..300")
@@ -254,6 +252,22 @@ func (c Config) Validate() error {
 	}
 	if c.BudgetTokens < 0 {
 		return fmt.Errorf("llm: budget_tokens_per_scan must be >= 0")
+	}
+	return nil
+}
+
+// ValidateForUse requires a complete endpoint and model before building a
+// client, even when the persisted config is disabled (Test connection and
+// explicit CLI probes run against a disabled config).
+func (c Config) ValidateForUse() error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.BaseURL) == "" {
+		return fmt.Errorf("llm: base_url is required")
+	}
+	if strings.TrimSpace(c.Model) == "" {
+		return fmt.Errorf("llm: model is required")
 	}
 	return nil
 }

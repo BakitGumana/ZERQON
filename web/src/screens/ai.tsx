@@ -74,14 +74,16 @@ export function AIScreen(props: {
   const [agentPending, setAgentPending] = useState<AgentPendingProbe | null>(null);
 
   // Which models the passes actually run, so these blurbs cannot drift from
-  // Settings → Local AI (they hardcoded qwen3.5:4b / :9b before).
+  // Settings → Local AI. Empty until the operator configures their own model.
   const [models, setModels] = useState<{ fast: string; deep: string } | null>(null);
   useEffect(() => {
     let alive = true;
     api.llmConfig()
       .then((r) => {
         if (!alive) return;
-        setModels({ fast: r.config.model, deep: r.config.deep_review_model || r.config.model });
+        const fast = r.config.model.trim();
+        if (!fast) return;
+        setModels({ fast, deep: r.config.deep_review_model?.trim() || fast });
       })
       .catch(() => { /* generic wording stands in */ });
     return () => { alive = false; };

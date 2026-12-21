@@ -80,6 +80,7 @@ Pacing options (`--jitter`, `--rotate-ua`, `--proxy-pool`, `--auto-backoff`, `--
 
 - Findings are _potential_ issues - verify before acting.
 - Scan data lives in the OS config dir (`%APPDATA%\zerqon\zerqon.db` on Windows).
+- **Bring your own LLM:** ZERQON ships with no LLM provider, endpoint, model, or API key configured. To use the optional advisory AI, enter your own endpoint and model in the console under Settings → Local AI (or set `ZERQON_LLM_*` variables). The scanner and verification engine work without an LLM.
 - The Python v1 implementation is archived under `legacy/` for reference.
 - Docs: `docs/` (architecture, overview, provenance).
 - `doctor` checks the environment; `--enforce-scope` confines probes to the declared target (+subdomains).

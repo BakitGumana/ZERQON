@@ -22,6 +22,7 @@ func openAIConfig(base string) Config {
 	c := DefaultConfig()
 	c.Provider = ProviderOpenAI
 	c.BaseURL = base
+	c.Model = "test-model"
 	return c
 }
 
@@ -233,8 +234,8 @@ func TestOllamaChatToolCall(t *testing.T) {
 						},
 					}},
 				},
-				"done":        true,
-				"done_reason": "stop",
+				"done":              true,
+				"done_reason":       "stop",
 				"prompt_eval_count": 30,
 				"eval_count":        6,
 			})

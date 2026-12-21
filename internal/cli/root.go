@@ -153,7 +153,7 @@ func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().BoolVar(&opts.noLLM, "no-llm", false, "force local AI off for this scan, overriding any config/env default")
 	cmd.Flags().BoolVar(&opts.llmDeep, "llm-deep", false, "use the deep-review model (slower; suspected + inconclusive only)")
 	cmd.Flags().StringVar(&opts.llmURL, "llm-url", "", "local model endpoint override (e.g. http://127.0.0.1:11434)")
-	cmd.Flags().StringVar(&opts.llmModel, "llm-model", "", "model tag override (e.g. qwen3.5:4b)")
+	cmd.Flags().StringVar(&opts.llmModel, "llm-model", "", "override the configured model tag")
 	cmd.Flags().StringVar(&opts.llmFeatures, "llm-features", "", "comma list of analysis passes (triage,report,plan,scraper)")
 	cmd.Flags().IntVar(&opts.llmTimeout, "llm-timeout", 0, "per-finding analysis timeout in seconds")
 	cmd.Flags().IntVar(&opts.llmBudget, "llm-budget", 0, "token budget for the whole scan's analysis")

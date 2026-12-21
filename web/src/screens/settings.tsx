@@ -604,19 +604,8 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
 
 /* ---------- local AI (advisory only, off by default) ---------- */
 
-// Suggestions that exist even before the endpoint answers. GET /api/llm/models
-// is merged on top, so every tag pulled into Ollama is one click away without
-// touching this array. The abliterated qwen3.5 builds are listed explicitly
-// because they are what this operator runs; any other tag stays typeable.
-const BUILTIN_MODELS = [
-  "qwen3.5:4b",
-  "qwen3.5:9b",
-  "huihui_ai/qwen3.5-abliterated:4b",
-  "huihui_ai/qwen3.5-abliterated:9b",
-  "granite4.2:3b",
-  "lfm2.5:8b",
-];
-const BUILTIN_EMBED = ["embeddinggemma", "nomic-embed-text"];
+// Model suggestions come only from the operator's own endpoint
+// (GET /api/llm/models); ZERQON ships with no built-in model list.
 
 // Ollama reports "name:latest" for an untagged pull, so the bare name and the
 // ":latest" tag are the same model - never warn "not installed" about a pull
@@ -631,17 +620,6 @@ function sameModel(a: string, b: string) {
 // model that only produces vectors.
 function isEmbedModel(tag: string) {
   return /embed/i.test(tag);
-}
-
-function mergeModels(installed: string[], extra: string[]) {
-  const seen: string[] = [];
-  return [...installed, ...extra].filter((m) => {
-    const tag = m.trim();
-    // "embeddinggemma" and "embeddinggemma:latest" are one choice, not two.
-    if (!tag || seen.some((s) => sameModel(s, tag))) return false;
-    seen.push(tag);
-    return true;
-  });
 }
 
 // Clickable installed models under a field: one click fills the exact tag.
@@ -689,15 +667,18 @@ function LocalAITab() {
     }
   }, []);
 
-  useEffect(() => { void loadModels(); }, [loadModels]);
-
   useEffect(() => {
     let alive = true;
     api.llmConfig()
-      .then((r) => { if (!alive) return; setCfg(r.config); setPath(r.path); })
+      .then((r) => {
+        if (!alive) return;
+        setCfg(r.config);
+        setPath(r.path);
+        if (r.config.base_url.trim() && r.config.model.trim()) void loadModels();
+      })
       .catch((e) => { if (alive) setLoadErr(String(e)); });
     return () => { alive = false; };
-  }, []);
+  }, [loadModels]);
 
   if (loadErr) {
     return (
@@ -729,7 +710,12 @@ function LocalAITab() {
       setPath(r.path);
       setDirty(false);
       setSaveMsg("saved");
-      void loadModels(); // the endpoint may have been edited in this same form
+      if (r.config.base_url.trim() && r.config.model.trim()) {
+        void loadModels(); // the endpoint may have been edited in this same form
+      } else {
+        setInstalled(null);
+        setModelsErr("");
+      }
     } catch (e) {
       setSaveMsg(String(e));
     } finally {
@@ -760,16 +746,11 @@ function LocalAITab() {
 
   const dot = !cfg.enabled ? "off" : test?.ok ? "ok" : "idle";
   const dotLabel = !cfg.enabled ? "off" : test?.ok ? "connected" : "not tested";
+  const hasSetup = cfg.base_url.trim() !== "" && cfg.model.trim() !== "";
 
   // Everything the endpoint reports, split by what it can be used for.
   const installedChat = (installed ?? []).filter((m) => !isEmbedModel(m));
   const installedEmbed = (installed ?? []).filter(isEmbedModel);
-  const chatList = mergeModels(installedChat, BUILTIN_MODELS);
-  const embedList = mergeModels(installedEmbed, BUILTIN_EMBED);
-  // With no endpoint answer yet, still offer the known tags instead of an
-  // empty row - a pull that finished after page load is one Test away.
-  const chatPicks = installedChat.length > 0 ? installedChat : BUILTIN_MODELS;
-  const embedPicks = installedEmbed.length > 0 ? installedEmbed : BUILTIN_EMBED;
   const missing = (tag?: string) =>
     cfg.provider === "ollama" && !!tag && (installed?.length ?? 0) > 0 &&
     !(installed ?? []).some((m) => sameModel(m, tag));
@@ -781,7 +762,13 @@ function LocalAITab() {
           label="Enable local AI"
           desc="Off by default. Advisory only - the engine still decides every verdict."
           checked={cfg.enabled}
-          onChange={(v) => patch({ enabled: v })}
+          onChange={(v) => {
+            if (v && !hasSetup) {
+              setSaveMsg("Enter your own endpoint and model below, save, then enable local AI.");
+              return;
+            }
+            patch({ enabled: v });
+          }}
         />
         <div className="mono small" style={{ margin: "6px 0 14px" }}>
           <span
@@ -792,10 +779,16 @@ function LocalAITab() {
           />
           {dotLabel}
         </div>
+        {!hasSetup && (
+          <p className="muted small" style={{ margin: "0 0 12px" }}>
+            No LLM configured. ZERQON ships with no provider, endpoint, model, or API key -
+            enter your own below, save, then enable local AI.
+          </p>
+        )}
 
         <label className="set-card-label">
           Endpoint (Ollama or OpenAI-compatible)
-          <input type="text" placeholder="http://127.0.0.1:11434" value={cfg.base_url}
+          <input type="text" placeholder="example: http://127.0.0.1:11434" value={cfg.base_url}
             onChange={(e) => patch({ base_url: e.target.value })} />
         </label>
         <label className="set-card-label">
@@ -808,51 +801,53 @@ function LocalAITab() {
         </label>
         <label className="set-card-label">
           Model (triage and the other advisory passes)
-          <input type="text" list="zerqon-llm-models" placeholder="qwen3.5:4b" value={cfg.model}
+          <input type="text" list="zerqon-llm-models" placeholder="tag from your endpoint" value={cfg.model}
             onChange={(e) => patch({ model: e.target.value })} />
         </label>
-        <ModelPicks models={chatPicks} value={cfg.model} onPick={(m) => patch({ model: m })} />
+        <ModelPicks models={installedChat} value={cfg.model} onPick={(m) => patch({ model: m })} />
         {missing(cfg.model) && (
           <p className="muted small model-miss">Not in this endpoint's model list yet - pull it, or Test connection to confirm the tag.</p>
         )}
 
         <label className="set-card-label">
           Deep review model (manual, batch only)
-          <input type="text" list="zerqon-llm-models" placeholder="qwen3.5:9b" value={cfg.deep_review_model ?? ""}
+          <input type="text" list="zerqon-llm-models" placeholder="optional - uses main model if empty" value={cfg.deep_review_model ?? ""}
             onChange={(e) => patch({ deep_review_model: e.target.value })} />
         </label>
-        <ModelPicks models={chatPicks} value={cfg.deep_review_model ?? ""} onPick={(m) => patch({ deep_review_model: m })} />
+        <ModelPicks models={installedChat} value={cfg.deep_review_model ?? ""} onPick={(m) => patch({ deep_review_model: m })} />
         {missing(cfg.deep_review_model) && (
           <p className="muted small model-miss">Not in this endpoint's model list yet - pull it, or Test connection to confirm the tag.</p>
         )}
 
         <label className="set-card-label">
           Embedding model (semantic page index)
-          <input type="text" list="zerqon-llm-embed" placeholder="embeddinggemma" value={cfg.embed_model ?? ""}
+          <input type="text" list="zerqon-llm-embed" placeholder="embedding model tag" value={cfg.embed_model ?? ""}
             onChange={(e) => patch({ embed_model: e.target.value })} />
         </label>
-        <ModelPicks models={embedPicks} value={cfg.embed_model ?? ""} onPick={(m) => patch({ embed_model: m })} />
+        <ModelPicks models={installedEmbed} value={cfg.embed_model ?? ""} onPick={(m) => patch({ embed_model: m })} />
         {missing(cfg.embed_model) && (
           <p className="muted small model-miss">Not in this endpoint's model list yet - pull it, or Test connection to confirm the tag.</p>
         )}
 
         <datalist id="zerqon-llm-models">
-          {chatList.map((m) => <option key={m} value={m} />)}
+          {installedChat.map((m) => <option key={m} value={m} />)}
         </datalist>
         <datalist id="zerqon-llm-embed">
-          {embedList.map((m) => <option key={m} value={m} />)}
+          {installedEmbed.map((m) => <option key={m} value={m} />)}
         </datalist>
 
         <p className="muted small">
-          {modelsErr
-            ? `Could not list the models installed on this endpoint (${modelsErr}). Start Ollama, or type a tag anyway - Test connection verifies it.`
-            : installed === null
-              ? "Reading the models installed on this endpoint…"
-              : `${installed.length} model${installed.length === 1 ? "" : "s"} installed on ${cfg.base_url}. Click one to use it, or type any tag.`}
+          {!hasSetup
+            ? "Enter and save your own endpoint and model to list the models installed on it."
+            : modelsErr
+              ? `Could not list the models installed on this endpoint (${modelsErr}). Start it, or type a tag anyway - Test connection verifies it.`
+              : installed === null
+                ? (dirty ? "Save to list the models installed on this endpoint." : "Reading the models installed on this endpoint…")
+                : `${installed.length} model${installed.length === 1 ? "" : "s"} installed on ${cfg.base_url}. Click one to use it, or type any tag.`}
         </p>
         <p className="muted small">
-          Two passes, two budgets: a 4B build fits fully in 6 GB of VRAM and stays responsive for triage;
-          a 9B is worth it for the deliberate deep-review pass, when nothing else wants the GPU.
+          Use tags installed on your own endpoint. Smaller models are faster for triage; a larger
+          deep-review model is optional and falls back to the main model when left blank.
         </p>
       </Card>
 
@@ -873,7 +868,7 @@ function LocalAITab() {
         />
         <Switch
           label="Semantic page index"
-          desc="Embed scraped pages so you can search a large dump by meaning (needs the embeddinggemma model)."
+          desc="Embed scraped pages so you can search a large dump by meaning (requires the embedding model above)."
           checked={cfg.features.embeddings}
           onChange={(v) => patchFeature("embeddings", v)}
           dimmed={!cfg.enabled}
@@ -950,7 +945,7 @@ function LocalAITab() {
 
       <Card title="Connection">
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-          <button className="btn-primary" disabled={testing}
+          <button className="btn-primary" disabled={testing || !hasSetup}
             onClick={() => void runTest()}>
             {testing ? "testing…" : "Test connection"}
           </button>
@@ -976,6 +971,7 @@ function LocalAITab() {
         <p className="muted small" style={{ marginTop: 10 }}>
           Stored server-side at <span className="mono">{path || "%APPDATA%\\zerqon\\llm.json"}</span> so the
           CLI and console share one setting. Nothing is sent until a scan or a button asks for analysis.
+          ZERQON ships with no provider, endpoint, model or API key configured; use your own.
         </p>
       </Card>
     </div>

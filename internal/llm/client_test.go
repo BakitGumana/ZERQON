@@ -44,7 +44,7 @@ func fakeOllama(t *testing.T, chatReply string) *httptest.Server {
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Errorf("decode embed request: %v", err)
 			}
-			if req.Model != "embeddinggemma" {
+			if req.Model != "test-embed-model" {
 				t.Errorf("embed model: got %q", req.Model)
 			}
 			vecs := make([][]float32, len(req.Input))
@@ -61,6 +61,9 @@ func fakeOllama(t *testing.T, chatReply string) *httptest.Server {
 func testConfig(base string) Config {
 	c := DefaultConfig()
 	c.BaseURL = base
+	c.Model = "test-model"
+	c.DeepModel = "test-deep-model"
+	c.EmbedModel = "test-embed-model"
 	return c
 }
 
@@ -165,10 +168,20 @@ func TestOllamaEmbed(t *testing.T) {
 }
 
 func TestNewRejectsRemoteWithoutOptIn(t *testing.T) {
-	c := DefaultConfig()
-	c.BaseURL = "http://10.0.0.5:11434"
+	c := testConfig("http://10.0.0.5:11434")
 	if _, err := New(c); err == nil {
 		t.Fatal("remote endpoint must be rejected")
+	}
+}
+
+func TestNewRejectsBlankSetup(t *testing.T) {
+	if _, err := New(DefaultConfig()); err == nil {
+		t.Fatal("blank config must not build a client")
+	}
+	c := DefaultConfig()
+	c.BaseURL = "http://127.0.0.1:11434"
+	if _, err := New(c); err == nil {
+		t.Fatal("config without a model must not build a client")
 	}
 }
 
@@ -202,6 +215,7 @@ func TestOpenAIClientRoundTrip(t *testing.T) {
 	c := DefaultConfig()
 	c.Provider = ProviderOpenAI
 	c.BaseURL = srv.URL
+	c.Model = "test-model"
 	client, err := New(c)
 	if err != nil {
 		t.Fatalf("new: %v", err)

@@ -63,15 +63,10 @@ const coverage: GraphCoverage = {
   counts: { tested: 2, untested: 1, out_of_scope: 1 },
 };
 
-const llm: LLMProfile[] = [
-  { id: "lp-1", name: "primary", format: "anthropic", base_url: "https://api.anthropic.com", model: "claude-opus-4-8", priority: 1, active: true, key_hint: "••••4242", created_at: ago(300) },
-  { id: "lp-2", name: "failover", format: "openai", base_url: "https://api.deepseek.com", model: "deepseek-v4-flash", priority: 2, active: false, key_hint: "••••9911", created_at: ago(300) },
-];
-
-const usage: LLMUsageRow[] = [
-  { id: 1, profile_id: "lp-1", role: "worker", model: "claude-opus-4-8", tokens_in: 41230, tokens_out: 8810, cache_read: 0, at: ago(12) },
-  { id: 2, profile_id: "lp-1", role: "planner", model: "claude-opus-4-8", tokens_in: 9840, tokens_out: 1240, cache_read: 0, at: ago(15) },
-];
+// Offline demo starts with no preconfigured providers or keys: the LLM screen
+// should show its empty state so the preview never suggests a bundled setup.
+const llm: LLMProfile[] = [];
+const usage: LLMUsageRow[] = [];
 
 const registry: AgentRegistry = {
   agents: [
