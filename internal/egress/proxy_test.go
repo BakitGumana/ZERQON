@@ -51,6 +51,7 @@ func TestConnectTunnelAllowlistAndPinning(t *testing.T) {
 	bareHost, _, _ := net.SplitHostPort(host)
 
 	p := NewProxy([]string{bareHost})
+	p.Never = &NeverList{} // empty list: the test origin listens on loopback; production never dials it
 	// Pin the resolver to exactly the loopback address the test server holds.
 	p.Resolver = func(ctx context.Context, host string) ([]net.IP, error) {
 		ip, _, err := net.SplitHostPort(host)
@@ -97,6 +98,7 @@ func TestDNSPinningRejectsRebinding(t *testing.T) {
 	// the pinned set. A connection whose remote is outside the set is a
 	// pinning violation and must be cut.
 	p := NewProxy([]string{"rebind.test"})
+	p.Never = &NeverList{} // empty list: loopback test origin
 	pinned := []net.IP{net.ParseIP("127.0.0.1")}
 	p.Resolver = func(ctx context.Context, host string) ([]net.IP, error) { return pinned, nil }
 
@@ -109,6 +111,7 @@ func TestDNSPinningRejectsRebinding(t *testing.T) {
 	// A resolver that later returns a DIFFERENT address is ignored: the pin
 	// is sticky for the process lifetime of the proxy.
 	p2 := NewProxy([]string{"rebind2.test"})
+	p2.Never = &NeverList{} // empty list: loopback test origin
 	first := true
 	p2.Resolver = func(ctx context.Context, host string) ([]net.IP, error) {
 		if first {
@@ -136,6 +139,7 @@ func TestPlainHTTPThroughProxy(t *testing.T) {
 
 	originBare, _, _ := net.SplitHostPort(originURL.Host)
 	p := NewProxy([]string{originBare})
+	p.Never = &NeverList{} // empty list: the test origin listens on loopback
 	p.Resolver = func(ctx context.Context, host string) ([]net.IP, error) {
 		ip, _, _ := net.SplitHostPort(originURL.Host)
 		return []net.IP{net.ParseIP(ip)}, nil

@@ -11,7 +11,9 @@ package egress
 // tool that ignores HTTP_PROXY has nothing to ignore it with.
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,6 +29,7 @@ import (
 const (
 	DefaultImage    = "zerqon-egress-proxy:dev"
 	defaultPort     = "8790"
+	defaultSocksPort = "8791"
 	networkPrefix   = "zerqon-task-"
 	proxyPrefix     = "zerqon-egress-"
 	containerPrefix = "zerqon"
@@ -74,7 +77,8 @@ type Task struct {
 	ID      string
 	Network string // docker network name
 	Proxy   string // sidecar container name
-	Addr    string // worker-visible proxy URL
+	Addr    string // worker-visible HTTP proxy URL
+	Socks   string // worker-visible SOCKS5 URL (same policy, second port)
 	audit   *Audit
 	mgr     *Manager
 }
@@ -161,6 +165,19 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 		auditMount = filepath.ToSlash(abs)
 	}
 
+	// The never-seed: every docker subnet and gateway this proxy could
+	// otherwise reach — its own task network, the default bridge, and any
+	// other user-defined network on the host. The proxy refuses these
+	// addresses even when a hostname in scope resolves to them, so a
+	// worker can never walk from an allowed hostname onto the operator's
+	// container infrastructure or the host itself.
+	never := m.discoverNeverCIDRs(ctx, runner, network)
+
+	// Operator scope CIDRs (opens the private ranges for lab targets) and
+	// deny rules ride the environment into the sidecar.
+	scope := splitCIDRs(os.Getenv("ZERQON_EGRESS_SCOPE_CIDRS"))
+	deny := splitEntries(os.Getenv("ZERQON_EGRESS_DENY"))
+
 	// A stale sidecar from a crashed run must not block the port binding.
 	_, _ = runner.Output(ctx, "rm", "-f", proxy)
 	if out, err := runner.Output(ctx, "run", "-d",
@@ -169,8 +186,12 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 		"--network", network,
 		"-v", auditMount+":/audit",
 		"-e", "ZERQON_EGRESS_ALLOW="+strings.Join(allowlist, ","),
+		"-e", "ZERQON_NEVER_CIDRS="+strings.Join(never, ","),
+		"-e", "ZERQON_SCOPE_CIDRS="+strings.Join(scope, ","),
+		"-e", "ZERQON_EGRESS_DENY="+strings.Join(deny, ","),
 		image,
 		"-addr", ":"+defaultPort,
+		"-socks", ":"+defaultSocksPort,
 		"-audit", "/audit/egress.jsonl",
 	); err != nil {
 		audit.Close()
@@ -212,6 +233,7 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 	t := &Task{
 		ID: taskID, Network: network, Proxy: proxy,
 		Addr:  "http://" + proxy + ":" + defaultPort,
+		Socks: "socks5://" + proxy + ":" + defaultSocksPort,
 		audit: audit, mgr: m,
 	}
 	m.mu.Lock()
@@ -313,6 +335,87 @@ func createNetwork(ctx context.Context, runner CLIRunner, network, taskID string
 		network)
 	return err
 }
+
+// discoverNeverCIDRs collects every docker subnet and gateway the proxy
+// could otherwise reach: the task's own network, the default bridge, and
+// every other user-defined network on the host. The proxy refuses these
+// addresses even when a hostname in scope resolves to them — a worker must
+// never be able to walk from an allowed hostname onto the operator's
+// container infrastructure or the host itself. Best effort: a network that
+// cannot be inspected is skipped (the proxy's builtin never-list still
+// covers loopback/link-local/private space).
+func (m *Manager) discoverNeverCIDRs(ctx context.Context, runner CLIRunner, taskNetwork string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(cidr string) {
+		if cidr == "" || seen[cidr] {
+			return
+		}
+		seen[cidr] = true
+		out = append(out, cidr)
+	}
+	for _, netName := range []string{taskNetwork, "bridge"} {
+		raw, err := runner.Output(ctx, "network", "inspect", netName,
+			"--format", "{{json .IPAM.Config}}")
+		if err != nil {
+			continue
+		}
+		for _, c := range parseIPAMConfig(raw) {
+			add(c.Subnet)
+			add(c.Gateway)
+		}
+	}
+	// Every other user-defined network: a cohabiting compose stack or a
+	// second console on the same daemon is infrastructure too.
+	if names, err := runner.Output(ctx, "network", "ls",
+		"--format", "{{.Name}}", "--filter", "type=custom"); err == nil {
+		for _, name := range strings.Fields(string(names)) {
+			if name == taskNetwork {
+				continue // already added
+			}
+			raw, err := runner.Output(ctx, "network", "inspect", name,
+				"--format", "{{json .IPAM.Config}}")
+			if err != nil {
+				continue
+			}
+			for _, c := range parseIPAMConfig(raw) {
+				add(c.Subnet)
+				add(c.Gateway)
+			}
+		}
+	}
+	return out
+}
+
+// ipamConfig is one entry of `docker network inspect` IPAM.Config.
+type ipamConfig struct {
+	Subnet  string `json:"Subnet"`
+	Gateway string `json:"Gateway"`
+}
+
+func parseIPAMConfig(raw []byte) []ipamConfig {
+	var cfgs []ipamConfig
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &cfgs); err != nil {
+		return nil
+	}
+	return cfgs
+}
+
+// splitCIDRs splits a comma-separated CIDR list, dropping empty entries.
+func splitCIDRs(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func splitEntries(s string) []string { return splitCIDRs(s) }
 
 func (t *Task) close(runner CLIRunner, removeNetwork bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

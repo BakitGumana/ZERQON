@@ -14,12 +14,14 @@ import (
 
 // AuditEntry is one egress decision.
 type AuditEntry struct {
-	TS     time.Time `json:"ts"`
-	Kind   string    `json:"kind"` // allow | deny | error
-	Host   string    `json:"host"`
-	Port   string    `json:"port,omitempty"`
-	IPs    []string  `json:"ips,omitempty"`
-	Detail string    `json:"detail,omitempty"`
+	TS       time.Time `json:"ts"`
+	Kind     string    `json:"kind"` // allow | deny | error
+	Host     string    `json:"host"`
+	Port     string    `json:"port,omitempty"`
+	IPs      []string  `json:"ips,omitempty"`
+	Sent     int64     `json:"sent,omitempty"`     // client -> target, on allow lines
+	Received int64     `json:"received,omitempty"` // target -> client, on allow lines
+	Detail   string    `json:"detail,omitempty"`
 }
 
 // Audit appends entries to a JSONL file. A nil Audit is a valid no-op
