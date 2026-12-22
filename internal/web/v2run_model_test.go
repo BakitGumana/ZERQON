@@ -19,6 +19,7 @@ import (
 )
 
 func TestV2RunUsesActiveProfileNotLLMConfig(t *testing.T) {
+	t.Setenv("ZERQON_WORKER_NET", "open") // no docker in unit tests; see TestV2RunLifecycle
 	// The model llm.json points at: if the engine ever calls it, the profile
 	// chain is not authoritative and this test fails.
 	var configHits int32

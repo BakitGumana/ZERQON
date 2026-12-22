@@ -181,6 +181,10 @@ func TestExploiterWorkerDelegates(t *testing.T) {
 }
 
 func TestEngineV2EndToEnd(t *testing.T) {
+	// Unit tests carry no docker daemon: the dev posture is named
+	// explicitly (the enforced default now fails closed without a
+	// boundary, by design).
+	t.Setenv("ZERQON_WORKER_NET", "open")
 	// Reachable target: the recon ladder must complete (and fast) so the
 	// campaign sequencing — recon intent → exploit intent → finish — is
 	// what's under test, not DNS failure timing.
@@ -442,6 +446,9 @@ func TestDispatchRoutesByKind(t *testing.T) {
 }
 
 func TestEngineV2ModuleThenExploit(t *testing.T) {
+	// Unit tests carry no docker daemon: the dev posture is named
+	// explicitly (see TestEngineV2EndToEnd).
+	t.Setenv("ZERQON_WORKER_NET", "open")
 	// The full stage-2 story: heuristic planner adds a recon intent →
 	// ModuleWorker runs the real passive ladder → planner adds the exploit
 	// intent (seeded) → exploiter pass reports a finding → finish.

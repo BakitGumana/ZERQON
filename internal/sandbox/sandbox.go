@@ -41,19 +41,20 @@ type Mount struct {
 
 // Spec is one sandboxed execution request.
 type Spec struct {
-	TaskID    string
-	IntentID  string
-	Image     string
-	Argv      []string
-	Env       map[string]string // SEALED: only these vars enter the container
-	WorkDir   string
-	Timeout   time.Duration
-	Net       NetMode
-	ProxyAddr string // egress proxy for NetAllowlist
-	Network   string // docker network for NetAllowlist (the task's internal network)
-	Mounts    []Mount
-	User      string // e.g. "65534:65534"; empty = backend default (non-root)
-	Labels    map[string]string
+	TaskID     string
+	IntentID   string
+	Image      string
+	Argv       []string
+	Env        map[string]string // SEALED: only these vars enter the container
+	WorkDir    string
+	Timeout    time.Duration
+	Net        NetMode
+	ProxyAddr  string // egress proxy for NetAllowlist
+	SocksProxy string // SOCKS5 leg of the same egress proxy (empty = off)
+	Network    string // docker network for NetAllowlist (the task's internal network)
+	Mounts     []Mount
+	User       string // e.g. "65534:65534"; empty = backend default (non-root)
+	Labels     map[string]string
 }
 
 // Result is what a backend returns.

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -69,6 +70,29 @@ func (d *Docker) BuildImage(ctx context.Context, image, dockerfile, buildCtx str
 	return nil
 }
 
+// execCounter disambiguates two execs of one task landing on the same
+// nanosecond (Windows clock resolution makes that a real case).
+var execCounter atomic.Int64
+
+// execContainerName derives the unique per-exec container name. The name is
+// what makes a timed-out exec killable: `docker run` without -d does NOT
+// stop the container when its attached CLI client is killed, so cleanup
+// must address the container directly.
+func execContainerName(spec *Spec) string {
+	var b strings.Builder
+	b.WriteString("zerqon-exec-")
+	for _, r := range strings.ToLower(spec.TaskID) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+		if b.Len() >= 24 {
+			break
+		}
+	}
+	fmt.Fprintf(&b, "-%d-%d", time.Now().UnixNano(), execCounter.Add(1))
+	return b.String()
+}
+
 // Exec runs one spec in a fresh container.
 func (d *Docker) Exec(ctx context.Context, spec *Spec) (*Result, error) {
 	if err := Validate(spec); err != nil {
@@ -85,7 +109,8 @@ func (d *Docker) Exec(ctx context.Context, spec *Spec) (*Result, error) {
 		return nil, fmt.Errorf("sandbox: no image for exec")
 	}
 
-	args := d.runArgs(spec, image)
+	name := execContainerName(spec)
+	args := append(d.runArgs(spec, image), "--name", name)
 
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, d.bin(), args...)
@@ -105,12 +130,58 @@ func (d *Docker) Exec(ctx context.Context, spec *Spec) (*Result, error) {
 		res.ExitCode = ee.ExitCode()
 		return res, nil
 	}
+	// Non-exit failure (start error) or ctx done: the CLI died without
+	// necessarily stopping the container. Remove it by name — a timed-out
+	// or failed exec must never leave a running orphan behind (validate
+	// caps the timeout at 30m, so nothing legitimately outlives this).
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cleanupCancel()
+	_ = d.remove(cleanupCtx, name)
 	if ctx.Err() != nil {
 		res.ExitCode = -1
 		res.Stderr = append(res.Stderr, []byte("\nsandbox: timed out after "+spec.Timeout.String())...)
 		return res, nil
 	}
 	return nil, fmt.Errorf("sandbox: docker run: %w", err)
+}
+
+// remove force-removes one container by ID or name.
+func (d *Docker) remove(ctx context.Context, id string) error {
+	return exec.CommandContext(ctx, d.bin(), "rm", "-f", id).Run()
+}
+
+// SweepStale removes exec containers left behind by crashed runs: anything
+// carrying the exec name prefix that has EXITED (daemon-restart stragglers
+// --rm never collected) or that has been running longer than olderThan (no
+// exec legitimately outlives the 30m ceiling — a container that has means
+// its owning panel died mid-run). Best effort; returns removed IDs.
+func (d *Docker) SweepStale(ctx context.Context, olderThan time.Duration) []string {
+	out, err := exec.CommandContext(ctx, d.bin(), "ps", "-a",
+		"--filter", "name=zerqon-exec-",
+		"--format", "{{.ID}}").CombinedOutput()
+	if err != nil {
+		return nil // no daemon: nothing to sweep
+	}
+	var removed []string
+	for _, id := range strings.Fields(string(out)) {
+		insp, err := exec.CommandContext(ctx, d.bin(), "inspect", id,
+			"--format", "{{.State.Running}} {{.State.StartedAt}}").CombinedOutput()
+		if err != nil {
+			continue
+		}
+		fields := strings.Fields(string(insp))
+		if len(fields) != 2 {
+			continue
+		}
+		running := fields[0] == "true"
+		started, perr := time.Parse(time.RFC3339, fields[1])
+		if !running || (perr == nil && time.Since(started) > olderThan) {
+			if d.remove(ctx, id) == nil {
+				removed = append(removed, id)
+			}
+		}
+	}
+	return removed
 }
 
 // runArgs assembles the `docker run` argument vector. Pure, so the hardening
@@ -139,13 +210,18 @@ func (d *Docker) runArgs(spec *Spec, image string) []string {
 		// Enforced egress (A2): the worker rides the task's INTERNAL docker
 		// network — no gateway, no DNS to the outside — and reaches the
 		// outside world only through the proxy sidecar, which enforces the
-		// allowlist + DNS pinning and writes the audit file. A tool that
-		// ignores HTTP_PROXY still has no route out.
+		// allowlist + never-list + DNS pinning and writes the audit file.
+		// A tool that ignores HTTP_PROXY still has no route out.
 		args = append(args, "--network", spec.Network)
 		args = append(args,
 			"-e", "HTTP_PROXY="+spec.ProxyAddr,
-			"-e", "HTTPS_PROXY="+spec.ProxyAddr,
-			"-e", "NO_PROXY=localhost,127.0.0.1,"+spec.ProxyHost())
+			"-e", "HTTPS_PROXY="+spec.ProxyAddr)
+		if spec.SocksProxy != "" {
+			// The second leg for tools that ignore HTTP_PROXY: raw-socket
+			// scanners dial through SOCKS5 and land in the same policy.
+			args = append(args, "-e", "ALL_PROXY="+spec.SocksProxy)
+		}
+		args = append(args, "-e", "NO_PROXY=localhost,127.0.0.1,"+spec.ProxyHost())
 	case NetOpen:
 		// Dev escape hatch (ZERQON_WORKER_NET=open): the worker rides the
 		// default Docker bridge with no proxy. Loudly warned by the runner.

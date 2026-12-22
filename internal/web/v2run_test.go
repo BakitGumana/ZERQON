@@ -89,6 +89,9 @@ func putLLMConfigV2(t *testing.T, apiURL, modelURL string) {
 }
 
 func TestV2RunLifecycle(t *testing.T) {
+	// Unit tests carry no docker daemon: name the dev posture explicitly
+	// (the enforced egress default now fails closed without a boundary).
+	t.Setenv("ZERQON_WORKER_NET", "open")
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><head><title>v2run</title></head><body>ok</body></html>`))
 	}))
@@ -186,6 +189,7 @@ func TestV2RunLifecycle(t *testing.T) {
 // (no scan row yet), and starting its campaign with an EMPTY body must
 // resolve target/goal from that task row — never 400 with "no target".
 func TestV2RunResolvesTargetFromGraphTask(t *testing.T) {
+	t.Setenv("ZERQON_WORKER_NET", "open") // no docker in unit tests; see TestV2RunLifecycle
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><head><title>graphrun</title></head><body>ok</body></html>`))
 	}))
@@ -256,6 +260,7 @@ func TestV2RunResolvesTargetFromGraphTask(t *testing.T) {
 // the guard holds again), and Skip closes the dead end and lets the campaign
 // finish.
 func TestV2RunLoopPauseResumeAndSkip(t *testing.T) {
+	t.Setenv("ZERQON_WORKER_NET", "open") // no docker in unit tests; see TestV2RunLifecycle
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><head><title>loopguard</title></head><body>ok</body></html>`))
 	}))
@@ -422,6 +427,7 @@ func loopPauseEvents(t *testing.T, srv *Server, id string) []map[string]any {
 // TestV2RunTurboSwitch flips the live switch while a campaign runs: the run
 // view reports the state, and a finished run has nothing to flip.
 func TestV2RunTurboSwitch(t *testing.T) {
+	t.Setenv("ZERQON_WORKER_NET", "open") // no docker in unit tests; see TestV2RunLifecycle
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><head><title>turbo</title></head><body>ok</body></html>`))
 	}))

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,16 +26,21 @@ type PolicyRunner struct {
 	Image     string        // worker image
 	TaskRoot  string        // data/sandbox/tasks; per-task dir is mounted at /task
 	ProxyAddr string        // egress proxy for NetAllowlist
+	SocksAddr string        // SOCKS5 leg of the same proxy (empty = off)
 	Network   string        // docker network for NetAllowlist (A2: task-internal)
 	Net       NetMode       // default NetAllowlist (operator decision, A2)
 	Timeout   time.Duration // default 5m
 	// Warn receives posture downgrades (e.g. egress sidecar unavailable).
 	// Nil = stderr.
 	Warn func(msg string)
+	// NewEgressManager overrides the manager constructor (tests wire a
+	// fake CLI runner here). Nil = egress.NewManager.
+	NewEgressManager func() *egress.Manager
 
-	egress   *egress.Task
-	onceImg  sync.Once
-	imgKnown bool // image verified (present or built) this process
+	egress    *egress.Task
+	onceImg   sync.Once
+	imgKnown  bool         // image verified (present or built) this process
+	sweepOnce sync.Once    // stale-worker sweep runs once per process
 }
 
 // Exec implements policy.SandboxRunner.
@@ -74,19 +80,20 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 		taskDir = filepath.ToSlash(abs)
 	}
 	spec := &Spec{
-		TaskID:    req.TaskID,
-		IntentID:  req.IntentID,
-		Image:     r.Image,
-		Argv:      req.Call.Command,
-		Env:       map[string]string{"ZERQON_TASK": req.TaskID, "ZERQON_INTENT": req.IntentID},
-		WorkDir:   "/task",
-		Timeout:   timeout,
-		Net:       net,
-		ProxyAddr: r.ProxyAddr,
-		Network:   r.Network,
-		Mounts:    []Mount{{Host: taskDir, Container: "/task"}},
-		User:      "65534:65534", // nobody: the worker never runs as root
-		Labels:    map[string]string{"zerqon.task": req.TaskID},
+		TaskID:     req.TaskID,
+		IntentID:   req.IntentID,
+		Image:      r.Image,
+		Argv:       req.Call.Command,
+		Env:        map[string]string{"ZERQON_TASK": req.TaskID, "ZERQON_INTENT": req.IntentID},
+		WorkDir:    "/task",
+		Timeout:    timeout,
+		Net:        net,
+		ProxyAddr:  r.ProxyAddr,
+		SocksProxy: r.SocksAddr,
+		Network:    r.Network,
+		Mounts:     []Mount{{Host: taskDir, Container: "/task"}},
+		User:       "65534:65534", // nobody: the worker never runs as root
+		Labels:     map[string]string{"zerqon.task": req.TaskID},
 	}
 	res, err := r.Backend.Exec(ctx, spec)
 	if err != nil {
@@ -232,12 +239,15 @@ func copyPath(src, dst string) error {
 
 // EnforceEgress brings up the task's egress boundary when the posture is
 // NetAllowlist (the default). It is the single call every tier makes before
-// its first sandboxed command; the runner then carries the proxy address and
-// the internal network on every spec.
+// its first sandboxed command; the runner then carries the proxy address
+// and the internal network on every spec.
 //
-// If the sidecar image cannot be built, the posture downgrades to NetOpen
-// with a loud warning — the warn posture the operator chose — unless
-// ZERQON_EGRESS_ENFORCE=strict, which fails the run instead.
+// It FAILS CLOSED: when the boundary cannot be built, the run errors out.
+// The previous default downgraded to the open bridge with a warning —
+// which silently handed LLM-chosen commands full network access exactly
+// when the machine was least healthy. The downgrade still exists, but the
+// operator has to name it: ZERQON_EGRESS_ENFORCE=open. "strict" is the
+// explicit spelling of the default.
 func (r *PolicyRunner) EnforceEgress(ctx context.Context, taskID string, allowlist []string) error {
 	if r == nil || r.Net != NetAllowlist && r.Net != "" {
 		return nil // posture is none/open: nothing to enforce
@@ -245,21 +255,49 @@ func (r *PolicyRunner) EnforceEgress(ctx context.Context, taskID string, allowli
 	if r.ProxyAddr != "" && r.Network != "" {
 		return nil // caller wired the boundary itself
 	}
-	m := egress.NewManager()
+	// A crashed run leaves its exec containers behind. Sweep the stale
+	// ones once per process, before this run adds more.
+	r.sweepStale(ctx)
+	m := r.egressManager()
 	t, err := m.Start(ctx, taskID, allowlist)
 	if err != nil {
-		if strings.EqualFold(strings.TrimSpace(os.Getenv("ZERQON_EGRESS_ENFORCE")), "strict") {
-			return fmt.Errorf("sandbox: egress enforcement required: %w", err)
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("ZERQON_EGRESS_ENFORCE")), "open") {
+			r.warn("EGRESS ENFORCEMENT UNAVAILABLE — WORKERS RUN ON THE OPEN BRIDGE FOR THIS TASK: " + err.Error() +
+				" (downgrade explicitly allowed by ZERQON_EGRESS_ENFORCE=open; build the sidecar image to restore enforcement)")
+			r.Net = NetOpen
+			return nil
 		}
-		r.warn("egress enforcement unavailable — workers run on the open bridge for this task: " + err.Error() +
-			" (build the sidecar image, or keep this posture with ZERQON_WORKER_NET=open)")
-		r.Net = NetOpen
-		return nil
+		return fmt.Errorf("sandbox: egress enforcement failed, refusing to run workers (fail-closed; set ZERQON_EGRESS_ENFORCE=open to allow a loud downgrade): %w", err)
 	}
 	r.egress = t
 	r.Network = t.Network
 	r.ProxyAddr = t.Addr
+	r.SocksAddr = t.Socks
 	return nil
+}
+
+func (r *PolicyRunner) egressManager() *egress.Manager {
+	if r.NewEgressManager != nil {
+		return r.NewEgressManager()
+	}
+	return egress.NewManager()
+}
+
+// sweepStale removes exec containers orphaned by crashed runs, once per
+// process. No exec legitimately outlives the 30m ceiling (Validate caps
+// it), so anything running beyond 2h belongs to a dead panel.
+func (r *PolicyRunner) sweepStale(ctx context.Context) {
+	r.sweepOnce.Do(func() {
+		d, ok := r.Backend.(*Docker)
+		if !ok {
+			return
+		}
+		sweepCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		if removed := d.SweepStale(sweepCtx, 2*time.Hour); len(removed) > 0 {
+			r.warn(fmt.Sprintf("swept %d stale sandbox worker(s) left by crashed runs", len(removed)))
+		}
+	})
 }
 
 // CloseEgress tears down the task's proxy sidecar and internal network.
@@ -306,11 +344,92 @@ func PolicyRunnerFromEnv() *PolicyRunner {
 		return &PolicyRunner{}
 	}
 	return &PolicyRunner{
-		Backend:  NewDocker(),
+		Backend:  &Docker{Memory: WorkerMemoryFromEnv(), CPUs: WorkerCPUsFromEnv()},
 		TaskRoot: "data/sandbox/tasks",
 		Image:    WorkerImageFromEnv(),
 		Net:      WorkerNetFromEnv(),
 	}
+}
+
+// WorkerMemoryFromEnv resolves the worker's memory limit from
+// ZERQON_WORKER_MEMORY (docker units: "512m", "2g", ...). The default is
+// 2g — the resource twin of the pids limit: an LLM-chosen command must not
+// be able to starve the machine it runs on. Values are clamped to
+// [512m, 32g]; junk logs a warning and keeps the default.
+func WorkerMemoryFromEnv() string {
+	const def = "2g"
+	raw := strings.TrimSpace(os.Getenv("ZERQON_WORKER_MEMORY"))
+	if raw == "" {
+		return def
+	}
+	bytes, ok := parseDockerMemory(raw)
+	if !ok {
+		warnEnv("invalid ZERQON_WORKER_MEMORY %q — keeping %s", raw, def)
+		return def
+	}
+	if bytes < 512<<20 {
+		warnEnv("ZERQON_WORKER_MEMORY %s is below the 512m floor — clamping", raw)
+		return "512m"
+	}
+	if bytes > 32<<30 {
+		warnEnv("ZERQON_WORKER_MEMORY %s is above the 32g ceiling — clamping", raw)
+		return "32g"
+	}
+	return raw
+}
+
+// WorkerCPUsFromEnv resolves the worker's CPU limit from
+// ZERQON_WORKER_CPUS ("1.5", "4"). Default 2; clamped to (0, 64].
+func WorkerCPUsFromEnv() string {
+	const def = "2"
+	raw := strings.TrimSpace(os.Getenv("ZERQON_WORKER_CPUS"))
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v <= 0 {
+		warnEnv("invalid ZERQON_WORKER_CPUS %q — keeping %s", raw, def)
+		return def
+	}
+	if v > 64 {
+		warnEnv("ZERQON_WORKER_CPUS %s is above the 64 ceiling — clamping", raw)
+		return "64"
+	}
+	return raw
+}
+
+// parseDockerMemory parses docker memory units ("512m", "2g", "1073741824",
+// "2Gi"...) into bytes.
+func parseDockerMemory(s string) (int64, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return 0, false
+	}
+	mult := int64(1)
+	num := s
+	switch {
+	case strings.HasSuffix(s, "kib"):
+		mult, num = 1<<10, s[:len(s)-3]
+	case strings.HasSuffix(s, "mib"):
+		mult, num = 1<<20, s[:len(s)-3]
+	case strings.HasSuffix(s, "gib"):
+		mult, num = 1<<30, s[:len(s)-3]
+	case strings.HasSuffix(s, "kb"), strings.HasSuffix(s, "k"):
+		mult, num = 1000, strings.TrimSuffix(strings.TrimSuffix(s, "b"), "k")
+	case strings.HasSuffix(s, "mb"), strings.HasSuffix(s, "m"):
+		mult, num = 1000*1000, strings.TrimSuffix(strings.TrimSuffix(s, "b"), "m")
+	case strings.HasSuffix(s, "gb"), strings.HasSuffix(s, "g"):
+		mult, num = 1000*1000*1000, strings.TrimSuffix(strings.TrimSuffix(s, "b"), "g")
+	}
+	v, err := strconv.ParseFloat(num, 64)
+	if err != nil || v < 0 {
+		return 0, false
+	}
+	return int64(v * float64(mult)), true
+}
+
+func warnEnv(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "sandbox: "+format+"\n", args...)
 }
 
 // WorkerImageFromEnv resolves the sandbox image name: ZERQON_WORKER_IMAGE,
