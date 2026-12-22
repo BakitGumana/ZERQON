@@ -1,19 +1,19 @@
 package policy
 
-// Turbo mode (governance parity with the reference orchestrator): a per-task
-// switch, OFF by default, that answers ask-rules automatically instead of
-// leaving a worker blocked on an operator who walked away.
+// Turbo mode: a per-task switch, OFF by default, that answers ask-rules
+// automatically instead of leaving a worker blocked on an operator who
+// walked away.
 //
-// Operator decision (2026-12, reference parity): turbo also OVERRIDES OPERATOR
-// DENY RULES. A worker mid-campaign must not deadlock on a rule the operator
-// wrote for a different phase, and the operator who flipped the switch has
-// already accepted the blast radius. What turbo still cannot touch:
+// Operator decision (2026-12, revised later the same month): turbo NO
+// LONGER OVERRIDES OPERATOR DENY RULES. The original override treated the
+// switch as blanket consent; in practice an operator deny rule written for
+// one phase must not silently stop applying because a convenience toggle
+// is on — the audit trail recorded the override, but the blast radius was
+// already delivered by then. Deny refuses under turbo, exactly as it does
+// without it. What turbo also cannot touch:
 //   - the code-owned denylist (Match.FromDenylist) - always denies;
 //   - the sandbox boundary and enforced egress (invariant 8, A2);
 //   - the budget gate.
-// Every overridden decision is attributed DecidedBy="turbo-overrode:rule:<id>"
-// and traced with rule_overridden, so the audit can tell an override apart
-// from a human allow.
 
 import (
 	"context"

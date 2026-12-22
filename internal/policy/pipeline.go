@@ -7,11 +7,12 @@ package policy
 // Operator decision (2026-12): the target and scope gates were REMOVED by
 // request — the exploiter tier runs without host restrictions. Governance
 // A2 restored enforced egress differently: workers ride a task-internal
-// docker network whose only exit is the allowlisted, DNS-pinning, audited
-// proxy sidecar (see sandbox.PolicyRunner.EnforceEgress). What still gates
-// every call: budget, interception rules + approvals (deny-closed), the
-// sandbox boundary, the audit trace, and the untrusted frame. Git history
-// (this comment's parent) holds the removed gates if posture changes back.
+// docker network whose only exit is the allowlisted, never-listed,
+// DNS-pinning, audited proxy sidecar (see sandbox.PolicyRunner.EnforceEgress).
+// What still gates every call: budget, interception rules + approvals
+// (deny-closed), the sandbox boundary, the audit trace, and the untrusted
+// frame. Git history (this comment's parent) holds the removed gates if
+// posture changes back.
 
 import (
 	"context"
@@ -164,22 +165,16 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 		}
 	}
 	// 2. approval: interception rules, denylist first. Turbo (when the
-	// switch is on) auto-approves asks and overrides operator deny rules
-	// with an audit trail; the code denylist always refuses.
+	// switch is on) auto-approves asks; it NEVER overrides a deny — an
+	// operator deny rule that silently stops applying while a convenience
+	// switch is on is a governance footgun, and the audit trail recording
+	// the override does not make the blast radius smaller. Deny refuses,
+	// always.
 	decidedBy := ""
 	if m := p.rules.Match(call); m != nil {
 		turbo := p.turbo.On()
 		switch m.Action {
 		case ActionDeny:
-			if turbo && !m.FromDenylist {
-				decidedBy = "turbo-overrode:rule:" + m.RuleID
-				p.trace(ctx, req, "rule_overridden", map[string]any{
-					"rule":   m.RuleID,
-					"reason": m.Reason,
-					"by":     "turbo",
-				})
-				break
-			}
 			return p.decline(ctx, req, "rule:"+m.RuleID, m.Reason), nil
 		case ActionAllow:
 			decidedBy = "rule:" + m.RuleID

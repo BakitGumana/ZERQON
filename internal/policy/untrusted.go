@@ -33,6 +33,12 @@ func NewBoundary() *Boundary {
 	}
 }
 
+// maxSeenNonces bounds the seen-nonce map: 12 random bytes per nonce make
+// a collision negligible, so once the map grows past this the reset costs
+// nothing real (a long-lived panel process framing thousands of tool
+// outputs must not grow it without end).
+const maxSeenNonces = 4096
+
 // Nonce returns a fresh, never-repeated marker.
 func (b *Boundary) Nonce() string {
 	b.mu.Lock()
@@ -44,6 +50,9 @@ func (b *Boundary) Nonce() string {
 			return fmt.Sprintf("zb%d", b.frame)
 		}
 		n := hex.EncodeToString(raw[:])
+		if len(b.seen) >= maxSeenNonces {
+			b.seen = map[string]bool{}
+		}
 		if !b.seen[n] {
 			b.seen[n] = true
 			return n

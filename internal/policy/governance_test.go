@@ -91,10 +91,11 @@ func TestTurboApprovesAskAndDenyStillDenies(t *testing.T) {
 	}
 }
 
-// The runtime turbo switch (operator decision 2026-12, reference parity): ON it
-// auto-approves asks and OVERRIDES operator deny rules with an audit trail,
-// but the code-owned denylist still refuses.
-func TestTurboSwitchOverridesOperatorDeny(t *testing.T) {
+// The runtime turbo switch (revised operator decision 2026-12): ON it
+// auto-approves asks, but operator deny rules refuse exactly as they do
+// with turbo off — a convenience switch must never silently un-write an
+// operator's deny, and the code-owned denylist still refuses too.
+func TestTurboSwitchNeverOverridesOperatorDeny(t *testing.T) {
 	ctx := context.Background()
 	sw := NewTurboSwitch(false)
 	p, sb, tr := newPipeline(t, func(o *Options) {
@@ -110,37 +111,54 @@ func TestTurboSwitchOverridesOperatorDeny(t *testing.T) {
 		t.Fatalf("turbo off must still deny: %+v %v", res, err)
 	}
 
-	// On: the same call runs, attributed as an override, with the override
-	// traced before the execution.
+	// On: the SAME call is still refused — the override path is gone.
 	sw.Set(true)
 	res, err = p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash", Command: []string{"nuke", "--all"}}})
-	if err != nil || res.DeclinedBy != "" || sb.calls.Load() != 1 {
-		t.Fatalf("turbo on must run the call: %+v %v", res, err)
+	if err != nil || res.DeclinedBy != "rule:deny-nuke" || sb.calls.Load() != 0 {
+		t.Fatalf("turbo must never run a denied call: %+v %v", res, err)
 	}
-	if res.DecidedBy != "turbo-overrode:rule:deny-nuke" {
-		t.Fatalf("overridden call attributed %q", res.DecidedBy)
+	if res.DecidedBy != "" {
+		t.Fatalf("denied call must carry no decision attribution, got %q", res.DecidedBy)
 	}
-	kinds := tr.kinds()
-	if len(kinds) < 2 {
-		t.Fatalf("kinds = %v, want at least rule_overridden + tool_exec", kinds)
-	}
-	tail := kinds[len(kinds)-2:]
-	if tail[0] != "rule_overridden" || tail[1] != "tool_exec" {
-		t.Fatalf("tail kinds = %v, want rule_overridden + tool_exec (all: %v)", tail, kinds)
+	for _, kind := range tr.kinds() {
+		if strings.Contains(kind, "rule_overridden") {
+			t.Fatalf("override trace survived: %v", tr.kinds())
+		}
 	}
 
-	// The code denylist still refuses under turbo.
+	// The code denylist refuses under turbo as before.
 	res, err = p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash",
 		Command: []string{"curl", "-X", "DELETE", "https://x.example/a"}}})
-	if err != nil || res.DeclinedBy != "rule:deny-http-delete" || sb.calls.Load() != 1 {
+	if err != nil || res.DeclinedBy != "rule:deny-http-delete" || sb.calls.Load() != 0 {
 		t.Fatalf("the code denylist must refuse under turbo: %+v %v", res, err)
 	}
+}
 
-	// Off again: the rule refuses once more.
-	sw.Set(false)
-	res, err = p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash", Command: []string{"nuke", "--all"}}})
-	if err != nil || res.DeclinedBy != "rule:deny-nuke" || sb.calls.Load() != 1 {
-		t.Fatalf("turbo off again must deny: %+v %v", res, err)
+// Turbo still does its real job: an ASK rule auto-approves while the switch
+// is on, attributed to turbo, and refuses deny-closed when it is off.
+func TestTurboSwitchAutoApprovesAsks(t *testing.T) {
+	ctx := context.Background()
+	sw := NewTurboSwitch(false)
+	p, sb, _ := newPipeline(t, func(o *Options) {
+		o.Rules = NewRules([]Rule{
+			{ID: "ask-sqli", Kind: RuleArgv, Pattern: `["sqlmap"]`, Action: ActionAsk},
+		}, DefaultDenylist())
+		o.Turbo = sw
+		// no approvals wired: deny-closed without turbo
+	})
+
+	res, err := p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash", Command: []string{"sqlmap", "-u", "https://x.example"}}})
+	if err != nil || res.DeclinedBy == "" || sb.calls.Load() != 0 {
+		t.Fatalf("ask rule without approver or turbo must refuse: %+v %v", res, err)
+	}
+
+	sw.Set(true)
+	res, err = p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash", Command: []string{"sqlmap", "-u", "https://x.example"}}})
+	if err != nil || res.DeclinedBy != "" || sb.calls.Load() != 1 {
+		t.Fatalf("turbo must auto-approve the ask: %+v %v", res, err)
+	}
+	if res.DecidedBy != "turbo" {
+		t.Fatalf("auto-approved call attributed %q, want turbo", res.DecidedBy)
 	}
 }
 
