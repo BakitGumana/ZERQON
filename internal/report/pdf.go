@@ -24,7 +24,7 @@ func RenderPDF(html []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	htmlPath := filepath.Join(dir, "report.html")
 	if err := os.WriteFile(htmlPath, html, 0o644); err != nil {
 		return nil, err

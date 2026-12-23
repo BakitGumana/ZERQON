@@ -56,7 +56,7 @@ func (c *RunnerClient) Exec(ctx context.Context, spec *Spec) (*Result, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: runner: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
 		return nil, err
@@ -88,7 +88,7 @@ func (c *RunnerClient) Ping(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("runner health: HTTP %d", resp.StatusCode)

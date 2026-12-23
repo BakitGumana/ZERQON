@@ -59,7 +59,7 @@ func ghidraGet(ctx context.Context, path string, out any) error {
 	if err != nil {
 		return fmt.Errorf("ghidra service unreachable: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return err
@@ -95,7 +95,7 @@ func ghidraUpload(ctx context.Context, path string, filename string, data []byte
 	if err != nil {
 		return nil, fmt.Errorf("ghidra service unreachable: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err

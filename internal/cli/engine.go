@@ -65,7 +65,7 @@ func runEngineV2(target string, opts *scanOptions) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	var session *tools.SessionCreds
 	if strings.TrimSpace(opts.authCookie) != "" {

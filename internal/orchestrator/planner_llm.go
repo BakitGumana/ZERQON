@@ -372,15 +372,6 @@ func truncateStr(s string, n int) string {
 	return s[:n-1] + "…"
 }
 
-// keep the old validator for callers/tests that only need membership.
-func validPlannerKind(k string) bool {
-	switch k {
-	case IntentKindRecon, IntentKindExploit, IntentKindAudit:
-		return true
-	}
-	return false
-}
-
 func plannerKey(kind, objective string) string {
 	return kind + "|" + strings.Join(strings.Fields(strings.ToLower(objective)), " ")
 }

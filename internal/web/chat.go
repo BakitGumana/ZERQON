@@ -247,7 +247,7 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 			_ = st.AppendMessage(context.WithoutCancel(r.Context()), tool)
 		}
 		data, _ := json.Marshal(ev)
-		fmt.Fprintf(w, "data: %s\n\n", data)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 		flusher.Flush()
 	}
 
@@ -259,7 +259,7 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 			SessionID: sessionID, Role: storage.ChatRoleSystem, Body: "error: " + runErr.Error(),
 		})
 		ev, _ := json.Marshal(agent.ChatEvent{Type: "error", Body: runErr.Error()})
-		fmt.Fprintf(w, "data: %s\n\n", ev)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", ev)
 		flusher.Flush()
 	}
 	// persist the assistant turn unless the operator cancelled mid-run
@@ -272,7 +272,7 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 			SessionID: sessionID, Role: storage.ChatRoleSystem, Body: "(cancelled)",
 		})
 	}
-	fmt.Fprint(w, "data: {\"type\":\"done\"}\n\n")
+	_, _ = fmt.Fprint(w, "data: {\"type\":\"done\"}\n\n")
 	flusher.Flush()
 	chatCancels.Delete(sessionID)
 }

@@ -43,7 +43,7 @@ var reportCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		defer st.Close()
+		defer func() { _ = st.Close() }()
 
 		d, err := report.Build(st, scanID)
 		if err != nil {
@@ -81,7 +81,7 @@ var tuiCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		defer st.Close()
+		defer func() { _ = st.Close() }()
 		return tui.Run(st)
 	},
 }
@@ -119,7 +119,7 @@ var webCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		defer st.Close()
+		defer func() { _ = st.Close() }()
 		staticDir, _ := cmd.Flags().GetString("static")
 		if staticDir == "" {
 			staticDir = web.ResolveStaticDir()
@@ -161,7 +161,7 @@ var doctorCmd = &cobra.Command{
 
 		// scan database
 		if st, err := openStore(); err == nil {
-			st.Close()
+			_ = st.Close()
 			where := "postgresql"
 			if strings.EqualFold(strings.TrimSpace(os.Getenv("ZERQON_DB")), "sqlite") {
 				where = "%APPDATA%\\zerqon\\zerqon.db"

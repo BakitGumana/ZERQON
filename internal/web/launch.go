@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/egress"
-	"github.com/IloveSinigang666/zerqon/web"
+	webembed "github.com/IloveSinigang666/zerqon/web"
 
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
@@ -56,10 +56,10 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 		pgFailureScreen(stdout, err)
 		return fmt.Errorf("PostgreSQL is not reachable — see the steps above")
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
-	fmt.Fprintln(stdout, "ZERQON — v2 console")
-	fmt.Fprintln(stdout)
+	_, _ = fmt.Fprintln(stdout, "ZERQON — v2 console")
+	_, _ = fmt.Fprintln(stdout)
 
 	consoleURL := "http://" + addr + "/?zerqon_token=" + token
 	if askYesNo(stdin, stdout, "Open the web console now? [Y/n]") {
@@ -67,23 +67,23 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	}
 
 	lanIP := lanAddress()
-	fmt.Fprintln(stdout)
-	fmt.Fprintf(stdout, "  Console ready:  %s\n", consoleURL)
+	_, _ = fmt.Fprintln(stdout)
+	_, _ = fmt.Fprintf(stdout, "  Console ready:  %s\n", consoleURL)
 	if lanIP != "" {
-		fmt.Fprintf(stdout, "  (bound to localhost only — not reachable from other devices as %s)\n", lanIP)
+		_, _ = fmt.Fprintf(stdout, "  (bound to localhost only — not reachable from other devices as %s)\n", lanIP)
 	}
 	if staticDir == "" {
 		if _, ok := webembed.UI(); ok {
-			fmt.Fprintln(stdout, "  Serving the console UI embedded in this binary (no web/dist on disk).")
+			_, _ = fmt.Fprintln(stdout, "  Serving the console UI embedded in this binary (no web/dist on disk).")
 		} else {
-			fmt.Fprintln(stdout)
-			fmt.Fprintln(stdout, "  NOTE: no console UI found on disk or embedded - the API works, but the UI is missing.")
-			fmt.Fprintln(stdout, "  Build it with: npm --prefix web install && npm --prefix web run build")
+			_, _ = fmt.Fprintln(stdout)
+			_, _ = fmt.Fprintln(stdout, "  NOTE: no console UI found on disk or embedded - the API works, but the UI is missing.")
+			_, _ = fmt.Fprintln(stdout, "  Build it with: npm --prefix web install && npm --prefix web run build")
 		}
-		fmt.Fprintln(stdout, "        Build it with:  npm install && npm run build  (inside web/)")
+		_, _ = fmt.Fprintln(stdout, "        Build it with:  npm install && npm run build  (inside web/)")
 	}
-	fmt.Fprintln(stdout)
-	fmt.Fprintln(stdout, "  Press Ctrl+C (or close this window) to stop.")
+	_, _ = fmt.Fprintln(stdout)
+	_, _ = fmt.Fprintln(stdout, "  Press Ctrl+C (or close this window) to stop.")
 
 	console := NewWithToken(st, staticDir, token)
 	console.AttachV2(st, DefaultTrafficBlobDir())
@@ -96,7 +96,7 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	go func() {
 		sweepCtx, sweepCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		if n := len(egress.NewManager().SweepOrphans(sweepCtx)); n > 0 {
-			fmt.Fprintf(stdout, "  swept %d orphan task network(s) left by killed campaigns\n", n)
+			_, _ = fmt.Fprintf(stdout, "  swept %d orphan task network(s) left by killed campaigns\n", n)
 		}
 		sweepCancel()
 		ticker := time.NewTicker(time.Hour)
@@ -114,7 +114,7 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 
 	select {
 	case <-stop:
-		fmt.Fprintln(stdout, "\nstopping…")
+		_, _ = fmt.Fprintln(stdout, "\nstopping…")
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
@@ -161,7 +161,7 @@ func freePort() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
@@ -171,7 +171,7 @@ func lanAddress() string {
 	if err != nil {
 		return ""
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	return conn.LocalAddr().(*net.UDPAddr).IP.String()
 }
 
@@ -196,7 +196,7 @@ func FreePort() (int, error) { return freePort() }
 
 // askYesNo prompts on stdin; empty answer defaults to yes.
 func askYesNo(stdin io.Reader, stdout io.Writer, prompt string) bool {
-	fmt.Fprintf(stdout, "%s ", prompt)
+	_, _ = fmt.Fprintf(stdout, "%s ", prompt)
 	reader := bufio.NewReader(stdin)
 	line, err := reader.ReadString('\n')
 	if err != nil {

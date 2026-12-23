@@ -60,7 +60,7 @@ func (s *Store) listScans(limit int, workspaceID string) ([]ScanRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ScanRow
 	for rows.Next() {
 		var r ScanRow
@@ -107,7 +107,7 @@ func (s *Store) listScans(limit int, workspaceID string) ([]ScanRow, error) {
 					}
 				}
 			}
-			cq.Close()
+			_ = cq.Close()
 		}
 	}
 	return out, nil
@@ -238,7 +238,7 @@ func (s *Store) ListAssets(scanID string) ([]AssetRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []AssetRow
 	for rows.Next() {
 		var r AssetRow
@@ -262,7 +262,7 @@ func (s *Store) CountAssetsByType(scanID string) ([]AssetTypeCount, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []AssetTypeCount
 	for rows.Next() {
 		var c AssetTypeCount

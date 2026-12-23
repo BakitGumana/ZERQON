@@ -46,9 +46,9 @@ func main() {
 // goes to stdout (stderr is teed to the log file) and the process waits for
 // Enter before exiting.
 func launchFailure(err error) {
-	fmt.Fprintf(os.Stdout, "\nZERQON could not start:\n  %v\n", err)
+	_, _ = fmt.Fprintf(os.Stdout, "\nZERQON could not start:\n  %v\n", err)
 	if strings.Contains(err.Error(), "postgres") {
-		fmt.Fprintln(os.Stdout, `
+		_, _ = fmt.Fprintln(os.Stdout, `
 PostgreSQL is the default system of record. Either:
   - start PostgreSQL, e.g. Docker Desktop plus:
       docker run -d --name zerqon-pg -e POSTGRES_USER=zerqon -e POSTGRES_PASSWORD=zerqon -e POSTGRES_DB=zerqon -p 5432:5432 postgres:16
@@ -56,7 +56,7 @@ PostgreSQL is the default system of record. Either:
   - set ZERQON_DB=sqlite to run on the local dev database:
       set ZERQON_DB=sqlite  (cmd)   /   $env:ZERQON_DB="sqlite"  (PowerShell)`)
 	}
-	fmt.Fprintln(os.Stdout, "\nDetails are also in %AppData%\\zerqon\\zerqon.log — press Enter to close…")
+	_, _ = fmt.Fprintln(os.Stdout, "\nDetails are also in %AppData%\\zerqon\\zerqon.log — press Enter to close…")
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	os.Exit(1)
 }

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/google/uuid"
 )
 
 // AgentPromptVersion pins the loop's prompt contract. v3 (C2) is
@@ -103,9 +103,9 @@ func appendRecent(recent []probeRecord, r probeRecord) []probeRecord {
 }
 
 const (
-	maxRecentProbes   = 12
-	maxFindingsInCtx  = 30
-	maxFrontierInCtx  = 12 // queued candidates the model sees per step
+	maxRecentProbes  = 12
+	maxFindingsInCtx = 30
+	maxFrontierInCtx = 12 // queued candidates the model sees per step
 )
 
 // nextProbe asks the model for the next probe (raw reply; validation happens

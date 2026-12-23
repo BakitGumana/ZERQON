@@ -37,7 +37,7 @@ func runRetest(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	if !st.IsPostgres() {
 		return fmt.Errorf("zerqon retest needs PostgreSQL (ZERQON_DB=postgres) — the v2 evidence store is where bound proof lives")

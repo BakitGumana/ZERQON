@@ -43,14 +43,14 @@ var archiveExportCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		defer st.Close()
+		defer func() { _ = st.Close() }()
 
 		a := &archive.Archiver{DB: db, Blobs: traffic.NewBlobStore(web.DefaultTrafficBlobDir())}
 		f, err := os.Create(archiveOpts.out)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		sum, err := a.Export(ctx, archiveOpts.task, f)
@@ -89,14 +89,14 @@ var archiveImportCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		defer st.Close()
+		defer func() { _ = st.Close() }()
 
 		a := &archive.Archiver{DB: db, Blobs: traffic.NewBlobStore(web.DefaultTrafficBlobDir())}
 		f, err := os.Open(archiveOpts.file)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		sum, err := a.Import(ctx, f)
@@ -132,9 +132,9 @@ func init() {
 	archiveCmd.PersistentFlags().StringVar(&archiveOpts.out, "out", "", "output zip path")
 	archiveCmd.PersistentFlags().StringVar(&archiveOpts.file, "file", "", "input zip path")
 	archiveCmd.PersistentFlags().StringVar(&archiveOpts.dest, "dest", "", "optional cold copy destination (local dir path)")
-	archiveExportCmd.MarkFlagRequired("task")
-	archiveExportCmd.MarkFlagRequired("out")
-	archiveImportCmd.MarkFlagRequired("file")
+	_ = archiveExportCmd.MarkFlagRequired("task")
+	_ = archiveExportCmd.MarkFlagRequired("out")
+	_ = archiveImportCmd.MarkFlagRequired("file")
 	archiveCmd.AddCommand(archiveExportCmd, archiveImportCmd)
 	rootCmd.AddCommand(archiveCmd)
 }

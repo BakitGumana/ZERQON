@@ -128,10 +128,6 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 	if runner == nil {
 		runner = NewCLIRunner()
 	}
-	image := m.Image
-	if image == "" {
-		image = DefaultImage
-	}
 	m.mu.Unlock()
 
 	if err := m.EnsureImage(ctx); err != nil {
@@ -188,7 +184,7 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 	deny := splitEntries(os.Getenv("ZERQON_EGRESS_DENY"))
 
 	if err := m.launchProxy(ctx, runner, network, proxy, taskID, auditMount, allowlist, deny, never, audit); err != nil {
-		audit.Close()
+		_ = audit.Close()
 		return nil, err
 	}
 

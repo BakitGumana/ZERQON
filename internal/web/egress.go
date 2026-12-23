@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/IloveSinigang666/zerqon/internal/sandbox"
+	"github.com/google/uuid"
 )
 
 func (s *Server) registerEgress(mux *http.ServeMux) {
@@ -73,7 +73,7 @@ func (s *Server) v2TaskEgress(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	v.AuditRead = true
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)

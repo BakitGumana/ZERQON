@@ -95,7 +95,7 @@ func crtshSubs(ctx context.Context, mc *core.ModuleContext, host string) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("crt.sh status %d", resp.StatusCode)
 	}

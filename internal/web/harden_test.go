@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/IloveSinigang666/zerqon/internal/storage"
-	"github.com/IloveSinigang666/zerqon/web"
+	webembed "github.com/IloveSinigang666/zerqon/web"
 )
 
 // hardenedServer builds a token-protected server over an empty store.

@@ -102,8 +102,8 @@ func graphqlDeep(ctx context.Context, mc *core.ModuleContext, endpoint string) e
 			Severity: core.SevMedium,
 			Asset:    endpoint, URL: endpoint, Kind: "graphql-batching",
 			Description: "The endpoint executes an ARRAY of operations in a single request (verified: two operations returned two results). Rate limiting that counts REQUESTS is bypassed N-fold, and write-mutations can be smuggled in batches past request-level WAF rules.",
-			Remediation:  "Reject array-form request bodies (or cap operations per batch); rate-limit by operation count, not request count.",
-			Prior:        0.8, Deterministic: true,
+			Remediation: "Reject array-form request bodies (or cap operations per batch); rate-limit by operation count, not request count.",
+			Prior:       0.8, Deterministic: true,
 			Baseline: &core.Probe{Status: 200, Body: single},
 			Payload:  &core.Probe{Status: batchResp.Status, Headers: batchResp.Headers, Body: batchResp.Body},
 			Reasoning: []string{
@@ -138,8 +138,8 @@ func graphqlDeep(ctx context.Context, mc *core.ModuleContext, endpoint string) e
 			Severity: core.SevMedium,
 			Asset:    endpoint, URL: endpoint, Kind: "graphql-alias-amplification",
 			Description: "A single query carrying 50 aliased fields was executed in full (verified: the response resolved the aliases). Query-cost/depth limiting is absent or set too high to matter, so one request can multiply backend work (resolver amplification, N+1 data loading) - the classic GraphQL DoS enabler.",
-			Remediation:  "Enforce query cost/complexity analysis and depth limits server-side; cap aliases per document.",
-			Prior:        0.8, Deterministic: true,
+			Remediation: "Enforce query cost/complexity analysis and depth limits server-side; cap aliases per document.",
+			Prior:       0.8, Deterministic: true,
 			Baseline: &core.Probe{Status: 200, Body: single},
 			Payload:  &core.Probe{Status: aliasResp.Status, Headers: aliasResp.Headers, Body: aliasResp.Body},
 			Reasoning: []string{

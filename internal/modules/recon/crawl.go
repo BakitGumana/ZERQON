@@ -105,14 +105,6 @@ func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 	return nil
 }
 
-func normalizeBase(target string) (string, error) {
-	h, err := core.NormalizeHost(target)
-	if err != nil {
-		return "", err
-	}
-	return "https://" + h, nil
-}
-
 // extractLinks pulls same-site anchors and form params/forms from HTML.
 func extractLinks(base, body string, mc *core.ModuleContext) map[string][]string {
 	out := map[string][]string{}

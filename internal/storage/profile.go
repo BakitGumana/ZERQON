@@ -90,7 +90,7 @@ func (s *Store) ListReasoning(scanID, module string) ([]ReasonRow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("storage: list reasoning: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ReasonRow
 	for rows.Next() {
 		var r ReasonRow

@@ -112,7 +112,7 @@ func (d *S3Destination) GetObject(ctx context.Context, name string) (io.ReadClos
 		return nil, fmt.Errorf("archive: s3: get %s: %w", d.key(name), err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		return nil, d.statusError("get", resp)
 	}
 	return resp.Body, nil
@@ -128,11 +128,11 @@ func (d *S3Destination) do(ctx context.Context, method, name string, body []byte
 	if err != nil {
 		return fmt.Errorf("archive: s3: %s %s: %w", strings.ToLower(method), d.key(name), err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return d.statusError(strings.ToLower(method), resp)
 	}
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16)) // reuse the connection
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16)) // reuse the connection
 	return nil
 }
 

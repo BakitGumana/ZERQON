@@ -85,7 +85,7 @@ func DecodeBody(contentEncoding string, body []byte) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("traffic: gzip: %w", err)
 		}
-		defer zr.Close()
+		defer func() { _ = zr.Close() }()
 		out, err := io.ReadAll(zr)
 		if err != nil {
 			return nil, fmt.Errorf("traffic: gzip read: %w", err)

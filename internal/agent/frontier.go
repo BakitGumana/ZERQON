@@ -37,9 +37,9 @@ type Candidate struct {
 // Push statuses — all non-errors: the caller logs and moves on.
 const (
 	Queued       = "queued"
-	SkipTried    = "tried"     // already dispatched this run
-	SkipTooDeep  = "too-deep"  // depth cap exceeded
-	SkipCapped   = "capped"    // parent hit its branch budget
+	SkipTried    = "tried"        // already dispatched this run
+	SkipTooDeep  = "too-deep"     // depth cap exceeded
+	SkipCapped   = "capped"       // parent hit its branch budget
 	SkipFrontier = "unfrontiered" // malformed (no URL)
 )
 

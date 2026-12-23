@@ -32,9 +32,6 @@ type chainRule struct {
 	match func(fs []core.Finding, in ChainInput) (ingredients []string, ok bool)
 }
 
-// moduleOf returns a finding's module (findings carry module, not kind).
-func moduleOf(f core.Finding) string { return f.Module }
-
 func hasModule(fs []core.Finding, modules ...string) []core.Finding {
 	var out []core.Finding
 	for _, f := range fs {

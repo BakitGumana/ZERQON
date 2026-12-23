@@ -82,7 +82,7 @@ func massAssignProbe(ctx context.Context, mc *core.ModuleContext, action string,
 			URL:      action,
 			FormBody: benign.Encode(),
 		},
-		Send:       send,
+		Send: send,
 		RefetchBase: func(rctx context.Context) (*core.Probe, error) {
 			return mc.FetchScopedForm(rctx, action, benign) // independent control re-fetch (v4 A3)
 		},

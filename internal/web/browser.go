@@ -27,7 +27,6 @@ var (
 // browserViewMachine holds the view state for the SSE stream: the latest
 // frame (base64 PNG) and the lease snapshot.
 type browserViewMachine struct {
-	mu      sync.Mutex
 	png     string // base64, latest frame
 	updated time.Time
 }
@@ -137,7 +136,7 @@ func (s *Server) browserView(w http.ResponseWriter, r *http.Request) {
 				payload["error"] = err.Error()
 			}
 			b, _ := json.Marshal(payload)
-			fmt.Fprintf(w, "data: %s\n\n", b)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 			fl.Flush()
 		}
 	}

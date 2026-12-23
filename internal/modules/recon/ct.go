@@ -33,7 +33,7 @@ func (CT) Run(ctx context.Context, mc *core.ModuleContext) error {
 		mc.Logf("crt.sh unavailable: %v", err)
 		return nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 {
 		mc.Logf("crt.sh unavailable: status %d", resp.StatusCode)
 		return nil

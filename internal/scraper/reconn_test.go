@@ -277,7 +277,6 @@ func readZip(f *zip.File) ([]byte, error) {
 	return io.ReadAll(rc)
 }
 
-
 // stageConfig in isolation: the config oracle is probed and recorded even
 // when nothing else runs.
 func TestStageConfigBase44Isolated(t *testing.T) {

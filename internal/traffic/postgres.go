@@ -123,7 +123,7 @@ ORDER BY started_at DESC, id DESC` + fmt.Sprintf(" LIMIT %d", f.Limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Record
 	for rows.Next() {
 		var rec Record
@@ -153,13 +153,13 @@ WHERE started_at < $1`, cutoff)
 		var v victim
 		var reqBlob, respBlob sql.NullString
 		if err := rows.Scan(&v.id, &reqBlob, &respBlob); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return 0, err
 		}
 		v.reqBlob, v.respBlob = reqBlob.String, respBlob.String
 		victims = append(victims, v)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}

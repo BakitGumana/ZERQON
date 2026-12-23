@@ -15,12 +15,6 @@ type ollamaClient struct {
 
 func (c *ollamaClient) Model() string { return c.cfg.Model }
 
-// ollamaMessage is the plain text turn used by the advisory ChatJSON path.
-type ollamaMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
-
 // Wire types for the multi-turn tool loop (Chat). Unlike OpenAI, Ollama's
 // tool_call arguments arrive and depart as a JSON *object*, and assistant
 // turns carry tool_calls inline.

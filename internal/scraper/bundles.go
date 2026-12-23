@@ -95,9 +95,6 @@ var hexIDRe = regexp.MustCompile(`[0-9a-f]{20,32}`)
 // says app_id); the id itself stays lowercase-hex.
 var appIDCtxRe = regexp.MustCompile(`(?i:app_?id)[^0-9a-z]{0,12}[\x60"']([0-9a-f]{20,32})[\x60"']`)
 
-// templateRe matches one ES template placeholder in a harvested path.
-var templateRe = regexp.MustCompile(`\$\{[^}]+\}`)
-
 // stageBundles fetches and mines same-host bundles. Returns the harvested
 // API path candidates (Stage C input) and the detected backend fingerprint.
 func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprint string) {

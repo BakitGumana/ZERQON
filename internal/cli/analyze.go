@@ -75,7 +75,7 @@ func runAnalyze(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	a, err := analyst.NewFromConfig(st, cfg)
 	if err != nil {

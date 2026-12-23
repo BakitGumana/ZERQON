@@ -288,7 +288,7 @@ func TestSessionNotPersisted(t *testing.T) {
 	}
 	log, _ := st.ListAgentLog(scanID, 0)
 	for _, r := range log {
-		if strings.Contains(r.Snippet+ r.Why + r.URL + r.Error, testSecret) || strings.Contains(r.Snippet+r.Why+r.URL, "BEARERTOKEN") {
+		if strings.Contains(r.Snippet+r.Why+r.URL+r.Error, testSecret) || strings.Contains(r.Snippet+r.Why+r.URL, "BEARERTOKEN") {
 			t.Fatalf("credential persisted: %+v", r)
 		}
 	}

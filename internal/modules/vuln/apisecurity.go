@@ -87,9 +87,9 @@ func apiDataExposure(ctx context.Context, mc *core.ModuleContext, endpoints []st
 			seenClass[field] = true
 			brain.Reason(mc, "conclusion", fmt.Sprintf("api_security: %s exposes sensitive field %q in its response", u, field))
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:       fmt.Sprintf("Excessive data exposure - API returns %q", field),
-				Severity:    core.SevMedium,
-				Asset:       u, URL: u, Kind: "api-data-exposure:" + field,
+				Title:    fmt.Sprintf("Excessive data exposure - API returns %q", field),
+				Severity: core.SevMedium,
+				Asset:    u, URL: u, Kind: "api-data-exposure:" + field,
 				Description: fmt.Sprintf("The endpoint %s returns a %q field in its response body. Fields like this (credentials, secrets, government identifiers, card numbers) are never client business even when the response is only visible to the owning user - over-sharing becomes a full read once any other endpoint or role leaks it. Verify the value is masked or the field removed.", u, field),
 				Remediation: "Shape responses explicitly (DTOs/allowlists), never serialize storage models; audit every field against what the client actually renders.",
 				Prior:       0.7, Deterministic: true,
@@ -121,9 +121,9 @@ func apiBFLA(ctx context.Context, mc *core.ModuleContext, endpoints []string) er
 		if anonGet.Status < 300 {
 			brain.Reason(mc, "conclusion", fmt.Sprintf("api_security: %s answers anonymous GET with %d - function-level authorization missing", u, anonGet.Status))
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:       fmt.Sprintf("BFLA - admin endpoint answers anonymous (%s)", shortURL(u)),
-				Severity:    core.SevCritical,
-				Asset:       u, URL: u, Kind: "api-bfla",
+				Title:    fmt.Sprintf("BFLA - admin endpoint answers anonymous (%s)", shortURL(u)),
+				Severity: core.SevCritical,
+				Asset:    u, URL: u, Kind: "api-bfla",
 				Description: fmt.Sprintf("The function-level privileged endpoint %s answered an UNAUTHENTICATED GET with HTTP %d and a non-empty body. Function-level authorization (who may CALL this) is missing - distinct from object-level (BOLA): the function itself should be privileged before any object is considered.", u, anonGet.Status),
 				Remediation: "Deny-by-default on every admin/internal route; authorize the FUNCTION before handling the request.",
 				Prior:       0.85, Deterministic: true,

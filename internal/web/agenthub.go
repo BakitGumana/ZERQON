@@ -143,7 +143,7 @@ func (s *Server) agentStream(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 	// coder/websocket: Ping waits for a pong that only a read call can
 	// process — drain (and discard) to keep control frames flowing.

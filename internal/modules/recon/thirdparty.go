@@ -51,7 +51,7 @@ func osintGet(ctx context.Context, url string) (*http.Response, error) {
 		}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<10))
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			lastErr = fmt.Errorf("status %d (transient — retried once)", resp.StatusCode)
 			continue
 		}

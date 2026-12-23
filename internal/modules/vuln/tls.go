@@ -37,7 +37,7 @@ func (TLS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	host := u.Hostname()
 	addr := net.JoinHostPort(host, port)
 
-	d := &tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionSSL30}} //nolint:gosec // deliberately probing legacy versions
+	d := &tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionSSL30}} //nolint:gosec,staticcheck // deliberately probing legacy versions — naming SSLv3 is how a POODLE-class finding gets made
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil // no TLS listener: not a finding here
@@ -126,7 +126,7 @@ func (TLS) Run(ctx context.Context, mc *core.ModuleContext) error {
 
 func versionName(v uint16) string {
 	switch v {
-	case tls.VersionSSL30:
+	case tls.VersionSSL30: //nolint:staticcheck // naming the broken version is this module's job
 		return "SSLv3"
 	case tls.VersionTLS10:
 		return "TLS1.0"

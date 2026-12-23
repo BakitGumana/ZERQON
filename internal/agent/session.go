@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/google/uuid"
 )
 
 // Roles for A/B diffing.
@@ -270,4 +270,3 @@ func errStr(err error) string {
 	}
 	return err.Error()
 }
-

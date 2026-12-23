@@ -258,12 +258,12 @@ func (c *StdioClient) Close() error {
 // HTTPClient speaks JSON-RPC over HTTP POST (streamable-http shape: one
 // request, one response; an SSE body is parsed for its data line).
 type HTTPClient struct {
-	base  string
-	hdrs  map[string]string
-	hc    *http.Client
-	mu    sync.Mutex
-	next  int64
-	info  string
+	base string
+	hdrs map[string]string
+	hc   *http.Client
+	mu   sync.Mutex
+	next int64
+	info string
 }
 
 // NewHTTP performs the initialize handshake over HTTP.

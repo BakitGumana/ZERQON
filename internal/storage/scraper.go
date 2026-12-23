@@ -94,7 +94,7 @@ func (s *Store) ListScrapes(workspaceID string, limit int) ([]ScrapeRow, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ScrapeRow
 	for rows.Next() {
 		var r ScrapeRow
@@ -148,7 +148,7 @@ func (s *Store) ListScrapePages(scrapeID string) ([]ScrapePageMeta, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ScrapePageMeta
 	for rows.Next() {
 		var p ScrapePageMeta
@@ -193,7 +193,7 @@ func (s *Store) ListScrapeItems(scrapeID, typ string) ([]ScrapeItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ScrapeItem
 	for rows.Next() {
 		var it ScrapeItem

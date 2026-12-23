@@ -96,7 +96,7 @@ func (s *Store) ListHammerJobs() ([]HammerJob, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []HammerJob
 	for rows.Next() {
 		j, err := scanHammerJob(rows)
@@ -216,7 +216,7 @@ func (s *Store) ListHammerResults(jobID string, since int64, matchedOnly bool, l
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []HammerResult
 	for rows.Next() {
 		var r HammerResult

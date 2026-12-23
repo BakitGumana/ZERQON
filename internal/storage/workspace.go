@@ -61,7 +61,7 @@ func (s *Store) ListWorkspaces() ([]Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Workspace
 	for rows.Next() {
 		var w Workspace
@@ -229,7 +229,7 @@ func (s *Store) queryNotes(q string, arg string) ([]Note, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Note
 	for rows.Next() {
 		var n Note
@@ -284,7 +284,7 @@ func (s *Store) WorkspaceRecon(workspaceID string) ([]ReconRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ReconRow
 	for rows.Next() {
 		var r ReconRow

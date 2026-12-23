@@ -100,7 +100,7 @@ func (s *Store) ListRepeaterTabs(workspaceID string) ([]RepeaterTab, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []RepeaterTab
 	for rows.Next() {
 		var t RepeaterTab
@@ -125,7 +125,7 @@ func (s *Store) ListRepeaterTabs(workspaceID string) ([]RepeaterTab, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer hrows.Close()
+	defer func() { _ = hrows.Close() }()
 	byTab := map[string]int{}
 	for i := range out {
 		byTab[out[i].ID] = i
@@ -183,7 +183,7 @@ func (s *Store) GetRepeaterTab(id string) (*RepeaterTab, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer hrows.Close()
+	defer func() { _ = hrows.Close() }()
 	for hrows.Next() {
 		var h RepeaterHistoryEntry
 		if err := hrows.Scan(&h.ID, &h.Method, &h.URL, &h.ReqHeaders, &h.ReqBody,

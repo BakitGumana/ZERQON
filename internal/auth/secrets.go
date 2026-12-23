@@ -114,12 +114,12 @@ func RotateSecrets(ctx context.Context, db *sql.DB, oldKey, newKey []byte) (int,
 	for rows.Next() {
 		var r row
 		if err := rows.Scan(&r.k, &r.sealed); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return 0, err
 		}
 		rowsData = append(rowsData, r)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
@@ -172,7 +172,7 @@ func NewSecretsStore(db *sql.DB, key []byte) (*SecretsStore, error) {
 	// Refuse to start when sealed data exists that this key cannot open.
 	rows, err := db.QueryContext(context.Background(), `SELECT v_sealed FROM engine.secrets LIMIT 5`)
 	if err == nil {
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var sealed []byte
 			if err := rows.Scan(&sealed); err != nil {

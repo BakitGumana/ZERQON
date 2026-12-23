@@ -13,7 +13,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -33,14 +32,10 @@ const (
 	MaxDiscoveries    = 15
 	// rate: an operator range, not a hardcoded ceiling (v3 C6) — the
 	// politeness floor is 0.5 req/s and auto-backoff guards the rest
-	DefaultRate    = 1.0
-	MinAgentRate   = 0.5
-	MaxAgentRate   = 10.0
+	DefaultRate  = 1.0
+	MinAgentRate = 0.5
+	MaxAgentRate = 10.0
 )
-
-// ErrRefused accumulates when the model keeps producing invalid probes; the
-// loop stops after three in a row rather than burning budget.
-var errConsecutive = errors.New("agent: three consecutive invalid probes")
 
 // Options configures one agent run.
 type Options struct {
@@ -237,9 +232,9 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 	runSeed := newRunSeed()
 	lastProposed := "" // v4 D (H-57): thrash detection - identical consecutive proposals
 	_ = a.store.UpdateScanMetadata(opts.ScanID, map[string]string{
-		"ai_agent_seed":          runSeed,
+		"ai_agent_seed":           runSeed,
 		"ai_agent_prompt_version": fmt.Sprint(AgentPromptVersion),
-		"ai_agent_model":         a.model.Model(),
+		"ai_agent_model":          a.model.Model(),
 	})
 
 	// frontier (v3 C2/C6): the console may hand in a pre-built queue (it

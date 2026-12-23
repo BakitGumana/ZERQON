@@ -43,7 +43,7 @@ func (Wayback) Run(ctx context.Context, mc *core.ModuleContext) error {
 		mc.Logf("wayback unavailable: %v", err)
 		return nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 {
 		mc.Logf("wayback unavailable: CDX status %d", resp.StatusCode)
 		return nil

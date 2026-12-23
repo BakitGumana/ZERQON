@@ -36,7 +36,7 @@ var migrateUpCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 
 		before, _ := migrate.Applied(ctx, db)
 		if err := migrate.Apply(ctx, db, dbschema.Migrations, "migrations"); err != nil {
@@ -74,7 +74,7 @@ var migrateStatusCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 
 		applied, err := migrate.Applied(ctx, db)
 		if err != nil {

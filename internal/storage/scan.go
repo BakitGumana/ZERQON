@@ -104,7 +104,7 @@ func (s *Store) FailStaleWebRunningScans() error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var stale []string
 	for rows.Next() {
 		var id, meta string
@@ -123,7 +123,7 @@ func (s *Store) FailStaleWebRunningScans() error {
 			stale = append(stale, id)
 		}
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, id := range stale {
 		_, _ = s.db.Exec(`UPDATE scans SET status = 'failed', finished_at = ? WHERE id = ?`, time.Now(), id)
 	}
@@ -178,7 +178,7 @@ func (s *Store) GetFinding(findingID string) (*Finding, error) {
 		var e core.Evidence
 		var meta string
 		if err := evRows.Scan(&e.Kind, &e.Content, &meta); err != nil {
-			evRows.Close()
+			_ = evRows.Close()
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(meta), &e.Metadata)
@@ -251,7 +251,7 @@ func (s *Store) ListFindings(scanID string) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []Finding
 	analyses, _ := s.ListFindingAnalysis(scanID) // advisory annotations; best-effort hydration
@@ -278,13 +278,13 @@ func (s *Store) ListFindings(scanID string) ([]Finding, error) {
 			var e core.Evidence
 			var meta string
 			if err := evRows.Scan(&e.Kind, &e.Content, &meta); err != nil {
-				evRows.Close()
+				_ = evRows.Close()
 				return nil, err
 			}
 			_ = json.Unmarshal([]byte(meta), &e.Metadata)
 			f.EvidenceRows = append(f.EvidenceRows, e)
 		}
-		evRows.Close()
+		_ = evRows.Close()
 		if a, ok := analyses[f.ID]; ok {
 			row := a
 			f.Analysis = &row
@@ -301,7 +301,7 @@ func (s *Store) CountFindings(scanID string) (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	counts := map[string]int{}
 	for rows.Next() {
 		var sev string
@@ -315,7 +315,7 @@ func (s *Store) CountFindings(scanID string) (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer vrows.Close()
+	defer func() { _ = vrows.Close() }()
 	for vrows.Next() {
 		var verdict string
 		var n int

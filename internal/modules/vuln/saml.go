@@ -82,9 +82,9 @@ func (SAMLTester) Run(ctx context.Context, mc *core.ModuleContext) error {
 		if malformedRejected && unsignedAccepted {
 			brain.Reason(mc, "conclusion", fmt.Sprintf("saml: %s accepts an UNSIGNED assertion while rejecting malformed input - signature validation absent", acs))
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:       fmt.Sprintf("SAML response accepted without signature validation - %s", p),
-				Severity:    core.SevCritical,
-				Asset:       p, URL: acs, Kind: "saml-unsigned-accepted",
+				Title:    fmt.Sprintf("SAML response accepted without signature validation - %s", p),
+				Severity: core.SevCritical,
+				Asset:    p, URL: acs, Kind: "saml-unsigned-accepted",
 				Description: fmt.Sprintf("The ACS at %s rejects malformed input (HTTP %d) but ACCEPTS a well-formed SAML response carrying NO signature (HTTP %d). Anyone can POST an assertion naming any identity - full authentication bypass. The differential (malformed rejected, unsigned accepted) proves the validator parses but never verifies.", acs, mResp.Status, uResp.Status),
 				Remediation: "Require and verify the assertion signature against pinned IdP certificates; enforce conditions (NotBefore/NotOnOrAfter, Audience); reject responses without a signed assertion.",
 				Prior:       0.85, Deterministic: true,

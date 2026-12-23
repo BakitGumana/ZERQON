@@ -18,10 +18,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/IloveSinigang666/zerqon/internal/brain"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/coder/websocket"
 )
 
 type WebSocketProbe struct {
@@ -86,9 +86,9 @@ func (WebSocketProbe) Run(ctx context.Context, mc *core.ModuleContext) error {
 				reported["cswsh"] = true
 				brain.Reason(mc, "conclusion", fmt.Sprintf("websocket: %s accepts a FOREIGN Origin during the handshake - cross-site WebSocket hijacking surface (the browser attaches the victim's cookies)", u))
 				if err := mc.AddFinding(ctx, &core.Candidate{
-					Title:       fmt.Sprintf("WebSocket accepts foreign Origin (CSWSH) - %s", p),
-					Severity:    core.SevHigh,
-					Asset:       p, URL: u, Kind: "ws-origin-validation",
+					Title:    fmt.Sprintf("WebSocket accepts foreign Origin (CSWSH) - %s", p),
+					Severity: core.SevHigh,
+					Asset:    p, URL: u, Kind: "ws-origin-validation",
 					Description: fmt.Sprintf("The WebSocket handshake at %s accepts a request with Origin https://evil-rmw.example.com (HTTP %d). The browser sends cookies on WS handshakes, so ANY website can open this socket as the victim and read/write the channel - cross-site WebSocket hijacking. No unauthenticated finding is required: the origin check IS the control.", u, resp2.StatusCode),
 					Remediation: "Validate the Origin header against an allowlist during the handshake and reject mismatched origins; do not rely on cookies alone.",
 					Prior:       0.8, Deterministic: true,
@@ -124,9 +124,9 @@ func (WebSocketProbe) Run(ctx context.Context, mc *core.ModuleContext) error {
 			if !reported["reflect"] {
 				reported["reflect"] = true
 				if err := mc.AddFinding(ctx, &core.Candidate{
-					Title:       fmt.Sprintf("WebSocket echoes input without validation - %s", p),
-					Severity:    core.SevLow,
-					Asset:       p, URL: u, Kind: "ws-reflection",
+					Title:    fmt.Sprintf("WebSocket echoes input without validation - %s", p),
+					Severity: core.SevLow,
+					Asset:    p, URL: u, Kind: "ws-reflection",
 					Description: fmt.Sprintf("A text frame containing %q was echoed back by the socket. Unvalidated echo means anything a peer injects into the channel (compromised client, cross-site socket) round-trips into other consumers - validate and type-check messages server-side.", marker),
 					Remediation: "Validate and schema-check every inbound frame; never echo unprocessed input.",
 					Prior:       0.7, Deterministic: true,

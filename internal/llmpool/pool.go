@@ -269,7 +269,7 @@ func complete(ctx context.Context, client *http.Client, prof Profile, req *Reque
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", prof.Name, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return nil, fmt.Errorf("%s: read: %w", prof.Name, err)
@@ -308,7 +308,7 @@ func probe(ctx context.Context, client *http.Client, prof Profile) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)

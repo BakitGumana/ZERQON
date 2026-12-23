@@ -239,7 +239,7 @@ func runHammer(cmd *cobra.Command, _ []string) error {
 	var jobID string
 	if s, serr := openStore(); serr == nil {
 		st = s
-		defer st.Close()
+		defer func() { _ = st.Close() }()
 		row := &storage.HammerJob{
 			Name:              "cli",
 			Total:             planned,

@@ -2,9 +2,7 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -56,17 +54,4 @@ func shortID(id string) string {
 		return id[:8]
 	}
 	return id
-}
-
-// jsonOut writes v as indented JSON to a path or stdout.
-func jsonOut(path string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	if path == "" || path == "-" {
-		_, err = os.Stdout.Write(append(b, '\n'))
-		return err
-	}
-	return os.WriteFile(path, b, 0o600)
 }

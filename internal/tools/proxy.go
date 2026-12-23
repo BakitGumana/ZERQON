@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/google/uuid"
 )
 
 // replayMethods is the mutation whitelist (same posture as the manual

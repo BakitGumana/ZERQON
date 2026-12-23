@@ -50,7 +50,7 @@ func runSecretsRotate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {

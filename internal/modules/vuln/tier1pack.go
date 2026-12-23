@@ -82,14 +82,14 @@ func (CRLFInjection) Run(ctx context.Context, mc *core.ModuleContext) error {
 				}
 				brain.Reason(mc, "conclusion", fmt.Sprintf("crlf: %s %q - CRLF folded into the response headers (Set-Cookie/probe header present)", u, name))
 				if err := mc.AddFinding(ctx, &core.Candidate{
-					Title:       fmt.Sprintf("HTTP response splitting / header injection via %s", name),
-					Severity:    core.SevHigh,
-					Asset:       u, URL: u, Kind: "crlf-header:" + name,
+					Title:    fmt.Sprintf("HTTP response splitting / header injection via %s", name),
+					Severity: core.SevHigh,
+					Asset:    u, URL: u, Kind: "crlf-header:" + name,
 					Description: fmt.Sprintf("A CRLF sequence injected through the %s parameter was folded into the response headers (a Set-Cookie/probe header appears that the server never sends benignly). Response splitting enables cache poisoning, session fixation and cross-site scripting via header control.", name),
 					Remediation: "Reject CR/LF in header-value contexts; encode header output; never concatenate user input into response headers.",
 					Prior:       0.8, Deterministic: true,
-					Baseline:    &core.Probe{Status: benign.Status, Body: ""},
-					Payload:     &core.Probe{Status: resp.Status, Headers: resp.Headers, Body: ""},
+					Baseline: &core.Probe{Status: benign.Status, Body: ""},
+					Payload:  &core.Probe{Status: resp.Status, Headers: resp.Headers, Body: ""},
 					Resend: func(rctx context.Context) (*core.Probe, error) {
 						return mc.FetchScoped(rctx, setParamAlways(u, name, payload))
 					},
@@ -176,8 +176,8 @@ func (MethodOverride) Run(ctx context.Context, mc *core.ModuleContext) error {
 				Description: fmt.Sprintf("The endpoint refuses DELETE directly (%d) but executes it when smuggled through POST via %s (response %d, identical refusal class). Verb allowlists can be bypassed: any route guarded by method checks is reachable through the override.", direct.Status, v.note, resp.Status),
 				Remediation: "Disable method-override support in production; enforce method checks AFTER override resolution, or reject override headers entirely.",
 				Prior:       0.75, Deterministic: true,
-				Baseline:    &core.Probe{Status: plain.Status, Body: plain.Body},
-				Payload:     &core.Probe{Status: resp.Status, Headers: resp.Headers, Body: resp.Body},
+				Baseline: &core.Probe{Status: plain.Status, Body: plain.Body},
+				Payload:  &core.Probe{Status: resp.Status, Headers: resp.Headers, Body: resp.Body},
 				Resend: func(rctx context.Context) (*core.Probe, error) {
 					if v.form != "" {
 						return mc.Client.Do(rctx, "POST", base, []byte(v.form),
@@ -278,14 +278,14 @@ func (StoredXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		if page != injected && storedMarkerRe.MatchString(resp.Body) {
 			brain.Reason(mc, "conclusion", fmt.Sprintf("stored_xss: marker %s (injected at %s) surfaced unescaped on %s - stored, second-order", marker, injected, page))
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:       "Stored (second-order) XSS - injected marker surfaced on another page",
-				Severity:    core.SevHigh,
-				Asset:       page, URL: page, Kind: "stored-xss",
+				Title:    "Stored (second-order) XSS - injected marker surfaced on another page",
+				Severity: core.SevHigh,
+				Asset:    page, URL: page, Kind: "stored-xss",
 				Description: fmt.Sprintf("A marker injected at %s appeared unescaped on %s - the payload is PERSISTED server-side and executes for every visitor of the consuming page, not just the injector. Marker: %s", injected, page, marker),
 				Remediation: "Context-encode user content on EVERY rendering surface, including pages derived from stored data; treat stored content as untrusted at read time, not just write time.",
 				Prior:       0.8, Deterministic: true,
-				Baseline:    &core.Probe{Status: 200, Body: ""},
-				Payload:     &core.Probe{Status: resp.Status, Headers: resp.Headers, Body: resp.Body},
+				Baseline: &core.Probe{Status: 200, Body: ""},
+				Payload:  &core.Probe{Status: resp.Status, Headers: resp.Headers, Body: resp.Body},
 				Resend: func(rctx context.Context) (*core.Probe, error) {
 					return mc.FetchScoped(rctx, page)
 				},
@@ -341,14 +341,14 @@ func (EmailInjection) Run(ctx context.Context, mc *core.ModuleContext) error {
 			if strings.Contains(resp.Body, "Bcc:") || strings.Contains(resp.Body, "zqprobe@test.invalid") {
 				brain.Reason(mc, "conclusion", fmt.Sprintf("email_injection: %s %q accepted CRLF payload (echoed raw) - mail header injection surface", u, name))
 				if err := mc.AddFinding(ctx, &core.Candidate{
-					Title:       fmt.Sprintf("Email header injection surface - %s accepts CRLF input", name),
-					Severity:    core.SevMedium,
-					Asset:       u, URL: u, Kind: "email-injection:" + name,
+					Title:    fmt.Sprintf("Email header injection surface - %s accepts CRLF input", name),
+					Severity: core.SevMedium,
+					Asset:    u, URL: u, Kind: "email-injection:" + name,
 					Description: fmt.Sprintf("The %s field accepted a CRLF payload and echoed it raw (Bcc: visible in the response). If this value feeds mail headers (contact/invite/reset flows), an attacker can inject Bcc/Subject headers - mail spam, interception of password-reset links. On-box confirmation of the SENT mail is impossible; the echo proves the CRLF was not rejected.", name),
 					Remediation: "Reject CR/LF in email/subject fields; use a mail library that encodes headers rather than concatenating strings.",
 					Prior:       0.5, Deterministic: true,
-					Baseline:    &core.Probe{Status: 200, Body: ""},
-					Payload:     &core.Probe{Status: resp.Status, Body: resp.Body},
+					Baseline: &core.Probe{Status: 200, Body: ""},
+					Payload:  &core.Probe{Status: resp.Status, Body: resp.Body},
 					Reasoning: []string{
 						"hypothesis: " + name + " feeds mail headers without CRLF rejection",
 						"observation: CRLF payload echoed raw (Bcc: present in response)",

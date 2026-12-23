@@ -418,7 +418,7 @@ func (p *Proxy) DialPinned(ctx context.Context, network, addr string) (net.Conn,
 				}
 			}
 			if !ok {
-				conn.Close()
+				_ = conn.Close()
 				p.record("connection to " + remote + " bypassed the pinned set for " + host)
 				return nil, fmt.Errorf("egress: DNS pinning violation: %s is not a pinned address for %s", remote, host)
 			}
@@ -469,7 +469,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "egress: "+err.Error(), http.StatusForbidden)
 		return
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if ips := p.PinnedAddrs(host); len(ips) > 0 {
 		p.audit(AuditEntry{Kind: "allow", Host: host, Port: port, IPs: ipStrings(ips), Detail: "connect tunnel"})
 	} else {
@@ -484,7 +484,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
 		return
 	}
@@ -493,7 +493,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	var sent atomic.Int64 // client -> target
 	done := make(chan struct{})
 	go func() {
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		n, _ := io.Copy(conn, rw)
 		sent.Add(n)
 		close(done)
@@ -539,7 +539,7 @@ func (p *Proxy) handlePlain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.audit(AuditEntry{Kind: "allow", Host: r.URL.Host, Detail: "plain http"})
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	for k, vv := range resp.Header {
 		for _, v := range vv {
 			w.Header().Add(k, v)

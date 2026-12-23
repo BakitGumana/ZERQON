@@ -96,7 +96,7 @@ func (t IngestScanOutput) Run(ctx context.Context, env *Env, raw json.RawMessage
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	var n int
 	var errs []string

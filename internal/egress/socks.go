@@ -53,7 +53,7 @@ func (p *Proxy) ListenAndServeSOCKS5(addr string) error {
 
 // ServeSOCKS5 handles one SOCKS5 client connection end to end.
 func (p *Proxy) ServeSOCKS5(conn net.Conn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	host, port, rep, err := p.socksHandshake(conn)
 	if err != nil {
 		if rep != 0xff {
@@ -84,7 +84,7 @@ func (p *Proxy) ServeSOCKS5(conn net.Conn) {
 		_ = socksReply(conn, socksRepNetFail)
 		return
 	}
-	defer target.Close()
+	defer func() { _ = target.Close() }()
 	if err := socksReply(conn, socksRepSuccess); err != nil {
 		return
 	}

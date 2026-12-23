@@ -11,7 +11,6 @@ import (
 	"context"
 	"net"
 	"sync"
-	"time"
 )
 
 type dnsPinner struct {
@@ -46,12 +45,4 @@ func (p *dnsPinner) dial(ctx context.Context, d *net.Dialer, network, addr strin
 		p.mu.Unlock()
 	}
 	return d.DialContext(ctx, network, net.JoinHostPort(pinned, port))
-}
-
-// pinDialer builds the dialer the pinned transports share.
-func (p *dnsPinner) pinDialer() func(ctx context.Context, network, addr string) (net.Conn, error) {
-	d := &net.Dialer{Timeout: 15 * time.Second}
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return p.dial(ctx, d, network, addr)
-	}
 }

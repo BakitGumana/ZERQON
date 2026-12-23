@@ -128,14 +128,14 @@ func (RequestSmuggling) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 		brain.Reason(mc, "conclusion", fmt.Sprintf("smuggling: %s DESYNC on %s - %s", c.name, base, signal))
 		cand := &core.Candidate{
-			Title:       fmt.Sprintf("HTTP request smuggling (%s desync) - %s", c.name, base),
-			Severity:    core.SevCritical,
-			Asset:       base, URL: base, Kind: "smuggling:" + strings.ToLower(c.name),
+			Title:    fmt.Sprintf("HTTP request smuggling (%s desync) - %s", c.name, base),
+			Severity: core.SevCritical,
+			Asset:    base, URL: base, Kind: "smuggling:" + strings.ToLower(c.name),
 			Description: fmt.Sprintf("The %s framing pair desynchronized the front-end/back-end chain on %s: %s. A desync lets an attacker smuggle a request past front-end controls (WAF, routing, rate limits) and poison the next user's response on the shared connection. Confirmed with the consistent-framing control.", c.name, base, signal),
 			Remediation: "Normalize framing at the front-end (reject CL+TE pairs, forbid ambiguous duplicates); end-to-end HTTP/2; disable reuse of back-end connections after ambiguous requests.",
 			Prior:       conf,
-			Baseline: &core.Probe{Status: statusOf(respA), Body: ""},
-			Payload: &core.Probe{Status: statusOf(respB), Body: signal},
+			Baseline:    &core.Probe{Status: statusOf(respA), Body: ""},
+			Payload:     &core.Probe{Status: statusOf(respB), Body: signal},
 			Reasoning: []string{
 				"observation: " + signal,
 				"observation: control pair answered normally",

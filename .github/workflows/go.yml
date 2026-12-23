@@ -6,12 +6,13 @@ on:
   pull_request:
 
 jobs:
-  test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        go: ["1.27"]
+  # Two SEPARATE jobs, not a matrix with `services:`: GitHub Actions does
+  # not run service containers on Windows runners — the postgres service
+  # killed the Windows leg at "Initialize containers" before a single test
+  # ran, and fail-fast cancelled Linux with it. Windows is unit-only by
+  # design; only Linux exercises the stores against real PostgreSQL.
+  test-linux:
+    runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:16-alpine
@@ -30,28 +31,43 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: ${{ matrix.go }}
+          go-version: "1.27"
       - name: Vet
         run: go vet ./...
       - name: Unit tests
         run: go test -race ./...
       # The engine stores (graph, queue, traffic, evidence, llmrec) are
-      # exercised against a real PostgreSQL on Linux; Windows runs unit-only.
+      # exercised against a real PostgreSQL on Linux.
       - name: PostgreSQL integration tests
-        if: runner.os == 'Linux'
         run: go test -tags postgres -race ./internal/graph ./internal/orchestrator ./internal/traffic ./internal/evidence ./internal/llmrec ./internal/auth
       - name: Build
-        shell: bash
         run: |
           go build -o dist/zerqon ./cmd/zerqon
           go build -o dist/zerqon-runner ./cmd/zerqon-runner
           go build -o dist/zerqon-egress-proxy ./cmd/zerqon-egress-proxy
       - name: Console build
-        shell: bash
         run: |
           cd web
           npm ci
           npm run build
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests
+        run: go test ./...
+      - name: Build
+        shell: bash
+        run: |
+          go build -o dist/zerqon.exe ./cmd/zerqon
+          go build -o dist/zerqon-runner.exe ./cmd/zerqon-runner
+          go build -o dist/zerqon-egress-proxy.exe ./cmd/zerqon-egress-proxy
 
   vulncheck:
     runs-on: ubuntu-latest

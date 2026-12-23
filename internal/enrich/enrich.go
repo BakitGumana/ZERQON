@@ -90,7 +90,7 @@ func (p *defaultProber) Probe(ctx context.Context, url string) (*ProbeResult, er
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 	res := &ProbeResult{
 		Status:   resp.StatusCode,

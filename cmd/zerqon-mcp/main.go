@@ -70,7 +70,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "zerqon-mcp: store: %v\n", err)
 		os.Exit(1)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	srv := &server{st: st, scanLimit: *limit}
 

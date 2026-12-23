@@ -49,7 +49,7 @@ func replayWith(ctx context.Context, rt http.RoundTripper, rawReq []byte) (rawRe
 	if err != nil {
 		return nil, 0, duration, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	dump, err := DumpResponseBytes(resp)
 	if err != nil {
 		return nil, resp.StatusCode, duration, err

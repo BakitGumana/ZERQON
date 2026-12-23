@@ -79,7 +79,7 @@ ORDER BY table_name`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var t string
@@ -126,14 +126,14 @@ func (a *Archiver) Export(ctx context.Context, taskID string, w io.Writer) (*Exp
 		for rows.Next() {
 			var obj []byte
 			if err := rows.Scan(&obj); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			buf.Write(obj)
 			buf.WriteByte('\n')
 			count++
 		}
-		rows.Close()
+		_ = rows.Close()
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
@@ -192,7 +192,7 @@ SELECT COALESCE(req_blob,''), COALESCE(resp_blob,'') FROM engine.traffic_index W
 	if err != nil {
 		return nil, []string{"traffic_index: " + err.Error()}
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	seen := map[string]bool{}
 	for rows.Next() {
 		var reqBlob, respBlob string
@@ -342,7 +342,7 @@ func CopyTo(ctx context.Context, path string, dest Destination) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return dest.Put(ctx, filepath.Base(path), f)
 }
 

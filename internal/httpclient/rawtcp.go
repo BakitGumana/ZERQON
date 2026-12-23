@@ -64,7 +64,7 @@ func SendRawOneShot(ctx context.Context, rawURL string, rawRequest []byte, timeo
 	if err != nil {
 		return nil, fmt.Errorf("rawtcp: dial: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	if _, err := conn.Write(rawRequest); err != nil {
@@ -122,7 +122,7 @@ func SendRawPair(ctx context.Context, rawURL string, requestA, requestB []byte, 
 	if err != nil {
 		return nil, nil, fmt.Errorf("rawtcp: dial: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	if _, err := conn.Write(append(append([]byte{}, requestA...), requestB...)); err != nil {
@@ -172,10 +172,6 @@ func readTwoResponses(conn net.Conn, timeout time.Duration) ([]byte, []byte, err
 	for time.Now().Before(deadline) {
 		n, rerr := conn.Read(buf)
 		if n > 0 {
-			start := len(raw) - 3
-			if start < 0 {
-				start = 0
-			}
 			raw = append(raw, buf[:n]...)
 			if headEnd < 0 {
 				headEnd = headEndIndex(raw)
@@ -243,7 +239,7 @@ func parseRawResponse(raw []byte) *RawResponse {
 		if strings.HasPrefix(lines[0], "HTTP/") {
 			parts := strings.SplitN(lines[0], " ", 3)
 			if len(parts) >= 2 {
-				fmt.Sscanf(parts[1], "%d", &out.Status)
+				_, _ = fmt.Sscanf(parts[1], "%d", &out.Status)
 			}
 		}
 	}

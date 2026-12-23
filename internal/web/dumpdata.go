@@ -314,9 +314,9 @@ func dumpPage(ctx context.Context, client *http.Client, baseURL, platform, appID
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil, fmt.Errorf("HTTP %d for %s", resp.StatusCode, entity.Name)
 	}
 	var page []map[string]any
@@ -331,13 +331,13 @@ func dumpPage(ctx context.Context, client *http.Client, baseURL, platform, appID
 // scalar.
 func writeCSV(w io.Writer, records []map[string]any) error {
 	fields := recordFields(records)
-	fmt.Fprintf(w, "%s\n", strings.Join(fields, ","))
+	_, _ = fmt.Fprintf(w, "%s\n", strings.Join(fields, ","))
 	for _, rec := range records {
 		vals := make([]string, 0, len(fields))
 		for _, f := range fields {
 			vals = append(vals, dumpCsvCell(rec[f]))
 		}
-		fmt.Fprintf(w, "%s\n", strings.Join(vals, ","))
+		_, _ = fmt.Fprintf(w, "%s\n", strings.Join(vals, ","))
 	}
 	return nil
 }

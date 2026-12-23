@@ -51,7 +51,7 @@ func scanIntent(row *sql.Row) (*core.Intent, error) {
 // scanIntents reads rows shaped like intentCols, plus an optional trailing
 // boolean (the todolist gate verdict) when withBlocked is true.
 func scanIntents(rows *sql.Rows, withBlocked bool) ([]core.Intent, error) {
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.Intent
 	for rows.Next() {
 		in := core.Intent{}

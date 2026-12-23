@@ -85,7 +85,7 @@ func raceDial(ctx context.Context, addrs []string, dial func(context.Context, st
 			select {
 			case ch <- result{conn: conn}:
 			case <-rctx.Done(): // another address won: drop ours
-				conn.Close()
+				_ = conn.Close()
 			}
 		}(a)
 	}
@@ -99,7 +99,7 @@ func raceDial(ctx context.Context, addrs []string, dial func(context.Context, st
 			go func(n int) {
 				for j := 0; j < n; j++ {
 					if d := <-ch; d.conn != nil {
-						d.conn.Close()
+						_ = d.conn.Close()
 					}
 				}
 			}(len(addrs) - i - 1)
@@ -148,7 +148,7 @@ func plainTLSDial(ctx context.Context, addr, host string, insecure, allowH2 bool
 	}
 	conn := tls.Client(raw, cfg)
 	if err := conn.HandshakeContext(ctx); err != nil {
-		raw.Close()
+		_ = raw.Close()
 		return nil, fmt.Errorf("httpclient: tls handshake: %w", err)
 	}
 	return conn, nil
@@ -207,18 +207,18 @@ func dialTLSViaProxy(rng *rand.Rand, proxyURL string, insecure bool) func(ctx co
 		// CONNECT host:port HTTP/1.1
 		req := "CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\n\r\n"
 		if _, err := conn.Write([]byte(req)); err != nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, err
 		}
 		br := make([]byte, 4096)
 		n, _ := conn.Read(br)
 		if !containsStatusOK(br[:n]) {
-			conn.Close()
+			_ = conn.Close()
 			return nil, fmt.Errorf("httpclient: proxy CONNECT refused: %q", string(br[:min(n, 40)]))
 		}
 		host, _, err2 := net.SplitHostPort(addr)
 		if err2 != nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, err2
 		}
 		cfg := &utls.Config{ServerName: host, InsecureSkipVerify: insecure, NextProtos: []string{"http/1.1"}}
@@ -239,7 +239,7 @@ func utlsDialOn(ctx context.Context, raw net.Conn, cfg *utls.Config, rng *rand.R
 	// BuildHandshakeState never reaches the wire.
 	spec, err := utls.UTLSIdToSpec(id)
 	if err != nil {
-		raw.Close()
+		_ = raw.Close()
 		return nil, fmt.Errorf("httpclient: tls hello spec: %w", err)
 	}
 	alpnPinned := false
@@ -254,11 +254,11 @@ func utlsDialOn(ctx context.Context, raw net.Conn, cfg *utls.Config, rng *rand.R
 	}
 	u := utls.UClient(raw, cfg, utls.HelloCustom)
 	if err := u.ApplyPreset(&spec); err != nil {
-		raw.Close()
+		_ = raw.Close()
 		return nil, fmt.Errorf("httpclient: tls preset: %w", err)
 	}
 	if err := u.HandshakeContext(ctx); err != nil {
-		raw.Close()
+		_ = raw.Close()
 		return nil, fmt.Errorf("httpclient: tls handshake: %w", err)
 	}
 	return u, nil

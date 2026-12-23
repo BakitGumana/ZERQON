@@ -40,7 +40,7 @@ type WriteProbe struct {
 type APIPath struct {
 	Path      string      `json:"path"`
 	Code      int         `json:"code"`
-	Anon      string      `json:"anon"` // 200-data | 200-empty | 401 | 403 | 404 | not-json | err
+	Anon      string      `json:"anon"`              // 200-data | 200-empty | 401 | 403 | 404 | not-json | err
 	Verdict   string      `json:"verdict,omitempty"` // OPEN | GATED | ABSENT | SOFT_404 | THROTTLED | ERROR
 	Authed    string      `json:"authed,omitempty"`
 	Schema    *Schema     `json:"schema,omitempty"`

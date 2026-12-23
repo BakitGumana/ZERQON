@@ -7,8 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
 	"net/url"
+
+	"golang.org/x/net/html"
 )
 
 // emailRe is deliberately plain: the UI shows full values and the operator

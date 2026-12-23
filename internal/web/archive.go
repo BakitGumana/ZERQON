@@ -31,7 +31,7 @@ func (s *Server) v2TaskArchive(w http.ResponseWriter, r *http.Request) {
 	if _, err := a.Export(ctx, taskID, w); err != nil {
 		// Headers are already sent; a late failure must be visible in the
 		// body the client receives.
-		fmt.Fprintf(w, "\n[archive error: %v]\n", err)
+		_, _ = fmt.Fprintf(w, "\n[archive error: %v]\n", err)
 		return
 	}
 }

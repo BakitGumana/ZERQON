@@ -91,9 +91,9 @@ func (LFIWrappers) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 			brain.Reason(mc, "conclusion", fmt.Sprintf("lfi: %s %q - %s", t.u, t.name, why))
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:       fmt.Sprintf("Local file inclusion via %s (%s)", t.name, p.note),
-				Severity:    core.SevCritical,
-				Asset:       t.u, URL: t.u, Kind: p.kind,
+				Title:    fmt.Sprintf("Local file inclusion via %s (%s)", t.name, p.note),
+				Severity: core.SevCritical,
+				Asset:    t.u, URL: t.u, Kind: p.kind,
 				Description: fmt.Sprintf("The %s parameter accepted the payload %q and %s. File inclusion leads to source disclosure (php://filter), credential theft (/etc/passwd, app configs) and, with log poisoning or uploaded-file control, remote code execution.", t.name, p.payload, why),
 				Remediation: "Allowlist include targets (never concatenate user input into file paths); disable allow_url_include; drop PHP wrapper support for user input.",
 				Prior:       0.8, Deterministic: true,
@@ -201,9 +201,9 @@ func (SRICheck) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 	brain.Reason(mc, "conclusion", fmt.Sprintf("supply_chain_js: %d third-party script(s) without an integrity attribute on %s", len(missing), base))
 	if err := mc.AddFinding(ctx, &core.Candidate{
-		Title:       fmt.Sprintf("Third-party scripts without SRI (%d) - supply-chain surface", len(missing)),
-		Severity:    core.SevMedium,
-		Asset:       "/", URL: base, Kind: "sri-missing",
+		Title:    fmt.Sprintf("Third-party scripts without SRI (%d) - supply-chain surface", len(missing)),
+		Severity: core.SevMedium,
+		Asset:    "/", URL: base, Kind: "sri-missing",
 		Description: fmt.Sprintf("%d third-party script(s) load WITHOUT a subresource-integrity attribute: %s. A compromised or hostile CDN (or any TLS-breaking position) serves modified JavaScript that runs with your origin's full authority - the supply chain IS the attack surface.", len(missing), strings.Join(missing, ", ")),
 		Remediation: "Pin every third-party script with an integrity attribute; self-host critical dependencies; use CSP to restrict script origins.",
 		Prior:       0.65, Deterministic: true,
@@ -298,9 +298,9 @@ func (DirectoryBruteforce) Run(ctx context.Context, mc *core.ModuleContext) erro
 				}
 				if fresp.Status == 200 && detectionSimilarity(missingBody, fresp.Body) < 0.9 {
 					if err := mc.AddFinding(ctx, &core.Candidate{
-						Title:       fmt.Sprintf("Exposed file: /%s/%s", w, f),
-						Severity:    core.SevMedium,
-						Asset:       "/" + w + "/" + f, URL: fu, Kind: "exposed-file",
+						Title:    fmt.Sprintf("Exposed file: /%s/%s", w, f),
+						Severity: core.SevMedium,
+						Asset:    "/" + w + "/" + f, URL: fu, Kind: "exposed-file",
 						Description: fmt.Sprintf("The path /%s/%s is served with unique content (distinct from this target's 404 shape). Config/backup files under discoverable directories are a direct credential/config-read.", w, f),
 						Remediation: "Remove the file from the web root or deny access at the web server.",
 						Prior:       0.7, Deterministic: true,
@@ -321,14 +321,14 @@ func (DirectoryBruteforce) Run(ctx context.Context, mc *core.ModuleContext) erro
 	brain.Reason(mc, "conclusion", fmt.Sprintf("directory_bruteforce: %d live director(ies), %d forbidden - taxonomy: 200-unique vs 403 vs soft-404 baseline", len(found), len(forbidden)))
 	if len(forbidden) > 0 {
 		if err := mc.AddFinding(ctx, &core.Candidate{
-			Title:       fmt.Sprintf("Forbidden directories reveal structure (%d)", len(forbidden)),
-			Severity:    core.SevLow,
-			Asset:       "/", URL: base, Kind: "dir-forbidden",
+			Title:    fmt.Sprintf("Forbidden directories reveal structure (%d)", len(forbidden)),
+			Severity: core.SevLow,
+			Asset:    "/", URL: base, Kind: "dir-forbidden",
 			Description: fmt.Sprintf("Directories %v answer 403 (exist but are access-controlled). The NAMES leak: they describe the application's layout and point enumeration at the interesting paths. 403 is not exposure of content, but it is exposure of structure.", forbidden),
 			Remediation: "Return the same 404 shape for missing AND forbidden paths (do not reveal existence); move sensitive tooling off the web root.",
 			Prior:       0.5, Deterministic: true,
 			Baseline: &core.Probe{Status: missing.Status, Body: missingBody},
-			Payload: &core.Probe{Status: 403, Body: strings.Join(forbidden, "\n")},
+			Payload:  &core.Probe{Status: 403, Body: strings.Join(forbidden, "\n")},
 		}); err != nil {
 			return err
 		}

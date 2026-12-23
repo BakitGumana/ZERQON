@@ -240,7 +240,7 @@ func executeScan(target string, opts *scanOptions) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	// workspace resolution (Session 3a): --workspace accepts an id or a
 	// name; its asset-value context rides along for impact economics

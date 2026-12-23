@@ -24,7 +24,7 @@ func (p *PostgresStore) EnabledChannels(ctx context.Context, kind ChannelKind) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Channel
 	for rows.Next() {
 		var ch Channel
@@ -58,7 +58,7 @@ FROM engine.notification_log WHERE task_id = $1 ORDER BY id DESC`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Delivery
 	for rows.Next() {
 		var d Delivery

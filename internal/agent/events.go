@@ -27,14 +27,14 @@ const (
 
 // AgentEvent is one transcript line.
 type AgentEvent struct {
-	At     *time.Time `json:"at,omitempty"` // stamped by the hub on publish
-	RunID  string     `json:"run_id"`       // scan id or scrape id
-	RunKind string    `json:"run_kind"`     // scan | crawl
-	Kind   string     `json:"kind"`
-	Step   int        `json:"step,omitempty"`
-	Text   string     `json:"text,omitempty"`
-	URL    string     `json:"url,omitempty"`
-	Status int        `json:"status,omitempty"`
+	At      *time.Time `json:"at,omitempty"` // stamped by the hub on publish
+	RunID   string     `json:"run_id"`       // scan id or scrape id
+	RunKind string     `json:"run_kind"`     // scan | crawl
+	Kind    string     `json:"kind"`
+	Step    int        `json:"step,omitempty"`
+	Text    string     `json:"text,omitempty"`
+	URL     string     `json:"url,omitempty"`
+	Status  int        `json:"status,omitempty"`
 }
 
 // Emitter receives one event per transcript line. nil = silent.

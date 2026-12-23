@@ -22,10 +22,6 @@ type corpusImportBody struct {
 	DryRun  bool     `json:"dry_run,omitempty"`
 }
 
-func (s *Server) registerCorpusImport(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/v2/tasks/{id}/import-assets", s.v2ImportAssets)
-}
-
 func (s *Server) v2ImportAssets(w http.ResponseWriter, r *http.Request) {
 	deps := s.v2()
 	if deps == nil || deps.Graph == nil {

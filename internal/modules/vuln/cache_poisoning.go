@@ -127,10 +127,10 @@ func (CachePoisoning) Run(ctx context.Context, mc *core.ModuleContext) error {
 				Severity: core.SevHigh,
 				Asset:    busted, URL: busted, Kind: "cache-poisoning:" + h.kind,
 				Description: fmt.Sprintf("The %s header is not part of the cache key: a request carrying it (%s) produced a cached response that still contains the attacker-controlled value on TWO subsequent clean fetches. Every user requesting this URL receives the poisoned body - injected links/redirects pointing at attacker infrastructure, or script-source steering.", h.header, val),
-				Remediation:  "Include forwarded headers in the cache key (Vary) or reject requests carrying unexpected forwarded headers; never reflect unkeyed input into cached bodies.",
-				Prior:        0.8, Deterministic: true,
+				Remediation: "Include forwarded headers in the cache key (Vary) or reject requests carrying unexpected forwarded headers; never reflect unkeyed input into cached bodies.",
+				Prior:       0.8, Deterministic: true,
 				Baseline: &core.Probe{Status: poison.Status, Body: ""},
-				Payload: &core.Probe{Status: clean.Status, Headers: clean.Headers, Body: clean.Body},
+				Payload:  &core.Probe{Status: clean.Status, Headers: clean.Headers, Body: clean.Body},
 				Resend: func(rctx context.Context) (*core.Probe, error) {
 					return mc.FetchScoped(rctx, busted)
 				},

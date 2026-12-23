@@ -600,15 +600,9 @@ func isMarkerSegment(seg string) bool {
 	return len(l) == 2 && l[0] == 'v' && l[1] >= '0' && l[1] <= '9'
 }
 
-// latestWords returns the words harvested by the most recent tool output
-// (the freshest vocabulary, e.g. the entity registry from a JS bundle).
-func (c *Corpus) latestWords() []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.latestWordsLocked()
-}
-
-// latestWordsLocked is latestWords for callers already holding c.mu
+// latestWordsLocked returns the words harvested by the most recent tool
+// output (the freshest vocabulary, e.g. the entity registry from a JS
+// bundle), for callers already holding c.mu
 // (Synthesize holds it for its whole pass; Mutex is not reentrant).
 func (c *Corpus) latestWordsLocked() []string {
 	var out []string
@@ -867,60 +861,6 @@ func (c *Corpus) wordFill(slot string, templateIdx int) string {
 		}
 	}
 	return ""
-}
-
-// fillFor picks the best corpus fact for one template slot. Preference:
-// id-named slots take observed ids (24-hex, then uuid, then id-keyed JSON
-// values); other slots take resource words, preferring facts from the SAME
-// output as the template, then earlier outputs, then later ones (a response
-// that arrived after the template must not silently define its fill).
-func (c *Corpus) fillFor(slot string, templateIdx int) string {
-	l := strings.ToLower(slot)
-	if strings.Contains(l, "id") || strings.Contains(l, "key") || strings.Contains(l, "token") {
-		for _, id := range c.ids {
-			if hex24Re.MatchString(id) {
-				return id
-			}
-		}
-		for _, id := range c.ids {
-			if uuidRe.MatchString(id) {
-				return id
-			}
-		}
-		for _, id := range c.pathIDs {
-			if !strings.Contains(l, strings.ToLower(id)) && id != "" {
-				return id
-			}
-		}
-		return "<" + slot + ">"
-	}
-	// Morphological match wins regardless of harvest order.
-	for _, wf := range c.words {
-		if strings.EqualFold(wf.word, slot) || strings.EqualFold(pluralize(wf.word), slot) || strings.EqualFold(singularize(wf.word), slot) {
-			return wf.word
-		}
-	}
-	same, earlier, later := "", "", ""
-	for _, wf := range c.words {
-		switch {
-		case wf.idx == templateIdx:
-			if same == "" {
-				same = wf.word
-			}
-		case wf.idx < templateIdx:
-			if earlier == "" {
-				earlier = wf.word
-			}
-		case later == "":
-			later = wf.word
-		}
-	}
-	for _, v := range []string{same, earlier, later} {
-		if v != "" {
-			return v
-		}
-	}
-	return "<" + slot + ">"
 }
 
 // swapWords lists corpus words that could replace one literal segment,

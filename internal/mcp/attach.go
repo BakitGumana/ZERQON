@@ -20,14 +20,14 @@ import (
 
 // ServerConfig is one MCP server entry.
 type ServerConfig struct {
-	Name        string            `json:"name"`
-	Transport   string            `json:"transport"` // "stdio" | "http"
-	Command     string            `json:"command,omitempty"`
-	Args        []string          `json:"args,omitempty"`
-	Env         map[string]string `json:"env,omitempty"`
-	URL         string            `json:"url,omitempty"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	AllowedTools []string         `json:"allowed_tools,omitempty"`
+	Name         string            `json:"name"`
+	Transport    string            `json:"transport"` // "stdio" | "http"
+	Command      string            `json:"command,omitempty"`
+	Args         []string          `json:"args,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
+	URL          string            `json:"url,omitempty"`
+	Headers      map[string]string `json:"headers,omitempty"`
+	AllowedTools []string          `json:"allowed_tools,omitempty"`
 	// Risk overrides the default network grade ("read"|"network"|"write").
 	Risk string `json:"risk,omitempty"`
 }

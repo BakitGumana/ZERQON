@@ -8,8 +8,10 @@ package detection
 // raw bytes stay only in the local SQLite store, and the console
 // reveals a full value only on an explicit per-instance click.
 
-import "regexp"
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 var (
 	reEmail = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)

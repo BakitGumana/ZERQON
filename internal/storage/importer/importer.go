@@ -83,7 +83,7 @@ func Import(ctx context.Context, sqlitePath, pgDSN string, progress func(Report)
 	if err != nil {
 		return nil, fmt.Errorf("importer: open sqlite: %w", err)
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	if err := src.PingContext(ctx); err != nil {
 		return nil, fmt.Errorf("importer: sqlite ping: %w", err)
 	}
@@ -92,7 +92,7 @@ func Import(ctx context.Context, sqlitePath, pgDSN string, progress func(Report)
 	if err != nil {
 		return nil, fmt.Errorf("importer: open postgres: %w", err)
 	}
-	defer dst.Close()
+	defer func() { _ = dst.Close() }()
 	if err := dst.PingContext(ctx); err != nil {
 		return nil, fmt.Errorf("importer: postgres ping: %w", err)
 	}
@@ -177,7 +177,7 @@ func copyTable(ctx context.Context, src, dst *sql.DB, table string) (int, error)
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	count := 0
 	for rows.Next() {
@@ -205,7 +205,7 @@ func sourceColumns(ctx context.Context, src *sql.DB, table string) ([]column, er
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []column
 	for rows.Next() {
 		var cid int
@@ -228,7 +228,7 @@ func destinationColumns(ctx context.Context, dst *sql.DB, schema, table string) 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []column
 	for rows.Next() {
 		var c column

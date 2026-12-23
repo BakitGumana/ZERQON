@@ -203,6 +203,12 @@ func (t TrafficReplay) Run(ctx context.Context, env *Env, raw json.RawMessage) (
 			appliedNote = "\nrewrite rules applied:\n  " + strings.Join(outcome.Applied, "\n  ")
 		}
 	}
+	if rerr != nil {
+		// The plain-replay branch's error: without this check a failed
+		// Replay fell through and produced a status-0 record instead of
+		// an honest refusal.
+		return nil, rerr
+	}
 
 	rec := &traffic.Record{ID: a.ID, Status: status}
 	out, _, summary := renderExchange(rec, nil, respRaw)

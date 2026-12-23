@@ -131,8 +131,8 @@ func parsePostman(content string) (*ParsedSpec, error) {
 		Item []struct {
 			Name string `json:"name"`
 			Item []struct {
-				Name     string `json:"name"`
-				Request  *struct {
+				Name    string `json:"name"`
+				Request *struct {
 					Method  string `json:"method"`
 					URL     json.RawMessage
 					Headers []struct {
@@ -301,7 +301,7 @@ func templateMutations(base Candidate, name string) []Candidate {
 		out = append(out, Candidate{
 			URL: clone.String(), Method: base.Method, Depth: 0,
 			Parent: base.URL, Source: "template",
-			Reason: "template mutation: " + name + " [" + k + "]",
+			Reason:  "template mutation: " + name + " [" + k + "]",
 			Headers: base.Headers,
 		})
 	}

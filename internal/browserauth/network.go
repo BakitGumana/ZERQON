@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/IloveSinigang666/zerqon/internal/traffic"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
 
 // maxCapturedBody caps one recorded response body; the traffic store holds

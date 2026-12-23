@@ -82,7 +82,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "proxy: hijack: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
 		return
 	}
@@ -102,7 +102,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 // serveConn reads HTTP/1.1 requests on conn (origin-form) and forwards them
 // to the host the tunnel was opened for.
 func (p *Proxy) serveConn(conn net.Conn, host string) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	reader := bufio.NewReader(conn)
 	for {
 		req, err := http.ReadRequest(reader)
@@ -138,7 +138,7 @@ func (p *Proxy) handlePlain(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "proxy: upstream failed", http.StatusBadGateway)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	// Replay the captured raw response so the client sees exactly what the
 	// origin sent, headers included.
 	wire, _, err := ResponseBody(rawResp)

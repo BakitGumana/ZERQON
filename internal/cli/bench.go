@@ -51,7 +51,7 @@ var benchCmd = &cobra.Command{
 			if err != nil {
 				return fmt.Errorf("bench: fixture: %w", err)
 			}
-			defer fixture.Close()
+			defer func() { _ = fixture.Close() }()
 			for i := range cases {
 				cases[i].Target = fixture.URL
 			}

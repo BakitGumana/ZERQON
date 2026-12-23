@@ -63,8 +63,8 @@ type Sink struct {
 	// kill counters (v4 C, H-16): how many candidates each stage declined.
 	// The FN attribution question "why didn't I see X" is answered by these
 	// numbers, not by guesswork.
-	killMu    sync.Mutex
-	kills     map[string]int64
+	killMu sync.Mutex
+	kills  map[string]int64
 
 	// reachability (v4 C3, H-09): every candidate's (url, kind) - the
 	// exercised surface the reachability metric is computed from.

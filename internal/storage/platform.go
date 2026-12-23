@@ -99,7 +99,7 @@ func (p *platformPostgresStore) ListCategories(ctx context.Context) ([]Category,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Category
 	for rows.Next() {
 		var c Category
@@ -157,7 +157,7 @@ func (p *platformPostgresStore) ListTemplates(ctx context.Context) ([]Template, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Template
 	for rows.Next() {
 		t, err := scanTemplate(rows)
@@ -270,7 +270,7 @@ WHERE task_id=$1 OR related_task_id=$1 ORDER BY relation`, taskID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []TaskRelation
 	for rows.Next() {
 		var r TaskRelation

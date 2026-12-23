@@ -58,7 +58,7 @@ var importAssetsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		defer st.Close()
+		defer func() { _ = st.Close() }()
 		svc := graph.New(graph.NewPostgresStore(db))
 
 		var contain []string
@@ -122,6 +122,6 @@ func init() {
 	importAssetsCmd.Flags().StringVar(&importAssetsOpts.contain, "contain", "", "comma-separated host allowlist; observations outside it are dropped")
 	importAssetsCmd.Flags().StringVar(&importAssetsOpts.company, "company", "", "dedup namespace (default: the campaign's own namespace)")
 	importAssetsCmd.Flags().BoolVar(&importAssetsOpts.dryRun, "dry-run", false, "classify every line without writing")
-	importAssetsCmd.MarkFlagRequired("task")
+	_ = importAssetsCmd.MarkFlagRequired("task")
 	rootCmd.AddCommand(importAssetsCmd)
 }

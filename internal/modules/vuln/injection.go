@@ -392,7 +392,7 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 				// v4 W1.2 (H-02): independent baseline re-fetch — a stale or
 				// tampered cached baseline gets discarded by the pipeline
 				RefetchBaseline: func(rctx context.Context) (*core.Probe, error) { return get("1") },
-				Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, payloadURL) },
+				Resend:          func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, payloadURL) },
 				Reasoning: []string{
 					fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped", p.name, p.u, role),
 					fmt.Sprintf("observation: %q payload produced a %s error the clean baseline does not contain", mark, dbErr.Engine),
@@ -441,7 +441,7 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 					Baseline:    baseline, Payload: trueResp,
 					// v4 W1.2 (H-02): independent baseline re-fetch
 					RefetchBaseline: func(rctx context.Context) (*core.Probe, error) { return get("1") },
-					Deterministic: true, Prior: 0.85,
+					Deterministic:   true, Prior: 0.85,
 					Reasoning: []string{
 						fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped", p.name, p.u, role),
 						fmt.Sprintf("observation: %s boolean true/false bodies differ %.2f (threshold %.2f accounts for the target's %.2f noise), true matches baseline (%.2f)", boolKind, trueFalseDiff, diffThreshold, variance, trueSimBaseline),

@@ -82,7 +82,7 @@ FROM engine.tasks ORDER BY created_at DESC`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.Task
 	for rows.Next() {
 		var t core.Task
@@ -174,7 +174,7 @@ ORDER BY priority DESC, created_at`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.Goal
 	for rows.Next() {
 		var g core.Goal
@@ -237,7 +237,7 @@ FROM engine.exploration_nodes WHERE task_id = $1 ORDER BY created_at, id`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.ExplorationNode
 	for rows.Next() {
 		var n core.ExplorationNode
@@ -258,7 +258,7 @@ func (p *PostgresStore) ListEdges(ctx context.Context, taskID string) ([]core.Ex
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.ExplorationEdge
 	for rows.Next() {
 		var e core.ExplorationEdge
@@ -328,7 +328,7 @@ ORDER BY kind, key`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.GraphAsset
 	for rows.Next() {
 		var a core.GraphAsset
@@ -379,7 +379,7 @@ WHERE n.task_id = $1`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string][]string{}
 	for rows.Next() {
 		var node, asset string
@@ -409,7 +409,7 @@ FROM engine.coverage_ledger WHERE task_id = $1 ORDER BY asset_id`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.CoverageEntry
 	for rows.Next() {
 		var c core.CoverageEntry
@@ -468,7 +468,7 @@ func (p *PostgresStore) scanTraces(rows *sql.Rows, err error) ([]core.Trace, err
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.Trace
 	for rows.Next() {
 		var t core.Trace
@@ -514,7 +514,7 @@ FROM engine.hypotheses WHERE task_id = $1 ORDER BY created_at, id`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.Hypothesis
 	for rows.Next() {
 		var h core.Hypothesis
@@ -551,7 +551,7 @@ func (p *PostgresStore) ListEvents(ctx context.Context, taskID string, limit int
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []core.TaskEvent
 	for rows.Next() {
 		var e core.TaskEvent

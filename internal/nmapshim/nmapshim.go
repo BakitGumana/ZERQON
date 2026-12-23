@@ -352,7 +352,7 @@ func socksProbe(ctx context.Context, proxy, target string, port int, timeout tim
 	if err != nil {
 		return false, err // proxy itself unreachable: run-level concern
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	if _, err := conn.Write([]byte{5, 1, 0}); err != nil {

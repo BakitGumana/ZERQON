@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/google/uuid"
 )
 
 func (s *Server) registerPlatform(mux *http.ServeMux) {

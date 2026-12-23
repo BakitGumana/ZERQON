@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"math/rand"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -100,6 +99,3 @@ func (b *TokenBucket) Rate() float64 {
 func FingerprintInput(module, asset, kind string) string {
 	return module + "|" + asset + "|" + kind
 }
-
-// itoa is a tiny helper for metadata formatting.
-func itoa(i int) string { return strconv.Itoa(i) }

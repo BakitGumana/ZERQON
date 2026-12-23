@@ -302,4 +302,3 @@ func TestDictDedupesRobotsAgainstDirs(t *testing.T) {
 		t.Errorf("/uploads/ probed %d times, want exactly 1 (robots extra + dir entry deduped)", n)
 	}
 }
-

@@ -47,7 +47,7 @@ func (Ports) Run(ctx context.Context, mc *core.ModuleContext) error {
 			if err != nil {
 				return nil
 			}
-			conn.Close()
+			_ = conn.Close()
 			mu <- struct{}{}
 			open++
 			_ = mc.AddAsset(gctx, core.Asset{

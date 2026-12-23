@@ -82,7 +82,7 @@ func NewPGAutor(out io.Writer) *PGAutor {
 
 func (p *PGAutor) step(msg string) {
 	if p.Out != nil {
-		fmt.Fprintln(p.Out, "  "+msg)
+		_, _ = fmt.Fprintln(p.Out, "  "+msg)
 	}
 }
 
@@ -297,15 +297,15 @@ func EnsurePostgresForced(out io.Writer) error {
 
 // pgFailureScreen prints actionable guidance instead of a raw driver error.
 func pgFailureScreen(out io.Writer, cause error) {
-	fmt.Fprintln(out)
-	fmt.Fprintln(out, "  PostgreSQL is not reachable — the console could not start.")
-	fmt.Fprintf(out, "  Cause: %v\n", cause)
-	fmt.Fprintln(out)
-	fmt.Fprintln(out, "  Pick one:")
-	fmt.Fprintln(out, "   1. Start Docker Desktop and relaunch — the zerqon-pg container")
-	fmt.Fprintln(out, "      will be started for you automatically (this is the default).")
-	fmt.Fprintln(out, "   2. Run your own PostgreSQL and point ZERQON_PG_DSN (or the")
-	fmt.Fprintln(out, "      ZERQON_PG_* variables) at it.")
-	fmt.Fprintln(out, "   3. Use the legacy local file instead:  set ZERQON_DB=sqlite")
-	fmt.Fprintln(out)
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintln(out, "  PostgreSQL is not reachable — the console could not start.")
+	_, _ = fmt.Fprintf(out, "  Cause: %v\n", cause)
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintln(out, "  Pick one:")
+	_, _ = fmt.Fprintln(out, "   1. Start Docker Desktop and relaunch — the zerqon-pg container")
+	_, _ = fmt.Fprintln(out, "      will be started for you automatically (this is the default).")
+	_, _ = fmt.Fprintln(out, "   2. Run your own PostgreSQL and point ZERQON_PG_DSN (or the")
+	_, _ = fmt.Fprintln(out, "      ZERQON_PG_* variables) at it.")
+	_, _ = fmt.Fprintln(out, "   3. Use the legacy local file instead:  set ZERQON_DB=sqlite")
+	_, _ = fmt.Fprintln(out)
 }

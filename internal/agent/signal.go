@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/google/uuid"
 )
 
 // Signal kinds.
@@ -250,7 +250,7 @@ var reInt = regexp.MustCompile(`\d+`)
 
 // signalFollowUps derives the depth+1 candidates a signal earns: the next
 // value of any param carrying a number (the value is replaced wholesale —
-// id=1' walks to id=2, not id=1''), and the param-less path. The
+// id=1' walks to id=2, not id=1”), and the param-less path. The
 // frontier's own caps (depth, branch budget, tried set) bound these.
 func signalFollowUps(rawURL string) []Candidate {
 	u, err := url.Parse(rawURL)

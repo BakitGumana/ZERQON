@@ -103,7 +103,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	}
 
 	// update (asset-value editor)
-	resp, out = doJSON(t, "PUT", api.URL+"/api/workspaces/"+id, map[string]string{
+	resp, _ = doJSON(t, "PUT", api.URL+"/api/workspaces/"+id, map[string]string{
 		"name":          "Acme program",
 		"scope_doc":     "*.acme.com",
 		"asset_context": "LMS holding 40,000 student PII records",

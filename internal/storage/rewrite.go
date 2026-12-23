@@ -52,7 +52,7 @@ func (p *rewritePostgresStore) ListRewrites(ctx context.Context) ([]traffic.Rewr
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []traffic.RewriteRule
 	for rows.Next() {
 		r, err := scanRewrite(rows)

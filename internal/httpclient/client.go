@@ -625,7 +625,7 @@ func (c *Client) sendWith(hc *http.Client, e *proxyEntry, ctx context.Context, m
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	limited := io.LimitReader(resp.Body, maxBodyBytes)
 	b, err := io.ReadAll(limited)
 	if err != nil && ctx.Err() == nil {

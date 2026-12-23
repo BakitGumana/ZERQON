@@ -72,7 +72,7 @@ func fixtureMux() *http.ServeMux {
 				w.WriteHeader(http.StatusFound)
 				return
 			}
-			io.WriteString(w, b)
+			_, _ = io.WriteString(w, b)
 		})
 	}
 	for i := 1; i <= 3; i++ {
@@ -85,13 +85,13 @@ func fixtureMux() *http.ServeMux {
 			// long content: gives the scraper something to extract and the
 			// console scroll containers something genuinely scrollable
 			for j := 0; j < 60; j++ {
-				sb.WriteString(fmt.Sprintf("<p>Paragraph %d of post %d with enough words to make this page genuinely long for scrolling audits.</p>", j, n))
+				fmt.Fprintf(&sb, "<p>Paragraph %d of post %d with enough words to make this page genuinely long for scrolling audits.</p>", j, n)
 			}
 			if n < 3 {
 				fmt.Fprintf(&sb, `<a href="/blog/%d">next post</a>`, n+1)
 			}
 			sb.WriteString(`<a href="/">home</a></body></html>`)
-			io.WriteString(w, sb.String())
+			_, _ = io.WriteString(w, sb.String())
 		})
 	}
 	// the authz-bypass lure the recon module looks for: 403 anonymous,
@@ -99,14 +99,14 @@ func fixtureMux() *http.ServeMux {
 	mux.HandleFunc("/admin", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Server", "nginx/1.18.0")
 		if r.Header.Get("X-Forwarded-For") == "127.0.0.1" {
-			io.WriteString(w, "<html><body><h1>Admin panel</h1></body></html>")
+			_, _ = io.WriteString(w, "<html><body><h1>Admin panel</h1></body></html>")
 			return
 		}
 		http.Error(w, "forbidden", http.StatusForbidden)
 	})
 	mux.HandleFunc("/api/user", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"user":"demo","email":"demo@acme.test","role":"admin"}`)
+		_, _ = io.WriteString(w, `{"user":"demo","email":"demo@acme.test","role":"admin"}`)
 	})
 	return mux
 }
@@ -123,7 +123,7 @@ func apiCall(base, token, method, path string, body io.Reader) (int, []byte) {
 	if err != nil {
 		return 0, []byte(err.Error())
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, b
 }
@@ -414,13 +414,13 @@ func main() {
 		fmt.Println("temp:", err)
 		os.Exit(1)
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 	st, err := storage.OpenFile(filepath.Join(tmp, "audit.db"))
 	if err != nil {
 		fmt.Println("store:", err)
 		os.Exit(1)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	// 2. fixture target + console server
 	fixture := httptest.NewServer(fixtureMux())

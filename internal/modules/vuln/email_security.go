@@ -22,20 +22,6 @@ type EmailSecurity struct {
 func (EmailSecurity) Name() string       { return "email_security" }
 func (EmailSecurity) MinMode() core.Mode { return core.ModeSafe }
 
-func (m EmailSecurity) txtFn() func(string) ([]string, error) {
-	if m.LookupTXT != nil {
-		return m.LookupTXT
-	}
-	return net.LookupTXT
-}
-
-func (m EmailSecurity) mxFn() func(string) ([]*net.MX, error) {
-	if m.LookupMX != nil {
-		return m.LookupMX
-	}
-	return net.LookupMX
-}
-
 // Run uses the --doh resolver when configured, else the system resolver.
 func (m EmailSecurity) Run(ctx context.Context, mc *core.ModuleContext) error {
 	u, err := url.Parse(mc.Settings.Target)

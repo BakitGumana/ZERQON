@@ -282,13 +282,6 @@ func requireRow(res sql.Result) error {
 	return nil
 }
 
-func textOrNull(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
 // ---- memory (tests) -------------------------------------------------------
 
 // memoryIntercept is the hermetic twin; it is used concurrently by pipeline

@@ -22,8 +22,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/google/uuid"
 )
 
 // newRunSeed builds the per-run seed: doubles as the prompt-injection

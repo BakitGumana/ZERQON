@@ -25,7 +25,7 @@ func Applied(ctx context.Context, db *sql.DB) (map[string]bool, error) {
 		// The table does not exist yet on a fresh database.
 		return out, nil
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var v string
 		if err := rows.Scan(&v); err != nil {

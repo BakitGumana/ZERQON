@@ -19,8 +19,8 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/egress"
-	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/enrich"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/exploiter"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
@@ -141,9 +141,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	}
 	skillNames := skStore.Names()
 	if skStore.Count() > 0 {
-		if err := skStore.Enrich(ctx, rc.Model); err != nil {
-			// embeddings unavailable: keyword retrieval still works
-		}
+		// Embedding enrichment is best-effort: on failure keyword
+		// retrieval still works, so the error is deliberately dropped.
+		_ = skStore.Enrich(ctx, rc.Model)
 		if err := reg.Register(&tools.SkillTool{Store: skStore, Embed: rc.Model.Embed}, true); err != nil {
 			return nil, nil, fmt.Errorf("orchestrator: load_skill: %w", err)
 		}

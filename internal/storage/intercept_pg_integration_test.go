@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/google/uuid"
 )
 
 func TestInterceptPostgresRoundTrip(t *testing.T) {

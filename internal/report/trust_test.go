@@ -27,9 +27,9 @@ func trustFinding(module, kind string, verdict core.Verdict) storage.Finding {
 
 func TestProofTierFor(t *testing.T) {
 	cases := []struct {
-		name   string
-		f      storage.Finding
-		want   ProofTier
+		name string
+		f    storage.Finding
+		want ProofTier
 	}{
 		{"reproducible injection", trustFinding("injection", "sqli-error", core.VerdictVulnerable), ProofReproducible},
 		{"structural header check", trustFinding("headers", "missing-header:csp", core.VerdictVulnerable), ProofStructural},

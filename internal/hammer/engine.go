@@ -15,7 +15,6 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"math/rand"
 	"net/http"
@@ -384,7 +383,7 @@ func (j *Job) applyRaw(base, raw string) (string, string, []KV, string) {
 		// malformed raw request: fall back to the base URL untouched
 		return http.MethodGet, base, nil, ""
 	}
-	defer req.Body.Close()
+	defer func() { _ = req.Body.Close() }()
 
 	u := base
 	if req.URL.IsAbs() {
@@ -573,7 +572,7 @@ func (e *Engine) runOnce(ctx context.Context, client *http.Client, baseURL strin
 		if r.Status >= 300 && r.Status < 400 {
 			r.Location = resp.Header.Get("Location")
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if r.Status >= 500 {
 			e.state.serverErr.Add(1)
 		} else {
@@ -661,7 +660,7 @@ func (e *Engine) replay(method, u string, headers []KV, body string) {
 		return
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	resp.Body.Close()
+	_ = resp.Body.Close()
 }
 
 // client builds the run's HTTP client: shared transport with the thread
@@ -769,7 +768,7 @@ func ruleApplies(rule Rule, r Result, body []byte) bool {
 
 func atoi(s string) int {
 	n := 0
-	fmt.Sscanf(strings.TrimSpace(s), "%d", &n)
+	_, _ = fmt.Sscanf(strings.TrimSpace(s), "%d", &n)
 	return n
 }
 
@@ -787,7 +786,7 @@ func classOf(code int) string { return fmt.Sprintf("%dxx", code/100) }
 func timeValueMS(s string) int64 {
 	s = strings.TrimSpace(strings.ReplaceAll(strings.ToLower(s), "ms", ""))
 	var n int64
-	fmt.Sscanf(s, "%d", &n)
+	_, _ = fmt.Sscanf(s, "%d", &n)
 	if strings.HasSuffix(s, "s") {
 		n *= 1000
 	}
@@ -819,7 +818,7 @@ func (e *Engine) calibrate(ctx context.Context, client *http.Client) ([]Rule, er
 			continue
 		}
 		buf := readBody(resp)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		shapes = append(shapes, shape{status: resp.StatusCode, size: len(buf)})
 	}
 	if len(shapes) == 0 {
@@ -896,18 +895,4 @@ func (r *rateLimiter) wait(ctx context.Context) {
 	}
 	r.last = now
 	r.mu.Unlock()
-}
-
-// hashCombo is the stable per-combo dedupe key (used by the storage layer).
-func hashCombo(vals map[Keyword]string) string {
-	h := fnv.New64a()
-	keys := make([]string, 0, len(vals))
-	for k := range vals {
-		keys = append(keys, string(k))
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		_, _ = h.Write([]byte(k + "=" + vals[Keyword(k)] + "|"))
-	}
-	return fmt.Sprintf("%016x", h.Sum64())
 }

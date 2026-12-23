@@ -129,10 +129,6 @@ func (r *Run) headPrefixesSnapshot() []string {
 
 // ---- stack config probes --------------------------------------------------
 
-// publicSettingsRe extracts the config verdict from a base44 public-settings
-// response: {"public_settings": "public_without_login" | "login_required"}.
-var publicSettingsRe = regexp.MustCompile(`"public_settings"\s*:\s*"([a-z_]+)"`)
-
 // resolveAppID returns the discovered BaaS app id: the bundle walk's result
 // when it found one, else a page-head id (the beacon/appId-config source).
 func (r *Run) resolveAppID() string {
@@ -192,21 +188,6 @@ func (r *Run) stageConfig(fingerprint, appID string) {
 
 // countRe matches a JSON body that is a bare number (the /count shape).
 var countRe = regexp.MustCompile(`^\s*(\d+)\s*$`)
-
-// probeCount asks the grammar's count oracle for one entity collection:
-// base44's {entitiesRoot}/count returns a bare number.
-func (r *Run) probeCount(cl *httpclient.Client, entitiesURL string) (int64, bool) {
-	cu := strings.TrimSuffix(entitiesURL, "/") + "/count"
-	cu = strings.Replace(cu, "?limit=1/count", "/count?limit=1", 1)
-	probe, err := cl.Get(r.ctx, cu, r.acceptJSON())
-	if err != nil || probe.Status != 200 {
-		return 0, false
-	}
-	if m := countRe.FindStringSubmatch(probe.Body); m != nil {
-		return parseCount(m[1]), true
-	}
-	return 0, false
-}
 
 func parseCount(s string) int64 {
 	var n int64

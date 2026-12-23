@@ -202,11 +202,11 @@ func resolveBuildContext(preferred, dockerfile string) (string, func()) {
 	}
 	for _, item := range []string{"containers", "go.mod", "go.sum", "cmd", "internal"} {
 		if err := copyPath(filepath.Join(preferred, item), filepath.Join(tmp, item)); err != nil {
-			os.RemoveAll(tmp)
+			_ = os.RemoveAll(tmp)
 			return preferred, func() {}
 		}
 	}
-	return tmp, func() { os.RemoveAll(tmp) }
+	return tmp, func() { _ = os.RemoveAll(tmp) }
 }
 
 // copyPath copies one file or directory tree (best-effort, small trees).

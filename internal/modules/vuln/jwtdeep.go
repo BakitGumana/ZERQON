@@ -92,8 +92,8 @@ func jwtDeepAnalyze(ctx context.Context, mc *core.ModuleContext, base, token str
 			Title:    "JWT kid header looks path-like - key-injection surface",
 			Severity: core.SevHigh,
 			Asset:    "/", URL: base, Kind: "jwt-kid-pathlike",
-			Description: fmt.Sprintf("The JWT's kid header (%q) carries path characters. Servers that resolve kid as a file path or SQL value are exposed to key-confusion and traversal (kid=../../dev/null, kid SQLi). The token itself is shown as evidence; acceptance requires the active check below.", h.Kid),
-			Remediation: "Treat kid as an allowlisted identifier, never a path or SQL fragment; reject tokens whose kid is not in the server's key set.",
+			Description:   fmt.Sprintf("The JWT's kid header (%q) carries path characters. Servers that resolve kid as a file path or SQL value are exposed to key-confusion and traversal (kid=../../dev/null, kid SQLi). The token itself is shown as evidence; acceptance requires the active check below.", h.Kid),
+			Remediation:   "Treat kid as an allowlisted identifier, never a path or SQL fragment; reject tokens whose kid is not in the server's key set.",
 			Deterministic: true,
 			Prior:         0.55,
 			Baseline:      &core.Probe{Status: 200, Body: ""},
@@ -116,8 +116,8 @@ func jwtDeepAnalyze(ctx context.Context, mc *core.ModuleContext, base, token str
 			Title:    "JWT carries a key-location header (jku/x5u)",
 			Severity: core.SevHigh,
 			Asset:    "/", URL: base, Kind: "jwt-key-location",
-			Description: fmt.Sprintf("The JWT header points at a key location (%q). If the server fetches keys from that location without pinning, an attacker hosting their own JWKS forges tokens. Verified exploitation needs a hosted key - reported as a surface with the token as evidence.", loc),
-			Remediation: "Never fetch verification keys from token-controlled URLs; pin the JWKS server-side.",
+			Description:   fmt.Sprintf("The JWT header points at a key location (%q). If the server fetches keys from that location without pinning, an attacker hosting their own JWKS forges tokens. Verified exploitation needs a hosted key - reported as a surface with the token as evidence.", loc),
+			Remediation:   "Never fetch verification keys from token-controlled URLs; pin the JWKS server-side.",
 			Deterministic: true,
 			Prior:         0.55,
 			Baseline:      &core.Probe{Status: 200, Body: ""},
@@ -201,8 +201,8 @@ func jwtNoneAcceptance(ctx context.Context, mc *core.ModuleContext, base, token 
 			Prior:       0.9,
 			// identical body IS the signal here (acceptance, not a body diff)
 			SimilarOK: true,
-			Baseline:    &core.Probe{Status: orig.Status, Body: orig.Body},
-			Payload:     &core.Probe{Status: resp.Status, Headers: resp.Headers, Body: resp.Body},
+			Baseline:  &core.Probe{Status: orig.Status, Body: orig.Body},
+			Payload:   &core.Probe{Status: resp.Status, Headers: resp.Headers, Body: resp.Body},
 			Resend: func(rctx context.Context) (*core.Probe, error) {
 				return mc.Client.Do(rctx, "GET", base, nil, withToken(forgedNoneToken(strings.Split(token, "."))))
 			},

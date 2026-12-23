@@ -38,7 +38,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/scraper"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/templates"
-	"github.com/IloveSinigang666/zerqon/web"
+	webembed "github.com/IloveSinigang666/zerqon/web"
 )
 
 // Server is the console API server.
@@ -1483,7 +1483,7 @@ func (s *Server) scanEvents(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 	// coder/websocket: Ping waits for a pong that only a read call can
 	// process, so a write-only connection deadlocks on the first ping and

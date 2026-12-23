@@ -624,15 +624,15 @@ func ReproductionBundle(f storage.Finding) (string, bool) {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh" + "\n")
 	b.WriteString("# ZERQON reproduction bundle (v4 G4)" + "\n")
-	b.WriteString(fmt.Sprintf("# finding: %s" + "\n", f.Title))
-	b.WriteString(fmt.Sprintf("# severity: %s | verdict: %s | confidence: %.2f" + "\n", f.Severity, f.Verdict, f.Confidence))
-	b.WriteString(fmt.Sprintf("# module: %s | proof tier: %s" + "\n", f.Module, ProofTierFor(f)))
+	b.WriteString(fmt.Sprintf("# finding: %s"+"\n", f.Title))
+	b.WriteString(fmt.Sprintf("# severity: %s | verdict: %s | confidence: %.2f"+"\n", f.Severity, f.Verdict, f.Confidence))
+	b.WriteString(fmt.Sprintf("# module: %s | proof tier: %s"+"\n", f.Module, ProofTierFor(f)))
 	b.WriteString("# expected: the response signature recorded below" + "`n`n")
 	for _, line := range strings.Split(req, "`n") {
 		if strings.HasPrefix(line, "GET ") || strings.HasPrefix(line, "POST ") {
 			parts := strings.Fields(line)
 			if len(parts) >= 2 {
-				b.WriteString(fmt.Sprintf("curl -sS -i '%s'" + "\n", parts[1]))
+				b.WriteString(fmt.Sprintf("curl -sS -i '%s'"+"\n", parts[1]))
 			}
 		}
 	}
@@ -897,18 +897,24 @@ const htmlTmpl = `<!DOCTYPE html>
 func renderHTML(d *Data) ([]byte, error) {
 	assetOrder, assetVals := d.assetsByType() // computed once, captured by the funcs below
 	funcs := template.FuncMap{
-		"mul":        func(a, b float64) float64 { return a * b },
-		"add":        func(a, b int) int { return a + b },
-		"splitList":  func(s, sep string) []string { return strings.Split(s, sep) },
-		"stageOf":    func(f storage.Finding) string { return stageOf(f) },
-		"noteList":   func(fp string) []storage.Note { return notesFor(d, fp) },
-		"aiFor":      func(f storage.Finding) *core.FindingAnalysis { return d.AnalysisFor(f) },
-		"aiModels":   func(_ any) string { return aiModelsSentence(d) }, // closure: template root wraps *Data
-		"assessment": func(a core.Assessment) string { return strings.ReplaceAll(string(a), "_", " ") },
+		"mul":          func(a, b float64) float64 { return a * b },
+		"add":          func(a, b int) int { return a + b },
+		"splitList":    func(s, sep string) []string { return strings.Split(s, sep) },
+		"stageOf":      func(f storage.Finding) string { return stageOf(f) },
+		"noteList":     func(fp string) []storage.Note { return notesFor(d, fp) },
+		"aiFor":        func(f storage.Finding) *core.FindingAnalysis { return d.AnalysisFor(f) },
+		"aiModels":     func(_ any) string { return aiModelsSentence(d) }, // closure: template root wraps *Data
+		"assessment":   func(a core.Assessment) string { return strings.ReplaceAll(string(a), "_", " ") },
 		"assetTypes":   func() []string { return assetOrder },
 		"assetsOfType": func(t string) []string { return truncateList(assetVals[t], maxAssetList) },
 		"assetTotal":   func(t string) int { return len(assetVals[t]) },
-		"assetExtra":   func(t string) int { n := len(assetVals[t]); if n > maxAssetList { return n - maxAssetList }; return 0 },
+		"assetExtra": func(t string) int {
+			n := len(assetVals[t])
+			if n > maxAssetList {
+				return n - maxAssetList
+			}
+			return 0
+		},
 	}
 	t, err := template.New("r").Funcs(funcs).Parse(htmlTmpl)
 	if err != nil {

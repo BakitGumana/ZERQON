@@ -32,7 +32,7 @@ func (p *PostgresStore) BoundTrafficIDs(ctx context.Context) (map[string]bool, e
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]bool{}
 	for rows.Next() {
 		var id string
@@ -118,7 +118,7 @@ ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' T
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Finding
 	for rows.Next() {
 		var f Finding
@@ -197,7 +197,7 @@ FROM engine.evidence WHERE finding_id = $1 ORDER BY created_at, id`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Evidence
 	for rows.Next() {
 		var e Evidence

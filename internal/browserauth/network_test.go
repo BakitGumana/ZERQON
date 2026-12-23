@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chromedp/cdproto/network"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/chromedp/cdproto/network"
 )
 
 func requestEvent(id network.RequestID, method, url, postBody string) *network.EventRequestWillBeSent {
@@ -35,7 +35,7 @@ func responseEvent(id network.RequestID, status int64, contentType string) *netw
 
 func TestNetCollectorRecordsTargetHost(t *testing.T) {
 	type captured struct {
-		rec    *traffic.Record
+		rec      *traffic.Record
 		reqBody  string
 		respBody string
 	}

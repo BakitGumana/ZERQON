@@ -101,7 +101,7 @@ func OpenFile(path string) (*Store, error) {
 	}
 	s := &Store{db: newConn(db, dialectSQLite)}
 	if err := s.migrate(); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return s, nil

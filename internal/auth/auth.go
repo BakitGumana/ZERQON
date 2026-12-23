@@ -19,8 +19,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
-
-	"github.com/IloveSinigang666/zerqon/internal/graph"
 )
 
 // ErrUnauthorized covers every identity failure with one shape (no user
@@ -208,6 +206,3 @@ func (r *rateLimiter) allow(ip string) bool {
 	r.buckets[ip] = append(keep, now)
 	return true
 }
-
-// newID reuses the graph's generator so auth needs no extra dependency.
-var newID = graph.NewID

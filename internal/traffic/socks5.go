@@ -60,7 +60,7 @@ func (f *SOCKS5Frontend) timeout() time.Duration {
 }
 
 func (f *SOCKS5Frontend) handle(conn net.Conn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if f.LoopbackOnly {
 		ra, ok := conn.RemoteAddr().(*net.TCPAddr)
 		if !ok || !ra.IP.IsLoopback() {
@@ -92,7 +92,7 @@ func (f *SOCKS5Frontend) handle(conn net.Conn) {
 	}
 	if !supportsNone {
 		// 0xFF = no acceptable methods.
-		conn.Write([]byte{5, 0xFF})
+		_, _ = conn.Write([]byte{5, 0xFF})
 		return
 	}
 	if _, err := conn.Write([]byte{5, 0x00}); err != nil {
@@ -110,7 +110,7 @@ func (f *SOCKS5Frontend) handle(conn net.Conn) {
 	cmd := head[1]
 	atyp := head[3]
 	if cmd != 1 { // CONNECT only; BIND=2, UDP ASSOCIATE=3
-		conn.Write([]byte{5, 0x07, 0, atyp, 0, 0, 0, 0, 0, 0})
+		_, _ = conn.Write([]byte{5, 0x07, 0, atyp, 0, 0, 0, 0, 0, 0})
 		return
 	}
 	var host string
@@ -138,7 +138,7 @@ func (f *SOCKS5Frontend) handle(conn net.Conn) {
 		}
 		host = net.IP(b[:]).String()
 	default:
-		conn.Write([]byte{5, 0x08, 0, atyp, 0, 0, 0, 0, 0, 0}) // address type not supported
+		_, _ = conn.Write([]byte{5, 0x08, 0, atyp, 0, 0, 0, 0, 0, 0}) // address type not supported
 		return
 	}
 	port := make([]byte, 2)
@@ -153,7 +153,7 @@ func (f *SOCKS5Frontend) handle(conn net.Conn) {
 		socks5Reply(conn, 0x01) // general failure
 		return
 	}
-	defer up.Close()
+	defer func() { _ = up.Close() }()
 	connectReq := "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n"
 	if _, err := up.Write([]byte(connectReq)); err != nil {
 		socks5Reply(conn, 0x01)

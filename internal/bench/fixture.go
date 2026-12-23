@@ -91,31 +91,31 @@ func (f *Fixture) Close() error { return f.srv.Close() }
 func (f *Fixture) routes(mux *http.ServeMux) {
 	clean := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, page(r.Host))
+		_, _ = fmt.Fprint(w, page(r.Host))
 	}
 	mux.HandleFunc("/", clean)
 
 	// ---- exposed files ------------------------------------------------
 	mux.HandleFunc("/.env", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
-		fmt.Fprintf(w, "APP_KEY=base64:%s\nDB_PASSWORD=%s\n", benchSecret, benchSecret)
+		_, _ = fmt.Fprintf(w, "APP_KEY=base64:%s\nDB_PASSWORD=%s\n", benchSecret, benchSecret)
 	})
 	mux.HandleFunc("/.git/HEAD", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "ref: refs/heads/main\n")
+		_, _ = fmt.Fprint(w, "ref: refs/heads/main\n")
 	})
 	mux.HandleFunc("/backup.zip", func(w http.ResponseWriter, r *http.Request) {
 		// PK header bytes make the content-type honest; the finder keys on
 		// the extension + status, not the bytes.
 		w.Header().Set("Content-Type", "application/zip")
-		fmt.Fprint(w, "PK\x03\x04bench-archive-content")
+		_, _ = fmt.Fprint(w, "PK\x03\x04bench-archive-content")
 	})
 	mux.HandleFunc("/admin", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, `<!doctype html><html><head><title>Admin Panel - Bench App</title></head><body><h1>Admin Panel</h1><form method="post"><input name="user"><input name="pass" type="password"></form></body></html>`)
+		_, _ = fmt.Fprint(w, `<!doctype html><html><head><title>Admin Panel - Bench App</title></head><body><h1>Admin Panel</h1><form method="post"><input name="user"><input name="pass" type="password"></form></body></html>`)
 	})
 	mux.HandleFunc("/phpinfo.php", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprintf(w, `<!doctype html><html><head><title>phpinfo()</title></head><body><h1>PHP Version 8.2.1</h1><table><tr><td>MYSQL_ROOT_PASSWORD</td><td>%s</td></tr></table></body></html>`, benchSecret)
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>phpinfo()</title></head><body><h1>PHP Version 8.2.1</h1><table><tr><td>MYSQL_ROOT_PASSWORD</td><td>%s</td></tr></table></body></html>`, benchSecret)
 	})
 	mux.HandleFunc("/config.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
@@ -123,7 +123,7 @@ func (f *Fixture) routes(mux *http.ServeMux) {
 		// never match this source; the value matches the detection pattern
 		// exactly (AIza + 35 chars).
 		benchGoogleKey := "AIza" + "SyBENCHFAKEKEY" + strings.Repeat("0", 21)
-		fmt.Fprintf(w, "window.CONFIG={apiKey:%q,dbPassword:%q};\n", benchGoogleKey, benchSecret)
+		_, _ = fmt.Fprintf(w, "window.CONFIG={apiKey:%q,dbPassword:%q};\n", benchGoogleKey, benchSecret)
 	})
 
 	// ---- injection families -------------------------------------------
@@ -131,7 +131,7 @@ func (f *Fixture) routes(mux *http.ServeMux) {
 		// Reflected, unencoded: the XSS canary executes.
 		q := r.URL.Query().Get("q")
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprintf(w, "<!doctype html><html><head><title>Search</title></head><body><div id=\"results\">Results for: %s</div></body></html>", q)
+		_, _ = fmt.Fprintf(w, "<!doctype html><html><head><title>Search</title></head><body><div id=\"results\">Results for: %s</div></body></html>", q)
 	})
 	mux.HandleFunc("/item", func(w http.ResponseWriter, r *http.Request) {
 		// Error-based SQLi: a quote breaks the query and the driver error
@@ -140,10 +140,10 @@ func (f *Fixture) routes(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "text/html")
 		if strings.Contains(id, "'") {
 			w.WriteHeader(http.StatusInternalServerError)
-			fmt.Fprintf(w, "<html><body><pre>Warning: mysqli_query(): SQL syntax error near '%s' at line 1</pre></body></html>", id)
+			_, _ = fmt.Fprintf(w, "<html><body><pre>Warning: mysqli_query(): SQL syntax error near '%s' at line 1</pre></body></html>", id)
 			return
 		}
-		fmt.Fprintf(w, "<!doctype html><html><body><div id=\"item\">Item %s: bench item content</div></body></html>", id)
+		_, _ = fmt.Fprintf(w, "<!doctype html><html><body><div id=\"item\">Item %s: bench item content</div></body></html>", id)
 	})
 	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
 		next := r.URL.Query().Get("next")
@@ -159,11 +159,11 @@ func (f *Fixture) routes(mux *http.ServeMux) {
 		file := strings.TrimPrefix(r.URL.Query().Get("file"), "/")
 		if strings.Contains(file, "..") || strings.HasPrefix(file, "php://filter") {
 			w.Header().Set("Content-Type", "text/plain")
-			fmt.Fprint(w, "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n")
+			_, _ = fmt.Fprint(w, "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n")
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain")
-		fmt.Fprint(w, "nothing here\n")
+		_, _ = fmt.Fprint(w, "nothing here\n")
 	})
 
 	// ---- header families ----------------------------------------------
@@ -171,18 +171,18 @@ func (f *Fixture) routes(mux *http.ServeMux) {
 		// The site-wide middleware carries the CORS plant; this endpoint is
 		// just a link target so the crawl sees it.
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"data":"bench cors payload"}`)
+		_, _ = fmt.Fprint(w, `{"data":"bench cors payload"}`)
 	})
 	mux.HandleFunc("/headers", func(w http.ResponseWriter, r *http.Request) {
 		// Deliberately NO CSP/X-Frame-Options/HSTS/etc.
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, page(r.Host))
+		_, _ = fmt.Fprint(w, page(r.Host))
 	})
 	mux.HandleFunc("/session", func(w http.ResponseWriter, r *http.Request) {
 		// Cookie without Secure/HttpOnly/SameSite.
 		w.Header().Add("Set-Cookie", "benchsid=abc123def456; Path=/")
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, page(r.Host))
+		_, _ = fmt.Fprint(w, page(r.Host))
 	})
 
 	// ---- API surface --------------------------------------------------
@@ -193,11 +193,11 @@ func (f *Fixture) routes(mux *http.ServeMux) {
 			id = "1"
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"id":%s,"email":"user%s@bench.example","ssn":"900-70-0101","role":"user"}`, id, id)
+		_, _ = fmt.Fprintf(w, `{"id":%s,"email":"user%s@bench.example","ssn":"900-70-0101","role":"user"}`, id, id)
 	})
 	mux.HandleFunc("/graphql", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"data":{"__schema":{"queryType":{"name":"Query"}},"users":[{"email":"admin@bench.example"}]}}`)
+		_, _ = fmt.Fprint(w, `{"data":{"__schema":{"queryType":{"name":"Query"}},"users":[{"email":"admin@bench.example"}]}}`)
 	})
 
 	// ---- negatives (clean clones; FP probes must stay silent) ---------
@@ -206,6 +206,6 @@ func (f *Fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/clean/deep/path", clean)
 	mux.HandleFunc("/clean/users.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"items":["clean","data"],"count":2}`)
+		_, _ = fmt.Fprint(w, `{"items":["clean","data"],"count":2}`)
 	})
 }
