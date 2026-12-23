@@ -6,14 +6,15 @@
 
 **Authorized security testing that keeps its receipts.**
 
-Local-first offensive security: a scanner, autonomous campaigns, chat with tools, and a local console — with every finding tied to the evidence that proves it.
+Local-first offensive security: a 59-module scanner with a verification engine, autonomous campaigns, chat with tools, and a local console — with every finding tied to the evidence that proves it.
 
-[![Release](https://badgen.net/github/release/IloveSinigang666/zerqon?label=release&color=6b34db)](https://github.com/IloveSinigang666/zerqon/releases)
-[![License](https://img.shields.io/github/license/IloveSinigang666/zerqon?color=6b34db)](LICENSE)
-[![CI](https://github.com/IloveSinigang666/zerqon/actions/workflows/go.yml/badge.svg?branch=main)](https://github.com/IloveSinigang666/zerqon/actions/workflows/go.yml)
-[![Go](https://img.shields.io/github/go-mod/go-version/IloveSinigang666/zerqon?color=6b34db)](go.mod)
+[![Release](https://badgen.net/github/release/BakitGumana/ZERQON?label=release&color=6b34db)](https://github.com/BakitGumana/ZERQON/releases)
+[![License](https://img.shields.io/github/license/BakitGumana/ZERQON?color=6b34db)](LICENSE)
+[![CI](https://github.com/BakitGumana/ZERQON/actions/workflows/go.yml/badge.svg?branch=main)](https://github.com/BakitGumana/ZERQON/actions/workflows/go.yml)
+[![Security](https://github.com/BakitGumana/ZERQON/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/BakitGumana/ZERQON/actions/workflows/security.yml)
+[![Go](https://img.shields.io/github/go-mod/go-version/BakitGumana/ZERQON?color=6b34db)](go.mod)
 
-[Quick start](#quick-start) · [Install](#install) · [How it works](#how-it-works) · [Features](#features) · [Configuration](#configuration) · [Security](#security)
+[Quick start](#quick-start) · [Install](#install) · [Commands](#commands) · [How it works](#how-it-works) · [Features](#features) · [Configuration](#configuration) · [Security](#security)
 
 </div>
 
@@ -21,10 +22,10 @@ Local-first offensive security: a scanner, autonomous campaigns, chat with tools
 
 ZERQON is a local-first, authorized-security-testing toolkit. It is not a chat wrapper around a scanner: modules probe, the verification engine judges, and the autonomous engine plans, executes and records. Every finding carries the evidence that earned its verdict — request/response proof, re-send reproducibility, and an honest severity.
 
-- **Evidence-first.** Findings are `vulnerable`, `suspected`, `inconclusive` or `filtered`, with confidence and proof attached.
-- **Autonomy with brakes.** Approvals, denylists, budgets, sandboxing and egress boundaries are part of the run, not an afterthought.
-- **Bring your own model.** ZERQON ships with no LLM provider, endpoint, model or API key configured. Local Ollama or hosted OpenAI-compatible providers are opt-in.
-- **Local by default.** The console binds to `127.0.0.1`, uses a per-launch token, and keeps your data on your machine.
+- **Evidence-first.** Findings are `vulnerable`, `suspected`, `inconclusive` or `filtered`, with confidence and proof attached. The scanner side runs a verification pass — baseline diffing, soft-404 suppression, WAF honesty, re-send reproducibility — before a candidate becomes a finding.
+- **Autonomy with brakes.** Commands execute inside a disposable sandbox container (no host execution, ever), network egress rides a per-task allowlisted proxy with a never-list and DNS pinning, risky calls wait for operator approval, and an opt-in scope gate asks before touching any host outside the approved scope. The planner keeps a coverage ledger you can inspect and waive by name.
+- **Bring your own model.** ZERQON ships with no LLM provider, endpoint, model or API key configured. Local Ollama or hosted OpenAI/Anthropic-compatible providers are opt-in; multi-provider chains rotate across intents with failover. The scanner works with zero models configured.
+- **Local by default.** The console binds to `127.0.0.1` with a per-launch token, secrets are sealed at rest with AES-256-GCM, and nothing leaves your machine unless a target you pointed it at answers.
 
 > **Authorized use only.** ZERQON sends real requests to real targets. Run it only against systems you own or have written permission to test. See [Security](#security) and [docs/safety.md](docs/safety.md).
 
@@ -32,14 +33,13 @@ ZERQON is a local-first, authorized-security-testing toolkit. It is not a chat w
 
 ## Quick start
 
-Requires [Go 1.27.3+](https://go.dev/dl/) and Node.js/npm (once, to build the console UI). Chrome or Edge is needed only for the browser-based modules.
-
-ZERQON uses PostgreSQL as its default store. Start it with Docker Compose (`docker compose up -d postgres`) or point the `ZERQON_PG_*` variables at your own instance. `ZERQON_DB=sqlite` is the local-file escape hatch.
+Requires [Go 1.27+](https://go.dev/dl/) (the `toolchain` directive in `go.mod` pins the exact patch) and Node.js/npm once, to build the console UI. Chrome or Edge is needed only for the browser-based modules. Docker is the easy way to run PostgreSQL.
 
 ```bash
-git clone https://github.com/IloveSinigang666/zerqon.git
-cd zerqon
-cd web && npm install && npm run build && cd ..
+git clone https://github.com/BakitGumana/ZERQON.git
+cd ZERQON
+npm --prefix web install && npm --prefix web run build   # the console UI is embedded into the binary
+docker compose up -d postgres                            # or point ZERQON_PG_* at your own instance
 go build -o dist/zerqon ./cmd/zerqon
 ```
 
@@ -48,50 +48,36 @@ Run it:
 ```bash
 dist/zerqon doctor                                    # environment check
 dist/zerqon scan https://target.example --mode safe   # CLI scan
-dist/zerqon scan https://target.example --engine v2   # autonomous campaign (needs PostgreSQL)
+dist/zerqon scan https://target.example --engine v2   # autonomous campaign
 dist/zerqon web                                       # web console (prints URL + token)
 dist/zerqon console                                   # terminal UI
 dist/zerqon roast https://target.example              # full pipeline
 ```
 
-The console binds to `127.0.0.1` and picks a free port by default. Pin it with `--addr 127.0.0.1:8787`, or use `--pg-auto` to let it start the bundled PostgreSQL container.
-
----
-
-## Install
-
-### Build from source
-
-```bash
-git clone https://github.com/IloveSinigang666/zerqon.git
-cd zerqon
-cd web && npm install && npm run build && cd ..
-go build -o dist/zerqon ./cmd/zerqon
-```
+A fresh clone builds and runs immediately — the binary reports honestly that the embedded UI is a placeholder until `npm run build` has run. The console binds to `127.0.0.1`, picks a free port, and prints a per-launch token; pin it with `--addr 127.0.0.1:8787`, or use `--pg-auto` to start the bundled PostgreSQL container.
 
 ### Docker Compose
 
 ```bash
-git clone https://github.com/IloveSinigang666/zerqon.git
-cd zerqon
+git clone https://github.com/BakitGumana/ZERQON.git
+cd ZERQON
 docker compose up --build
 ```
 
-This starts PostgreSQL and the ZERQON console. The UI is embedded in the binary, so the container needs no extra static files.
+This starts PostgreSQL and the console. Note: the Compose deployment runs the scanner and console; sandboxed agent commands need a Docker daemon reachable from the `zerqon` container, so on plain Docker Desktop hosts the command tier fails closed (HTTP tools keep working) — run the binary on the host for the full autonomous tier.
 
-### Windows install (short version)
+### Windows
 
 ```powershell
 winget install Git.Git GoLang.Go OpenJS.NodeJS.LTS
-cd $env:USERPROFILE\Desktop
-git clone https://github.com/IloveSinigang666/zerqon.git
-cd zerqon
-cd web; npm install; npm run build; cd ..
+git clone https://github.com/BakitGumana/ZERQON.git
+cd ZERQON
+npm --prefix web install; npm --prefix web run build
 go build -o dist\zerqon.exe .\cmd\zerqon
 .\dist\zerqon.exe web
 ```
 
-Open the URL the command prints. It binds to `127.0.0.1` on a free port and includes a per-launch token. If SmartScreen blocks the exe, it is unsigned: _More info_ → _Run anyway_ (or build it yourself, as above).
+If SmartScreen blocks the exe, it is unsigned: _More info_ → _Run anyway_ (or build it yourself, as above).
 
 ### Release artifacts
 
@@ -99,13 +85,37 @@ Tag pushes build cross-platform archives, SHA-256 sums, a CycloneDX SBOM, build 
 
 ---
 
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `scan` | Scanner: recon + vulnerability modules in waves, `--mode safe` for low-noise, `--engine v2` for autonomous campaigns. |
+| `roast` | The full pipeline in one shot. |
+| `web` | Local web console (embedded UI, per-launch token). |
+| `console` | Terminal UI. |
+| `doctor` | Environment check: toolchain, Docker, PostgreSQL, browser. |
+| `recon` | Run the recon ladder against a target. |
+| `exploit` | Autonomous exploitation pass over a scan (`--scan-id`, `--dir` or `--git`). |
+| `report` | Render a scan to HTML / JSON / Markdown / SARIF. |
+| `export` | Export captures and findings for a task. |
+| `retest` | Re-run a finding's captured exchange: `still_reproducible` / `fixed` / `cannot_confirm`. |
+| `archive` | Export or import one task's engagement archive (`--out s3://bucket/prefix` offloads to S3/R2/MinIO). |
+| `import-assets` | Import a harvested endpoint/parameter corpus into a task. |
+| `hammer` | Content discovery: `-u https://target/FUZZ -w words.txt`. |
+| `secrets rotate` | Re-seal every stored secret under a fresh key (`keys/secret.key`). |
+| `llm` | Local AI status, connectivity test, model list. |
+| `sandbox selftest` | Verify the isolation posture end to end. |
+| `migrate` | Schema migrations (`up`, `status`) and SQLite → PostgreSQL import. |
+| `bench` | Detection benchmarks over a corpus. |
+| `analyze`, `status`, `templates` | Scan analysis, queue status, engagement templates. |
+
 ## How it works
 
 ZERQON runs in three layers:
 
-1. **Scan.** Recon and vulnerability modules run in waves. The brain profiles the target between waves so probes adapt to the target's noise, parameters and stack.
-2. **Verify.** Candidates pass through baseline diffing, soft-404 suppression, WAF honesty and re-send reproducibility before they become findings.
-3. **Act.** The autonomous engine plans goals, claims intents, runs tools through a policy pipeline, and writes evidence-bound findings back. The chat tier and advisory local AI sit on top of the same evidence, never above it.
+1. **Scan.** 59 modules (9 recon + 50 vulnerability checks) run in waves. The brain profiles the target between waves so probes adapt to its noise, parameters and stack.
+2. **Verify.** Candidates pass through baseline diffing, soft-404 suppression, WAF honesty and re-send reproducibility before they become findings — `vulnerable`, `suspected`, `inconclusive` or `filtered`, each with its evidence attached.
+3. **Act.** The autonomous engine plans goals into intents, claims them through a leased queue, runs tools through one governance pipeline, and writes evidence-bound findings back. Every intent is a coverage cell; the chat tier and advisory local AI sit on the same evidence, never above it.
 
 ```mermaid
 flowchart LR
@@ -118,66 +128,128 @@ flowchart LR
   F --> A[local AI advisory]
 ```
 
----
+### The governance pipeline
+
+Every tool call the autonomous engine makes passes through one gate sequence — there is no other path to the sandbox:
+
+**budget → interception rules (denylist first) → scope gate (opt-in) → approval → sandbox → trace → untrusted frame.**
+
+- **Sandbox (always).** Agent commands execute inside a disposable container: `--cap-drop ALL`, `no-new-privileges`, read-only rootfs, non-root uid, pids/memory/CPU limits, no shell on the exec path. Missing sandbox = no execution (fail closed).
+- **Egress (always).** Workers ride a task-internal Docker network whose only exit is a proxy that enforces the allowlist, refuses a never-list of internal/metadata ranges regardless of it, pins every DNS answer, and audits each decision to a tamper-proof file the worker cannot reach. HTTP CONNECT and SOCKS5 both. Revoking an approval or walling off a host mid-run rebuilds the boundary.
+- **Approvals.** Denylist, deny rules and ask rules (SQLmap, the heavy tier, anything you define) wait for the operator. Turbo auto-accepts asks; deny rules refuse either way.
+- **Scope gate (opt-in).** Off by default. When enabled for a run, targets outside the approved scope ask first, and the scope grows from the console while the campaign runs.
+- **Untrusted framing.** Tool output is wrapped in nonce-marked data fences before any model sees it.
 
 ## Features
 
 ### Evidence-first scanning
-- 59 built-in modules: 9 recon + 50 vulnerability checks.
+- 59 built-in modules: 9 recon + 50 vulnerability checks (SSRF, injection, XSS, auth, JWT, OAuth, GraphQL, smuggling, cache poisoning, race, cloud, email security, and more).
 - Verification engine: baseline diffing, soft-404 suppression, WAF detection, re-send reproducibility.
 - DOM XSS by real execution in headless Chrome/Edge.
-- Honest verdicts: `vulnerable`, `suspected`, `inconclusive`, `filtered`.
+- Honest verdicts with confidence, proof and reproducibility — re-send any finding's captured exchange with `retest`.
 
-### Autonomy with brakes
-- Autonomous campaign engine (`--engine v2`): planner, workers, intent queue, evidence-bound findings.
-- Policy pipeline: approvals, denylists, budgets, sandbox and egress boundaries.
-- Chat tier: ask questions, run tools, operator approval for anything risky.
-- Optional heavy tier (separate container image): metasploit, impacket, hydra and friends.
+### Autonomous campaigns (`--engine v2`)
+- Planner (heuristic ladder + LLM with fail-closed fallback), leased intent queue, N workers.
+- Coverage ledger: one cell per intent, auto-closed with its recorded outcome, operator waiver for stuck ones.
+- Async enrichment: every discovered host gets a DNS + light-HTTP fact harvest off the critical path.
+- Multi-provider model chains: active profile first, failover, rotation across intents.
+- Findings flow into the evidence store with bound proof.
+
+### Governance (every tier)
+- Sandbox execution boundary: Docker (default) or Kubernetes backend, `ZERQON_SANDBOX=off` is a loud dev escape hatch.
+- Enforced egress: allowlist + never-list (loopback, RFC1918, link-local/metadata, CGNAT, docker subnets) + DNS pinning + SOCKS5 + tamper-proof audit, fail-closed when the boundary cannot start.
+- Interception rules (string/regex/argv), approvals with timeout, turbo, budgets with wrap-up reserve.
+- Opt-in target scope gate; live revoke/deny on a running campaign's egress.
 
 ### Console and reporting
-- Local web console on `127.0.0.1` with a per-launch token.
-- Live scan view, evidence drawer, browser live view, repeater, traffic workbench.
+- Local web console on `127.0.0.1` with a per-launch token: dashboard, live scan view, evidence drawer, autonomous campaign control (turbo, scope, egress, coverage), browser live view, repeater, traffic workbench with replay + rewrite rules, scraper with exposed-data extraction, hammer content discovery, interception rules, agent registry, export, history.
 - Reports in HTML / JSON / Markdown / SARIF.
+- Engagement archives: export/import one task as a zip, with S3/R2/MinIO offload via `s3://` destinations.
 - Pacing options to keep authorized scans low-noise.
 
 ### Local AI, your models
 - ZERQON ships with no LLM provider, endpoint, model or API key configured.
-- Local Ollama or hosted OpenAI-compatible providers are opt-in.
+- Local Ollama or hosted OpenAI/Anthropic-compatible providers are opt-in; per-task profile chains with failover and rotation.
 - Advisory AI never overrides the engine's verdicts.
-- API keys are sealed at rest and never returned to the client.
+- API keys are sealed at rest with AES-256-GCM (`keys/secret.key`, or `ZERQON_SECRET_KEY` for headless hosts) and never returned to the client; `zerqon secrets rotate` re-seals everything under a fresh key.
 
 ### Platform
-- PostgreSQL as the default system of record, SQLite as a local escape hatch.
-- Docker Compose stack, multi-arch GHCR image, cross-platform release archives.
-- YAML templates, skills, MCP tools, and an optional Ghidra sidecar.
-- No telemetry.
+- PostgreSQL as the default system of record, SQLite as the local escape hatch.
+- Docker Compose stack; multi-arch GHCR image; cross-platform archives with SHA-256 sums, CycloneDX SBOM and build provenance attestations.
+- Optional heavy tier image (Kali + exploitation suite, ask-gated per binary), Ghidra sidecar, MCP servers, skills, YAML templates, and an engine-runner split for service deployments.
+- Windows-first (winget instructions, Docker-free operation), Linux supported. No telemetry.
 
 ---
 
 ## Configuration
 
+Environment variables the binary reads. PostgreSQL is the default store; the console's Settings screen covers most of this graphically.
+
+### Database
+
 | Variable | Purpose |
 | --- | --- |
 | `ZERQON_DB` | `postgres` (default) or `sqlite`. |
-| `ZERQON_PG_HOST` | PostgreSQL host. |
-| `ZERQON_PG_PORT` | PostgreSQL port. |
-| `ZERQON_PG_USER` | PostgreSQL user. |
-| `ZERQON_PG_PASSWORD` | PostgreSQL password. |
-| `ZERQON_PG_DBNAME` | PostgreSQL database name. |
-| `ZERQON_PG_SSLMODE` | PostgreSQL TLS mode. |
-| `ZERQON_LLM_ENABLED` | Turn the local AI tier on. |
-| `ZERQON_LLM_URL` | LLM endpoint. |
-| `ZERQON_LLM_MODEL` | LLM model tag. |
-| `ZERQON_LLM_PROVIDER` | `ollama` or `openai`. |
-| `ZERQON_LLM_ALLOW_REMOTE` | Allow non-loopback LLM endpoints. |
+| `ZERQON_PG_DSN` | Full PostgreSQL DSN — overrides the individual vars. |
+| `ZERQON_PG_HOST` / `ZERQON_PG_PORT` | PostgreSQL host (default `127.0.0.1:5432`). |
+| `ZERQON_PG_USER` / `ZERQON_PG_PASSWORD` | Credentials (defaults `zerqon`/`zerqon`). |
+| `ZERQON_PG_DBNAME` / `ZERQON_PG_SSLMODE` | Database name and TLS mode. |
+| `ZERQON_PG_AUTO` | Let the console start the bundled PostgreSQL container. |
 
-Bring an old SQLite database across with:
+### Local AI
 
-```bash
-zerqon migrate import
-```
+| Variable | Purpose |
+| --- | --- |
+| `ZERQON_LLM_ENABLED` | Turn the local AI tier on (`1`). |
+| `ZERQON_LLM_CONFIG` | Path to the LLM config file (default under the user config dir). |
+| `ZERQON_LLM_URL` | LLM endpoint (loopback unless `ZERQON_LLM_ALLOW_REMOTE`). |
+| `ZERQON_LLM_MODEL` | Model tag. |
+| `ZERQON_LLM_PROVIDER` | `ollama` or `openai` (any OpenAI-compatible endpoint). |
+| `ZERQON_LLM_API_KEY` | API key for hosted providers. |
+| `ZERQON_LLM_ALLOW_REMOTE` | Allow non-loopback LLM endpoints (`1`). |
+| `ZERQON_LLM_TIMEOUT`, `ZERQON_OLLAMA_CTX`, `ZERQON_OLLAMA_THINK` | Request timeout, context window, thinking mode. |
+
+### Sandbox and egress
+
+| Variable | Purpose |
+| --- | --- |
+| `ZERQON_SANDBOX` | `required` (default — no backend, no execution) or `off` (loud dev escape hatch). |
+| `ZERQON_WORKER_NET` | Worker network posture: `allowlist` (default), `none`, `open` (loud dev escape hatch). |
+| `ZERQON_WORKER_IMAGE` | Sandbox image (default `zerqon-worker:dev`; names containing `heavy` map to the heavy tier). |
+| `ZERQON_WORKER_MEMORY` / `ZERQON_WORKER_CPUS` | Worker limits (defaults `2g`/`2`; clamped to 512m–32g and 0–64). |
+| `ZERQON_EGRESS_ENFORCE` | `open` allows a loud downgrade when the egress sidecar cannot start (default: fail closed). |
+| `ZERQON_EGRESS_DENY` | Deny rules for every task's egress (host, `*.suffix`, IP, CIDR). |
+| `ZERQON_EGRESS_SCOPE_CIDRS` | Operator scope CIDRs that open private ranges for lab targets. |
+| `ZERQON_RUNNER_TOKEN` | Bearer token for the engine-runner service split. |
+
+### Secrets, archives and misc
+
+| Variable | Purpose |
+| --- | --- |
+| `ZERQON_SECRET_KEY` | Sealing key override (32 bytes hex/base64) for headless hosts; otherwise `keys/secret.key`. |
+| `ZERQON_S3_ENDPOINT`, `ZERQON_S3_ACCESS_KEY_ID`, `ZERQON_S3_SECRET_ACCESS_KEY` | Object store for `s3://` archive destinations. |
+| `ZERQON_S3_REGION`, `ZERQON_S3_USE_PATH_STYLE` | Region (default `us-east-1`) and MinIO path-style. |
+| `ZERQON_TRAFFIC_RETENTION_DAYS` | Traffic capture retention. |
+| `ZERQON_APPROVAL_TIMEOUT`, `ZERQON_CHAT_MAX_TURNS` | Approval queue timeout, chat turn cap. |
+| `ZERQON_MCP_CONFIG` | MCP server config path. |
+| `ZERQON_SKILLS_DIR`, `ZERQON_WORDLIST_DIR` | Skills and hammer wordlist drop folders. |
+| `ZERQON_GHIDRA_URL` | Ghidra sidecar endpoint. |
+| `ZERQON_UNTRUSTED_BOUNDARY` | `0` disables the untrusted-output framing (dev only). |
 
 ---
+
+## Security
+
+Please report vulnerabilities privately through GitHub Security Advisories. See [SECURITY.md](SECURITY.md), and [docs/advisory-review.md](docs/advisory-review.md) for how published advisories affecting dependencies are triaged.
+
+Operational posture:
+
+- The console binds to `127.0.0.1` by default; every launch uses a per-launch token.
+- Agent commands never run on the host: a disposable, capability-dropped, non-root container per execution, with memory/CPU/pids limits and a read-only rootfs.
+- Network egress from agents only through a per-task proxy: allowlist + never-list (cloud metadata, RFC1918, docker subnets — refused even when a hostname resolves there) + DNS pinning + SOCKS5, with a tamper-proof decision audit and live revoke/deny from the console.
+- Interception denylist is code-owned and always denies; ask rules wait for the operator; the opt-in scope gate asks before out-of-scope targets.
+- Secrets (LLM keys, sessions) are sealed at rest with AES-256-GCM under `keys/secret.key` (0600); the console refuses to start on sealed data it cannot open. Back up `keys/` separately from the database — a database backup without the key cannot restore encrypted secrets.
+- Release archives carry SHA-256 sums, a CycloneDX SBOM and build provenance attestations.
 
 ## Development
 
@@ -189,26 +261,9 @@ go test ./...
 
 Docs live under [`docs/`](docs/):
 
-- [Architecture](docs/architecture.md)
-- [Modules](docs/modules.md)
-- [Safety](docs/safety.md)
-- [Releasing](docs/releasing.md)
-- [Advisory review](docs/advisory-review.md)
-- [Provenance](docs/PROVENANCE.md)
-
----
-
-## Security
-
-Please report vulnerabilities privately through GitHub Security Advisories. See [SECURITY.md](SECURITY.md).
-
-Operational posture:
-
-- The console binds to `127.0.0.1` by default.
-- Each console launch uses a per-launch token.
-- LLM keys and saved sessions are sealed at rest.
-- Tool calls pass through approvals, denylists and budgets.
-- Autonomous runs use sandboxing and egress boundaries.
+- [Architecture](docs/architecture.md) · [Modules](docs/modules.md) · [Safety](docs/safety.md)
+- [Releasing](docs/releasing.md) · [Provenance](docs/PROVENANCE.md) · [Advisory review](docs/advisory-review.md)
+- [Ghidra sidecar](docs/ghidra.md)
 
 ---
 
