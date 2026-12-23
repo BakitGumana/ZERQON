@@ -193,6 +193,7 @@ Docs live under [`docs/`](docs/):
 - [Modules](docs/modules.md)
 - [Safety](docs/safety.md)
 - [Releasing](docs/releasing.md)
+- [Advisory review](docs/advisory-review.md)
 - [Provenance](docs/PROVENANCE.md)
 
 ---
