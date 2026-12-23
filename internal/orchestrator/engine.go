@@ -256,6 +256,10 @@ type Deps struct {
 	// Nil = no boundary is enforced (open/none posture): the control
 	// endpoints refuse instead of pretending.
 	Egress EgressControl
+	// Coverage is the campaign's cell ledger (nil = none): intents
+	// register cells, completion closes them, the operator waives stuck
+	// ones. The console reads it through the engine handle.
+	Coverage *Coverage
 }
 
 // EgressControl is what the console needs to change a running campaign's
@@ -275,6 +279,14 @@ func (e *Engine) EgressControl() EgressControl {
 		return nil
 	}
 	return e.deps.Egress
+}
+
+// Coverage returns the campaign's cell ledger, or nil.
+func (e *Engine) Coverage() *Coverage {
+	if e == nil {
+		return nil
+	}
+	return e.deps.Coverage
 }
 
 // Engine owns the planner/worker lifecycle for one task.
@@ -979,6 +991,9 @@ func (e *Engine) addIntent(ctx context.Context, view *PlanView, in *core.Intent)
 			TaskID: in.TaskID, Src: in.GoalID, Dst: in.ID, Edge: core.EdgeSpawns,
 		})
 	}
+	// The intent is a commitment: it registers a coverage cell (idempotent
+	// per kind+objective) that auto-closes with the intent's outcome.
+	e.deps.Coverage.RegisterForIntent(in)
 	return e.deps.Queue.Add(ctx, in)
 }
 
@@ -1082,6 +1097,7 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 			if summary == "" {
 				summary = "finished"
 			}
+			e.deps.Coverage.CloseForIntent(in, summary)
 			_ = e.appendTrace(ctx, in, step, owner, "finish", "", map[string]any{"summary": summary})
 			return core.IntentDone, summary
 

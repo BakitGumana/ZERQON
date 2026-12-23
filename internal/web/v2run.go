@@ -87,6 +87,9 @@ func (s *Server) registerV2Run(mux *http.ServeMux) {
 	// OPT-IN target gate: grow the live scope of a run started with
 	// scope_gate enabled (out-of-scope targets ask first).
 	mux.HandleFunc("POST /api/v2/tasks/{id}/scope", s.postV2Scope)
+	// Coverage ledger: the run's commitments, and the operator's waive.
+	mux.HandleFunc("GET /api/v2/tasks/{id}/coverage", s.getV2Coverage)
+	mux.HandleFunc("POST /api/v2/tasks/{id}/coverage/waive", s.postV2CoverageWaive)
 	// Live egress control: the operator walks back an approval or walls
 	// off a host while the campaign runs (the sidecar is rebuilt with the
 	// new policy; the panel owns the truth).

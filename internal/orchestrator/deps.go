@@ -20,6 +20,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/egress"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
+	"github.com/IloveSinigang666/zerqon/internal/enrich"
 	"github.com/IloveSinigang666/zerqon/internal/exploiter"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
@@ -329,6 +330,12 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		IntentKindExploit: exploitWorker,
 		IntentKindAudit:   exploitWorker,
 	}, fallback: exploitWorker}
+	// Async enrichment (roadmap v2): every host the recon ladder discovers
+	// gets a DNS + light-HTTP fact harvest off the critical path. The
+	// campaign context ends the drain — nothing writes after teardown.
+	enricher := enrich.New(campaignGraph, taskID)
+	go enricher.Run(ctx)
+	moduleWorker.Enrich = enricher
 
 	eng, err := NewWithDeps(cfg, Deps{
 		Graph:    campaignGraph,
@@ -340,6 +347,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// The operator's live egress handle: revoke/widen decisions hit
 		// the boundary that is actually running this campaign.
 		Egress: runner,
+		// The coverage ledger: intents register cells, completion closes
+		// them, the operator waives stuck ones.
+		Coverage: NewCoverage(),
 	})
 	if err != nil {
 		return nil, nil, err

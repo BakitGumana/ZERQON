@@ -48,6 +48,10 @@ type ModuleWorker struct {
 	// findings panel — not only in the relational scan the CLI reads.
 	// Nil (CLI runs) leaves them in the relational store only.
 	Findings FindingSink
+	// Enrich is the async DNS/HTTP enrichment pass (nil = off): every
+	// asset the ladder discovers is submitted for a fact-harvest that
+	// never blocks the intent.
+	Enrich interface{ Submit(host string) }
 }
 
 // storeAssetSink persists module assets (the cli package's equivalent is
@@ -55,11 +59,17 @@ type ModuleWorker struct {
 type storeAssetSink struct {
 	store  *storage.Store
 	scanID string
+	enrich interface{ Submit(host string) }
 }
 
 func (s *storeAssetSink) AddAsset(ctx context.Context, mc *core.ModuleContext, a core.Asset) error {
 	if s == nil || s.store == nil {
 		return nil
+	}
+	// Async enrichment (nil-safe, never blocking the ladder): the host the
+	// module just proved exists gets its DNS/probe fact harvest queued.
+	if s.enrich != nil {
+		s.enrich.Submit(a.Value)
 	}
 	return s.store.AddAsset(s.scanID, a)
 }
@@ -117,7 +127,7 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 			ScanID: scanID,
 			Bus:    bus,
 		},
-		Assets: &storeAssetSink{store: w.Store, scanID: scanID},
+		Assets: &storeAssetSink{store: w.Store, scanID: scanID, enrich: w.Enrich},
 	}
 	eng.ScanID = scanID
 

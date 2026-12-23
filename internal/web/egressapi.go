@@ -32,6 +32,56 @@ func scopeSeedFor(target string) []string {
 	return nil
 }
 
+// getV2Coverage returns the live run's coverage ledger: every cell the
+// planner committed to, its state, and how many are still open.
+func (s *Server) getV2Coverage(w http.ResponseWriter, r *http.Request) {
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	led := eng.Coverage()
+	cells := led.Cells()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"task_id": r.PathValue("id"),
+		"cells":   cells,
+		"open":    led.Open(),
+		"total":   len(cells),
+	})
+}
+
+// postV2CoverageWaive closes a stuck cell as a named operator decision.
+func (s *Server) postV2CoverageWaive(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Key string `json:"key"`
+		By  string `json:"by,omitempty"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil || strings.TrimSpace(body.Key) == "" {
+		writeErr(w, http.StatusBadRequest, "need {\"key\": \"<cell key>\"}")
+		return
+	}
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	led := eng.Coverage()
+	if led == nil {
+		writeErr(w, http.StatusConflict, "no coverage ledger for this run")
+		return
+	}
+	if err := led.Waive(strings.TrimSpace(body.Key), strings.TrimSpace(body.By)); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"task_id": r.PathValue("id"),
+		"waived":  strings.TrimSpace(body.Key),
+		"cells":   led.Cells(),
+		"open":    led.Open(),
+	})
+}
+
 // postV2Scope adds one entry to the OPT-IN target gate of a live run.
 func (s *Server) postV2Scope(w http.ResponseWriter, r *http.Request) {
 	var body struct {
