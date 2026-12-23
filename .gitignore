@@ -55,6 +55,7 @@ scripts/*
 !scripts/
 !scripts/backup.sh
 !web/scripts/
+!/.golangci.yml
 wordlists/
 
 # --- Allowed individual files inside src -------------------------------------
