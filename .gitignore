@@ -52,7 +52,7 @@ web/dist/*
 # Re-add any of them with `git add -f <path>` if you want them back.
 .github/
 examples/
-scripts/
+scripts/*
 !scripts/backup.sh
 !web/scripts/
 wordlists/
