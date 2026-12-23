@@ -25,4 +25,8 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v6
         with:
+          # Pinned to the version the config was validated against: older
+          # v2.x cannot parse newer config keys (exclusions.rules, the
+          # staticcheck checks list) and exits 3 at config load.
+          version: v2.16.0
           args: --timeout 5m
