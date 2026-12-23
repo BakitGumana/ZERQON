@@ -28,9 +28,9 @@ func TestNeverListBuiltinRanges(t *testing.T) {
 	}{
 		{"8.8.8.8", false, ""},
 		{"127.0.0.1", true, "loopback"},
-		{"127.8.8.8", true, "loopback"},       // the whole /8
-		{"0.0.0.0", true, "unspecified"},      // this-network
-		{"169.254.169.254", true, "link-local"}, // cloud metadata lives here
+		{"127.8.8.8", true, "loopback"},           // the whole /8
+		{"0.0.0.0", true, "unspecified"},          // this-network
+		{"169.254.169.254", true, "link-local"},   // cloud metadata lives here
 		{"168.63.129.16", true, "cloud platform"}, // a PUBLIC cloud endpoint: named explicitly
 		{"100.100.100.200", true, "cloud platform"},
 		{"100.64.0.1", true, "carrier-grade"},
@@ -44,13 +44,13 @@ func TestNeverListBuiltinRanges(t *testing.T) {
 		{"::1", true, "loopback"},
 		{"fe80::1", true, "link-local"},
 		{"fd00:ec2::254", true, "cloud metadata"},
-		{"2606:4700::1111", false, ""},          // global unicast
+		{"2606:4700::1111", false, ""},                  // global unicast
 		{"::ffff:169.254.169.254", true, "ipv4-mapped"}, // mapped metadata
-		{"::ffff:8.8.8.8", false, ""},           // mapped public: fine
-		{"64:ff9b::a9fe:a9fe", true, "nat64"},   // NAT64 to 169.254.169.254
-		{"64:ff9b::801:808", false, ""},         // NAT64 to a public IPv4: fine
-		{"2002:a9fe:a9fe::", true, "6to4"},      // 6to4 to 169.254.169.254
-		{"2002:808:808::", false, ""},           // 6to4 to a public IPv4: fine
+		{"::ffff:8.8.8.8", false, ""},                   // mapped public: fine
+		{"64:ff9b::a9fe:a9fe", true, "nat64"},           // NAT64 to 169.254.169.254
+		{"64:ff9b::801:808", false, ""},                 // NAT64 to a public IPv4: fine
+		{"2002:a9fe:a9fe::", true, "6to4"},              // 6to4 to 169.254.169.254
+		{"2002:808:808::", false, ""},                   // 6to4 to a public IPv4: fine
 	}
 	for _, tc := range cases {
 		why, denied := nl.Denied(net.ParseIP(tc.ip))

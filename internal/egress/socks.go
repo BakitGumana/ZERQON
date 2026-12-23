@@ -18,13 +18,13 @@ import (
 )
 
 const (
-	socksVersion       = 5
-	socksAuthNone      = 0x00
-	socksAuthNoAccept  = 0xff
-	socksCmdConnect    = 0x01
-	socksRepSuccess    = 0x00
-	socksRepNotAllowed = 0x02 // connection not allowed by ruleset
-	socksRepNetFail    = 0x01 // general SOCKS server failure
+	socksVersion        = 5
+	socksAuthNone       = 0x00
+	socksAuthNoAccept   = 0xff
+	socksCmdConnect     = 0x01
+	socksRepSuccess     = 0x00
+	socksRepNotAllowed  = 0x02 // connection not allowed by ruleset
+	socksRepNetFail     = 0x01 // general SOCKS server failure
 	socksRepHostUnreach = 0x04
 )
 

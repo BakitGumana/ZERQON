@@ -144,7 +144,7 @@ func TestRunArgsCarryMemoryCpusAndSocks(t *testing.T) {
 		TaskID: "task-1", Image: "zerqon-worker:dev",
 		Argv: []string{"nmap", "-sT", "example.com"},
 		Net:  NetAllowlist, Network: "zerqon-task-task1",
-		ProxyAddr: "http://zerqon-egress-task1:8790",
+		ProxyAddr:  "http://zerqon-egress-task1:8790",
 		SocksProxy: "socks5://zerqon-egress-task1:8791",
 	}
 	joined := strings.Join(d.runArgs(spec, spec.Image), " ")
