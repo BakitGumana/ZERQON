@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, authedURL, type Category, type DumpPrefill, type DumpPrefillEntity, type EgressView, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
+import { api, authedURL, type Category, type CoverageLedger, type DumpPrefill, type DumpPrefillEntity, type EgressView, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
 
 // Entity dump: the download form for the exposed-endpoint data. Starts
 // FILLED from what the campaign's reconn scrape discovered (origin, app id,
@@ -257,6 +257,17 @@ export function AutonomousScreen() {
   // Turbo auto-accepts ask-rules (deny rules still refuse, decisions
   // attributed "turbo"); off by default like every governed switch.
   const [turbo, setTurbo] = useState(false);
+  // OPT-IN target scope gate: when the run starts with it, out-of-scope
+  // targets ask first; entries grow via POST /scope while it runs.
+  const [scopeGate, setScopeGate] = useState(false);
+  const [scopeEntry, setScopeEntry] = useState("");
+  const [scope, setScope] = useState<string[] | null>(null);
+  // Live egress control: the operator's revoke/deny inputs and the
+  // allowlist the boundary is currently serving.
+  const [egressEntry, setEgressEntry] = useState("");
+  const [egressAllowlist, setEgressAllowlist] = useState<string[] | null>(null);
+  // Coverage ledger: the run's commitments and their outcomes.
+  const [coverage, setCoverage] = useState<CoverageLedger | null>(null);
   // Engagement layer (F): templates/categories for the run, relations,
   // egress posture, archive link.
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -440,8 +451,11 @@ export function AutonomousScreen() {
         planner,
         budget: budgetNum,
         turbo,
+        scope_gate: scopeGate,
         ...sessionBody(),
       });
+      setScope(null);
+      setCoverage(null);
       await refresh();
     } catch (e) {
       setError(String(e));
@@ -458,6 +472,10 @@ export function AutonomousScreen() {
     if (!selected) return;
     void api.taskRelations(selected).then((r) => setRelations(r ?? [])).catch(() => setRelations([]));
     void api.taskEgress(selected).then(setEgress).catch(() => setEgress(null));
+    // The ledger and the live allowlist follow the selection: a snapshot
+    // per task switch, refreshed by the actions below.
+    setEgressAllowlist(null);
+    loadCoverage(selected);
     void api.taskLabels(selected).then((l) => {
       setCategoryID(l.category_id ?? "");
       setTemplateID(l.template_id ?? "");
@@ -489,12 +507,62 @@ export function AutonomousScreen() {
   };
 
   // Flip the live turbo switch mid-campaign. The server attributes every
-  // overridden deny decision, so this stays auditable either way.
+  // decision, so this stays auditable either way.
   const toggleTurbo = async (id: string, enabled: boolean) => {
     setError("");
     try {
       await api.setTurbo(id, enabled);
       await refresh();
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
+    }
+  };
+
+  // Live egress control: revoke (walk back an approval) or deny (wall off
+  // a host under an approved wildcard). The response carries the allowlist
+  // now serving the boundary; the audit tail re-reads after.
+  const egressChange = async (id: string, action: "revoke" | "deny") => {
+    const entry = egressEntry.trim();
+    if (!entry) return;
+    setError("");
+    try {
+      const res = action === "revoke" ? await api.egressRevoke(id, entry) : await api.egressDeny(id, entry);
+      setEgressAllowlist(res.allowlist ?? []);
+      setEgressEntry("");
+      void api.taskEgress(id).then(setEgress).catch(() => undefined);
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
+    }
+  };
+
+  // Coverage ledger: re-read for the selected task (the planner adds cells
+  // as it adds intents, so this is a snapshot, not a subscription).
+  const loadCoverage = (id: string) => {
+    void api.taskCoverage(id).then(setCoverage).catch(() => setCoverage(null));
+  };
+
+  // Waive a stuck cell: a named operator decision, never a silent skip.
+  const waiveCell = async (id: string, key: string) => {
+    setError("");
+    try {
+      const res = await api.coverageWaive(id, key);
+      setCoverage(res);
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
+    }
+  };
+
+  // Grow the OPT-IN scope of a run started with the gate enabled. The
+  // server refuses (409) when this run was not started with scope_gate —
+  // that refusal surfaces here instead of pretending.
+  const addScope = async (id: string) => {
+    const entry = scopeEntry.trim();
+    if (!entry) return;
+    setError("");
+    try {
+      const res = await api.addScope(id, entry);
+      setScope(res.scope ?? []);
+      setScopeEntry("");
     } catch (e) {
       setError(String(e).replace(/^\d+: /, ""));
     }
@@ -783,19 +851,39 @@ export function AutonomousScreen() {
             <button className="btn-back" onClick={() => void stopRun(selected)} disabled={!runActive}>
               Stop
             </button>
+            <label
+              className="muted small"
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}
+              title="OPT-IN target gate: before the campaign touches a host outside the approved scope, it asks you first (through the same approval queue as every ask rule). Off = the default no-host-restrictions posture. You can grow the scope mid-run from the Coverage panel."
+            >
+              <input
+                type="checkbox"
+                checked={scopeGate}
+                onChange={(e) => setScopeGate(e.target.checked)}
+                disabled={!!runActive}
+              />
+              Scope gate (out-of-scope targets ask)
+            </label>
             {runActive && (
               <button
                 className={run.turbo_on ? "btn-back danger" : "btn-back"}
                 title={
                   run.turbo_on
-                    ? "Turbo is on: asks are auto-accepted and your deny rules are overridden (every override is attributed and traced; the built-in denylist still refuses). Click to turn it off."
-                    : "Turbo is off: ask rules wait for your approval. Click to auto-accept asks and override your own deny rules (the built-in denylist still refuses)."
+                    ? "Turbo is on: asks are auto-accepted (every decision is attributed and traced; deny rules — yours and the built-in denylist — still refuse). Click to turn it off."
+                    : "Turbo is off: ask rules wait for your approval. Click to auto-accept asks. Deny rules refuse either way."
                 }
                 onClick={() => void toggleTurbo(selected, !run.turbo_on)}
               >
                 Turbo {run.turbo_on ? "on" : "off"}
               </button>
             )}
+            <button
+              className="btn-back small"
+              title="Re-read the coverage ledger (one cell per planner intent, auto-closed with its outcome)"
+              onClick={() => loadCoverage(selected)}
+            >
+              Refresh coverage
+            </button>
             <button
               className="btn-back"
               title="Download the exposed entity data as JSON + CSV"
@@ -1089,6 +1177,85 @@ export function AutonomousScreen() {
                     ⤓ Download archive (.zip)
                   </a>
                 </div>
+                {coverage && coverage.cells.length > 0 && (
+                  <div style={{ marginBottom: 8 }}>
+                    <b className="small">Coverage:</b>{" "}
+                    <span className="muted small">
+                      {coverage.open} open / {coverage.total} — a failed pass closes its cell
+                      with the failure; waive a stuck one by name
+                    </span>
+                    <div style={{ marginTop: 4 }}>
+                      {coverage.cells.map((c) => (
+                        <div key={c.key} className="muted small" style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+                          <span className={`chip ${c.state === "open" ? "warn" : c.state === "waived" ? "info" : "ok"}`}>{c.state}</span>
+                          <span className="mono" style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{c.key}</span>
+                          {c.outcome && <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{c.outcome}</span>}
+                          {c.state === "open" && (
+                            <button
+                              className="btn-back small"
+                              title="Close this stuck cell as a named operator decision (the ledger records who waived it and when)"
+                              onClick={() => void waiveCell(selected, c.key)}
+                            >
+                              Waive
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {runActive && (
+                  <div style={{ marginBottom: 8 }}>
+                    <b className="small">Scope gate:</b>{" "}
+                    <span className="muted small">
+                      {scope
+                        ? `${scope.length} approved entr${scope.length === 1 ? "y" : "ies"} (out-of-scope targets ask first)`
+                        : "this run was not started with the scope gate — add one by restarting with the checkbox"}
+                    </span>
+                    <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
+                      <input
+                        className="input"
+                        style={{ maxWidth: 280 }}
+                        placeholder="host | *.suffix | ip | cidr"
+                        value={scopeEntry}
+                        onChange={(e) => setScopeEntry(e.target.value)}
+                      />
+                      <button className="btn-back small" onClick={() => void addScope(selected)}>
+                        Approve target
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {runActive && (
+                  <div style={{ marginBottom: 8 }}>
+                    <b className="small">Egress control:</b>{" "}
+                    <span className="muted small">
+                      {egressAllowlist
+                        ? `${egressAllowlist.length} allowlist entr${egressAllowlist.length === 1 ? "y" : "ies"} live`
+                        : "revoke an approval or wall off one host — the sidecar is rebuilt with the new policy"}
+                    </span>
+                    {egressAllowlist && (
+                      <div className="muted small mono" style={{ marginTop: 2 }}>
+                        {egressAllowlist.join(", ") || "(empty — nothing is dialable)"}
+                      </div>
+                    )}
+                    <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
+                      <input
+                        className="input"
+                        style={{ maxWidth: 280 }}
+                        placeholder="host | *.suffix | ip | cidr"
+                        value={egressEntry}
+                        onChange={(e) => setEgressEntry(e.target.value)}
+                      />
+                      <button className="btn-back small" onClick={() => void egressChange(selected, "revoke")}>
+                        Revoke
+                      </button>
+                      <button className="btn-back small danger" onClick={() => void egressChange(selected, "deny")}>
+                        Deny
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <p className="muted small" style={{ marginBottom: 8 }}>
                   <b>Egress:</b> {egress
                     ? <>posture <span className="mono">{egress.net}</span> · denied {egress.denied} · allowed {egress.allowed}

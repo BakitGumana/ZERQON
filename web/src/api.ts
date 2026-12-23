@@ -951,6 +951,24 @@ export type TaskLabels = { task_id: string; category_id?: string; template_id?: 
 // ---- Governance A2: egress view ----
 
 export type EgressEntry = { ts?: string; kind: string; host?: string; port?: string; detail?: string };
+// Live egress control: the allowlist that is now serving the task.
+export type EgressControlResponse = { task_id: string; action: string; entry: string; allowlist: string[] };
+
+// ---- Coverage ledger: one cell per planner intent ----
+
+export type CoverageCell = {
+  key: string;
+  why: string;
+  required: boolean;
+  state: "open" | "closed" | "waived";
+  outcome?: string;
+  by?: string;
+  at?: string;
+};
+export type CoverageLedger = { task_id: string; cells: CoverageCell[]; open: number; total: number };
+
+// OPT-IN target scope gate: the entries now approved for the run.
+export type ScopeResponse = { task_id: string; entry: string; scope: string[] };
 export type EgressView = {
   net: string;
   audit_path?: string;
@@ -1215,6 +1233,42 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled }),
+    }),
+
+  // Live egress control (A2): walk back an approval or wall off a host
+  // while the campaign runs — the proxy sidecar is rebuilt with the new
+  // policy, and the response carries the allowlist that is now live.
+  egressRevoke: (taskID: string, entry: string) =>
+    req<EgressControlResponse>(`/api/v2/tasks/${taskID}/egress/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entry }),
+    }),
+  egressDeny: (taskID: string, entry: string) =>
+    req<EgressControlResponse>(`/api/v2/tasks/${taskID}/egress/deny`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entry }),
+    }),
+
+  // Coverage ledger: the run's commitments (one per planner intent), their
+  // outcomes, and the operator's waive for a stuck cell.
+  taskCoverage: (taskID: string) => req<CoverageLedger>(`/api/v2/tasks/${taskID}/coverage`),
+  coverageWaive: (taskID: string, key: string) =>
+    req<CoverageLedger & { waived: string }>(`/api/v2/tasks/${taskID}/coverage/waive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key }),
+    }),
+
+  // OPT-IN target scope gate: grow a run's approved scope mid-campaign
+  // (out-of-scope targets ask first; refuses 409 when the run was not
+  // started with scope_gate).
+  addScope: (taskID: string, entry: string) =>
+    req<ScopeResponse>(`/api/v2/tasks/${taskID}/scope`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entry }),
     }),
 
   // Discovered entities from a chat session's fact corpus.
