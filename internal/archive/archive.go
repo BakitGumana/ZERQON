@@ -346,20 +346,41 @@ func CopyTo(ctx context.Context, path string, dest Destination) error {
 	return dest.Put(ctx, filepath.Base(path), f)
 }
 
-// DestinationFor resolves a destination URI. "s3://..." refuses honestly:
-// S3 needs an SDK the archive deliberately does not bundle — implement
-// Destination with any object-store client and call CopyTo.
+// DestinationFor resolves a destination URI. "s3://bucket/prefix" builds
+// the dependency-free SigV4 destination (s3.go); the endpoint and
+// credentials come from the environment — an archive URI never carries a
+// secret.
 func DestinationFor(uri string) Destination {
 	if strings.HasPrefix(uri, "s3://") {
-		return s3Refused{uri: uri}
+		return s3FromURI(uri)
 	}
 	return LocalDestination{Dir: uri}
+}
+
+// s3FromURI reads the S3 connection from the environment:
+// ZERQON_S3_ENDPOINT (required — the URI alone does not say which store
+// this is: AWS, R2 and MinIO all speak s3://), ZERQON_S3_ACCESS_KEY_ID +
+// ZERQON_S3_SECRET_ACCESS_KEY (required), ZERQON_S3_REGION (empty =
+// us-east-1 signing default) and ZERQON_S3_USE_PATH_STYLE ("1"/"true" for
+// MinIO). Missing pieces return the honest refusal with the env vars named.
+func s3FromURI(uri string) Destination {
+	rest := strings.TrimPrefix(uri, "s3://")
+	bucket, prefix, _ := strings.Cut(rest, "/")
+	endpoint := os.Getenv("ZERQON_S3_ENDPOINT")
+	access := os.Getenv("ZERQON_S3_ACCESS_KEY_ID")
+	secret := os.Getenv("ZERQON_S3_SECRET_ACCESS_KEY")
+	if bucket == "" || endpoint == "" || access == "" || secret == "" {
+		return s3Refused{uri: uri}
+	}
+	pathStyle := os.Getenv("ZERQON_S3_USE_PATH_STYLE") == "1" ||
+		strings.EqualFold(os.Getenv("ZERQON_S3_USE_PATH_STYLE"), "true")
+	return NewS3Destination(endpoint, bucket, os.Getenv("ZERQON_S3_REGION"), access, secret, prefix, pathStyle)
 }
 
 type s3Refused struct{ uri string }
 
 func (s s3Refused) Put(context.Context, string, io.Reader) error {
-	return fmt.Errorf("archive: %s — S3 destinations need an object-store client implementing archive.Destination (not bundled by design)", s.uri)
+	return fmt.Errorf("archive: %s — set ZERQON_S3_ENDPOINT, ZERQON_S3_ACCESS_KEY_ID and ZERQON_S3_SECRET_ACCESS_KEY to use an S3 destination (ZERQON_S3_REGION optional; ZERQON_S3_USE_PATH_STYLE=1 for MinIO)", s.uri)
 }
 
 func truncateStr(s string, n int) string {
