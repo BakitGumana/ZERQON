@@ -15,6 +15,20 @@
 #     directly to `docker run <image> <argv>` — this file merely installs
 #     the binaries.
 
+# ---- nmap shim: TCP connect scans through the task proxy -------------------
+# The stock nmap ignores ALL_PROXY and the worker has no other route out, so
+# /usr/local/bin/nmap (ahead of /usr/bin on PATH) is the shim: connect scans
+# only (raw modes refused by flag), every connect is a SOCKS5 CONNECT through
+# the proxy, and a refused port reports inconclusive — never closed. The real
+# nmap stays at /usr/bin/nmap for --version sanity checks.
+FROM golang:1.27-alpine AS nmapshim
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/zerqon-nmap-shim ./cmd/zerqon-nmap-shim
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -trimpath -o /out/nmap ./cmd/zerqon-nmap-shim
+
 FROM alpine:3.21
 
 # ---- pinned versions --------------------------------------------------------
@@ -48,6 +62,8 @@ RUN apk add --no-cache \
 # nikto's alpine package installs the script as nikto.pl; the tool
 # registry speaks "nikto".
 RUN mkdir -p /opt/bin && ln -sf /usr/bin/nikto.pl /opt/bin/nikto
+
+COPY --from=nmapshim /out/nmap /usr/local/bin/nmap
 
 # ---- go-based tools: prebuilt release tarballs (amd64) ----------------------
 # projectdiscovery ships linux_amd64.zip per release; ffuf ships a tarball.

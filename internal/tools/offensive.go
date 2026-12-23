@@ -65,7 +65,7 @@ func Offensive() (*Registry, error) {
 		return nil, err
 	}
 	for _, t := range []Tool{
-		&Passthrough{"port_scan", "TCP port scan via nmap: [\"nmap\",\"-Pn\",\"-T3\",\"<host|cidr>\"] (connect scans only — the worker has no raw-socket caps)", RiskNetwork},
+		&Passthrough{"port_scan", "TCP port scan via nmap: [\"nmap\",\"-sT\",\"-Pn\",\"-T3\",\"-p\",\"<ports>\",\"<host>\"] (connect scans only — the worker has no raw-socket caps; every connect rides the task's egress proxy, one host at a time, and a refused port reports inconclusive, never closed)", RiskNetwork},
 		&Passthrough{"vuln_scan", "template vulnerability scan via nuclei: [\"nuclei\",\"-u\",\"<url>\",\"-nc\",\"-silent\"]", RiskNetwork},
 		&Passthrough{"sub_enum", "passive subdomain enumeration via subfinder: [\"subfinder\",\"-d\",\"<domain>\",\"-silent\"]", RiskNetwork},
 		&Passthrough{"http_probe", "one httpx probe pass: [\"httpx\",\"-u\",\"<url>\",\"-silent\"]", RiskNetwork},
