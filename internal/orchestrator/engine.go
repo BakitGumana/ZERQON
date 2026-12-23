@@ -251,6 +251,30 @@ type Deps struct {
 	// whatever the path (goal proved, budget, error, cancel). The runtime
 	// assembler uses it to tear down the task's egress boundary.
 	Cleanup func()
+	// Egress is the operator's live handle on the running campaign's
+	// egress boundary (revoke an approval, wall off a host mid-task).
+	// Nil = no boundary is enforced (open/none posture): the control
+	// endpoints refuse instead of pretending.
+	Egress EgressControl
+}
+
+// EgressControl is what the console needs to change a running campaign's
+// egress policy. The panel owns the truth: a change rebuilds the proxy
+// sidecar with the new policy, so the worker never reaches a management
+// surface of its own.
+type EgressControl interface {
+	RevokeAllowed(entry string) error
+	AddDenied(entry string) error
+	Allowlist() []string
+}
+
+// EgressControl returns the live boundary handle for this run, or nil when
+// no boundary is enforced (open/none posture).
+func (e *Engine) EgressControl() EgressControl {
+	if e == nil {
+		return nil
+	}
+	return e.deps.Egress
 }
 
 // Engine owns the planner/worker lifecycle for one task.

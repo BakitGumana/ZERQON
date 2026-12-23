@@ -27,12 +27,12 @@ import (
 // Default image / naming. The sidecar image is built once from
 // containers/egress (see EnsureImage).
 const (
-	DefaultImage    = "zerqon-egress-proxy:dev"
-	defaultPort     = "8790"
+	DefaultImage     = "zerqon-egress-proxy:dev"
+	defaultPort      = "8790"
 	defaultSocksPort = "8791"
-	networkPrefix   = "zerqon-task-"
-	proxyPrefix     = "zerqon-egress-"
-	containerPrefix = "zerqon"
+	networkPrefix    = "zerqon-task-"
+	proxyPrefix      = "zerqon-egress-"
+	containerPrefix  = "zerqon"
 )
 
 // ErrNoImage is returned when the sidecar image is missing and could not be
@@ -81,6 +81,15 @@ type Task struct {
 	Socks   string // worker-visible SOCKS5 URL (same policy, second port)
 	audit   *Audit
 	mgr     *Manager
+
+	// Live policy: the sidecar is RECREATED on every change, so the panel
+	// owns the truth and the worker never talks to a management surface.
+	// restartMu serializes mutations: two concurrent revokes must not
+	// race two sidecar rebuilds.
+	allow      []string
+	deny       []string
+	auditMount string
+	restartMu  sync.Mutex
 }
 
 // AllowlistForTarget seeds the task's allowlist: the target host itself and
@@ -173,29 +182,60 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 	// container infrastructure or the host itself.
 	never := m.discoverNeverCIDRs(ctx, runner, network)
 
-	// Operator scope CIDRs (opens the private ranges for lab targets) and
-	// deny rules ride the environment into the sidecar.
-	scope := splitCIDRs(os.Getenv("ZERQON_EGRESS_SCOPE_CIDRS"))
+	// Deny rules from the panel's environment seed the task's tracked
+	// deny list; runtime additions append to it (the sidecar is recreated
+	// with the full list on every change).
 	deny := splitEntries(os.Getenv("ZERQON_EGRESS_DENY"))
 
-	// A stale sidecar from a crashed run must not block the port binding.
+	if err := m.launchProxy(ctx, runner, network, proxy, taskID, auditMount, allowlist, deny, never, audit); err != nil {
+		audit.Close()
+		return nil, err
+	}
+
+	t := &Task{
+		ID: taskID, Network: network, Proxy: proxy,
+		Addr:  "http://" + proxy + ":" + defaultPort,
+		Socks: "socks5://" + proxy + ":" + defaultSocksPort,
+		audit: audit, mgr: m,
+		allow: append([]string(nil), allowlist...), deny: deny, auditMount: auditMount,
+	}
+	m.mu.Lock()
+	if existing, ok := m.live[taskID]; ok { // a concurrent Start won
+		m.mu.Unlock()
+		t.close(runner, false)
+		return existing, nil
+	}
+	m.live[taskID] = t
+	m.mu.Unlock()
+	return t, nil
+}
+
+// launchProxy starts (or restarts) the sidecar container: rm -f any stale
+// one, run -d with the full policy env, dual-attach the bridge, wait for
+// readiness. Shared by Start and the live-control path so a restart and a
+// first start can never drift into different flags.
+func (m *Manager) launchProxy(ctx context.Context, runner CLIRunner, network, proxy, taskID, auditMount string, allow, deny, never []string, audit *Audit) error {
+	image := m.Image
+	if image == "" {
+		image = DefaultImage
+	}
+	// A stale sidecar from a crashed run (or the previous generation of a
+	// restart) must not block the port binding.
 	_, _ = runner.Output(ctx, "rm", "-f", proxy)
 	if out, err := runner.Output(ctx, "run", "-d",
 		"--name", proxy,
 		"--label", "zerqon.task="+taskID,
 		"--network", network,
 		"-v", auditMount+":/audit",
-		"-e", "ZERQON_EGRESS_ALLOW="+strings.Join(allowlist, ","),
+		"-e", "ZERQON_EGRESS_ALLOW="+strings.Join(allow, ","),
 		"-e", "ZERQON_NEVER_CIDRS="+strings.Join(never, ","),
-		"-e", "ZERQON_SCOPE_CIDRS="+strings.Join(scope, ","),
 		"-e", "ZERQON_EGRESS_DENY="+strings.Join(deny, ","),
 		image,
 		"-addr", ":"+defaultPort,
 		"-socks", ":"+defaultSocksPort,
 		"-audit", "/audit/egress.jsonl",
 	); err != nil {
-		audit.Close()
-		return nil, fmt.Errorf("egress: start proxy sidecar: %v: %s", err, tail(out))
+		return fmt.Errorf("egress: start proxy sidecar: %v: %s", err, tail(out))
 	}
 	// Dual-attach: the sidecar ALSO rides the default bridge, giving it a
 	// default route and working upstream DNS (an internal-only network has
@@ -204,8 +244,7 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 	// DNS-pinned, so the bridge route belongs to the proxy, not the task.
 	if _, err := runner.Output(ctx, "network", "connect", "bridge", proxy); err != nil {
 		_, _ = runner.Output(ctx, "rm", "-f", proxy)
-		audit.Close()
-		return nil, fmt.Errorf("egress: attach sidecar to the bridge: %v", err)
+		return fmt.Errorf("egress: attach sidecar to the bridge: %v", err)
 	}
 
 	// Readiness: the proxy answers /healthz inside its own container.
@@ -219,32 +258,86 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 		select {
 		case <-ctx.Done():
 			_, _ = runner.Output(context.WithoutCancel(ctx), "rm", "-f", proxy)
-			audit.Close()
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
 	if !ready {
 		_, _ = runner.Output(context.WithoutCancel(ctx), "rm", "-f", proxy)
-		audit.Close()
-		return nil, fmt.Errorf("egress: proxy sidecar never became ready")
+		return fmt.Errorf("egress: proxy sidecar never became ready")
 	}
+	return nil
+}
 
-	t := &Task{
-		ID: taskID, Network: network, Proxy: proxy,
-		Addr:  "http://" + proxy + ":" + defaultPort,
-		Socks: "socks5://" + proxy + ":" + defaultSocksPort,
-		audit: audit, mgr: m,
+// restartProxy rebuilds the sidecar with the task's CURRENT policy. The
+// panel owns the truth: the worker never reaches a management surface, so
+// a change means a new container. In-flight tunnels drop — the next tool
+// call dials through the fresh sidecar; the audit file (append-only, same
+// mount) survives.
+func (m *Manager) restartProxy(t *Task) error {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	runner := m.Runner
+	if runner == nil {
+		runner = NewCLIRunner()
 	}
-	m.mu.Lock()
-	if existing, ok := m.live[taskID]; ok { // a concurrent Start won
-		m.mu.Unlock()
-		t.close(runner, false)
-		return existing, nil
+	// The never-seed is recomputed: docker subnets can change between the
+	// first start and a mid-task change (a cohabiting stack came or went).
+	never := m.discoverNeverCIDRs(context.Background(), runner, t.Network)
+	return m.launchProxy(context.Background(), runner, t.Network, t.Proxy, t.ID, t.auditMount, t.allow, t.deny, never, t.audit)
+}
+
+// Allowlist returns a copy of the task's current allowlist.
+func (t *Task) Allowlist() []string {
+	t.restartMu.Lock()
+	defer t.restartMu.Unlock()
+	return append([]string(nil), t.allow...)
+}
+
+// RevokeAllowed walks back one allowlist entry mid-task and rebuilds the
+// sidecar. A revoked host's pinned addresses die with the old container.
+func (t *Task) RevokeAllowed(entry string) error {
+	entry = strings.ToLower(strings.TrimSpace(entry))
+	if entry == "" {
+		return errors.New("egress: empty revoke entry")
 	}
-	m.live[taskID] = t
-	m.mu.Unlock()
-	return t, nil
+	t.restartMu.Lock()
+	kept := t.allow[:0]
+	removed := false
+	for _, have := range t.allow {
+		if strings.EqualFold(strings.TrimSpace(have), entry) {
+			removed = true
+			continue
+		}
+		kept = append(kept, have)
+	}
+	if !removed {
+		t.restartMu.Unlock()
+		return fmt.Errorf("egress: %q is not on the task's allowlist", entry)
+	}
+	t.allow = kept
+	t.restartMu.Unlock()
+	return t.mgr.restartProxy(t)
+}
+
+// AddDenied appends one deny rule mid-task and rebuilds the sidecar. A deny
+// beats the allowlist, so this walls off one host under an approved
+// wildcard without revoking the whole approval.
+func (t *Task) AddDenied(entry string) error {
+	entry = strings.ToLower(strings.TrimSpace(entry))
+	if entry == "" {
+		return errors.New("egress: empty deny entry")
+	}
+	t.restartMu.Lock()
+	for _, have := range t.deny {
+		if strings.EqualFold(strings.TrimSpace(have), entry) {
+			t.restartMu.Unlock()
+			return nil // already denied
+		}
+	}
+	t.deny = append(t.deny, entry)
+	t.restartMu.Unlock()
+	return t.mgr.restartProxy(t)
 }
 
 // Close tears the task's sidecar down and removes the network. Best effort:

@@ -8,6 +8,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,11 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/egress"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 )
+
+// ErrNoEgress is returned when a live egress change reaches a runner with
+// no enforced boundary (open/none posture): the console refuses instead of
+// pretending the policy changed.
+var ErrNoEgress = errors.New("sandbox: no egress boundary is enforced for this task")
 
 // PolicyRunner adapts a Backend to the pipeline.
 type PolicyRunner struct {
@@ -39,8 +45,8 @@ type PolicyRunner struct {
 
 	egress    *egress.Task
 	onceImg   sync.Once
-	imgKnown  bool         // image verified (present or built) this process
-	sweepOnce sync.Once    // stale-worker sweep runs once per process
+	imgKnown  bool      // image verified (present or built) this process
+	sweepOnce sync.Once // stale-worker sweep runs once per process
 }
 
 // Exec implements policy.SandboxRunner.
@@ -322,6 +328,33 @@ func (r *PolicyRunner) EgressAuditPath() string {
 		return ""
 	}
 	return filepath.Join("data", "sandbox", "audit", r.egress.ID, "egress.jsonl")
+}
+
+// RevokeAllowed walks back one allowlist entry on the LIVE boundary (the
+// sidecar is rebuilt with the smaller list). ErrNoEgress when no boundary
+// is enforced: the console refuses instead of pretending.
+func (r *PolicyRunner) RevokeAllowed(entry string) error {
+	if r == nil || r.egress == nil {
+		return ErrNoEgress
+	}
+	return r.egress.RevokeAllowed(entry)
+}
+
+// AddDenied appends one deny rule to the LIVE boundary (a deny beats the
+// allowlist, so one host can be walled off under an approved wildcard).
+func (r *PolicyRunner) AddDenied(entry string) error {
+	if r == nil || r.egress == nil {
+		return ErrNoEgress
+	}
+	return r.egress.AddDenied(entry)
+}
+
+// Allowlist returns the live boundary's current allowlist, or nil.
+func (r *PolicyRunner) Allowlist() []string {
+	if r == nil || r.egress == nil {
+		return nil
+	}
+	return r.egress.Allowlist()
 }
 
 func (r *PolicyRunner) warn(msg string) {

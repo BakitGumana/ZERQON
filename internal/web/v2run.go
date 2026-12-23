@@ -81,6 +81,11 @@ func (s *Server) registerV2Run(mux *http.ServeMux) {
 	// Turbo is a live per-task switch: asks auto-accepted, operator deny
 	// rules overridden with an audit trail, code denylist still denies.
 	mux.HandleFunc("POST /api/v2/tasks/{id}/turbo", s.postV2RunTurbo)
+	// Live egress control: the operator walks back an approval or walls
+	// off a host while the campaign runs (the sidecar is rebuilt with the
+	// new policy; the panel owns the truth).
+	mux.HandleFunc("POST /api/v2/tasks/{id}/egress/revoke", s.postV2EgressRevoke)
+	mux.HandleFunc("POST /api/v2/tasks/{id}/egress/deny", s.postV2EgressDeny)
 }
 
 func (s *Server) v2RunState() map[string]*v2RunJob {

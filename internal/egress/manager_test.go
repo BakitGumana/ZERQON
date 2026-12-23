@@ -190,6 +190,71 @@ func newTestManager(t *testing.T, fd *fakeDocker) *Manager {
 	return m
 }
 
+func TestTaskLiveControlRebuildsSidecar(t *testing.T) {
+	f := &fakeDocker{imageOK: true, netOK: true, buildOK: true, execOK: true}
+	m := &Manager{Image: "img", Runner: f, AuditFn: func(string) (string, error) {
+		return filepath.Join(t.TempDir(), "egress.jsonl"), nil
+	}}
+	task, err := m.Start(context.Background(), "task-ctl", []string{"a.test", "b.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close("task-ctl") // release the audit file before TempDir cleanup
+	runs := func() int {
+		n := 0
+		for _, c := range f.calls {
+			if c[0] == "run" {
+				n++
+			}
+		}
+		return n
+	}
+	before := runs()
+	if before != 1 {
+		t.Fatalf("initial sidecar runs = %d, want 1", before)
+	}
+
+	// Revoke one entry: the sidecar is rebuilt with the smaller allowlist.
+	if err := task.RevokeAllowed("a.test"); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if runs() != 2 {
+		t.Fatalf("revoke did not rebuild the sidecar (runs=%d)", runs())
+	}
+	if got := task.Allowlist(); len(got) != 1 || got[0] != "b.test" {
+		t.Fatalf("allowlist after revoke = %v", got)
+	}
+	var allowEnv string
+	for _, c := range f.calls {
+		if c[0] == "run" {
+			for _, a := range c {
+				if strings.HasPrefix(a, "ZERQON_EGRESS_ALLOW=") {
+					allowEnv = a
+				}
+			}
+		}
+	}
+	if !strings.Contains(allowEnv, "b.test") || strings.Contains(allowEnv, "a.test") {
+		t.Fatalf("rebuilt sidecar allowlist env = %q", allowEnv)
+	}
+
+	// Deny a host under the surviving entry: rebuilt with the deny rule.
+	if err := task.AddDenied("sub.b.test"); err != nil {
+		t.Fatalf("deny: %v", err)
+	}
+	if runs() != 3 {
+		t.Fatalf("deny did not rebuild the sidecar (runs=%d)", runs())
+	}
+
+	// A revoke of an absent entry refuses without rebuilding.
+	if err := task.RevokeAllowed("never-allowed.test"); err == nil {
+		t.Fatal("revoking an absent entry must fail")
+	}
+	if runs() != 3 {
+		t.Fatalf("failed revoke rebuilt the sidecar (runs=%d)", runs())
+	}
+}
+
 func TestManagerStartBringsUpBoundary(t *testing.T) {
 	fd := &fakeDocker{netOK: false, imageOK: true, execOK: true}
 	m := newTestManager(t, fd)

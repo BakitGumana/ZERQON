@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/egress"
@@ -31,6 +30,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/google/uuid"
 )
 
 // RuntimeConfig is everything BuildRuntime needs.
@@ -330,6 +330,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Workers:  []Worker{worker},
 		Findings: rc.Findings,
 		Cleanup:  runner.CloseEgress,
+		// The operator's live egress handle: revoke/widen decisions hit
+		// the boundary that is actually running this campaign.
+		Egress: runner,
 	})
 	if err != nil {
 		return nil, nil, err
