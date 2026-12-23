@@ -77,6 +77,10 @@ type RuntimeConfig struct {
 	// per task while the campaign runs. Nil = a fresh switch seeded from
 	// Turbo.
 	TurboSwitch *policy.TurboSwitch
+	// Scope is the OPT-IN target gate (A1): out-of-scope targets ask
+	// through the approvals queue. Nil = the no-host-restrictions default
+	// posture, exactly as the operator chose it.
+	Scope *policy.ScopeGate
 	// SharedBrowser (governance C): when wired, the workers' browser tool
 	// rides the console's shared tab under the agent/operator lease — the
 	// console's take-over acts on the SAME tab the agent works in. Nil =
@@ -279,6 +283,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Traces:        traces,
 		WrapUpReserve: cfg.WrapUpReserve,
 		Turbo:         turboSwitch,
+		// OPT-IN target gate (A1): nil = the no-host-restrictions posture
+		// the operator chose stays exactly as it was.
+		Scope: rc.Scope,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("orchestrator: pipeline: %w", err)

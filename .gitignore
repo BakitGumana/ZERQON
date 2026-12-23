@@ -47,21 +47,15 @@ web/node_modules/
 web/dist/*
 !web/dist/.gitkeep
 
-# --- Not needed to run the tool (kept out of the clone) ----------------------
-# These are ignored so a fresh clone only contains what is required to run.
-# Re-add any of them with `git add -f <path>` if you want them back.
-.github/
+# --- Local-only directories (kept out of the clone) --------------------------
+# Everything above the default-deny line is allow-listed; these are dirs the
+# tree carries locally that must never land in a commit by accident.
 examples/
 scripts/*
 !scripts/
 !scripts/backup.sh
 !web/scripts/
 wordlists/
-Dockerfile
-Makefile
-CHANGELOG.md
-CONTRIBUTING.md
-SECURITY.md
 
 # --- Allowed individual files inside src -------------------------------------
 # (covered by `!src/**`, listed here only for clarity)

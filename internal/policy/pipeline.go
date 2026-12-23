@@ -17,6 +17,7 @@ package policy
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 // ErrSandboxRequired is returned when a call reaches execution without a
@@ -95,9 +96,11 @@ type Pipeline struct {
 	boundary      *Boundary
 	wrapUpReserve int64
 	// turbo is the live per-task switch (nil = always off). Under turbo an
-	// ask is auto-approved and an operator deny rule is overridden with an
-	// audit trail; the code denylist still refuses.
+	// ask is auto-approved; deny rules refuse.
 	turbo *TurboSwitch
+	// scope is the OPT-IN target gate (nil = off): out-of-scope targets
+	// ask through the same approvals queue as any ask rule.
+	scope *ScopeGate
 }
 
 // Options configures a task's pipeline.
@@ -111,6 +114,7 @@ type Options struct {
 	Traces        TraceSink
 	Boundary      *Boundary
 	Turbo         *TurboSwitch // optional; nil = turbo off for this task
+	Scope         *ScopeGate   // optional; nil = no target gate (the default posture)
 }
 
 // New validates the configuration. A sandbox is mandatory (invariant 8);
@@ -135,6 +139,7 @@ func New(opts Options) (*Pipeline, error) {
 		traces:        opts.Traces,
 		boundary:      opts.Boundary,
 		turbo:         opts.Turbo,
+		scope:         opts.Scope,
 	}, nil
 }
 
@@ -164,13 +169,37 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 			return p.decline(ctx, req, "budget", err.Error()), nil
 		}
 	}
+	// 1.5. scope (OPT-IN target gate): out-of-scope targets ask through
+	// the same approvals queue as any ask rule; no approver wired = deny
+	// closed. Turbo does NOT auto-approve a scope ask — the operator who
+	// enabled the scope named hosts for a reason, and the convenience
+	// switch must not un-name them.
+	decidedBy := ""
+	if p.scope != nil && p.scope.Enabled() {
+		if out := p.scope.OutOfScope(ScopeTargets(call)); len(out) > 0 {
+			reason := "targets outside the approved scope: " + strings.Join(out, ", ")
+			if p.approvals == nil {
+				return p.decline(ctx, req, "scope", reason+" (no approver wired, deny-closed)"), nil
+			}
+			approved, who, err := p.approvals.Request(ctx, &ApprovalRequest{
+				TaskID: req.TaskID, IntentID: req.IntentID, Tool: call.Tool,
+				Reason: reason, Call: call,
+			})
+			if err != nil {
+				return p.decline(ctx, req, "scope:"+who, err.Error()), nil
+			}
+			if !approved {
+				return p.decline(ctx, req, "scope", reason), nil
+			}
+			decidedBy = who
+		}
+	}
 	// 2. approval: interception rules, denylist first. Turbo (when the
 	// switch is on) auto-approves asks; it NEVER overrides a deny — an
 	// operator deny rule that silently stops applying while a convenience
 	// switch is on is a governance footgun, and the audit trail recording
 	// the override does not make the blast radius smaller. Deny refuses,
 	// always.
-	decidedBy := ""
 	if m := p.rules.Match(call); m != nil {
 		turbo := p.turbo.On()
 		switch m.Action {

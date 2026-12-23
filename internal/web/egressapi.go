@@ -11,6 +11,56 @@ import (
 	"strings"
 )
 
+// scopeSeedFor derives the gate's initial scope: the campaign's own target
+// host (a campaign is always in scope for what it was aimed at).
+func scopeSeedFor(target string) []string {
+	if u := strings.TrimSpace(target); u != "" {
+		if i := strings.IndexAny(u, "/?#"); i >= 0 {
+			u = u[:i]
+		}
+		u = strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
+		if j := strings.LastIndex(u, "@"); j >= 0 {
+			u = u[j+1:]
+		}
+		if k := strings.LastIndex(u, ":"); k >= 0 && !strings.Contains(u[k:], "]") {
+			u = u[:k]
+		}
+		if u = strings.ToLower(strings.TrimSpace(u)); u != "" {
+			return []string{u, "*." + u}
+		}
+	}
+	return nil
+}
+
+// postV2Scope adds one entry to the OPT-IN target gate of a live run.
+func (s *Server) postV2Scope(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Entry string `json:"entry"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil || strings.TrimSpace(body.Entry) == "" {
+		writeErr(w, http.StatusBadRequest, "need {\"entry\": \"host|*.suffix|ip|cidr\"}")
+		return
+	}
+	job := s.activeV2Job(r.PathValue("id"))
+	if job == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	if job.scope == nil {
+		writeErr(w, http.StatusConflict, "this run was not started with scope_gate enabled")
+		return
+	}
+	if err := job.scope.Add(body.Entry); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"task_id": r.PathValue("id"),
+		"entry":   strings.ToLower(strings.TrimSpace(body.Entry)),
+		"scope":   job.scope.Entries(),
+	})
+}
+
 func (s *Server) postV2EgressRevoke(w http.ResponseWriter, r *http.Request) {
 	s.egressChange(w, r, "revoke")
 }

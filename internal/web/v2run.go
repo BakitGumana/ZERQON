@@ -51,6 +51,8 @@ type v2RunJob struct {
 	eng *orchestrator.Engine
 	// turbo is the pipeline's live switch: the console flips it mid-run.
 	turbo *policy.TurboSwitch
+	// scope is the OPT-IN target gate: entries grow via POST /scope.
+	scope *policy.ScopeGate
 }
 
 // v2RunStartBody is the POST /api/v2/tasks/{id}/run payload. The task row
@@ -62,6 +64,7 @@ type v2RunStartBody struct {
 	Planner        string            `json:"planner,omitempty"` // heuristic|llm|auto
 	Budget         int64             `json:"budget,omitempty"`  // task token budget; 0 = v2 default
 	Turbo          bool              `json:"turbo,omitempty"`   // auto-accept ask-rules (deny rules still deny)
+	ScopeGate      bool              `json:"scope_gate"`        // OPT-IN: out-of-scope targets ask first (default off)
 	SessionCookie  string            `json:"session_cookie"`    // memory-only
 	Bearer         string            `json:"bearer"`
 	SessionHeaders map[string]string `json:"session_headers"`
@@ -81,6 +84,9 @@ func (s *Server) registerV2Run(mux *http.ServeMux) {
 	// Turbo is a live per-task switch: asks auto-accepted, operator deny
 	// rules overridden with an audit trail, code denylist still denies.
 	mux.HandleFunc("POST /api/v2/tasks/{id}/turbo", s.postV2RunTurbo)
+	// OPT-IN target gate: grow the live scope of a run started with
+	// scope_gate enabled (out-of-scope targets ask first).
+	mux.HandleFunc("POST /api/v2/tasks/{id}/scope", s.postV2Scope)
 	// Live egress control: the operator walks back an approval or walls
 	// off a host while the campaign runs (the sidecar is rebuilt with the
 	// new policy; the panel owns the truth).
@@ -203,11 +209,17 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		planner = "auto"
 	}
 	// The turbo switch outlives this request: the run job holds it so
-	// POST /api/v2/tasks/{id}/turbo flips it mid-campaign.
+	// POST /api/v2/tasks/{id}/turbo flips it mid-campaign. The scope gate
+	// is the same pattern, OPT-IN: entries seeded with the target host,
+	// grown via POST /scope while the run is live.
 	turboSwitch := policy.NewTurboSwitch(body.Turbo)
+	var scopeGate *policy.ScopeGate
+	if body.ScopeGate {
+		scopeGate = policy.NewScopeGate(true, scopeSeedFor(target))
+	}
 	job := &v2RunJob{
 		TaskID: taskID, Target: target, State: "queued", Planner: planner,
-		StartedAt: time.Now(), cancel: cancel, turbo: turboSwitch,
+		StartedAt: time.Now(), cancel: cancel, turbo: turboSwitch, scope: scopeGate,
 	}
 	jobs[taskID] = job
 	s.analysisMu.Unlock()
@@ -290,6 +302,8 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			// The job keeps the live switch so POST /turbo can flip it
 			// while the campaign runs.
 			TurboSwitch: turboSwitch,
+			// OPT-IN target gate: nil unless the operator asked for it.
+			Scope: scopeGate,
 			// The workers' proof tools (B1) bind to the same evidence store
 			// the console reads.
 			EvidenceStore: depsEvidenceStore(deps),
@@ -397,6 +411,18 @@ func (s *Server) postV2RunTurbo(w http.ResponseWriter, r *http.Request) {
 	}
 	sw.Set(*body.Enabled)
 	writeJSON(w, http.StatusOK, map[string]any{"task_id": r.PathValue("id"), "turbo": *body.Enabled})
+}
+
+// activeV2Job resolves the live run job behind an active run.
+func (s *Server) activeV2Job(taskID string) *v2RunJob {
+	jobs := s.v2RunState() // takes analysisMu itself
+	s.analysisMu.Lock()
+	defer s.analysisMu.Unlock()
+	job := jobs[taskID]
+	if job == nil || (job.State != "queued" && job.State != "running") {
+		return nil
+	}
+	return job
 }
 
 // activeV2Engine resolves the live engine behind an active run. A finished
