@@ -1,0 +1,57 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - unused
+    - misspell
+    - revive
+  settings:
+    # The exported-symbol doc-comment rule demanded ~800 comment blocks on
+    # a codebase that never had a lint baseline; the valuable revive checks
+    # (naming, unreachable code) stay, the churn does not.
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+    staticcheck:
+      # Keep the bug-class checks (SA*); the QF quickfixes and S style
+      # suggestions are churn on an existing tree, not defects.
+      checks: ["all", "-QF*", "-S*", "-ST*"]
+    misspell:
+      # Domain vocabulary, not typos: the PGAutor type (the double-click
+      # launcher's PostgreSQL bootstrapper) and the SQL-evasion token ECT
+      # quoted in an injection-detection comment.
+      ignore-words:
+        - PGAutor
+        - ECT
+  # v2 config: exclusions live under linters, not issues.
+  exclusions:
+    rules:
+      # Test files: cleanup Close is best-effort, dead helpers are parking
+      # lots for future cases, and style checks do not test anything.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - staticcheck
+          - unused
+      # Domain vocabulary the misspell dictionary trips on (its own
+      # ignore-words setting is not honored in v2): the PGAutor type and
+      # the SQL-evasion token ECT quoted in an injection comment.
+      - text: "`ECT` is a misspelling"
+        linters:
+          - misspell
+      - text: "`autor` is a misspelling"
+        linters:
+          - misspell
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
