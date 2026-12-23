@@ -11,6 +11,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -32,8 +34,12 @@ type SecretsStore struct {
 	gcm cipher.AEAD
 }
 
-// LoadOrCreateKey loads keys/secret.key (0600) or creates it. The key is
-// derived to 32 bytes for AES-256.
+// LoadOrCreateKey resolves the sealing key in this order:
+//  1. ZERQON_SECRET_KEY (hex or base64, 32 bytes decoded) — for headless
+//     deployments with no persistent disk, where a generated key file
+//     would not survive a restart and sealed data would be unrecoverable;
+//  2. keys/secret.key (created 0600 on first use).
+//
 // DefaultKeysDir is the machine-local home for secret.key. Anchored to the
 // user config dir (not the process working directory): a launcher that
 // starts the console from a different folder must never derive a different
@@ -47,6 +53,13 @@ func DefaultKeysDir() string {
 }
 
 func LoadOrCreateKey(dir string) ([]byte, error) {
+	if env := strings.TrimSpace(os.Getenv("ZERQON_SECRET_KEY")); env != "" {
+		key, err := parseExternalKey(env)
+		if err != nil {
+			return nil, err
+		}
+		return key, nil
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("auth: keys dir: %w", err)
 	}
@@ -56,7 +69,7 @@ func LoadOrCreateKey(dir string) ([]byte, error) {
 		if len(key) < 32 {
 			return nil, fmt.Errorf("auth: %s is too short to derive a key", path)
 		}
-		return deriveKey(key), nil
+		return DeriveKey(key), nil
 	}
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -65,10 +78,81 @@ func LoadOrCreateKey(dir string) ([]byte, error) {
 	if err := os.WriteFile(path, []byte(fmt.Sprintf("%x\n", raw)), 0o600); err != nil {
 		return nil, fmt.Errorf("auth: write key (0600): %w", err)
 	}
-	return deriveKey(fmt.Sprintf("%x", raw)), nil
+	return DeriveKey(fmt.Sprintf("%x", raw)), nil
 }
 
-func deriveKey(secret string) []byte {
+// parseExternalKey decodes ZERQON_SECRET_KEY: 64 hex chars or 32 bytes
+// base64. A weak key is refused, not derived down to — the env var is a
+// deployment choice, not an excuse for a short secret.
+func parseExternalKey(env string) ([]byte, error) {
+	if raw, err := hex.DecodeString(env); err == nil && len(raw) == 32 {
+		return DeriveKey(env), nil
+	}
+	if raw, err := base64.StdEncoding.DecodeString(env); err == nil && len(raw) == 32 {
+		return DeriveKey(env), nil
+	}
+	return nil, errors.New("auth: ZERQON_SECRET_KEY must decode to 32 bytes (64 hex chars or base64)")
+}
+
+// RotateSecrets re-seals every secret from under oldKey to newKey. It is
+// the whole rotation story: the rows are rewritten in one transaction and
+// the caller swaps the key file AFTER this returns successfully. A failure
+// mid-way leaves the old key valid for every row (single transaction).
+func RotateSecrets(ctx context.Context, db *sql.DB, oldKey, newKey []byte) (int, error) {
+	if len(oldKey) != 32 || len(newKey) != 32 {
+		return 0, errors.New("auth: rotation keys must be 32 bytes")
+	}
+	rows, err := db.QueryContext(ctx, `SELECT k, v_sealed FROM engine.secrets`)
+	if err != nil {
+		return 0, err
+	}
+	type row struct {
+		k      string
+		sealed []byte
+	}
+	var rowsData []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.k, &r.sealed); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		rowsData = append(rowsData, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	for _, r := range rowsData {
+		plain, err := OpenWithKey(oldKey, r.sealed)
+		if err != nil {
+			return 0, fmt.Errorf("auth: rotate %s: old key cannot open this row: %w", r.k, err)
+		}
+		sealed, err := SealWithKey(newKey, plain)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE engine.secrets SET v_sealed = $2, updated_at = now() WHERE k = $1`, r.k, sealed); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(rowsData), nil
+}
+
+// DeriveKey stretches a secret string to the 32-byte AES key. Exported for
+// the rotation command: the new key file's raw bytes must derive to exactly
+// the key the rows were re-sealed under.
+func DeriveKey(secret string) []byte {
 	out := sha256.Sum256([]byte("zerqon-secrets-v1:" + secret))
 	return out[:]
 }
