@@ -53,6 +53,7 @@ web/dist/*
 .github/
 examples/
 scripts/*
+!scripts/
 !scripts/backup.sh
 !web/scripts/
 wordlists/
