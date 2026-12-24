@@ -83,7 +83,12 @@ func (s *Server) postScanAnalyze(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, job)
+	// Snapshot under the registry lock (the launched goroutine mutates the
+	// job as soon as the semaphore frees).
+	s.analysisMu.Lock()
+	snapshot := *job
+	s.analysisMu.Unlock()
+	writeJSON(w, http.StatusAccepted, &snapshot)
 }
 
 // launchAnalysis validates, registers, and starts one background pass.
@@ -148,7 +153,9 @@ func (s *Server) launchAnalysis(scanID string, body analyzeBody) (*analysisJob, 
 			return
 		}
 		defer func() { <-sem }()
+		s.analysisMu.Lock()
 		job.State = "running"
+		s.analysisMu.Unlock()
 		a, err := analyst.New(s.Store, client, cfg)
 		if err != nil {
 			s.finishJob(job, nil, err.Error())

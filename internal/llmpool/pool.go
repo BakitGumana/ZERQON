@@ -1196,8 +1196,8 @@ type ollamaResp struct {
 			} `json:"function"`
 		} `json:"tool_calls"`
 	} `json:"message"`
-	PromptEvalCount int64 `json:"prompt_eval_count"`
-	EvalCount       int64 `json:"eval_count"`
+	PromptEvalCount int64  `json:"prompt_eval_count"`
+	EvalCount       int64  `json:"eval_count"`
 	DoneReason      string `json:"done_reason"`
 }
 

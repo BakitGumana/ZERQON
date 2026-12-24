@@ -67,15 +67,15 @@ const (
 // Finding is one v2 finding row. Fingerprint is computed by the program from
 // the finding's identity, never accepted from a model.
 type Finding struct {
-	ID          string    `json:"id"`
-	TaskID      string    `json:"task_id"`
-	IntentID    string    `json:"intent_id,omitempty"`
-	Title       string    `json:"title"`
-	Severity    Severity  `json:"severity"`
-	Verdict     Verdict   `json:"verdict"`
-	Confidence  float64   `json:"confidence"`
-	Description string    `json:"description,omitempty"`
-	Remediation string    `json:"remediation,omitempty"`
+	ID          string   `json:"id"`
+	TaskID      string   `json:"task_id"`
+	IntentID    string   `json:"intent_id,omitempty"`
+	Title       string   `json:"title"`
+	Severity    Severity `json:"severity"`
+	Verdict     Verdict  `json:"verdict"`
+	Confidence  float64  `json:"confidence"`
+	Description string   `json:"description,omitempty"`
+	Remediation string   `json:"remediation,omitempty"`
 	// RemediationSource labels where the fix came from: remediation.SourceTool,
 	// SourceAI, SourceCatalog or SourceGeneric. Empty on rows written before
 	// the label existed (the projection derives it from the module).

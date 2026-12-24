@@ -57,6 +57,9 @@ func (m *campaignFakeModel) Embed(ctx context.Context, texts []string) ([][]floa
 }
 
 func TestRunCampaignCaseScoresTheCampaign(t *testing.T) {
+	// Unit tests carry no docker daemon: name the dev posture explicitly
+	// (the enforced egress default fails closed without a boundary).
+	t.Setenv("ZERQON_WORKER_NET", "open")
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><body>campaign fixture</body></html>`))
 	}))
@@ -104,6 +107,7 @@ func TestRunCampaignCaseScoresTheCampaign(t *testing.T) {
 }
 
 func TestRunCampaignCaseNeedsModel(t *testing.T) {
+	t.Setenv("ZERQON_WORKER_NET", "open")
 	c := Case{Name: "x", Target: "https://x.example", Planted: []Planted{{Path: "/"}}}
 	if _, err := RunCampaignCase(context.Background(), c, CampaignOptions{}, nil); err == nil {
 		t.Fatal("nil model accepted")

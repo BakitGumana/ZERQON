@@ -23,10 +23,11 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version: "1.27" }
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v6
+        uses: golangci/golangci-lint-action@v7
         with:
           # Pinned to the version the config was validated against: older
           # v2.x cannot parse newer config keys (exclusions.rules, the
-          # staticcheck checks list) and exits 3 at config load.
+          # staticcheck checks list) and exits 3 at config load. Action v7
+          # is the first release that understands golangci-lint v2.
           version: v2.16.0
           args: --timeout 5m

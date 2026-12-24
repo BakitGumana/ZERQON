@@ -68,7 +68,7 @@ func TestOpenAIToolLoop(t *testing.T) {
 			{Role: "assistant", Content: "working", ToolCalls: []ToolCall{{ID: "t1", Name: "http", Arguments: json.RawMessage(`{"url":"http://y"}`)}}},
 			{Role: "tool", ToolCallID: "t1", Content: "200 OK"},
 		},
-		Tools:   []ToolSpec{{Name: "http", Description: "raw http", Parameters: json.RawMessage(`{"type":"object"}`)}},
+		Tools:     []ToolSpec{{Name: "http", Description: "raw http", Parameters: json.RawMessage(`{"type":"object"}`)}},
 		MaxTokens: 512,
 	})
 	if err != nil {
@@ -468,7 +468,8 @@ func TestAllDialDeadFailsOpen(t *testing.T) {
 	}
 }
 
-func TestOpenAIContentVariants(t *testing.T) {	if got := openAIContent(nil); got != "" {
+func TestOpenAIContentVariants(t *testing.T) {
+	if got := openAIContent(nil); got != "" {
 		t.Fatalf("null content = %q", got)
 	}
 	if got := openAIContent("plain"); got != "plain" {

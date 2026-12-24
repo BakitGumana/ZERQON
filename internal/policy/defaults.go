@@ -64,4 +64,3 @@ func DefaultAsklist() []Rule {
 	}
 	return rules
 }
-

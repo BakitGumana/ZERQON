@@ -65,7 +65,13 @@ func (s *Server) postScanAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, job)
+	// Snapshot under the registry lock: the launched goroutine is already
+	// mutating the job (state moves off queued immediately), and marshaling
+	// the live pointer here races that write.
+	s.analysisMu.Lock()
+	snapshot := *job
+	s.analysisMu.Unlock()
+	writeJSON(w, http.StatusAccepted, &snapshot)
 }
 
 // agentStartBody is the POST /agent payload. Objective/MaxDepth/
@@ -210,7 +216,9 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 			return
 		}
 		defer func() { <-sem }()
+		s.analysisMu.Lock()
 		job.State = "running"
+		s.analysisMu.Unlock()
 
 		// out-of-band listener for this run (v3 C5): the operator supplies
 		// the canary domain; the agent exposes the canary to the model and

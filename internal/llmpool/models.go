@@ -203,17 +203,3 @@ func FullProbe(ctx context.Context, prof Profile) ProbeResult {
 	res.OK = true
 	return res
 }
-
-// trimList drops empty entries and truncates the list for transport.
-func trimList(in []string, max int) []string {
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if strings.TrimSpace(s) != "" {
-			out = append(out, s)
-		}
-		if max > 0 && len(out) >= max {
-			break
-		}
-	}
-	return out
-}

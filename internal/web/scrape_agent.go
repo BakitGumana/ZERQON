@@ -53,7 +53,12 @@ func (s *Server) postScrapeAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, job)
+	// Snapshot under the registry lock (the launched goroutine mutates the
+	// job as soon as the semaphore frees).
+	s.analysisMu.Lock()
+	snapshot := *job
+	s.analysisMu.Unlock()
+	writeJSON(w, http.StatusAccepted, &snapshot)
 }
 
 // launchCrawl validates, registers and starts one crawl run.
@@ -113,7 +118,9 @@ func (s *Server) launchCrawl(scrapeID string, maxSteps int, cookie, bearer strin
 			return
 		}
 		defer func() { <-sem }()
+		s.analysisMu.Lock()
 		job.State = "running"
+		s.analysisMu.Unlock()
 		a, err := agent.New(s.Store, client, cfg, scrape.Target)
 		if err != nil {
 			s.finishCrawlJob(job, nil, err.Error())

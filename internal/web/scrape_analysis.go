@@ -53,7 +53,12 @@ func (s *Server) postScrapeAnnotate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, job)
+	// Snapshot under the registry lock (the launched goroutine mutates the
+	// job as soon as the semaphore frees).
+	s.analysisMu.Lock()
+	snapshot := *job
+	s.analysisMu.Unlock()
+	writeJSON(w, http.StatusAccepted, &snapshot)
 }
 
 // launchScrapeAnnotation validates, registers, and starts one background
@@ -105,7 +110,9 @@ func (s *Server) launchScrapeAnnotation(scrapeID string, force bool) (*annotateJ
 			return
 		}
 		defer func() { <-sem }()
+		s.analysisMu.Lock()
 		job.State = "running"
+		s.analysisMu.Unlock()
 		a, err := analyst.New(s.Store, client, cfg)
 		if err != nil {
 			s.finishAnnotateJob(job, nil, nil, err.Error())

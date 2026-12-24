@@ -147,8 +147,8 @@ type nucleiRecord struct {
 		Tags        []string `json:"tags"`
 	} `json:"info"`
 	Classification *struct {
-		CVEID   []string `json:"cve-id"`
-		CWEID   []string `json:"cwe-id"`
+		CVEID       []string `json:"cve-id"`
+		CWEID       []string `json:"cwe-id"`
 		CVSSMetrics *struct {
 			CVSSScore any `json:"base-score"`
 		} `json:"cvss-metrics"`

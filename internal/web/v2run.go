@@ -137,7 +137,15 @@ func (s *Server) postV2Run(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, job)
+	// SNAPSHOT under the registry lock: the launched goroutine is already
+	// mutating the job (state moves to running the moment the semaphore
+	// frees), and marshaling the live pointer here raced that write (the
+	// -race failure the Linux leg kept reporting). getV2Run snapshots the
+	// same way.
+	s.analysisMu.Lock()
+	snapshot := *job
+	s.analysisMu.Unlock()
+	writeJSON(w, http.StatusAccepted, &snapshot)
 }
 
 // v2EngineModel resolves the model the autonomous engine runs on. The LLM
@@ -491,7 +499,11 @@ func (s *Server) postV2RunResume(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, lerr.Error())
 			return
 		}
-		writeJSON(w, http.StatusAccepted, job)
+		// Snapshot under the registry lock - same race as postV2Run.
+		s.analysisMu.Lock()
+		snapshot := *job
+		s.analysisMu.Unlock()
+		writeJSON(w, http.StatusAccepted, &snapshot)
 		return
 	}
 	if eng.Status() != core.TaskPaused {
