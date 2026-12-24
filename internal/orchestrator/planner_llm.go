@@ -93,8 +93,8 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 const plannerSystemPrompt = `You are the planner of ZERQON v2, an authorized-scanning tool.
 You direct ONE campaign against ONE target the operator owns. You see the
 task goal, the durable todolist (goals with their status and dependencies),
-the live/finished intents with their summaries, and the token budget.
-Decide the next step.
+the live/finished intents with their summaries, the recorded FINDINGS, and
+the token budget. Decide the next step.
 
 Rules:
 - action "add_goals": add ONE goal that decomposes the task goal. title is a
@@ -111,11 +111,15 @@ Rules:
   conversation. goal names the todolist item the intent works on (index or
   exact title). Intents whose goal's dependencies are unfinished wait in
   the queue; that is correct, queue the chain.
-- action "prove_goal": mark one todolist goal proved. Use it only when the
-  goal's intents finished and the recorded facts or findings satisfy the
-  goal's body. goal_ref names the goal (index or exact title).
+- action "prove_goal": mark one todolist goal proved. Use it as soon as the
+  goal's intents finished and the recorded facts or the FINDINGS section
+  satisfy the goal's body - the findings ARE the evidence, read them.
+  goal_ref names the goal (index or exact title).
 - action "finish": the task goal is proved, the budget is nearly spent, or
-  further intents would repeat finished work.
+  further intents would repeat finished work. When the FINDINGS section
+  already satisfies the task goal, finish - do NOT queue another intent to
+  re-verify what finished intents already reported. Every turn you keep a
+  proven goal open spends the operator's budget for nothing.
 - action "noop": wait for in-flight work.
 - Never repeat an intent that already exists (same kind + same objective).
 - Prefer ONE well-aimed intent over three vague ones.`
@@ -434,6 +438,24 @@ func plannerCaseFile(view *PlanView) string {
 		}
 		fmt.Fprintf(&b, "  [%s] %s%s (%s)\n", kindOf(in), detail, goal, state)
 	}
+	// Recorded findings: the only evidence that says what was actually
+	// found. Without this section the model could not see a satisfied
+	// goal - a run that had proven its task kept queueing verify passes
+	// (observed live) because the case file showed only intent summaries.
+	b.WriteString("FINDINGS (recorded evidence):\n")
+	if len(view.Findings) == 0 {
+		b.WriteString("  (none recorded yet)\n")
+	}
+	for _, f := range view.Findings {
+		line := fmt.Sprintf("  [%s] %s", strings.ToLower(orFindingSev(f.Severity)), truncateStr(f.Title, 90))
+		if f.Asset != "" {
+			line += " - " + truncateStr(f.Asset, 80)
+		}
+		if f.Status != "" {
+			line += " (" + f.Status + ")"
+		}
+		b.WriteString(line + "\n")
+	}
 	b.WriteString("\nReply with exactly one JSON object: " +
 		`{"action":"add_goals|prove_goal|add_intents|finish|noop",` +
 		`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
@@ -447,4 +469,12 @@ func goalOf(view *PlanView) string {
 		return view.Overview.Task.Goal
 	}
 	return "(unspecified)"
+}
+
+// orFindingSev keeps an unknown severity label readable instead of empty.
+func orFindingSev(sev string) string {
+	if s := strings.TrimSpace(sev); s != "" {
+		return s
+	}
+	return "unrated"
 }

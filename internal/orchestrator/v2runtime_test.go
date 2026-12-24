@@ -227,13 +227,22 @@ func TestEngineV2EndToEnd(t *testing.T) {
 		t.Fatalf("exploiter transcript missing: %v %d", lerr, len(log))
 	}
 
-	// Both intents ran and both findings exist (recon + exploit passes).
+	// Both intents ran and the exploiter's finding exists. The module
+	// ladder now runs its MinMode(Safe) checks too (mode-gate fix), so the
+	// count varies with the fixture - what this test pins is that the
+	// exploit pass's own finding landed with the right grade.
 	finds, err := st.ListFindings(task.ID)
-	if err != nil || len(finds) != 1 {
+	if err != nil || len(finds) == 0 {
 		t.Fatalf("findings: %v %d", err, len(finds))
 	}
-	if finds[0].Module != "exploiter" || finds[0].Verdict != "suspected" {
-		t.Fatalf("finding grade: %+v", finds[0])
+	var exploiterFinding bool
+	for _, f := range finds {
+		if f.Module == "exploiter" && f.Verdict == "suspected" {
+			exploiterFinding = true
+		}
+	}
+	if !exploiterFinding {
+		t.Fatalf("exploiter finding missing among %d: %+v", len(finds), finds)
 	}
 	// The scan row BuildRuntime created carries the task id (one id rule).
 	scan, err := st.GetScan(task.ID)
@@ -542,15 +551,24 @@ func TestEngineV2ModuleThenExploit(t *testing.T) {
 	}
 
 	// Both passes ran under one task id: module assets + an agent finding.
+	// The ladder's own findings vary with the fixture (its MinMode(Safe)
+	// checks run since the mode-gate fix); the exploiter's finding is what
+	// this test pins.
 	assets, aerr := st.ListAssets(task.ID)
 	if aerr != nil || len(assets) == 0 {
 		t.Fatalf("recon pass left no assets: %v %d", aerr, len(assets))
 	}
 	finds, ferr := st.ListFindings(task.ID)
-	if ferr != nil || len(finds) != 1 {
+	if ferr != nil || len(finds) == 0 {
 		t.Fatalf("findings: %v %d", ferr, len(finds))
 	}
-	if finds[0].Module != "exploiter" {
-		t.Fatalf("finding source: %q", finds[0].Module)
+	var exploiterFinding bool
+	for _, f := range finds {
+		if f.Module == "exploiter" {
+			exploiterFinding = true
+		}
+	}
+	if !exploiterFinding {
+		t.Fatalf("exploiter finding missing among %d: %+v", len(finds), finds)
 	}
 }

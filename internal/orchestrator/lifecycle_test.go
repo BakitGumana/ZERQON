@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 func TestDrainFinishesQueuedWork(t *testing.T) {
@@ -134,5 +137,75 @@ func TestDeadlineContractReportsTimeout(t *testing.T) {
 	}
 	if env.engine.TerminalReason() != core.ReasonTimeout {
 		t.Fatalf("terminal reason = %s, want timeout", env.engine.TerminalReason())
+	}
+}
+
+func TestEngineStopsWhenTodolistComplete(t *testing.T) {
+	// The planner proves its goal and then never says finish - exactly the
+	// live failure where a satisfied goal kept the run burning budget on
+	// verify passes. The todolist-completion rule must close the campaign
+	// with goal_proved on the next wake, without the planner ever emitting
+	// a finish decision and without queueing anything else.
+	var finishCalled atomic.Bool
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		goals := planGoals(view)
+		if len(goals) == 0 {
+			return Decision{Kind: DecisionAddGoal, Goal: &core.Goal{
+				Title: "find the exposed endpoint",
+				Body:  "an exposed endpoint is recorded as a finding",
+			}}, nil
+		}
+		if goals[0].Status != core.GoalProved {
+			return Decision{Kind: DecisionProveGoal, GoalID: goals[0].ID}, nil
+		}
+		// Proved and empty-queued: the engine's rule fires BEFORE Decide on
+		// this wake, so this branch is unreachable by construction.
+		finishCalled.Store(true)
+		return Decision{Kind: DecisionNoop}, nil
+	})
+	worker := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
+		return Action{Kind: ActionFinish, Summary: "ok"}, nil
+	})
+	env := newTestEnv(t, Config{StagnationLimit: 1000}, planner, worker)
+
+	if err := env.engine.Run(context.Background(), env.task); err != nil {
+		t.Fatal(err)
+	}
+	if finishCalled.Load() {
+		t.Fatal("the engine finished via the planner's decision, not the todolist rule")
+	}
+	if env.engine.Status() != core.TaskDone {
+		t.Fatalf("status after todolist completion = %s", env.engine.Status())
+	}
+	if env.engine.TerminalReason() != core.ReasonGoalProved {
+		t.Fatalf("terminal reason = %s, want goal_proved", env.engine.TerminalReason())
+	}
+	// The goal the planner created really is proved on the graph.
+	ov, err := graph.New(env.store).Overview(context.Background(), env.task.ID)
+	if err != nil || len(ov.Goals) != 1 || ov.Goals[0].Status != core.GoalProved {
+		t.Fatalf("goal not proved on the graph: %v %+v", err, ov.Goals)
+	}
+}
+
+func TestPlannerFindingsMergeOrdersBySeverity(t *testing.T) {
+	// The planner's evidence view merges both stores, most severe first,
+	// capped - a truncated list must keep the findings that matter.
+	briefs := plannerFindingsFrom(
+		[]evidence.Finding{
+			{Title: "Open redirect", Severity: "medium", URL: "http://t/redirect", Verdict: "confirmed"},
+		},
+		[]storage.Finding{
+			{Finding: core.Finding{Title: "Exposed /.env", Severity: "critical", Asset: "/.env", Verdict: "confirmed"}},
+			{Finding: core.Finding{Title: "Missing CSP", Severity: "low", Asset: "/", Verdict: "suspected"}},
+		},
+	)
+	if len(briefs) != 3 {
+		t.Fatalf("merged %d briefs, want 3", len(briefs))
+	}
+	if briefs[0].Title != "Exposed /.env" || briefs[0].Source != "scan" {
+		t.Fatalf("critical scan finding not first: %+v", briefs[0])
+	}
+	if briefs[1].Title != "Open redirect" || briefs[1].Source != "evidence" || briefs[1].Asset != "http://t/redirect" {
+		t.Fatalf("evidence finding not second with its url: %+v", briefs[1])
 	}
 }

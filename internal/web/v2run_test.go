@@ -174,13 +174,22 @@ func TestV2RunLifecycle(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 
-	// The campaign's outputs are in the shared store.
+	// The campaign's outputs are in the shared store. The module ladder
+	// runs its MinMode(Safe) checks since the mode-gate fix, so its own
+	// findings may precede the exploiter's - the exploiter finding is what
+	// this test pins.
 	finds, ferr := st.ListFindings("task-v2run")
 	if ferr != nil || len(finds) == 0 {
 		t.Fatalf("findings: %v %d", ferr, len(finds))
 	}
-	if finds[0].Module != "exploiter" || finds[0].Verdict != "suspected" {
-		t.Fatalf("finding grade: %+v", finds[0])
+	var exploiterFinding bool
+	for _, f := range finds {
+		if f.Module == "exploiter" && f.Verdict == "suspected" {
+			exploiterFinding = true
+		}
+	}
+	if !exploiterFinding {
+		t.Fatalf("exploiter finding missing among %d: %+v", len(finds), finds)
 	}
 }
 

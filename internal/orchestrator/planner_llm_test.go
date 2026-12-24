@@ -242,6 +242,35 @@ func TestPlannerCaseFileCarriesEvidence(t *testing.T) {
 	}
 }
 
+func TestPlannerCaseFileRendersFindings(t *testing.T) {
+	// The findings section is what lets the planner recognize a satisfied
+	// goal: without it a run that found its target kept queueing verify
+	// passes (observed live). Titles, severities and locations must reach
+	// the case file verbatim (ordering is the merge's job, tested
+	// separately).
+	view := &PlanView{
+		TokensLeft: 50_000,
+		Findings: []FindingBrief{
+			{Title: "Exposed /.env", Severity: "critical", Asset: "http://t/.env", Status: "confirmed", Source: "scan"},
+			{Title: "Reflected XSS in search", Severity: "medium", Asset: "/search?q=", Status: "confirmed", Source: "evidence"},
+		},
+	}
+	cf := plannerCaseFile(view)
+	if !strings.Contains(cf, "[critical] Exposed /.env") {
+		t.Fatalf("critical finding not rendered: %s", cf)
+	}
+	if !strings.Contains(cf, "http://t/.env") {
+		t.Fatalf("finding asset missing: %s", cf)
+	}
+	if !strings.Contains(cf, "[medium] Reflected XSS in search") {
+		t.Fatalf("medium finding not rendered: %s", cf)
+	}
+	empty := plannerCaseFile(&PlanView{TokensLeft: 1_000})
+	if !strings.Contains(empty, "(none recorded yet)") {
+		t.Fatalf("empty findings section missing: %s", empty)
+	}
+}
+
 // ---- todolist planner contract -------------------------------------------
 
 func todolistView(goals ...core.Goal) *PlanView {

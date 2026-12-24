@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -338,13 +339,38 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	go enricher.Run(ctx)
 	moduleWorker.Enrich = enricher
 
+	// The planner's evidence view: findings from the evidence store (the
+	// engine's sink: exploiter report_finding + the reconn bridge) plus
+	// the relational scan findings (the module ladder's detections),
+	// merged and severity-ordered. The case file renders both, so "the
+	// goal is already satisfied" is decidable from recorded results
+	// instead of being re-asked with another blind pass.
+	findingsForPlanner := func(ctx context.Context, taskID string) []FindingBrief {
+		var evs []evidence.Finding
+		if rc.EvidenceStore != nil {
+			if list, err := rc.EvidenceStore.ListFindings(ctx, taskID, 12); err == nil {
+				evs = list
+			}
+		}
+		var sfs []storage.Finding
+		if rc.Store != nil {
+			if list, err := rc.Store.ListFindings(taskID); err == nil {
+				sfs = list
+			}
+		}
+		return plannerFindingsFrom(evs, sfs)
+	}
+
 	eng, err := NewWithDeps(cfg, Deps{
 		Graph:    campaignGraph,
 		Queue:    NewMemoryQueue(),
 		Planner:  planner,
 		Workers:  []Worker{worker},
 		Findings: rc.Findings,
-		Cleanup:  runner.CloseEgress,
+		// The planner reads findings; without this it plans blind and a
+		// satisfied goal never stops the run.
+		FindingsForPlanner: findingsForPlanner,
+		Cleanup:            runner.CloseEgress,
 		// The operator's live egress handle: revoke/widen decisions hit
 		// the boundary that is actually running this campaign.
 		Egress: runner,
@@ -372,6 +398,33 @@ func orDefault(s, def string) string {
 		return def
 	}
 	return s
+}
+
+// plannerFindingsFrom merges the evidence store's and the relational scan's
+// findings into the planner's brief: severity-ordered (most severe first),
+// capped at 16 so the case file stays bounded. Store read errors degrade to
+// "whatever the other store returned" - a planner turn is best-effort.
+func plannerFindingsFrom(evs []evidence.Finding, sfs []storage.Finding) []FindingBrief {
+	var out []FindingBrief
+	for _, f := range evs {
+		asset := f.URL
+		if asset == "" {
+			asset = f.Module
+		}
+		out = append(out, FindingBrief{Title: f.Title, Severity: string(f.Severity),
+			Asset: asset, Status: string(f.Verdict), Source: "evidence"})
+	}
+	for _, f := range sfs {
+		out = append(out, FindingBrief{Title: f.Title, Severity: string(f.Severity),
+			Asset: f.Asset, Status: string(f.Verdict), Source: "scan"})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return severityRank(out[i].Severity) < severityRank(out[j].Severity)
+	})
+	if len(out) > 16 {
+		out = out[:16]
+	}
+	return out
 }
 
 // dispatchWorker routes one intent to its kind's worker. The engine's

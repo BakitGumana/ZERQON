@@ -92,8 +92,38 @@ func (f PlannerFunc) Decide(ctx context.Context, view *PlanView) (Decision, erro
 	return f(ctx, view)
 }
 
+// FindingBrief is one finding as the planner's case file renders it:
+// enough to judge whether the task goal is already satisfied, small
+// enough to render on every planner turn.
+type FindingBrief struct {
+	Title    string
+	Severity string
+	Asset    string
+	Status   string
+	Source   string // "evidence" (engine sink) or "scan" (relational ladder)
+}
+
+// severityRank orders findings for the case file: most severe first, so a
+// truncated list always keeps the findings that matter.
+func severityRank(sev string) int {
+	switch strings.ToLower(strings.TrimSpace(sev)) {
+	case "critical":
+		return 0
+	case "high":
+		return 1
+	case "medium":
+		return 2
+	case "low":
+		return 3
+	case "info":
+		return 4
+	}
+	return 5
+}
+
 // PlanView is the planner's read model: graph overview + queue state +
-// remaining budget. It is a value snapshot, not a live handle.
+// remaining budget + recorded findings. It is a value snapshot, not a
+// live handle.
 type PlanView struct {
 	*graph.Overview
 	Intents       []core.Intent
@@ -102,6 +132,7 @@ type PlanView struct {
 	TokensLeft    int64
 	TurnsLeft     int
 	StagnantTurns int
+	Findings      []FindingBrief
 }
 
 // ActionKind is what a worker does with one turn.
@@ -252,6 +283,13 @@ type Deps struct {
 	Workers  []Worker
 	Tools    ToolRunner
 	Findings FindingSink
+	// FindingsForPlanner returns the task's recorded findings (the
+	// evidence store's and the relational scan's, merged) so the
+	// planner can judge whether the goal is already satisfied instead
+	// of re-asking with another pass. Nil = the planner plans blind to
+	// findings, which is how a run that found its goal still burned its
+	// budget queueing verify passes (observed live).
+	FindingsForPlanner func(ctx context.Context, taskID string) []FindingBrief
 	// Cleanup runs exactly once when the engine reaches a terminal state,
 	// whatever the path (goal proved, budget, error, cancel). The runtime
 	// assembler uses it to tear down the task's egress boundary.
@@ -805,6 +843,21 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			e.finish(core.ReasonError, core.TaskFailed)
 			return
 		}
+		// Todolist completion is a CODE stop, not a prompt hope: when every
+		// goal the planner created is proved and nothing is queued or
+		// running, the campaign is done. The planner's own finish decision
+		// remains the documented path; this rule is the backstop for a
+		// planner that never says finish (observed live: the goal was
+		// satisfied, the model kept queueing verify passes, and the run
+		// burned to its budget floor). Checked BEFORE Decide so a heuristic
+		// fallback cannot queue another ladder step past a completed
+		// todolist. A planner that wants to keep working adds the next goal
+		// before proving the last one.
+		if allGoalsProved(view) && view.Pending == 0 && view.Claimed == 0 {
+			e.planTrace("plan", map[string]any{"action": "finish", "reason": "todolist complete"})
+			e.finish(core.ReasonGoalProved, core.TaskDone)
+			return
+		}
 		decision, err := e.deps.Planner.Decide(ctx, view)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -947,6 +1000,22 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// allGoalsProved reports whether the planner's todolist has at least one
+// goal and every one of them is proved. The root "Task started" node is an
+// exploration node, not a plan goal, so it never counts here.
+func allGoalsProved(view *PlanView) bool {
+	goals := planGoals(view)
+	if len(goals) == 0 {
+		return false
+	}
+	for _, g := range goals {
+		if g.Status != core.GoalProved {
+			return false
+		}
+	}
+	return true
 }
 
 // intentSignature is a comparable summary of the intent set's kinds and
@@ -1331,11 +1400,15 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	if tokensLeft < 0 {
 		tokensLeft = 0
 	}
-	return &PlanView{
+	view := &PlanView{
 		Overview: ov, Intents: intents, Pending: pending, Claimed: claimed,
 		TokensLeft: tokensLeft, TurnsLeft: task.BudgetTurns - task.TurnsUsed,
 		StagnantTurns: stagnant,
-	}, nil
+	}
+	if e.deps.FindingsForPlanner != nil {
+		view.Findings = e.deps.FindingsForPlanner(ctx, e.task.ID)
+	}
+	return view, nil
 }
 
 // ---- lifecycle helpers ---------------------------------------------------

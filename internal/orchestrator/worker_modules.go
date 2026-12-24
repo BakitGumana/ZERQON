@@ -10,13 +10,17 @@ package orchestrator
 // exposure the manual scraper finds. The heuristic planner then seeds the
 // exploitation intent with what the modules found.
 //
-// Mode discipline: recon intents run with ModePassive - read-only, cheap,
-// and exactly what the planner's "map the attack surface" objective means.
-// Heavier modes stay the operator's CLI choice (`zerqon scan --mode ...`).
+// Mode discipline: recon intents run the ladder at ModeSafe (GET-only
+// probes: the safe detection modules - exposed files, headers, sessions -
+// run; ModePassive would skip them all) unless the operator's task mode is
+// explicitly passive. Heavier modes stay the operator's CLI choice
+// (`zerqon scan --mode ...`).
 
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/brain"
 	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
@@ -95,7 +99,18 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 
 	settings := core.DefaultSettings()
 	settings.Target = target
-	settings.Mode = core.ModePassive // the recon ladder, read-only
+	// Mode discipline: the ladder is GET-only by construction, but
+	// ModePassive here SKIPPED every MinMode(Safe) module (modeRank) -
+	// including exposed_files, the one check that finds exposed endpoints.
+	// A satisfied goal went undetected and the planner kept queueing
+	// passes because the recorded evidence never existed. The operator's
+	// task mode is the ceiling: an explicitly passive task stays passive;
+	// anything more permissive runs the ladder at safe (the ladder's own
+	// ceiling - active/aggressive work belongs to the exploit tier).
+	settings.Mode = core.ModeSafe
+	if strings.EqualFold(strings.TrimSpace(work.Task.Mode), "passive") {
+		settings.Mode = core.ModePassive
+	}
 	settings.Runner = "v2-module-worker"
 	// Confinement is opt-in: without this the ladder treats every third-party
 	// <script src> as in-scope (how Vercel's status CDN produced two bogus
@@ -163,8 +178,40 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 	if n := w.bridgeExposureFindings(ctx, work.Intent, scanID); n > 0 {
 		summary += fmt.Sprintf(" · %d exposure finding(s) reported to evidence", n)
 	}
+	// The intent's result summary is the PLANNER'S only per-intent
+	// evidence: name what the ladder actually detected, not just a request
+	// count - "requests=N" reads as "nothing found" and the planner
+	// re-asks with another pass instead of proving the goal.
+	if finds, ferr := w.Store.ListFindings(scanID); ferr == nil && len(finds) > 0 {
+		summary += fmt.Sprintf(" · %d finding(s): %s", len(finds), findingDigest(finds, 5))
+	}
 	_ = w.Store.FinishScan(scanID, "completed")
 	return Action{Kind: ActionFinish, Summary: summary}, nil
+}
+
+// findingDigest renders the most severe findings as a one-line digest for
+// the intent's result summary (and through it the planner's case file).
+func findingDigest(finds []storage.Finding, limit int) string {
+	ordered := make([]storage.Finding, len(finds))
+	copy(ordered, finds)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return severityRank(string(ordered[i].Severity)) < severityRank(string(ordered[j].Severity))
+	})
+	parts := make([]string, 0, limit)
+	for i, f := range ordered {
+		if i >= limit {
+			break
+		}
+		p := fmt.Sprintf("%s (%s)", strings.TrimSpace(f.Title), strings.ToLower(strings.TrimSpace(string(f.Severity))))
+		if a := strings.TrimSpace(f.Asset); a != "" {
+			p += " at " + truncateStr(a, 60)
+		}
+		parts = append(parts, p)
+	}
+	if len(ordered) > limit {
+		return strings.Join(parts, "; ") + fmt.Sprintf("; +%d more", len(ordered)-limit)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // bridgeExposureFindings re-reports the relational scraper_exposure findings
