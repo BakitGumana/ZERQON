@@ -43,7 +43,7 @@ func warmCLITargetSession(ctx context.Context, client *httpclient.Client, settin
 	}
 	fmt.Printf("bot mitigation (%s): target is walled for plain HTTP clients - rendering through a browser session\n", vendor)
 
-	bs, berr := browserfetch.NewSession()
+	bs, berr := browserfetch.NewSession("")
 	if berr != nil {
 		_ = st.AddReasoning(scanID, "auth", "warmup", "browser fallback unavailable: "+berr.Error(), nil)
 		_ = st.FinishScan(scanID, "failed")

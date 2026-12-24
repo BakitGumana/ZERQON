@@ -88,21 +88,23 @@ func WithLockTimeout(d time.Duration) SharedOption {
 
 // NewShared prepares the shared browser; the browser boots lazily.
 func NewShared(opts ...SharedOption) (*SharedBrowser, error) {
-	sess, err := NewSession()
-	if err != nil {
-		return nil, err
-	}
 	s := &SharedBrowser{
 		execPath: "", // the session owns discovery
 		headless: true,
 		timeout:  45 * time.Second,
 		lockTO:   15 * time.Minute,
-		session:  sess,
 		lease:    LeaseState{Holder: HolderAgent},
 	}
+	// Options first: the profile (if any) must reach NewSession, which hands
+	// it to the browser at boot.
 	for _, o := range opts {
 		o(s)
 	}
+	sess, err := NewSession(s.profile)
+	if err != nil {
+		return nil, err
+	}
+	s.session = sess
 	return s, nil
 }
 

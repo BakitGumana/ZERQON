@@ -1197,7 +1197,9 @@ func (s *Server) warmTargetSession(ctx context.Context, bus *core.EventBus, clie
 	}
 	s.warmEvent(bus, scanID, fmt.Sprintf("bot mitigation (%s): target is walled for plain HTTP clients - rendering through a browser session", vendor))
 
-	bs, berr := browserfetch.NewSession()
+	// Stateless throwaway: the per-scan solver must not ride (or leave)
+	// cookies from the console's shared profile.
+	bs, berr := browserfetch.NewSession("")
 	if berr != nil {
 		s.warmEvent(bus, scanID, "browser fallback unavailable: "+berr.Error())
 		return true, false, nil

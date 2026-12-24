@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -117,6 +119,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]s
 type Session struct {
 	mu          sync.Mutex
 	execPath    string
+	profile     string // user-data-dir; "" = throwaway chromedp temp dir
 	timeout     time.Duration
 	started     bool
 	booted      bool
@@ -128,13 +131,29 @@ type Session struct {
 }
 
 // NewSession prepares a persistent renderer; the browser launches lazily on
-// the first RenderPage.
-func NewSession() (*Session, error) {
+// the first RenderPage. profile is a user-data-dir to reuse across boots
+// (cookies, logins) - pass "" for a stateless throwaway browser.
+func NewSession(profile string) (*Session, error) {
 	p, ok := vuln.BrowserPath()
 	if !ok {
 		return nil, fmt.Errorf("no Chrome/Edge installed - browser fallback unavailable")
 	}
-	return &Session{execPath: p, timeout: 45 * time.Second}, nil
+	// The profile reaches chrome as a literal --user-data-dir value. A
+	// RELATIVE path resolves against the browser process's working directory
+	// (not ours): Edge then never claims its DevTools pipe and the boot hangs
+	// forever (observed live with the console's relative profile path).
+	// Absolutize - and pre-create - so every caller is safe.
+	if profile != "" {
+		abs, aerr := filepath.Abs(profile)
+		if aerr != nil {
+			return nil, fmt.Errorf("browserfetch profile: %w", aerr)
+		}
+		if merr := os.MkdirAll(abs, 0o755); merr != nil {
+			return nil, fmt.Errorf("browserfetch profile: %w", merr)
+		}
+		profile = abs
+	}
+	return &Session{execPath: p, profile: profile, timeout: 45 * time.Second}, nil
 }
 
 // ensureLocked allocates the browser/tab and boots it once. s.mu must be held.
@@ -150,6 +169,13 @@ func (s *Session) ensureLocked() error {
 			chromedp.Flag("window-size", fmt.Sprintf("%d,%d", sessionViewportW, sessionViewportH)),
 			chromedp.WSURLReadTimeout(60*time.Second),
 		)
+		// A shared profile persists cookies/logins across boots (the console's
+		// shared browser), so the operator does not re-solve logins and 2FA
+		// after a restart. chromedp removes only self-created temp dirs; a
+		// passed profile survives Close.
+		if s.profile != "" {
+			opts = append(opts, chromedp.UserDataDir(s.profile))
+		}
 		// the allocator outlives every call: the browser IS the session
 		s.allocCtx, s.allocCancel = chromedp.NewExecAllocator(context.Background(), opts...)
 		s.tabCtx, s.tabCancel = chromedp.NewContext(s.allocCtx)
