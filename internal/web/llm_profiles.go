@@ -46,7 +46,7 @@ func poolProfile(ctx context.Context, st storage.LLMProfileStore, p storage.LLMP
 	lp := llmpool.Profile{
 		ID: p.ID, Name: p.Name, Format: llmpool.Format(p.Format),
 		BaseURL: p.BaseURL, Model: p.Model, Priority: p.Priority,
-		Active: p.Active, RateRPM: p.RateRPM,
+		Active: p.Active, RateRPM: p.RateRPM, MaxTokens: p.MaxTokens,
 	}
 	if p.Format != storage.LLMFormatOllama {
 		key, err := st.APIKey(ctx, p.ID)
@@ -69,13 +69,14 @@ func findStoredProfile(profiles []storage.LLMProfile, id string) *storage.LLMPro
 }
 
 type llmProfileBody struct {
-	Name     string  `json:"name"`
-	Format   string  `json:"format"`
-	BaseURL  string  `json:"base_url"`
-	Model    string  `json:"model"`
-	APIKey   *string `json:"api_key,omitempty"`
-	Priority *int    `json:"priority,omitempty"`
-	RateRPM  *int    `json:"rate_rpm,omitempty"`
+	Name      string  `json:"name"`
+	Format    string  `json:"format"`
+	BaseURL   string  `json:"base_url"`
+	Model     string  `json:"model"`
+	APIKey    *string `json:"api_key,omitempty"`
+	Priority  *int    `json:"priority,omitempty"`
+	RateRPM   *int    `json:"rate_rpm,omitempty"`
+	MaxTokens *int    `json:"max_tokens,omitempty"`
 }
 
 func (s *Server) v2ListLLMProfiles(w http.ResponseWriter, r *http.Request) {
@@ -112,6 +113,9 @@ func (s *Server) v2CreateLLMProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.RateRPM != nil {
 		pr.RateRPM = *b.RateRPM
+	}
+	if b.MaxTokens != nil {
+		pr.MaxTokens = *b.MaxTokens
 	}
 	key := ""
 	if b.APIKey != nil {
@@ -182,6 +186,10 @@ func (s *Server) v2UpdateLLMProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.RateRPM != nil {
 		pr.RateRPM = *b.RateRPM
+	}
+	if b.MaxTokens != nil {
+		// 0 explicitly clears the override back to the caller's cap.
+		pr.MaxTokens = *b.MaxTokens
 	}
 	if err := st.Update(r.Context(), &pr, b.APIKey); err != nil {
 		if err.Error() == "not found" {

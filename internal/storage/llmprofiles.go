@@ -37,6 +37,7 @@ type LLMProfile struct {
 	Model     string     `json:"model"`
 	Priority  int        `json:"priority"`
 	RateRPM   int        `json:"rate_rpm,omitempty"`
+	MaxTokens int        `json:"max_tokens,omitempty"`
 	Active    bool       `json:"active"`
 	KeyHint   string     `json:"key_hint,omitempty"`
 	CreatedAt *time.Time `json:"created_at,omitempty"`
@@ -101,16 +102,20 @@ func ValidateLLMProfile(p *LLMProfile) error {
 	if p.RateRPM < 0 {
 		return errors.New("rate_rpm must be >= 0")
 	}
+	if p.MaxTokens < 0 || p.MaxTokens > 200_000 {
+		return errors.New("max_tokens must be between 0 and 200000 (0 = the caller's cap)")
+	}
 	return nil
 }
 
 func keyName(id string) string { return "llmkey:" + id }
 
 type meta struct {
-	Priority int    `json:"priority,omitempty"`
-	RateRPM  int    `json:"rate_rpm,omitempty"`
-	Active   bool   `json:"active,omitempty"`
-	KeyHint  string `json:"key_hint,omitempty"`
+	Priority  int    `json:"priority,omitempty"`
+	RateRPM   int    `json:"rate_rpm,omitempty"`
+	MaxTokens int    `json:"max_tokens,omitempty"`
+	Active    bool   `json:"active,omitempty"`
+	KeyHint   string `json:"key_hint,omitempty"`
 }
 
 func (m meta) blob() string {
@@ -166,7 +171,7 @@ func (p *LLMProfilePostgresStore) List(ctx context.Context) ([]LLMProfile, error
 			return nil, err
 		}
 		m := parseMeta(raw)
-		pr.Priority, pr.RateRPM, pr.Active, pr.KeyHint = m.Priority, m.RateRPM, m.Active, m.KeyHint
+		pr.Priority, pr.RateRPM, pr.MaxTokens, pr.Active, pr.KeyHint = m.Priority, m.RateRPM, m.MaxTokens, m.Active, m.KeyHint
 		if created.Valid {
 			pr.CreatedAt = &created.Time
 		}
@@ -192,7 +197,7 @@ func (p *LLMProfilePostgresStore) Create(ctx context.Context, pr *LLMProfile, ap
 		}
 		pr.KeyHint = maskKey(apiKey)
 	}
-	m := meta{Priority: pr.Priority, RateRPM: pr.RateRPM, Active: pr.Active, KeyHint: pr.KeyHint}
+	m := meta{Priority: pr.Priority, RateRPM: pr.RateRPM, MaxTokens: pr.MaxTokens, Active: pr.Active, KeyHint: pr.KeyHint}
 	_, err := p.db.ExecContext(ctx,
 		`INSERT INTO engine.llm_profiles (id, name, format, base_url, model, metadata)
 		 VALUES ($1,$2,$3,NULLIF($4,''),$5,$6::jsonb)`,
@@ -204,7 +209,7 @@ func (p *LLMProfilePostgresStore) Update(ctx context.Context, pr *LLMProfile, ap
 	if err := ValidateLLMProfile(pr); err != nil {
 		return err
 	}
-	m := meta{Priority: pr.Priority, RateRPM: pr.RateRPM, Active: pr.Active, KeyHint: pr.KeyHint}
+	m := meta{Priority: pr.Priority, RateRPM: pr.RateRPM, MaxTokens: pr.MaxTokens, Active: pr.Active, KeyHint: pr.KeyHint}
 	if apiKey != nil && *apiKey != "" {
 		if err := p.sealer.Set(ctx, keyName(pr.ID), []byte(*apiKey)); err != nil {
 			return fmt.Errorf("sealing api key: %w", err)

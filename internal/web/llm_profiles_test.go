@@ -94,12 +94,23 @@ func TestV2LLMProfileLifecycle(t *testing.T) {
 
 	// update: rotate the key → hint updates, old key replaced
 	res, _ = v2Request(t, srv, http.MethodPatch, "/api/v2/llm/profiles/"+id,
-		map[string]any{"api_key": "sealed-key-0002", "priority": 2})
+		map[string]any{"api_key": "sealed-key-0002", "priority": 2, "max_tokens": 32768})
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("update = %d", res.StatusCode)
 	}
 	if k, err := st.APIKey(context.Background(), id); err != nil || k != "sealed-key-0002" {
 		t.Fatalf("rotated key: %q %v", k, err)
+	}
+
+	// the reasoning cap survived the metadata round-trip
+	var updated []storage.LLMProfile
+	if code := v2List(t, srv, "/api/v2/llm/profiles", &updated); code != http.StatusOK {
+		t.Fatalf("list = %d", code)
+	}
+	for _, p := range updated {
+		if p.ID == id && p.MaxTokens != 32768 {
+			t.Fatalf("max_tokens = %d, want 32768", p.MaxTokens)
+		}
 	}
 
 	// delete

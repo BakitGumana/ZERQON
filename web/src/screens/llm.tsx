@@ -43,9 +43,10 @@ type Draft = {
   api_key: string;
   priority: number;
   rate_rpm: number;
+  max_tokens: number;
 };
 
-const emptyDraft: Draft = { name: "", format: "anthropic", base_url: "", model: "", api_key: "", priority: 1, rate_rpm: 0 };
+const emptyDraft: Draft = { name: "", format: "anthropic", base_url: "", model: "", api_key: "", priority: 1, rate_rpm: 0, max_tokens: 0 };
 
 export function LLMScreen() {
   const [profiles, setProfiles] = useState<LLMProfile[] | null>(null);
@@ -123,7 +124,7 @@ export function LLMScreen() {
   const save = async () => {
     if (!draft) return;
     setError("");
-    const base = { name: draft.name.trim(), format: draft.format, base_url: draft.base_url.trim(), model: draft.model.trim(), priority: draft.priority, rate_rpm: draft.rate_rpm };
+    const base = { name: draft.name.trim(), format: draft.format, base_url: draft.base_url.trim(), model: draft.model.trim(), priority: draft.priority, rate_rpm: draft.rate_rpm, max_tokens: draft.max_tokens };
     try {
       if (draft.id) {
         await api.updateLLMProfile(draft.id, { ...base, api_key: draft.api_key || undefined });
@@ -246,6 +247,10 @@ export function LLMScreen() {
             <label className="muted small">rate limit (req/min)
               <input type="number" min={0} value={draft.rate_rpm} onChange={(e) => setDraft({ ...draft, rate_rpm: Number(e.target.value) })} style={{ width: "100%" }} />
             </label>
+            <label className="muted small" title="Completion cap for this profile. Reasoning models (GLM, DeepSeek-R, QwQ) spend 10k+ tokens thinking before the answer - set 16384 or 32768 if answers come back empty with only reasoning. 0 = the caller's default (16384).">
+              max tokens
+              <input type="number" min={0} step={1024} value={draft.max_tokens} onChange={(e) => setDraft({ ...draft, max_tokens: Number(e.target.value) })} style={{ width: "100%" }} />
+            </label>
             <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
               <button className="primary" disabled={!draft.name.trim() || !draft.model.trim()} onClick={() => void save()}>Save</button>
               <button className="btn-back" onClick={() => { setDraft(null); setDraftProbe(null); }}>Cancel</button>
@@ -314,7 +319,7 @@ export function LLMScreen() {
                       </td>
                       <td className="mono small">{p.model}</td>
                       <td className="mono small">{p.priority}</td>
-                      <td className="mono small">{p.rate_rpm ? `${p.rate_rpm}/min` : "-"}</td>
+                      <td className="mono small">{p.rate_rpm ? `${p.rate_rpm}/min` : "-"}{p.max_tokens ? ` · ${p.max_tokens} tok` : ""}</td>
                       <td>
                         {h === undefined
                           ? <span className="muted small">not probed</span>
@@ -335,13 +340,13 @@ export function LLMScreen() {
                           onClick={() => void fetchRowModels(p.id)}>
                           models{models ? ` (${models.length})` : ""}
                         </button>{" "}
-                        <button className="btn-back small" onClick={() => { setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: p.model, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0 }); setDraftProbe(null); }}>edit</button>{" "}
+                        <button className="btn-back small" onClick={() => { setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: p.model, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0, max_tokens: p.max_tokens ?? 0 }); setDraftProbe(null); }}>edit</button>{" "}
                         <button className="btn-back small danger" onClick={() => void remove(p.id)}>delete</button>
                         {models && models.length > 0 && (
                           <div className="pchips" style={{ justifyContent: "flex-end", marginTop: 4 }}>
                             {models.slice(0, 8).map((m) => (
                               <button key={m} type="button" className="pchip"
-                                onClick={() => setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: m, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0 })}>
+                                onClick={() => setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: m, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0, max_tokens: p.max_tokens ?? 0 })}>
                                 {m}
                               </button>
                             ))}

@@ -43,7 +43,19 @@ type Profile struct {
 	Priority int    // lower runs first among non-active profiles
 	Active   bool   // the operator's chosen profile: ALWAYS first in the chain, ahead of priority
 	RateRPM  int    // per-profile call rate limit; 0 = unlimited
+	// MaxTokens overrides every call's completion cap for this profile
+	// (0 = the caller's request cap, else the default). Reasoning models
+	// (GLM, DeepSeek-R, QwQ) routinely spend 10k+ tokens THINKING before
+	// the answer starts - the default caps strangle them mid-thought, and
+	// the operator who knows their model needs 32k sets it here.
+	MaxTokens int
 }
+
+// DefaultMaxTokens is the completion cap when neither the request nor the
+// profile names one. Raised from 4096: reasoning models burn the whole cap
+// on hidden thinking (observed live: 12,815 chars of reasoning, zero
+// answer), and a cap is a ceiling, not a bill - unused budget costs nothing.
+const DefaultMaxTokens = 16384
 
 // Request is one completion call.
 type Request struct {
@@ -107,6 +119,21 @@ var ErrNoProvider = errors.New("llmpool: no provider configured")
 
 // ErrAllFailed is returned when every profile in the chain failed.
 var ErrAllFailed = errors.New("llmpool: all providers failed")
+
+// ReasoningBudgetError is the reasoning model's "the cap cut the answer
+// off": the model spent the whole completion budget on visible reasoning
+// and produced no answer and no tool calls. The pool retries the same
+// profile with a quadrupled cap; the sample of reasoning is kept for the
+// failure trail so the operator sees what the model was doing.
+type ReasoningBudgetError struct {
+	Profile   string
+	Chars     int
+	Reasoning string
+}
+
+func (e *ReasoningBudgetError) Error() string {
+	return fmt.Sprintf("%s: model returned only reasoning (%d chars) before the token budget - the profile's max tokens may need raising, or lower the model's reasoning effort", e.Profile, e.Chars)
+}
 
 // Health is one profile's probe result.
 type Health struct {
@@ -374,6 +401,7 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 		}
 		var resp *Response
 		var err error
+		reasoningRetry := false
 		for attempt := 1; attempt <= maxTries; attempt++ {
 			resp, err = complete(ctx, p.client, prof, useReq)
 			if err == nil {
@@ -386,6 +414,27 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 				p.setCapability(prof, capEnvelope)
 				useReq, enveloped = envelopeRequest(req), true
 				resp, err = complete(ctx, p.client, prof, useReq)
+				if err == nil {
+					break
+				}
+			}
+			var rbe *ReasoningBudgetError
+			if errors.As(err, &rbe) && !reasoningRetry {
+				// The reasoning model out-thought its cap: retry the SAME
+				// profile once with a quadrupled budget instead of failing
+				// over to the next model that hits the same wall. No backoff
+				// - the model did the work already, it just needs room.
+				reasoningRetry = true
+				bigReq := *useReq
+				capNow := bigReq.MaxTokens
+				if capNow <= 0 {
+					capNow = DefaultMaxTokens
+				}
+				if prof.MaxTokens > 0 {
+					capNow = prof.MaxTokens
+				}
+				bigReq.MaxTokens = capNow * 4
+				resp, err = complete(ctx, p.client, prof, &bigReq)
 				if err == nil {
 					break
 				}
@@ -506,9 +555,15 @@ func (p *Pool) Health(ctx context.Context) []Health {
 // ---- wire formats --------------------------------------------------------
 
 func complete(ctx context.Context, client *http.Client, prof Profile, req *Request) (*Response, error) {
+	// Cap resolution: the profile's override (the operator knows their
+	// reasoning model) beats the caller's request cap, which beats the
+	// default.
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
-		maxTokens = 4096
+		maxTokens = DefaultMaxTokens
+	}
+	if prof.MaxTokens > 0 {
+		maxTokens = prof.MaxTokens
 	}
 	var httpReq *http.Request
 	var err error
@@ -607,11 +662,12 @@ func post(ctx context.Context, prof Profile, url string, payload any) (*http.Req
 
 type anthropicResp struct {
 	Content []struct {
-		Type  string          `json:"type"`
-		Text  string          `json:"text"`
-		ID    string          `json:"id"`
-		Name  string          `json:"name"`
-		Input json.RawMessage `json:"input"`
+		Type     string          `json:"type"`
+		Text     string          `json:"text"`
+		Thinking string          `json:"thinking"` // extended-thinking blocks
+		ID       string          `json:"id"`
+		Name     string          `json:"name"`
+		Input    json.RawMessage `json:"input"`
 	} `json:"content"`
 	StopReason string `json:"stop_reason"`
 	Usage      struct {
@@ -764,11 +820,16 @@ func decodeAnthropic(prof Profile, body []byte) (*Response, error) {
 	}
 	var text strings.Builder
 	var calls []ToolCall
+	var thinking int
 	synthetic := 0
 	for _, c := range r.Content {
 		switch c.Type {
 		case "text":
 			text.WriteString(c.Text)
+		case "thinking":
+			// Extended-thinking models (Claude, GLM on the Anthropic wire):
+			// the budget can run out mid-thought, before any text block.
+			thinking += len(c.Thinking)
 		case "tool_use":
 			if c.Name == "" {
 				continue // a block with no name is unusable
@@ -783,6 +844,9 @@ func decodeAnthropic(prof Profile, body []byte) (*Response, error) {
 		}
 	}
 	if strings.TrimSpace(text.String()) == "" && len(calls) == 0 {
+		if thinking > 0 {
+			return nil, &ReasoningBudgetError{Profile: prof.Name, Chars: thinking}
+		}
 		return nil, fmt.Errorf("%s: empty completion", prof.Name)
 	}
 	return &Response{Text: text.String(), ToolCalls: calls, PromptTokens: r.Usage.InputTokens,
@@ -982,9 +1046,13 @@ func decodeOpenAI(prof Profile, body []byte) (*Response, error) {
 	if strings.TrimSpace(text) == "" && len(calls) == 0 {
 		// Reasoning models (GLM, DeepSeek-R) may burn the whole token budget
 		// on hidden thinking: content comes back null with finish_reason
-		// "length". That is a budget problem, not an empty answer.
+		// "length". That is a budget problem, not an empty answer - the pool
+		// retries the same profile with a quadrupled cap instead of
+		// failing over to the next reasoning model that hits the same wall.
 		if rc := openAIContent(msg.Reasoning); rc != "" {
-			return nil, fmt.Errorf("%s: model returned only reasoning (%d chars) before the token budget - raise the profile's max tokens or lower its reasoning effort", prof.Name, len(rc))
+			return nil, &ReasoningBudgetError{
+				Profile: prof.Name, Chars: len(rc), Reasoning: rc,
+			}
 		}
 		return nil, fmt.Errorf("%s: empty completion", prof.Name)
 	}

@@ -1006,6 +1006,9 @@ export type LLMProfile = {
   model: string;
   priority: number;
   rate_rpm?: number;
+  // Per-profile completion cap: reasoning models (GLM, DeepSeek-R) need
+  // 16k-32k+ or they spend the whole budget thinking and never answer.
+  max_tokens?: number;
   active: boolean;
   key_hint?: string;
   created_at?: string | null;
@@ -1627,7 +1630,7 @@ export const api = {
 
   // ---- LLM profiles (v2) ----
   llmProfiles: () => req<LLMProfile[]>("/api/v2/llm/profiles"),
-  createLLMProfile: (p: { name: string; format: LLMProfile["format"]; base_url?: string; model: string; api_key?: string; priority?: number; rate_rpm?: number }) =>
+  createLLMProfile: (p: { name: string; format: LLMProfile["format"]; base_url?: string; model: string; api_key?: string; priority?: number; rate_rpm?: number; max_tokens?: number }) =>
     req<LLMProfile>("/api/v2/llm/profiles", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
