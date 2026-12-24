@@ -1,6 +1,6 @@
 // Package detection implements the v2 verification engine: every module
-// emits a Candidate, and this package decides — with calibrated confidence
-// and an honest verdict — whether it becomes a Finding.
+// emits a Candidate, and this package decides - with calibrated confidence
+// and an honest verdict - whether it becomes a Finding.
 //
 // Pipeline: triage memory → normalization → fuzzy baseline diff →
 // reproducibility re-sends → WAF check → calibrated confidence → verdict.
@@ -67,7 +67,7 @@ func SemanticNormalize(body string, dynamic []string) string {
 // NoiseThresholds adjusts the pipeline's fixed similarity thresholds for
 // how noisy the target proved during profiling. A server whose own page
 // varies by 25% between two identical fetches cannot judge with a 0.95
-// similarity bar — the thresholds slide to stay honest. variance is the
+// similarity bar - the thresholds slide to stay honest. variance is the
 // brain-measured 0..1 body variance; returns (fpSim, reproSim).
 func NoiseThresholds(variance float64) (fpSim, reproSim float64) {
 	fpSim = 0.95 - variance*0.5

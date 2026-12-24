@@ -66,11 +66,11 @@ The v1 Python implementation is archived under `legacy/`.
 - **Scope.** Confinement is opt-in (`--enforce-scope`): by default the
   allowlist is inert and the operator owns the target list. Third-party
   OSINT lookups (crt.sh, Wayback CDX) use a dedicated patient client
-  with retry — and log why when a source yields nothing.
+  with retry - and log why when a source yields nothing.
 
 ## Verification pipeline
 
-A module never reports a finding directly — it emits a *candidate* into
+A module never reports a finding directly - it emits a *candidate* into
 `detection.Sink`, which runs: baseline diffing against the target's
 measured response noise, soft-404 suppression, WAF-interaction honesty
 (blocked probes become `filtered`, never "vulnerable"), triage memory
@@ -83,7 +83,7 @@ rounds. Survivors get a verdict (`vulnerable` / `suspected` /
 SQLite at `os.UserConfigDir()/zerqon/zerqon.db` (on Windows
 `%APPDATA%\zerqon\zerqon.db`), schema-managed, WAL, foreign keys on.
 Every scan row carries module-coverage metadata (what ran, errored or
-was skipped with the reason — rendered by the report's coverage
+was skipped with the reason - rendered by the report's coverage
 section), and the assets table holds the recon map each scan drew.
 
 ## Extending

@@ -60,7 +60,7 @@ func (m APIDiscovery) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 			if marker != "" {
 				if err := mc.AddFinding(ctx, &core.Candidate{
-					Title:    fmt.Sprintf("API documentation exposed — %s", p),
+					Title:    fmt.Sprintf("API documentation exposed - %s", p),
 					Severity: core.SevMedium,
 					Asset:    u, URL: u, Kind: "api-docs:" + p,
 					Description: fmt.Sprintf("%s returns a machine-readable API specification (found %s). It enumerates every endpoint, parameter and often example values for anyone who fetches it.", u, marker),

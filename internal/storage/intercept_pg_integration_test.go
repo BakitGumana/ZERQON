@@ -47,7 +47,7 @@ func TestInterceptPostgresRoundTrip(t *testing.T) {
 		t.Fatalf("delete rule: %v", err)
 	}
 
-	// pending queue lifecycle — 0001 FKs task_id to engine.tasks, so the ask
+	// pending queue lifecycle - 0001 FKs task_id to engine.tasks, so the ask
 	// needs a real task row (created through the graph store, as production does).
 	gs := graph.New(graph.NewPostgresStore(st.SQL()))
 	task := &core.Task{ID: uuid.NewString(), Target: "https://intercept-rt.test", Goal: "round trip", Mode: "safe", Status: core.TaskQueued, CreatedAt: time.Now()}

@@ -57,7 +57,7 @@ func writeLocal(dir, name string, r io.Reader) error {
 
 // putBlob is the blob-restore seam the Archiver calls; the traffic
 // BlobStore satisfies it via Put (adapted below to avoid importing traffic
-// from archive — the caller wraps it).
+// from archive - the caller wraps it).
 type blobPutter interface {
 	Put(key string, data []byte) error
 }

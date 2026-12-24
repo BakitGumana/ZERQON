@@ -4,7 +4,7 @@ package policy
 // operator creates can never allow these past, because the denylist is
 // evaluated first and its action is forced to deny (NewRules).
 //
-// The patterns are intentionally narrow — each one describes a command whose
+// The patterns are intentionally narrow - each one describes a command whose
 // only plausible outcome is damage to the machine running the worker. They
 // match the rendered call (tool + argv/URL/args), so they cover the shell
 // tools without constraining HTTP probing.

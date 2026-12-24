@@ -15,7 +15,7 @@ import (
 
 // ExposedFiles probes common sensitive paths. Every candidate carries a
 // soft-404 baseline probe, so the verification pipeline suppresses custom
-// 404 pages — the module never trusts a bare 200.
+// 404 pages - the module never trusts a bare 200.
 type ExposedFiles struct{}
 
 func (ExposedFiles) Name() string       { return "exposed_files" }
@@ -79,7 +79,7 @@ func (ExposedFiles) Run(ctx context.Context, mc *core.ModuleContext) error {
 		return nil // target unreachable or out of scope: skip quietly
 	}
 
-	// user wordlist packs: wordlists/exposed.txt next to the config dir —
+	// user wordlist packs: wordlists/exposed.txt next to the config dir -
 	// one path per line, appended to the built-in list (deduped)
 	paths := exposedPaths
 	if extra := loadUserWordlist("exposed"); len(extra) > 0 {
@@ -94,7 +94,7 @@ func (ExposedFiles) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 			seen[path] = true
 			paths = append(paths, exposedPath{path: path, severity: core.SevMedium, kind: "user-wordlist",
-				desc: "User-supplied wordlist entry — assess what this endpoint exposes in the context of this application."})
+				desc: "User-supplied wordlist entry - assess what this endpoint exposes in the context of this application."})
 		}
 		mc.Logf("exposed_files: %d paths from user wordlist pack", len(extra))
 	}

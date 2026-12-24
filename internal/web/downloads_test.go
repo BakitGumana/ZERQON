@@ -2,7 +2,7 @@ package web
 
 // Download regression (Session 6): the report/bounty exports are plain
 // <a href download> links in the console, and anchor clicks cannot carry
-// the X-Zerqon-Token header — the server therefore also accepts the token
+// the X-Zerqon-Token header - the server therefore also accepts the token
 // via the zerqon_token query param. Without it every download button 403s
 // and the browser reports "file wasn't available on site".
 
@@ -45,7 +45,7 @@ func TestDownloadsWorkWithTokenInQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// no token anywhere: 403 — this is the browser's "file wasn't available"
+	// no token anywhere: 403 - this is the browser's "file wasn't available"
 	noTok, err := http.Get(api.URL + "/api/scans/dl-scan/report?format=json")
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestDownloadsWorkWithTokenInQuery(t *testing.T) {
 		t.Errorf("header token: %d, want 200", withHdr.StatusCode)
 	}
 
-	// query token (what an <a href download> click sends): 200 — the fix
+	// query token (what an <a href download> click sends): 200 - the fix
 	for _, format := range []string{"md", "html", "json"} {
 		req, _ := http.NewRequest("GET", api.URL+"/api/scans/dl-scan/report?format="+format+"&zerqon_token=per-launch-secret", nil)
 		resp, err := http.DefaultClient.Do(req)

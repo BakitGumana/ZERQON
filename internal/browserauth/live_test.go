@@ -142,8 +142,8 @@ func TestLiveCaptureNoCookiesFailsLoudly(t *testing.T) {
 // chromedp's defaults add --enable-automation, which sets
 // navigator.webdriver=true, and Google's sign-in answers that browser with
 // "This browser or app may not be secure" before a password can be typed.
-// The local page mimics Google's check — it only issues a session cookie
-// when the browser does NOT look automated — so a pass proves the window a
+// The local page mimics Google's check - it only issues a session cookie
+// when the browser does NOT look automated - so a pass proves the window a
 // Google login happens in is the same window the harvest reads.
 func TestLiveCaptureBrowserIsNotFlaggedAsAutomated(t *testing.T) {
 	liveOnly(t)

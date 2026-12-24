@@ -1,7 +1,7 @@
 package detection
 
 // TestBare403Disambiguation (audit P2): a 403 without a WAF product
-// signature is NOT reported as "waf-blocked" — the reason distinguishes
+// signature is NOT reported as "waf-blocked" - the reason distinguishes
 // target-wide behavior, access-control boundaries and unknowns, and the
 // verdict stays filtered (a bare 403 is never proof).
 

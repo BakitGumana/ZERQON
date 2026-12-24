@@ -6,8 +6,8 @@ package core
 //
 // Interstitials are not login walls and not empty sites: they are the host
 // refusing to serve the app to this client at all. And the clearance they
-// offer is bound to the answering client's fingerprint — a solved cookie does
-// NOT unblock a different HTTP stack — so callers must render through a real
+// offer is bound to the answering client's fingerprint - a solved cookie does
+// NOT unblock a different HTTP stack - so callers must render through a real
 // browser rather than trade cookies.
 
 import (

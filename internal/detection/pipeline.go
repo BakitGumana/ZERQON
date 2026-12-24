@@ -159,7 +159,7 @@ func (s *Sink) AddFinding(ctx context.Context, mc *core.ModuleContext, cand *cor
 		return err
 	}
 	if suppressed {
-		// v4 A2 (H-06): the tool never hides a finding from the operator —
+		// v4 A2 (H-06): the tool never hides a finding from the operator -
 		// every suppressed candidate is persisted for review/un-suppress.
 		if s.Store != nil {
 			if err := s.persistSuppressed(cand, reason); err != nil {
@@ -263,7 +263,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 			prior = deterministicPrior
 		}
 		// informational observation (private-key pass): the evidence is
-		// confirmed, but the module asserts no exploit — never "vulnerable"
+		// confirmed, but the module asserts no exploit - never "vulnerable"
 		if cand.Observation {
 			return s.build(cand, core.VerdictInconclusive, prior, nil, nil,
 				"informational observation - evidence confirmed, no exploit claimed"), false, "", nil
@@ -306,7 +306,7 @@ func (s *Sink) verify(ctx context.Context, mc *core.ModuleContext, cand *core.Ca
 	// soft-404 comparison; similarity counts as maximal difference.
 	// Noise-aware: when the brain profiled this target, comparisons run on
 	// semantically normalized bodies (the target's own measured churn is
-	// masked) and the thresholds slide with the measured variance — a
+	// masked) and the thresholds slide with the measured variance - a
 	// server that changes 25% between identical fetches cannot judge with
 	// a fixed 0.95 bar.
 	dyn, variance := s.noiseContext(mc)
@@ -487,7 +487,7 @@ func (s *Sink) persistSuppressed(cand *core.Candidate, reason string) error {
 
 // disambiguateBlock explains what a bare 403/429 (no WAF product
 // signature) actually means, using the baseline as the reference point.
-// Verdict stays filtered either way — a bare 403 is never proof — but the
+// Verdict stays filtered either way - a bare 403 is never proof - but the
 // REASON is honest about which of the three possibilities it is:
 //   - target-wide behavior (baseline also 403): no filter-specific signal
 //   - an access-control boundary (baseline 200): the server says forbidden,
@@ -496,13 +496,13 @@ func (s *Sink) persistSuppressed(cand *core.Candidate, reason string) error {
 func (s *Sink) disambiguateBlock(cand *core.Candidate) string {
 	switch {
 	case cand.Baseline == nil:
-		return "403/429 without WAF signature (no baseline to disambiguate — treating as unproven, not filtered-by-filter)"
+		return "403/429 without WAF signature (no baseline to disambiguate - treating as unproven, not filtered-by-filter)"
 	case cand.Baseline.Status == cand.Payload.Status:
-		return "target-wide " + fmt.Sprint(cand.Payload.Status) + " (baseline answers the same — no filter-specific signal)"
+		return "target-wide " + fmt.Sprint(cand.Payload.Status) + " (baseline answers the same - no filter-specific signal)"
 	case cand.Payload.Status == 403:
-		return "403-forbidden on a " + fmt.Sprint(cand.Baseline.Status) + " baseline — access-control response, not a WAF filter"
+		return "403-forbidden on a " + fmt.Sprint(cand.Baseline.Status) + " baseline - access-control response, not a WAF filter"
 	default:
-		return "429 rate-limit without WAF signature — throttled, not proof either way"
+		return "429 rate-limit without WAF signature - throttled, not proof either way"
 	}
 }
 
@@ -645,7 +645,7 @@ func (s *Sink) build(cand *core.Candidate, verdict core.Verdict, confidence floa
 	if len(f.Evidence) == 0 {
 		f.Evidence = append(f.Evidence, core.Evidence{
 			Kind:    "note",
-			Content: "verified via DNS lookup — no HTTP request attached",
+			Content: "verified via DNS lookup - no HTTP request attached",
 		})
 	}
 	return f

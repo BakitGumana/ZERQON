@@ -2,13 +2,13 @@
 //
 // Build: go build -o dist/rmw ./cmd/rmw        (Linux)
 //
-//	go build -o dist/zerqon.exe ./cmd/rmw    (Windows — -o uses the
+//	go build -o dist/zerqon.exe ./cmd/rmw    (Windows - -o uses the
 //	path verbatim: without .exe you get an extensionless file and
 //	the real exe keeps running stale code)
 //
 // On Windows, double-clicking the exe (no arguments, launched from
 // Explorer) starts the web console interactively instead of showing the
-// "open cmd.exe" hint — see internal/web.LaunchInteractive.
+// "open cmd.exe" hint - see internal/web.LaunchInteractive.
 package main
 
 import (
@@ -56,7 +56,7 @@ PostgreSQL is the default system of record. Either:
   - set ZERQON_DB=sqlite to run on the local dev database:
       set ZERQON_DB=sqlite  (cmd)   /   $env:ZERQON_DB="sqlite"  (PowerShell)`)
 	}
-	_, _ = fmt.Fprintln(os.Stdout, "\nDetails are also in %AppData%\\zerqon\\zerqon.log — press Enter to close…")
+	_, _ = fmt.Fprintln(os.Stdout, "\nDetails are also in %AppData%\\zerqon\\zerqon.log - press Enter to close…")
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	os.Exit(1)
 }

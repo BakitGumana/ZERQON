@@ -64,10 +64,10 @@ func (Playbook) Run(ctx context.Context, mc *core.ModuleContext) error {
 				}
 			}
 			if hit == "" {
-				brain.Reason(mc, "suppressed", fmt.Sprintf("playbook: %s answered %d but no playbook evidence (%s) in the body — not the real thing", c.Path, resp.Status, strings.Join(c.Evidence, "|")))
+				brain.Reason(mc, "suppressed", fmt.Sprintf("playbook: %s answered %d but no playbook evidence (%s) in the body - not the real thing", c.Path, resp.Status, strings.Join(c.Evidence, "|")))
 				return nil
 			}
-			brain.Reason(mc, "conclusion", fmt.Sprintf("playbook: %s exposed — evidence %q — %s", c.Path, hit, c.Why))
+			brain.Reason(mc, "conclusion", fmt.Sprintf("playbook: %s exposed - evidence %q - %s", c.Path, hit, c.Why))
 			return mc.AddFinding(gctx, &core.Candidate{
 				Title:       c.Title,
 				Severity:    c.Severity,

@@ -13,7 +13,7 @@ import (
 
 // HTTPOOB detects out-of-band interactions: it injects unique canary URLs
 // into discovered parameters and reports when the target calls back to the
-// listener — proof of server-side fetching that reflection can never show.
+// listener - proof of server-side fetching that reflection can never show.
 // Requires --oob-domain (a domain whose wildcard resolves to this machine's
 // listener); otherwise the module skips honestly.
 type HTTPOOB struct {
@@ -26,7 +26,7 @@ func (HTTPOOB) MinMode() core.Mode { return core.ModeAggressive }
 
 func (m HTTPOOB) Run(ctx context.Context, mc *core.ModuleContext) error {
 	if mc.Settings.OOBDomain == "" || mc.Shared == nil || mc.Shared.OOB == nil {
-		mc.Logf("http_oob: no --oob-domain configured — skipping (out-of-band needs a callback host)")
+		mc.Logf("http_oob: no --oob-domain configured - skipping (out-of-band needs a callback host)")
 		return nil
 	}
 
@@ -95,11 +95,11 @@ func (m HTTPOOB) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 			u, name := k[:strings.Index(k, "|")], k[strings.Index(k, "|")+1:]
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:    fmt.Sprintf("Out-of-band (SSRF) interaction via %s — %s", name, shortURL(u)),
+				Title:    fmt.Sprintf("Out-of-band (SSRF) interaction via %s - %s", name, shortURL(u)),
 				Severity: core.SevHigh,
 				Asset:    u, URL: setParam(u, name, "http://"+hit+"."+domain+"/"),
 				Kind:        "oob-http:" + name,
-				Description: fmt.Sprintf("Injecting a canary URL into %s made the SERVER fetch it — the callback arrived at the out-of-band listener. This is blind SSRF: the response never reaches the attacker, but the request happens.", name),
+				Description: fmt.Sprintf("Injecting a canary URL into %s made the SERVER fetch it - the callback arrived at the out-of-band listener. This is blind SSRF: the response never reaches the attacker, but the request happens.", name),
 				Remediation: "Never fetch user-supplied URLs server-side; allowlist egress destinations and block requests to internal networks.",
 				Prior:       0.9, Deterministic: true,
 			}); err != nil {

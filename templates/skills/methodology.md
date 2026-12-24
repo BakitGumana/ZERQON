@@ -25,7 +25,7 @@ fast. Say "inconclusive" when timing is noisy.
 Impact chains start cheap: enumerate (dir_fuzz, sub_enum) → probe (vuln_scan)
 → verify hands-on (http, proxy replays, browser). Each stage's output feeds
 the next. A reflected value becomes stored, a stored becomes an admin
-session, a session becomes a full account takeover — report the whole chain.
+session, a session becomes a full account takeover - report the whole chain.
 
 ## Evidence discipline
 
@@ -37,5 +37,5 @@ session, a session becomes a full account takeover — report the whole chain.
 ## Coverage discipline
 
 Track every area you touched with the coverage tool. The final summary must
-say what was NOT tested — an honest gap list is part of the report, not an
+say what was NOT tested - an honest gap list is part of the report, not an
 admission of failure.

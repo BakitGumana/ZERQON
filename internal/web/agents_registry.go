@@ -2,7 +2,7 @@ package web
 
 // Agent registry (gap-closure G2.3): the engine's built-in agent cast plus
 // the shared tool catalog, read-only. Custom agents and per-agent prompt
-// overrides land with the chat stack (G4) — this page documents what runs
+// overrides land with the chat stack (G4) - this page documents what runs
 // today and keeps the sidebar's Agents entry meaningful for the v2 engine.
 
 import (

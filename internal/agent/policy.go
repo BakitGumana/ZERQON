@@ -27,7 +27,7 @@ const (
 	probeMaxBody     = 4096
 )
 
-// writeMethods are the state-changing methods tier 2 may use — never in
+// writeMethods are the state-changing methods tier 2 may use - never in
 // tier 1, and only after the operator typed the confirmation phrase.
 var writeMethods = map[string]bool{
 	"POST": true, "PUT": true, "PATCH": true, "DELETE": true,
@@ -90,7 +90,7 @@ func (a *Agent) dispatchChecks(spec *probeSpec) error {
 	}
 	// Host confinement: enforced only when the run's scope was built
 	// enforced (settings.EnforceScope / --enforce-scope). By default the
-	// scope is unenforced and every host is allowed — the operator owns
+	// scope is unenforced and every host is allowed - the operator owns
 	// the target list.
 	if !a.scope.InScope(spec.URL) {
 		return fmt.Errorf("%w: %s", ErrOutOfScope, spec.URL)
@@ -192,9 +192,9 @@ var _ = core.Scope{} // scope type used above; keeps the import honest in tests
 var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
 // buildDigest renders the structured digest the model (and the stored
-// transcript) sees instead of a raw body slice (v3 C6): shape first —
+// transcript) sees instead of a raw body slice (v3 C6): shape first -
 // status, length, content type, redirect, title, error signatures,
-// set-cookie NAMES (never values), the response's cluster hash — then a
+// set-cookie NAMES (never values), the response's cluster hash - then a
 // brief whitespace-collapsed excerpt. clusterSize > 1 marks how many
 // identical responses the run has seen (context-window protection).
 func buildDigest(status int, h http.Header, body string, clusterSize int) string {
@@ -237,13 +237,13 @@ func orDash(s string) string {
 	return s
 }
 
-// excerpt collapses whitespace and truncates — the readable part of the
+// excerpt collapses whitespace and truncates - the readable part of the
 // digest, after all the structured fields.
 func excerpt(body string, n int) string {
 	return truncate(strings.Join(strings.Fields(body), " "), n)
 }
 
-// cookieNames returns Set-Cookie NAMES only — values never leave the run.
+// cookieNames returns Set-Cookie NAMES only - values never leave the run.
 func cookieNames(h http.Header) []string {
 	names := make([]string, 0, 4)
 	for _, c := range h.Values("Set-Cookie") {

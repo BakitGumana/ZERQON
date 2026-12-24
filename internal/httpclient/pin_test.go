@@ -1,7 +1,7 @@
 package httpclient
 
 // C9 DNS pinning tests: the first resolution is pinned for the client's
-// lifetime — later dials reuse the pinned address without re-resolving,
+// lifetime - later dials reuse the pinned address without re-resolving,
 // so a rebinding target can never move an in-scope hostname. Enforced
 // runs only; unenforced clients have a nil pinner.
 

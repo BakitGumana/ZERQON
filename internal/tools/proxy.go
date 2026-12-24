@@ -1,14 +1,14 @@
 package tools
 
 // The proxy tool (roadmap phase 1): the console Repeater as an agent-callable
-// tool. The model names a captured exchange (traffic id) and a mutation —
-// different method, headers, body, or a tweaked URL — and the tool resends
+// tool. The model names a captured exchange (traffic id) and a mutation -
+// different method, headers, body, or a tweaked URL - and the tool resends
 // the mutated request through the same scoped client, capturing the new
 // exchange so evidence chains stay bindable (invariant 5's proof pointer).
 //
 // Unlike the operator's manual Repeater this is model-driven, so it is
 // gated twice: the pipeline's target gate applies to the outgoing URL via
-// GateURL, and the original exchange must belong to this task — a model
+// GateURL, and the original exchange must belong to this task - a model
 // cannot replay traffic it did not create.
 
 import (
@@ -35,7 +35,7 @@ var replayMethods = map[string]bool{
 
 // Proxy resends a mutated captured request.
 type Proxy struct {
-	// Traffic overrides the store (tests). Production reads env.Traffic —
+	// Traffic overrides the store (tests). Production reads env.Traffic -
 	// the runtime hands the tool its task's store.
 	Traffic traffic.Store
 	// TaskID overrides the scoping (tests). Production reads env.TaskID.
@@ -48,7 +48,7 @@ func (p *Proxy) Name() string { return "proxy" }
 func (p *Proxy) Risk() Risk   { return RiskNetwork }
 
 func (p *Proxy) Summary() string {
-	return "replay a captured request with mutations (method, url, headers, body) — evidence is re-captured"
+	return "replay a captured request with mutations (method, url, headers, body) - evidence is re-captured"
 }
 
 func (p *Proxy) Describe() json.RawMessage {
@@ -168,7 +168,7 @@ func (p *Proxy) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	}
 
 	// Capture the mutated request BEFORE the send: DumpRequestOut runs a
-	// fake round trip and restores the body — the same order the http tool
+	// fake round trip and restores the body - the same order the http tool
 	// uses. A post-send dump would find the body already drained.
 	rawReqOut, err := traffic.DumpRequestBytes(out)
 	if err != nil {

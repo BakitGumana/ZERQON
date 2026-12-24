@@ -17,7 +17,7 @@ import (
 
 // DOMXSS injects canary payloads into URL parameters and the location
 // fragment, renders the page in a real browser, and checks whether the
-// canary actually EXECUTES (a DOM sink consumed it) — not merely reflected.
+// canary actually EXECUTES (a DOM sink consumed it) - not merely reflected.
 type DOMXSS struct {
 	MaxRenders int
 }
@@ -34,7 +34,7 @@ const canaryPayload = `"><img src=x onerror="` + canaryJS + `"><script>` + canar
 
 // execCanaryPayload is the JS-context variant for EXEC sinks (eval, new
 // Function, string setTimeout): when the site's own JS passes the source
-// to such a sink, the bare assignment executes and sets the marker —
+// to such a sink, the bare assignment executes and sets the marker -
 // no HTML breakout needed (Session 5: sink-targeted payloads).
 const execCanaryPayload = "window.__rmwCanary=1337"
 
@@ -44,7 +44,7 @@ type domTarget struct {
 	name     string
 	fragOnly bool   // page without parameters: fragment canary only
 	fromJS   bool   // discovered from the site's own JS intel (Session 5)
-	sinkKind string // html | exec | "" (unknown) — from intel sink analysis
+	sinkKind string // html | exec | "" (unknown) - from intel sink analysis
 }
 
 // errBrowserDead lives in browser_setup.go (shared with the browser module).
@@ -67,7 +67,7 @@ func domCanaryExecuted(s *browserSession, bctx context.Context, u string) (bool,
 func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	execPath, ok := browserExecPath()
 	if !ok {
-		mc.Logf("dom_xss: no Chrome/Edge found — skipping (install Chrome or Edge for this module)")
+		mc.Logf("dom_xss: no Chrome/Edge found - skipping (install Chrome or Edge for this module)")
 		return nil
 	}
 	sess, root, teardown := newBrowserSession(ctx, execPath)
@@ -81,7 +81,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 
 	// targets: parameter pages (param + fragment variants), then pages
-	// without parameters (fragment only — hash sinks). "Param page" is
+	// without parameters (fragment only - hash sinks). "Param page" is
 	// decided by PATH: a crawl key /item?id=1 means the /item page gets
 	// param canaries, not fragment-only treatment.
 	var targets []domTarget
@@ -117,7 +117,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 	// Session 5: sink-targeted targeting. The brain's JS intel records the
 	// parameters the site's OWN client-side code reads (searchParams.get
 	// etc.) and the DOM sinks it feeds. Those params are the textbook DOM
-	// XSS sources — render them in their own pass (own budget) with a
+	// XSS sources - render them in their own pass (own budget) with a
 	// payload variant chosen by sink class.
 	intelTg, sinkKind := intelDomTargets(mc)
 	if len(intelTg) > 0 {
@@ -132,13 +132,13 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 
 	render := func(u string) (bool, error) {
 		// scope invariant (audit H-3): never navigate the real browser to
-		// a URL outside the authorized target — a mixed http/https or
+		// a URL outside the authorized target - a mixed http/https or
 		// off-target URL here would be an out-of-scope navigation.
 		if !mc.Scope.InScope(u) {
 			return false, fmt.Errorf("dom_xss: %s out of scope", u)
 		}
 		// If the SERVER already reflects the canary, this is reflected
-		// XSS (the xss module's domain) — not a client-side DOM sink.
+		// XSS (the xss module's domain) - not a client-side DOM sink.
 		if static, err := mc.FetchScoped(ctx, u); err == nil &&
 			strings.Contains(static.Body, canaryPayload) {
 			return false, nil
@@ -160,10 +160,10 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 			label = "location.hash"
 		}
 		return mc.AddFinding(ctx, &core.Candidate{
-			Title:    fmt.Sprintf("DOM-based XSS via %s (%s) — %s", label, variant, shortURL(tg.u)),
+			Title:    fmt.Sprintf("DOM-based XSS via %s (%s) - %s", label, variant, shortURL(tg.u)),
 			Severity: core.SevHigh,
 			Asset:    tg.u, URL: u, Kind: "dom-xss:" + label,
-			Description: fmt.Sprintf("Injecting the canary payload into %s (%s) makes a DOM sink EXECUTE it in the browser — client-side JavaScript writes unvalidated input into the page. Confirmed twice by real execution.", label, variant),
+			Description: fmt.Sprintf("Injecting the canary payload into %s (%s) makes a DOM sink EXECUTE it in the browser - client-side JavaScript writes unvalidated input into the page. Confirmed twice by real execution.", label, variant),
 			Remediation: "Never pass URL parameters or location.hash into innerHTML/outerHTML/document.write; use textContent or sanitize with DOMPurify.",
 			Prior:       0.85,
 			Baseline:    &core.Probe{Status: 200, Body: "dom: canary not executed"},
@@ -181,7 +181,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		})
 	}
 
-	// Pass 1: fragment canaries on pages WITHOUT parameters (hash sinks) —
+	// Pass 1: fragment canaries on pages WITHOUT parameters (hash sinks) -
 	// their own budget so parameter lists never starve them.
 	fragBudget := max / 3
 	fragRenders := 0
@@ -234,7 +234,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 			continue
 		}
 		if ok {
-			brain.Reason(mc, "conclusion", fmt.Sprintf("dom_xss: %s %q — canary EXECUTED in the browser (param variant), confirmed twice by real execution", tg.u, tg.name))
+			brain.Reason(mc, "conclusion", fmt.Sprintf("dom_xss: %s %q - canary EXECUTED in the browser (param variant), confirmed twice by real execution", tg.u, tg.name))
 			if err := report(tg, "param", u); err != nil {
 				return err
 			}
@@ -253,7 +253,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 	}
 
-	// Pass 3 (Session 5): JS-intel sources — parameters the site's own
+	// Pass 3 (Session 5): JS-intel sources - parameters the site's own
 	// client-side code reads. Own budget so the earlier passes can't
 	// starve them; when the intel shows EXEC sinks (eval/new Function/
 	// string setTimeout) and the HTML canary did not execute, retry with
@@ -278,7 +278,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 			continue
 		}
 		if ok {
-			brain.Reason(mc, "conclusion", fmt.Sprintf("dom_xss: %s %q — canary EXECUTED (JS-intel source, sink class %q), confirmed twice by real execution", tg.u, tg.name, tg.sinkKind))
+			brain.Reason(mc, "conclusion", fmt.Sprintf("dom_xss: %s %q - canary EXECUTED (JS-intel source, sink class %q), confirmed twice by real execution", tg.u, tg.name, tg.sinkKind))
 			if err := report(tg, "js-intel", u); err != nil {
 				return err
 			}
@@ -293,7 +293,7 @@ func (m DOMXSS) Run(ctx context.Context, mc *core.ModuleContext) error {
 		probeURL.RawQuery = q.Encode()
 		ue := probeURL.String()
 		if ok, err := render(ue); err == nil && ok {
-			brain.Reason(mc, "conclusion", fmt.Sprintf("dom_xss: %s %q — EXEC-sink canary executed via the JS-context payload (site code passes this source into an eval-family sink)", tg.u, tg.name))
+			brain.Reason(mc, "conclusion", fmt.Sprintf("dom_xss: %s %q - EXEC-sink canary executed via the JS-context payload (site code passes this source into an eval-family sink)", tg.u, tg.name))
 			if err := report(tg, "js-intel-exec", ue); err != nil {
 				return err
 			}

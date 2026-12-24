@@ -82,7 +82,7 @@ var benchCmd = &cobra.Command{
 			for _, n := range rep.Negatives {
 				status := "silent (ok)"
 				if n.Hit {
-					status = fmt.Sprintf("FIRED: %s — %s", n.Module, n.Finding)
+					status = fmt.Sprintf("FIRED: %s - %s", n.Module, n.Finding)
 				}
 				fmt.Printf("    negative %-20s %s\n", n.Path, status)
 			}
@@ -97,7 +97,7 @@ var benchCmd = &cobra.Command{
 		// The aggregate every rate is quoted from: totals + denominators +
 		// Wilson 95% bounds. A headline number without its interval is noise.
 		agg := bench.AggregateReports(reports)
-		fmt.Printf("\naggregate: %d case(s) — recall %d/%d = %.0f%% [wilson95 %.0f%%–%.0f%%]\n",
+		fmt.Printf("\naggregate: %d case(s) - recall %d/%d = %.0f%% [wilson95 %.0f%%–%.0f%%]\n",
 			agg.Cases, agg.Recalled, agg.PositiveLabels, agg.Recall*100, agg.RecallLo*100, agg.RecallHi*100)
 		fmt.Printf("  precision %d/%d = %.0f%% [wilson95 %.0f%%–%.0f%%]\n",
 			agg.TotalFindings-agg.FPFindings, agg.TotalFindings, agg.Precision*100, agg.PrecisionLo*100, agg.PrecisionHi*100)

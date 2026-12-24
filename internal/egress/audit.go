@@ -1,7 +1,7 @@
 package egress
 
 // The audit trail: one JSONL line per egress decision, append-only. The file
-// lives OUTSIDE the worker's mounts — the worker cannot read, truncate or
+// lives OUTSIDE the worker's mounts - the worker cannot read, truncate or
 // forge it. The console reads the same file for the task's egress view.
 
 import (

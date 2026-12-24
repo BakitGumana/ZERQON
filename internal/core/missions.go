@@ -2,14 +2,14 @@ package core
 
 // Missions (Session 7): what the brain should DO, chosen in the UI,
 // replacing the raw aggression ladder as the user-facing choice. The
-// ladder does not die — it is demoted to an internal detail: every
+// ladder does not die - it is demoted to an internal detail: every
 // module still gates on MinMode, and a mission RESOLVES to a ladder
 // mode + budget multiplier + emphasis + authorization requirements.
 //
-//	recon     — map only, zero probing (passive modules)
-//	analyst   — find and verify, honest verdicts (the default)
-//	pentester — proof of impact: chains + read-only extraction evidence
-//	auditor   — everything, maximum coverage, audit-completeness tracking
+//	recon     - map only, zero probing (passive modules)
+//	analyst   - find and verify, honest verdicts (the default)
+//	pentester - proof of impact: chains + read-only extraction evidence
+//	auditor   - everything, maximum coverage, audit-completeness tracking
 
 import "fmt"
 
@@ -44,23 +44,23 @@ func MissionSpecs() []MissionSpec {
 		{
 			Mission: MissionRecon, Ladder: ModePassive, BudgetMul: 0.25,
 			Emphasis:    []string{"crawl", "dns", "tech", "js_analysis", "secrets"},
-			Description: "Map only — assets, JS intel, stack, extracted inventory. Zero probing.",
+			Description: "Map only - assets, JS intel, stack, extracted inventory. Zero probing.",
 		},
 		{
 			Mission: MissionAnalyst, Ladder: ModeSafe, BudgetMul: 1.0,
 			Emphasis:    []string{"injection", "idor", "headers", "auth_matrix"},
-			Description: "Find and verify — honest verdicts, baseline-diffed, no exploitation emphasis.",
+			Description: "Find and verify - honest verdicts, baseline-diffed, no exploitation emphasis.",
 		},
 		{
 			Mission: MissionPentester, Ladder: ModeActive, BudgetMul: 1.2,
 			Emphasis:             []string{"injection", "idor", "auth_matrix", "ssrf", "ssti", "biz_logic"},
 			RequiresConfirmation: true,
-			Description:          "Proof of impact — chains, breach paths, read-only extraction evidence.",
+			Description:          "Proof of impact - chains, breach paths, read-only extraction evidence.",
 		},
 		{
 			Mission: MissionAuditor, Ladder: ModeAggressive, BudgetMul: 2.0,
 			Emphasis:    []string{},
-			Description: "Everything — full crawl, every module, maximum coverage with completeness tracking.",
+			Description: "Everything - full crawl, every module, maximum coverage with completeness tracking.",
 		},
 	}
 }

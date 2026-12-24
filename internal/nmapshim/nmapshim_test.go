@@ -3,7 +3,7 @@ package nmapshim
 // The shim's contract: the accepted flag set scans, everything else is
 // refused by name, CIDR/range targets never fan out, and through a real
 // SOCKS5 policy boundary an allowed-but-closed port and a proxy-refused
-// port are BOTH inconclusive — only a completed connect is "open".
+// port are BOTH inconclusive - only a completed connect is "open".
 
 import (
 	"context"
@@ -138,7 +138,7 @@ func TestRunThroughPolicyBoundary(t *testing.T) {
 	// The open port proves itself; a closed port on the same allowed host
 	// is refused by the target (connection refused through the proxy) and
 	// must read inconclusive, and a non-allowlisted host is refused by the
-	// proxy — also inconclusive. Only "open" is a fact.
+	// proxy - also inconclusive. Only "open" is a fact.
 	o, err := ParseArgv([]string{"-p", fmt.Sprintf("%d,9,1", openPort), "127.0.0.1", "203.0.113.9"})
 	if err != nil {
 		t.Fatal(err)

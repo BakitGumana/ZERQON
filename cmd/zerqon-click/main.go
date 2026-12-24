@@ -1,4 +1,4 @@
-// zerqon-click: dev utility — navigate, optionally click an element by text,
+// zerqon-click: dev utility - navigate, optionally click an element by text,
 // then screenshot. Usage: go run ./cmd/zerqon-click <url> <outFile> [clickText] [w] [h]
 package main
 
@@ -19,7 +19,7 @@ func main() {
 	}
 	url, out := os.Args[1], os.Args[2]
 	// Positional args after <out> are [clickText] [w] [h], but PowerShell
-	// strips EMPTY string arguments ("") when invoking native commands —
+	// strips EMPTY string arguments ("") when invoking native commands -
 	// callers omitting the click arg had the width silently become the
 	// click text and the height the width (900x900 captures). So: a numeric
 	// first extra arg means the click was omitted.
@@ -74,7 +74,7 @@ func main() {
 	}
 	// CaptureScreenshot (viewport) instead of FullScreenshot: the full-page
 	// capture re-applies window metrics at capture time, which re-renders
-	// the page at the DEFAULT window size — screenshots came out showing
+	// the page at the DEFAULT window size - screenshots came out showing
 	// the mobile layout regardless of the emulated width.
 	shot, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
 	if err != nil {

@@ -290,7 +290,7 @@ internal/orchestrator/data/
 # Local agent-session state, machine config and local tooling.
 /AGENTS.md
 /CONTRIBUTING.md
-# (.golangci.yml is tracked: it is the lint baseline CI reads — see the
+# (.golangci.yml is tracked: it is the lint baseline CI reads - see the
 # negation near the scripts section.)
 /.opencode/
 /.playwright-mcp/

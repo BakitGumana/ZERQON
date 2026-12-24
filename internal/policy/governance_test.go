@@ -93,7 +93,7 @@ func TestTurboApprovesAskAndDenyStillDenies(t *testing.T) {
 
 // The runtime turbo switch (revised operator decision 2026-12): ON it
 // auto-approves asks, but operator deny rules refuse exactly as they do
-// with turbo off — a convenience switch must never silently un-write an
+// with turbo off - a convenience switch must never silently un-write an
 // operator's deny, and the code-owned denylist still refuses too.
 func TestTurboSwitchNeverOverridesOperatorDeny(t *testing.T) {
 	ctx := context.Background()
@@ -111,7 +111,7 @@ func TestTurboSwitchNeverOverridesOperatorDeny(t *testing.T) {
 		t.Fatalf("turbo off must still deny: %+v %v", res, err)
 	}
 
-	// On: the SAME call is still refused — the override path is gone.
+	// On: the SAME call is still refused - the override path is gone.
 	sw.Set(true)
 	res, err = p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash", Command: []string{"nuke", "--all"}}})
 	if err != nil || res.DeclinedBy != "rule:deny-nuke" || sb.calls.Load() != 0 {

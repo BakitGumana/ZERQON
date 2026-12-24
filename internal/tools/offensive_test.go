@@ -70,7 +70,7 @@ func TestOffensiveToolsRefuseInProcessRun(t *testing.T) {
 func TestPassthroughAcceptsRawCommandShape(t *testing.T) {
 	// Operator decision 2026-12: the model passes its own argv, exactly like
 	// bash. The pipeline Call therefore carries the model's command array
-	// verbatim — this test pins the wire shape the exploiter loop fills.
+	// verbatim - this test pins the wire shape the exploiter loop fills.
 	var a struct {
 		Command []string `json:"command"`
 		URL     string   `json:"url"`
@@ -99,7 +99,7 @@ func TestPassthroughRiskGradesStayHonest(t *testing.T) {
 	reg, _ := Offensive()
 	sqli, _ := reg.Get("sqli")
 	if sqli.Tool.Risk() != RiskWrite {
-		t.Fatal("sqli must stay RiskWrite even as a passthrough — the write gate depends on it")
+		t.Fatal("sqli must stay RiskWrite even as a passthrough - the write gate depends on it")
 	}
 	port, _ := reg.Get("port_scan")
 	if port.Tool.Risk() != RiskNetwork {

@@ -11,7 +11,7 @@ import (
 
 // Bundle is one mined JavaScript file: identity (URL + sha256 for
 // staleness detection), what it leaked (URL literals, entity names, route
-// strings, secrets — each with a context window), and whether a source map
+// strings, secrets - each with a context window), and whether a source map
 // shipped next to it.
 type Bundle struct {
 	URL            string `json:"url"`
@@ -51,12 +51,12 @@ var secretPatterns = []struct {
 
 // literalRes pull API-ish strings out of (minified) bundles: explicit call
 // sites first, then generic path-shaped literals. Minification renames
-// identifiers but preserves string literals — that is the seam.
+// identifiers but preserves string literals - that is the seam.
 var literalRes = []struct {
 	re   *regexp.Regexp
 	kind string
 }{
-	// fetch(...)/axios.get(...)/.open(...) call sites — highest signal
+	// fetch(...)/axios.get(...)/.open(...) call sites - highest signal
 	{regexp.MustCompile("(?:fetch|axios(?:\\.[a-z]+)?|\\.(?:open|get|post|put|delete|patch))\\(\\s*[\"'`]([^\"'`]{3,150})"), "callsite"},
 	// API-shaped path literals
 	{regexp.MustCompile("[\"'`]((?:/(?:api|v[0-9]+|rest|graphql|service|internal|admin)(?:/[A-Za-z0-9_\\-./{}$]){1,80}))[\"'`]"), "path"},
@@ -66,7 +66,7 @@ var literalRes = []struct {
 	{regexp.MustCompile("\\bpath(?:name)?\\s*:\\s*[\"'`](/[^\"'`]+)"), "route"},
 	// entity registries: Be.entities.Student, entities.Student.list(
 	{regexp.MustCompile(`entities\.([A-Z][A-Za-z0-9_]+)`), "entity"},
-	// collection idioms across BaaS SDKs — the name matters, not the
+	// collection idioms across BaaS SDKs - the name matters, not the
 	// library: supabase/firebase .from("students"), firestore
 	// .collection("students"), and the path-shaped platforms.
 	{regexp.MustCompile("\\bfrom\\(\\s*[\"'`]([A-Za-z_][A-Za-z0-9_]*)[\"'`]"), "entity"},
@@ -76,7 +76,7 @@ var literalRes = []struct {
 	// dynamic imports + chunk names → sibling bundle discovery
 	{regexp.MustCompile("import\\(\\s*[\"'`]([^\"'`]+\\.js)[\"'`]\\)"), "chunk"},
 	{regexp.MustCompile("[\"'`](chunk-[A-Za-z0-9]+\\.js)[\"'`]"), "chunk"},
-	// absolute origins — recorded, never fetched when foreign
+	// absolute origins - recorded, never fetched when foreign
 	// (the group matters: the harvest loop reads capture group 1)
 	{regexp.MustCompile(`(https?://[A-Za-z0-9.\-_]+(?::[0-9]+)?)`), "origin"},
 }
@@ -89,7 +89,7 @@ var appIDRe = regexp.MustCompile(`/(?:api/)?apps/([0-9a-fA-F]{8,})`)
 // characters that appear as string constants next to the API client.
 var hexIDRe = regexp.MustCompile(`[0-9a-f]{20,32}`)
 
-// appIDCtxRe anchors the id to its config key — far stronger than a bare
+// appIDCtxRe anchors the id to its config key - far stronger than a bare
 // hex scan, which false-positives on float constants like 1.797e+292.
 // Case-insensitive on the KEY only (the bundle says appId, the grammar
 // says app_id); the id itself stays lowercase-hex.
@@ -113,7 +113,7 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 	var allPaths []string
 	seenEntity := map[string]bool{}
 	appID := ""
-	ctxID := "" // appId:`...` config anchor — wins over every other source
+	ctxID := "" // appId:`...` config anchor - wins over every other source
 	hexID := "" // last-resort hex constant
 	bundlesDone := 0
 	mapProbes := 0
@@ -147,7 +147,7 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 		allPaths = append(allPaths, paths...)
 		if ctxID == "" {
 			// strongest signal first: the id named in the SDK config
-			// (appId:`6ab8ec10...`). A bare hex scan runs LAST — it once
+			// (appId:`6ab8ec10...`). A bare hex scan runs LAST - it once
 			// grabbed a float constant and every entity probe 404'd.
 			ctxID = appIDFromContext(string(body))
 		}
@@ -168,7 +168,7 @@ func (r *Run) stageBundles(scriptURLs []string) (candidates []string, fingerprin
 		// strings even when the app id never appears as its own literal.
 		r.mineConfig(string(body), u, "bundle")
 
-		// source map: one GET per bundle, capped — a 200 with a JSON body
+		// source map: one GET per bundle, capped - a 200 with a JSON body
 		// means original source shipped (the methodology's "whole job in
 		// one file"); record the hint, never store the whole map.
 		if mapProbes < maxMapProbes {
@@ -307,7 +307,7 @@ func harvestSecrets(body string) []Ctx {
 }
 
 // detectFingerprint names the backend grammar from harvested origins and
-// paths — pure string matching, zero requests (methodology Step 4).
+// paths - pure string matching, zero requests (methodology Step 4).
 func detectFingerprint(origins, paths []string) string {
 	for _, o := range origins {
 		if strings.Contains(o, "firebaseio.com") || strings.Contains(o, "firebasedatabase.app") {
@@ -371,7 +371,7 @@ func deriveAPIPaths(fingerprint string, entityNames []string, appID string, path
 
 // pathShaped keeps only concrete path-shaped literals for the Stage C walk
 // (relative URLs starting with "/"); raw ES templates (${...}) and foreign
-// origins never become candidates — probing "/apps/${t}/x" verbatim is a
+// origins never become candidates - probing "/apps/${t}/x" verbatim is a
 // guaranteed-garbage GET.
 func pathShaped(vals []string) []string {
 	out := make([]string, 0, len(vals))
@@ -416,7 +416,7 @@ func dropPrefix(vals []string, mount string) []string {
 }
 
 // appIDFromContext extracts the BaaS app id from its config key
-// (appId:`6ab8ec10...`) — the strongest signal.
+// (appId:`6ab8ec10...`) - the strongest signal.
 func appIDFromContext(body string) string {
 	if m := appIDCtxRe.FindStringSubmatch(body); m != nil {
 		return m[1]
@@ -445,7 +445,7 @@ func appIDFromHex(body string) string {
 // resolveTemplates resolves ES template literals against the discovered
 // app id: the FIRST placeholder is the app id in the base44 grammar
 // (/apps/${t}/entities/...). Templates that still contain placeholders
-// after that (route-specific ids) are dropped — one bounded guess, not a
+// after that (route-specific ids) are dropped - one bounded guess, not a
 // blind walk. Requires the methodology's premise: the app id rides as a
 // constant in the bundle.
 func resolveTemplates(vals []string, appID string) []string {

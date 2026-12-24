@@ -190,7 +190,7 @@ func TestSinkDeterministicSkipsRounds(t *testing.T) {
 	}
 }
 
-// An Observation candidate (confirmed evidence, no exploit claim — e.g. an
+// An Observation candidate (confirmed evidence, no exploit claim - e.g. an
 // incomplete PEM block) keeps its severity but must never be asserted
 // vulnerable.
 func TestSinkObservationNeverVulnerable(t *testing.T) {

@@ -80,7 +80,7 @@ func TestV2TaskLifecycleOverAPI(t *testing.T) {
 	}
 
 	// Simulate engine activity: status, a goal, a fact, traces, findings,
-	// traffic — then read it all back through the API.
+	// traffic - then read it all back through the API.
 	if err := gs.SetStatus(ctx, id, core.TaskRunning, ""); err != nil {
 		t.Fatal(err)
 	}

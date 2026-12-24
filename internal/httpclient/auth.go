@@ -61,7 +61,7 @@ func (c *Client) Authenticate(ctx context.Context) *core.AuthModel {
 
 // formLogin finds a password form on the login page, fills it, submits,
 // and verifies with TWO human checks: the login form gone after submit,
-// or — for apps that always render the form — a session cookie set by the
+// or - for apps that always render the form - a session cookie set by the
 // submit. Only "no cookie AND form still there" fails.
 func (c *Client) formLogin(ctx context.Context, m core.AuthModel) *core.AuthModel {
 	m.AuthTested = true
@@ -115,7 +115,7 @@ func (c *Client) formLogin(ctx context.Context, m core.AuthModel) *core.AuthMode
 		return &m
 	}
 	// verify 2: many apps keep rendering the login form even when logged
-	// in — a session cookie set by the submit is the success signal
+	// in - a session cookie set by the submit is the success signal
 	if e := c.pick(); e.jar != nil {
 		if u, perr := url.Parse(c.st.Target); perr == nil && len(e.jar.Cookies(u)) > 0 {
 			m.LoggedIn = true
@@ -129,7 +129,7 @@ func (c *Client) formLogin(ctx context.Context, m core.AuthModel) *core.AuthMode
 
 // maybeReLogin re-establishes the session after a 401/403: sessions expire
 // mid-scan, and silently testing unauthenticated after expiry produces
-// false "no vulnerability here" conclusions. Runs at most once per scan —
+// false "no vulnerability here" conclusions. Runs at most once per scan -
 // an app that keeps rejecting fresh logins is honest data, not something
 // to hammer. Raw-cookie auth cannot refresh (nothing to re-issue).
 func (c *Client) maybeReLogin(ctx context.Context, status int) {
@@ -208,7 +208,7 @@ func (c *Client) CanAuthRequest(ctx context.Context) bool {
 
 // sendForAuth sends one request on the shared stealth transport without
 // the rate limiter (auth runs pre-scan, ~3 requests total). A POST body
-// is urlencoded form data and must carry its Content-Type — without it
+// is urlencoded form data and must carry its Content-Type - without it
 // the server never parses the credentials.
 func (c *Client) sendForAuth(ctx context.Context, method, rawURL string, body []byte) (*core.Probe, error) {
 	e := c.pick()

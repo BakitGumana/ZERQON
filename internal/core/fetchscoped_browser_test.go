@@ -4,7 +4,7 @@ package core
 // static bundles alike) and binds its clearance to the answering client's
 // TLS fingerprint, so a solved cookie cannot carry the scan's HTTP client
 // through. FetchScoped must render challenged in-scope pages through the
-// wired browser — and must NOT render third-party hosts the challenge page
+// wired browser - and must NOT render third-party hosts the challenge page
 // links to.
 
 import (

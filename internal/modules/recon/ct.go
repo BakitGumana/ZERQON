@@ -25,7 +25,7 @@ func (CT) Run(ctx context.Context, mc *core.ModuleContext) error {
 		mc.Logf("ct: skipped (request budget exhausted)")
 		return nil
 	}
-	// osintGet retries 5xx/429/timeouts once — crt.sh sheds load with
+	// osintGet retries 5xx/429/timeouts once - crt.sh sheds load with
 	// 502/503 and single attempts timed out on most scans
 	resp, err := osintGet(ctx, "https://crt.sh/?q="+host+"&output=json")
 	if err != nil {

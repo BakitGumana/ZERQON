@@ -54,6 +54,6 @@ builds the same artifact (its web stage feeds the embed).
 
 ## CI
 
-- `go.yml` — vet, test, build on every push/PR (multi-OS matrix).
-- `security.yml` — weekly `govulncheck` scan.
-- `release.yml` — the publish pipeline above (tag pushes only).
+- `go.yml` - vet, test, build on every push/PR (multi-OS matrix).
+- `security.yml` - weekly `govulncheck` scan.
+- `release.yml` - the publish pipeline above (tag pushes only).

@@ -3,8 +3,8 @@ package recon
 // Private-key evidence validation.
 //
 // The old rule was a bare regex over `-----BEGIN ... PRIVATE KEY-----` at
-// Critical severity: any bundle containing the marker — a JOSE-style format
-// check, a docs example, a regex literal — became a "Critical private key
+// Critical severity: any bundle containing the marker - a JOSE-style format
+// check, a docs example, a regex literal - became a "Critical private key
 // exposure, confidence 0.95". This file replaces that with evidence-based
 // classification:
 //
@@ -14,7 +14,7 @@ package recon
 //	structurally valid key (PKCS#8/PKCS#1/SEC1/OpenSSH)   → high
 //
 // Everything here is LOCAL: keys are never decrypted, never transmitted, and
-// never echoed — findings carry a non-reversible fingerprint instead.
+// never echoed - findings carry a non-reversible fingerprint instead.
 
 import (
 	"crypto/dsa" //nolint:staticcheck // PKCS#8 can still carry DSA keys
@@ -48,10 +48,10 @@ const pemMaxBody = 16 * 1024
 type pemHit struct {
 	Label       string // full BEGIN label, e.g. "RSA PRIVATE KEY"
 	KeyType     string // rsa | ecdsa | ed25519 | dsa | unknown (parsed type)
-	Material    bool   // plausible base64 body present — a bare header is not evidence
+	Material    bool   // plausible base64 body present - a bare header is not evidence
 	Valid       bool   // decoded and parsed by a local crypto parser
 	Encrypted   bool   // key material present but passphrase-protected
-	Placeholder bool   // template/docs/env reference — never a real key
+	Placeholder bool   // template/docs/env reference - never a real key
 	Fingerprint string // sha256 of the DER body, 12 hex chars (non-reversible)
 }
 
@@ -286,7 +286,7 @@ func decodeJSStringEscapes(s string, passes int) string {
 }
 
 // shortBodyLooksLikeDER accepts a 4..7 char body only when it decodes to a
-// DER SEQUENCE (0x30) prefix — the start of a truncated real key, not docs
+// DER SEQUENCE (0x30) prefix - the start of a truncated real key, not docs
 // prose after a header.
 func shortBodyLooksLikeDER(b64 string) bool {
 	raw, err := base64.StdEncoding.DecodeString(b64)

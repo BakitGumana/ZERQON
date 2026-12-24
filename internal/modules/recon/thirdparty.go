@@ -19,11 +19,11 @@ var thirdPartyClient = &http.Client{Timeout: 45 * time.Second}
 
 // osintUserAgent is a browser-realistic UA for OSINT lookups: several
 // third-party edges (web.archive.org included) reject or throttle the
-// default Go client UA on sight — measured live at instant HTTP 429.
+// default Go client UA on sight - measured live at instant HTTP 429.
 const osintUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
 // osintGet GETs a third-party OSINT URL with one automatic retry on
-// transient failures (transport errors, 429 and 5xx — crt.sh and the CDX
+// transient failures (transport errors, 429 and 5xx - crt.sh and the CDX
 // API both shed load with 502/503). The first success (any other status)
 // is returned as-is; after the retry the last error is returned so callers
 // can log WHY the lookup produced nothing instead of failing silently.
@@ -52,7 +52,7 @@ func osintGet(ctx context.Context, url string) (*http.Response, error) {
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<10))
 			_ = resp.Body.Close()
-			lastErr = fmt.Errorf("status %d (transient — retried once)", resp.StatusCode)
+			lastErr = fmt.Errorf("status %d (transient - retried once)", resp.StatusCode)
 			continue
 		}
 		return resp, nil

@@ -8,7 +8,7 @@ import (
 )
 
 // TokenBucket is a shared rate limiter. Every HTTP request acquires one
-// token before it leaves — this is what keeps scans slow and polite.
+// token before it leaves - this is what keeps scans slow and polite.
 type TokenBucket struct {
 	mu     sync.Mutex
 	rate   float64 // tokens per second

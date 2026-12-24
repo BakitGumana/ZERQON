@@ -62,7 +62,7 @@ func TestCVENonVulnerableVersionStaysInfo(t *testing.T) {
 }
 
 // TestSessionReLogin: when the session expires mid-scan (403 on the first
-// protected request), the client re-logins ONCE and retries — the request
+// protected request), the client re-logins ONCE and retries - the request
 // then succeeds. This is the false-negative killer for authenticated scans.
 func TestSessionReLogin(t *testing.T) {
 	var logins int32

@@ -1,7 +1,7 @@
 package tools
 
 // The Ghidra sidecar tools (governance E): native binary analysis against a
-// headless Ghidra REST service. Opt-in infrastructure — when
+// headless Ghidra REST service. Opt-in infrastructure - when
 // ZERQON_GHIDRA_URL is unset (or the service is down) every tool refuses
 // with "not configured", never a fabricated decompilation. Binaries are
 // ANALYZED, never executed; the sidecar contract is documented in
@@ -186,7 +186,7 @@ func (GhidraAnalyze) Run(ctx context.Context, env *Env, raw json.RawMessage) (*R
 		return &Result{Summary: "ghidra_analyze: submit failed", Output: []byte(err.Error())}, nil
 	}
 	return &Result{Summary: fmt.Sprintf("analysis job %v submitted", out["job_id"]),
-		Output: []byte(fmt.Sprintf("job_id: %v — poll ghidra_job", out["job_id"]))}, nil
+		Output: []byte(fmt.Sprintf("job_id: %v - poll ghidra_job", out["job_id"]))}, nil
 }
 
 type GhidraJob struct{}
@@ -223,7 +223,7 @@ func (GhidraJob) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Resul
 		msg = fmt.Sprintf("%s (%d%%)", st.State, st.Progress)
 	}
 	if st.Error != "" {
-		msg += " — " + st.Error
+		msg += " - " + st.Error
 	}
 	return &Result{Summary: "ghidra_job: " + msg, Output: []byte(msg)}, nil
 }
@@ -270,7 +270,7 @@ type GhidraDecompile struct{}
 func (GhidraDecompile) Name() string { return "ghidra_decompile" }
 func (GhidraDecompile) Risk() Risk   { return RiskRead }
 func (GhidraDecompile) Summary() string {
-	return "decompile one function by name or address (read selectively — survey first)"
+	return "decompile one function by name or address (read selectively - survey first)"
 }
 func (GhidraDecompile) Describe() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"target":{"type":"string","description":"function name or address"}},"required":["target"]}`)

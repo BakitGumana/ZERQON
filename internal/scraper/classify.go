@@ -8,7 +8,7 @@ import (
 )
 
 // classifyPage labels a fetched response honestly (methodology Step 2: a
-// 200 with a tiny body is not success — it is a shell or a WAF page, and
+// 200 with a tiny body is not success - it is a shell or a WAF page, and
 // mislabeling it produces the "the site is empty" garbage dump).
 //
 // Order matters: status codes first, then content type, then body shape.
@@ -104,7 +104,7 @@ func sameHostURL(base *url.URL, ref string) *url.URL {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil
 	}
-	// host:port is the boundary — a dev site on :8443 is a different
+	// host:port is the boundary - a dev site on :8443 is a different
 	// origin from the same host on :80, and mixing them breaks auth.
 	if u.Host != base.Host {
 		return nil
@@ -113,7 +113,7 @@ func sameHostURL(base *url.URL, ref string) *url.URL {
 	// hand-written links advertise http:// on an https:// target (and the
 	// reverse): same host with the other default port is a DIFFERENT
 	// origin (80 vs 443), and fetching it against a 443-only server burns
-	// a full request timeout per URL — the run looks hung for nothing.
+	// a full request timeout per URL - the run looks hung for nothing.
 	// Rewrite to the origin that demonstrably works.
 	u.Scheme = base.Scheme
 	u.Fragment = ""

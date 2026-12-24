@@ -31,13 +31,13 @@ You see the operator's objective (if given), the scan's findings, the queued
 frontier, recent probes and their responses. Propose exactly ONE request that
 would teach the operator the most. Prefer breadth over depth: cover paths,
 parameters and behaviors the deterministic modules have not touched. When a
-response reveals promising new paths, add up to 3 follow_ups — they are queued
+response reveals promising new paths, add up to 3 follow_ups - they are queued
 for later, not probed now. You cannot send anything yourself: a dispatcher
 validates your proposal and skips anything it refuses (logged, never repeated).
 Never include credentials.
 `
 	if allowWrites {
-		return base + `This run is WRITE-ENABLED: you may propose POST/PUT/PATCH/DELETE — SPARINGLY,
+		return base + `This run is WRITE-ENABLED: you may propose POST/PUT/PATCH/DELETE - SPARINGLY,
 and only where the evidence strongly suggests a state-changing test is worth its
 side effect (e.g. confirming a stored-XSS write or an access-control gap). Prefer
 GET whenever it answers the question. Every write lands in the transcript with
@@ -45,7 +45,7 @@ your stated why.
 ` + probeFields()
 	}
 	return base + `This run is GET-ONLY: never suggest attacks that change state. Read paths, parameters,
-headers and pagination — nothing else.
+headers and pagination - nothing else.
 ` + probeFields()
 }
 
@@ -154,7 +154,7 @@ func (a *Agent) agentCaseFile(scanID string, recent []probeRecord, objective str
 		b.WriteString(`],`)
 	}
 	if a.oobCanary != "" {
-		// v3 C5: the run's OOB canary — the model may embed it in any
+		// v3 C5: the run's OOB canary - the model may embed it in any
 		// parameter to detect out-of-band fetches (SSRF, blind callbacks)
 		hint := "embed this canary in any parameter or URL; if the target fetches it, the callback is detected and confirmed immediately"
 		if a.oobDomain != "" {

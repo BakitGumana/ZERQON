@@ -1,6 +1,6 @@
 package web
 
-// Session 6: the WORKSPACE-level bounty — one submission covering the
+// Session 6: the WORKSPACE-level bounty - one submission covering the
 // latest completed scan per distinct target, workspace notes, and the
 // asset context leading.
 
@@ -66,7 +66,7 @@ func seedTwoTargets(t *testing.T, apiURL string, st interface {
 			Remediation: "enforce authorization server-side",
 		}
 	}
-	if err := st.AddFinding(mustFinding("wf1", "wst-fresh", "SQL injection — /students", "injection", core.SevCritical)); err != nil {
+	if err := st.AddFinding(mustFinding("wf1", "wst-fresh", "SQL injection - /students", "injection", core.SevCritical)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.AddFinding(mustFinding("wf2", "wst-other", "Anonymous admin access", "auth_matrix", core.SevHigh)); err != nil {
@@ -91,13 +91,13 @@ func TestWorkspaceBountyComposition(t *testing.T) {
 	}
 	body := readAll(t, rr)
 	if rr.StatusCode != 200 {
-		t.Fatalf("preview: %d — %s", rr.StatusCode, body)
+		t.Fatalf("preview: %d - %s", rr.StatusCode, body)
 	}
 	for _, want := range []string{
-		"# Vulnerability submission — Acme program (2 targets)",
+		"# Vulnerability submission - Acme program (2 targets)",
 		"The program holds:** 40,000 student PII records",
 		"https://lms.example", "https://api.example",
-		"SQL injection — /students", // lead target's chain/findings path
+		"SQL injection - /students", // lead target's chain/findings path
 		"Anonymous admin access",
 		"## Suggested severity", "**critical**",
 		"verified manually with the program owner", // workspace note
@@ -108,7 +108,7 @@ func TestWorkspaceBountyComposition(t *testing.T) {
 		}
 	}
 	// the stale scan must not be the data source: its mode was "safe",
-	// the fresh one "active" — the summary line must show active for lms
+	// the fresh one "active" - the summary line must show active for lms
 	if !strings.Contains(body, "https://lms.example** (active mode") {
 		t.Errorf("stale scan used instead of the latest completed scan:\n%s", body)
 	}

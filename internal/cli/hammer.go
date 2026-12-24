@@ -1,7 +1,7 @@
 package cli
 
 // zerqon hammer (v4.5 W5): the ffuf-fidelity CLI for the HAMMER engine.
-// Operator-driven content discovery — the operator owns the throttle
+// Operator-driven content discovery - the operator owns the throttle
 // (-t 40, -rate 0 unlimited by default, exactly like ffuf). Results are
 // records; promotion to a finding happens in the console per result.
 
@@ -73,7 +73,7 @@ func runHammerLists() error {
 	seeded := hammer.SeedDefaults()
 	dir := hammer.WordlistDir()
 	fmt.Printf("wordlist drop folder: %s\n", dir)
-	fmt.Println("drop any .txt file here (one word per line, # comments) —")
+	fmt.Println("drop any .txt file here (one word per line, # comments) -")
 	fmt.Println("it appears in the console and works with: zerqon hammer -w name.txt")
 	if len(seeded) > 0 {
 		fmt.Printf("\nseeded %d starter list(s) on this run:\n", len(seeded))
@@ -101,7 +101,7 @@ var hammerCmd = &cobra.Command{
 	Use:   "hammer -u https://target/FUZZ -w words.txt",
 	Short: "ffuf-style content discovery (HAMMER engine): operator-driven fuzzing",
 	Long: `Fuzz a target through the HAMMER engine. FUZZ (or a custom keyword bound
-with -w file:KEYWORD) marks the injection point — it can appear anywhere in
+with -w file:KEYWORD) marks the injection point - it can appear anywhere in
 the URL, headers, body, or a raw -request file.
 
 Defaults match ffuf: 40 threads, unlimited rate, redirects off, all
@@ -115,7 +115,7 @@ as the double-dash form (--mc, --ac, --of).`,
 }
 
 func runHammer(cmd *cobra.Command, _ []string) error {
-	// --lists: discovery — seed starters, print the drop folder, exit
+	// --lists: discovery - seed starters, print the drop folder, exit
 	if hammerOpts.lists {
 		return runHammerLists()
 	}
@@ -123,7 +123,7 @@ func runHammer(cmd *cobra.Command, _ []string) error {
 	_ = hammer.SeedDefaults()
 
 	// --all-lists: one run over every drop-folder list, merged and deduped
-	// by the engine (same keyword FUZZ). Not N parallel jobs — that would
+	// by the engine (same keyword FUZZ). Not N parallel jobs - that would
 	// silently multiply the operator's thread count.
 	specs := hammerOpts.wordlists
 	if hammerOpts.allLists {
@@ -308,7 +308,7 @@ func runHammer(cmd *cobra.Command, _ []string) error {
 	if eng.Stopped() {
 		fmt.Println("stopped by a stop condition (-sa/-sf/-se)")
 	} else if ctx.Err() != nil {
-		fmt.Println("interrupted — partial results kept")
+		fmt.Println("interrupted - partial results kept")
 	}
 	_, _, m, e := eng.Progress()
 	fmt.Printf("\n%d matched / %d requests in %s (%d errors)\n", m, done(eng), elapsed, e)
@@ -333,7 +333,7 @@ func runHammer(cmd *cobra.Command, _ []string) error {
 
 // parseWordlistSpec splits "path:KEYWORD". Windows paths carry colons, so
 // the last colon wins only when the tail looks like a keyword (no
-// separators) — "C:\lists\words.txt" stays a plain path.
+// separators) - "C:\lists\words.txt" stays a plain path.
 func parseWordlistSpec(spec string) (string, string) {
 	if i := strings.LastIndex(spec, ":"); i > 0 {
 		tail := spec[i+1:]
@@ -405,7 +405,7 @@ func writeHammerExport(path, format string, job *hammer.Job, matched []hammer.Re
 				r.Position, csvEscape(r.URL), r.Status, r.Size, r.Words, r.Lines, r.TimeMS))
 		}
 	case "md":
-		b.WriteString(fmt.Sprintf("# HAMMER — %s\n\n| status | size | words | lines | ms | url |\n|---|---|---|---|---|---|\n", job.Template.URL))
+		b.WriteString(fmt.Sprintf("# HAMMER - %s\n\n| status | size | words | lines | ms | url |\n|---|---|---|---|---|---|\n", job.Template.URL))
 		for _, r := range matched {
 			b.WriteString(fmt.Sprintf("| %d | %d | %d | %d | %d | %s |\n",
 				r.Status, r.Size, r.Words, r.Lines, r.TimeMS, r.URL))

@@ -1,7 +1,7 @@
 package sandbox
 
 // Docker backend: one disposable container per execution via the docker
-// CLI. No daemon SDK — the CLI is the stable surface across Docker Desktop,
+// CLI. No daemon SDK - the CLI is the stable surface across Docker Desktop,
 // Engine and Podman's compatibility shim.
 
 import (
@@ -131,7 +131,7 @@ func (d *Docker) Exec(ctx context.Context, spec *Spec) (*Result, error) {
 		return res, nil
 	}
 	// Non-exit failure (start error) or ctx done: the CLI died without
-	// necessarily stopping the container. Remove it by name — a timed-out
+	// necessarily stopping the container. Remove it by name - a timed-out
 	// or failed exec must never leave a running orphan behind (validate
 	// caps the timeout at 30m, so nothing legitimately outlives this).
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -153,7 +153,7 @@ func (d *Docker) remove(ctx context.Context, id string) error {
 // SweepStale removes exec containers left behind by crashed runs: anything
 // carrying the exec name prefix that has EXITED (daemon-restart stragglers
 // --rm never collected) or that has been running longer than olderThan (no
-// exec legitimately outlives the 30m ceiling — a container that has means
+// exec legitimately outlives the 30m ceiling - a container that has means
 // its owning panel died mid-run). Best effort; returns removed IDs.
 func (d *Docker) SweepStale(ctx context.Context, olderThan time.Duration) []string {
 	out, err := exec.CommandContext(ctx, d.bin(), "ps", "-a",
@@ -208,7 +208,7 @@ func (d *Docker) runArgs(spec *Spec, image string) []string {
 		args = append(args, "--network", "none")
 	case NetAllowlist:
 		// Enforced egress (A2): the worker rides the task's INTERNAL docker
-		// network — no gateway, no DNS to the outside — and reaches the
+		// network - no gateway, no DNS to the outside - and reaches the
 		// outside world only through the proxy sidecar, which enforces the
 		// allowlist + never-list + DNS pinning and writes the audit file.
 		// A tool that ignores HTTP_PROXY still has no route out.

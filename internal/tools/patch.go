@@ -1,14 +1,14 @@
 package tools
 
 // The patch tool (roadmap phase 5): applies a unified diff to files in the
-// task directory, with backups. This is the auto-fix leg — the model reads
+// task directory, with backups. This is the auto-fix leg - the model reads
 // source with `files`, writes a patch, and `patch` applies it deterministically
 // (never itself: the model narrating "I fixed it" is not a fix).
 //
 // Design:
 //   - confinement like files: every target path resolves under the task dir;
 //   - a .bak backup is written before the first modification of each file;
-//   - hunks apply strictly — context must match at the stated position or
+//   - hunks apply strictly - context must match at the stated position or
 //     within a small search window, else the WHOLE patch for that file fails
 //     honestly (a silently mis-applied hunk is worse than a refusal);
 //   - new files (--- /dev/null) are created; deletions (+ +++) remove.
@@ -31,7 +31,7 @@ func (p *Patch) Name() string { return "patch" }
 func (p *Patch) Risk() Risk   { return RiskWrite }
 
 func (p *Patch) Summary() string {
-	return "apply a unified diff to files in the task directory (backups written as <file>.bak) — this changes source code"
+	return "apply a unified diff to files in the task directory (backups written as <file>.bak) - this changes source code"
 }
 
 func (p *Patch) Describe() json.RawMessage {
@@ -331,7 +331,7 @@ func applyHunks(content []string, hunks []hunk) ([]string, error) {
 		if len(expected) == 0 {
 			// Pure-addition hunk (new file, or an insertion with no
 			// context): place at the stated position. Insertion hunks
-			// without context are ambiguous by nature — the patch tool
+			// without context are ambiguous by nature - the patch tool
 			// documents that context lines make placement reliable.
 			at := h.oldStart
 			if at < cur {
@@ -385,7 +385,7 @@ func stripMarker(l string) string {
 }
 
 // hunkOldLines: context + '-' lines (what the file should contain now).
-// Every line's FIRST character is the diff marker — strip it for both
+// Every line's FIRST character is the diff marker - strip it for both
 // markers (' ' for context, '-' for removals) or context never matches.
 func hunkOldLines(h hunk) []string {
 	var out []string
@@ -425,7 +425,7 @@ func matchAt(content []string, i int, expected []string) bool {
 
 // splitLines keeps every line (no trailing-newline normalization loss:
 // a file that ended without \n round-trips because Join re-adds only
-// between lines — the last line stays as-is).
+// between lines - the last line stays as-is).
 func splitLines(s string) []string {
 	if s == "" {
 		return []string{}

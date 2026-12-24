@@ -3,8 +3,8 @@ package agent
 // Signal engine (v3 C4): the agent's baseline-diff memory. Every endpoint
 // the run touches gets a baseline on first sight; later probes of the same
 // path (different params, different session, different body) diff against
-// it. A raised signal becomes a suspected finding IMMEDIATELY — with
-// evidence attached and follow-up candidates queued — instead of waiting
+// it. A raised signal becomes a suspected finding IMMEDIATELY - with
+// evidence attached and follow-up candidates queued - instead of waiting
 // for the end-of-run summary. Signals are advisory: suspected grade,
 // confidence 0.3, never verdicts (anti-creep guard #2).
 
@@ -59,7 +59,7 @@ type baseline struct {
 
 // signalTracker keeps per-path baselines plus the run's timing EMA.
 // Baselines key on METHOD|host|path: query variations of one endpoint diff
-// against the same baseline — exactly how param-level behavior shifts
+// against the same baseline - exactly how param-level behavior shifts
 // surface. In-memory per run; cheap to rebuild after a resume.
 type signalTracker struct {
 	mu        sync.Mutex
@@ -96,7 +96,7 @@ func pathOf(rawURL string) string {
 	return p
 }
 
-// bodyHash is the response clustering identity — N identical responses
+// bodyHash is the response clustering identity - N identical responses
 // collapse to one entry in the model's context window.
 func bodyHash(body string) string {
 	h := sha256.Sum256([]byte(body))
@@ -121,8 +121,8 @@ var sigPatterns = []struct {
 	{regexp.MustCompile(`(?i)system\.web\.httpexception|at System\.`), ".NET exception"},
 }
 
-// requestMarkers pulls the distinctive values a request carried — query
-// param values of length ≥ 4 — for the reflection check.
+// requestMarkers pulls the distinctive values a request carried - query
+// param values of length ≥ 4 - for the reflection check.
 func requestMarkers(rawURL string) []string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -245,11 +245,11 @@ func signalSeverity(kind string) core.Severity {
 }
 
 // reInt extracts the first integer in a param value ("1'", "007", "12/x"
-// all yield a number) — the sibling-value probe walks it forward.
+// all yield a number) - the sibling-value probe walks it forward.
 var reInt = regexp.MustCompile(`\d+`)
 
 // signalFollowUps derives the depth+1 candidates a signal earns: the next
-// value of any param carrying a number (the value is replaced wholesale —
+// value of any param carrying a number (the value is replaced wholesale -
 // id=1' walks to id=2, not id=1”), and the param-less path. The
 // frontier's own caps (depth, branch budget, tried set) bound these.
 func signalFollowUps(rawURL string) []Candidate {
@@ -308,7 +308,7 @@ func (a *Agent) signalFinding(scanID string, spec *probeSpec, sig Signal, pr pro
 	path := pathOf(spec.URL)
 	title := truncate("[AI agent] "+sig.Kind+" on "+path, 160)
 	sev := signalSeverity(sig.Kind)
-	desc := truncate(sig.Detail+" — raised while the agent probed "+spec.URL, 300)
+	desc := truncate(sig.Detail+" - raised while the agent probed "+spec.URL, 300)
 	return &core.Finding{
 		ID:          uuid.NewString(),
 		ScanID:      scanID,
@@ -361,7 +361,7 @@ func shellQuote(s string) string {
 
 // handleOOB polls the run's canary after a probe: callbacks that arrived
 // since the last poll attribute to this probe (delayed callbacks attribute
-// to the latest — the best available approximation) and raise an immediate
+// to the latest - the best available approximation) and raise an immediate
 // finding at confidence 0.8. One oob finding per path per run.
 func (a *Agent) handleOOB(opts Options, step int, spec *probeSpec, res *Result) {
 	if opts.OOB == nil || a.oobCanary == "" {
@@ -386,7 +386,7 @@ func (a *Agent) handleOOB(opts Options, step int, spec *probeSpec, res *Result) 
 		Confidence:  0.8,
 		Asset:       truncate(spec.URL, 200),
 		Module:      "ai_agent",
-		Description: truncate(detail+" — the target fetched the agent's canary while it probed "+spec.URL+". Strong lead for SSRF or blind injection; confirm the vector by hand.", 300),
+		Description: truncate(detail+" - the target fetched the agent's canary while it probed "+spec.URL+". Strong lead for SSRF or blind injection; confirm the vector by hand.", 300),
 		Remediation: "Reproduce in the Repeater with the same canary; identify which parameter caused the target to call out.",
 		Tags:        []string{"ai-agent", "oob", "signal", "unverified"},
 		Fingerprint: agentFingerprint("oob-callback|"+path, spec.URL),
@@ -415,7 +415,7 @@ func (a *Agent) handleOOB(opts Options, step int, spec *probeSpec, res *Result) 
 	if err := a.store.AddFinding(f); err == nil {
 		res.Discoveries++
 		a.found = append(a.found, discoveryRec{url: spec.URL, title: f.Title})
-		findLine := f.Title + " — " + detail
+		findLine := f.Title + " - " + detail
 		_ = a.store.AddAgentLogKind(opts.ScanID, EventFind, step, spec.Method, spec.URL, findLine, 0, "", "")
 		a.emit(opts.Emitter, "scan", opts.ScanID, EventFind, findLine, spec.URL, step, 0)
 	}

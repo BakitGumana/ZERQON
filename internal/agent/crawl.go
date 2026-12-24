@@ -1,7 +1,7 @@
 package agent
 
 // Crawl mode (phase 6a-2): the model directs the SCRAPER. Read-only by
-// contract — every fetch is a GET through the same extract/classify pipeline
+// contract - every fetch is a GET through the same extract/classify pipeline
 // the deterministic crawl uses, so picked pages land as first-class scrape
 // digests. Same invariants as probe mode: target host only, caps, refusal
 // logging, three-strike stop, Stop button.
@@ -24,10 +24,10 @@ const CrawlSystemPrompt = `You direct a read-only website crawl for ZERQON, an a
 The operator owns the target. You see digests of pages already fetched (title, kind,
 headings, links) and your recent fetches. Pick the ONE same-host page that would make
 the dump most useful: unread sections, admin-looking paths, API hints, pagination.
-Never re-propose a page that is already fetched — those are skipped and counted
+Never re-propose a page that is already fetched - those are skipped and counted
 against you.
 
-GET only — you cannot submit forms or change state, and a dispatcher skips anything
+GET only - you cannot submit forms or change state, and a dispatcher skips anything
 it refuses (logged, never repeated).
 
 Return exactly one JSON object:
@@ -117,7 +117,7 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 	fetchCount := 0
 	var recent []probeRecord
 
-	// v4 W1.1: quarantine parity with the scan agent (H-50/H-57/H-61) —
+	// v4 W1.1: quarantine parity with the scan agent (H-50/H-57/H-61) -
 	// the live-log bug: the "already fetched" branch never parked, so the
 	// model thrashed on one URL for the entire run. The run seed doubles
 	// as the injection canary and the recorded reproducibility seed.
@@ -185,7 +185,7 @@ func (a *Agent) RunCrawl(ctx context.Context, opts CrawlOptions) (*CrawlResult, 
 		a.emit(opts.Emitter, "crawl", opts.ScrapeID, EventThink, why, url, step, 0)
 
 		// dispatcher: scope + crawl-specific rules (no refetch). Skips are
-		// logged and fed back — they strike, but never read as refusals.
+		// logged and fed back - they strike, but never read as refusals.
 		spec := &probeSpec{URL: url, Why: why}
 		if verr := a.dispatchChecks(spec); verr != nil {
 			_ = a.store.AddAgentCrawlLogKind(opts.ScrapeID, EventSkip, step, url, why, 0, "", "skipped: "+verr.Error())

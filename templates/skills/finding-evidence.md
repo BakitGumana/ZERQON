@@ -5,16 +5,16 @@ tags: [evidence, proof, quote, bind, poe, retest, report, verified]
 
 # Evidence discipline
 
-A finding without bound proof stays suspected forever — the program decides
+A finding without bound proof stays suspected forever - the program decides
 verdicts, and it only upgrades what you prove. This is the workflow.
 
 ## The chain, in order
 
-1. **Capture**: every probe goes through a tool that records — `http`,
+1. **Capture**: every probe goes through a tool that records - `http`,
    `proxy`, `traffic_replay`. Never write a finding from memory or from
    another tool's stdout summary; you need the recorded exchange.
 2. **Bind**: `bind_finding_traffic` with the finding's id, the exchange's
-   traffic id, and a VERBATIM quote from the response — a line the response
+   traffic id, and a VERBATIM quote from the response - a line the response
    body actually contains (the checker decodes gzip/deflate, then matches
    your quote after whitespace normalization). Wrong quote = stored
    unverified.
@@ -27,7 +27,7 @@ verdicts, and it only upgrades what you prove. This is the workflow.
 
 ## What NOT to do
 
-- Never edit a verdict, severity floor, or another worker's finding — the
+- Never edit a verdict, severity floor, or another worker's finding - the
   program owns them. Your levers are the evidence rows and the report text.
 - Never claim "confirmed" because a scanner said so (nuclei, httpx). Scan
   output is a LEAD: reproduce it yourself, then bind your own exchange.
@@ -44,6 +44,6 @@ matters (impact in one sentence), and what would make it false.
 
 Findings get re-run later (`zerqon retest`, the console button, the retest
 MCP tool): the bound request is re-sent and the bound quote is re-checked
-against the FRESH response. Keep that in mind when you choose the quote —
+against the FRESH response. Keep that in mind when you choose the quote -
 it must be stable enough to re-appear on reproduction (a marker string,
 not a session-bound token).

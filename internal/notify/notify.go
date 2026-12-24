@@ -1,5 +1,5 @@
 // Package notify posts scan-completion summaries to a webhook: generic
-// JSON, Discord, or Slack payload shapes. Delivery is best-effort — a
+// JSON, Discord, or Slack payload shapes. Delivery is best-effort - a
 // notification failure is logged by the caller, never fatal to the scan.
 package notify
 
@@ -24,10 +24,10 @@ type Summary struct {
 // Message renders the human one-liner for chat payloads.
 func (s Summary) Message() string {
 	if s.Counts["critical"] > 0 {
-		return fmt.Sprintf("ZERQON: scan of %s finished (%s) — %d CRITICAL finding(s), risk %d/100",
+		return fmt.Sprintf("ZERQON: scan of %s finished (%s) - %d CRITICAL finding(s), risk %d/100",
 			s.Target, s.Status, s.Counts["critical"], s.Risk)
 	}
-	return fmt.Sprintf("ZERQON: scan of %s finished (%s) — %d findings, risk %d/100",
+	return fmt.Sprintf("ZERQON: scan of %s finished (%s) - %d findings, risk %d/100",
 		s.Target, s.Status, len(s.Counts), s.Risk)
 }
 
@@ -62,9 +62,9 @@ func FireNote(webhook, kind, title, text string) error {
 	var err error
 	switch kind {
 	case "discord":
-		payload, err = json.Marshal(map[string]string{"content": title + " — " + text})
+		payload, err = json.Marshal(map[string]string{"content": title + " - " + text})
 	case "slack":
-		payload, err = json.Marshal(map[string]string{"text": title + " — " + text})
+		payload, err = json.Marshal(map[string]string{"text": title + " - " + text})
 	default:
 		payload, err = json.Marshal(map[string]string{"event": "agent_finding", "title": title, "detail": text})
 	}

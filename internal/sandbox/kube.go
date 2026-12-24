@@ -1,7 +1,7 @@
 package sandbox
 
 // Kubernetes backend: one disposable Job per execution via kubectl. The
-// parity contract is the same as docker — ephemeral pod, non-root, sealed
+// parity contract is the same as docker - ephemeral pod, non-root, sealed
 // env, no direct egress outside the task's network policy.
 
 import (

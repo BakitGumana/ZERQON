@@ -2,7 +2,7 @@ package storage
 
 // LLM profile registry (gap-closure G2.1): named provider endpoints the v2
 // engine calls through internal/llmpool. Rows live in engine.llm_profiles
-// (migration 0001); the API key never touches the table — it is sealed via
+// (migration 0001); the API key never touches the table - it is sealed via
 // the injected KeySealer (auth.SecretsStore in production, AES-256-GCM) and
 // only a masked hint is kept in the metadata JSONB. Priority, rate limit and
 // the active star ride in metadata too, so 0001's schema needs no changes.

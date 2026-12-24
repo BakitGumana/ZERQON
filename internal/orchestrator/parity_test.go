@@ -373,7 +373,7 @@ func TestFindingRequiresBoundEvidenceAndQuote(t *testing.T) {
 		}
 	}
 	if verified != 1 || suspected != 1 {
-		t.Fatalf("verified=%d suspected=%d — the quote gate failed", verified, suspected)
+		t.Fatalf("verified=%d suspected=%d - the quote gate failed", verified, suspected)
 	}
 }
 

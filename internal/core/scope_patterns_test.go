@@ -46,7 +46,7 @@ func TestScopePatternsSubdomainsToggle(t *testing.T) {
 }
 
 func TestScopePatternsDenyOnly(t *testing.T) {
-	// no allow entries: everything is allowed minus denies — even the
+	// no allow entries: everything is allowed minus denies - even the
 	// seed-host concept is absent from a pattern scope
 	s, err := NewScopeFromPatterns(nil, []string{"/billing/charge"}, false, true)
 	if err != nil {

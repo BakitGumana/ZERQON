@@ -1,7 +1,7 @@
 package scraper
 
 // The reconn methodology (G5 scraper v2): the parts the bundle/API walk did
-// not cover — head intelligence, stack config probes, count-first sizing, a
+// not cover - head intelligence, stack config probes, count-first sizing, a
 // paginated dump of openly readable collections, and exposure findings.
 //
 // Ceiling unchanged: GET-only. Write probes remain Repeater plans.
@@ -57,7 +57,7 @@ func verdict(code int, ctype, word string) string {
 
 var (
 	// apiPrefixRe: same-origin API prefixes named in the page head or
-	// inline state — analytics beacons are the classic leak
+	// inline state - analytics beacons are the classic leak
 	// (/api/app-logs/{appId}/... names the live /api/ mount). No quote
 	// anchor: the beacon rides template literals and concatenations too.
 	apiPrefixRe = regexp.MustCompile(`/api/[A-Za-z0-9_\-./]{2,60}`)
@@ -142,7 +142,7 @@ func (r *Run) resolveAppID() string {
 }
 
 // stageConfig probes the detected stack's configuration endpoint (the
-// grammar's config oracle): for base44 that is public-settings by app id —
+// grammar's config oracle): for base44 that is public-settings by app id -
 // one request that announces whether the whole dataset is readable without
 // login.
 func (r *Run) stageConfig(fingerprint, appID string) {
@@ -467,7 +467,7 @@ const maxSecretFindings = 20
 
 // raiseSecretFindings turns mined bundle secrets and client config leaks into
 // first-class findings. Before this, a key found by the scrape chain lived on
-// the bundle record and never reached the evidence panel — the exact blind
+// the bundle record and never reached the evidence panel - the exact blind
 // spot that made a planted key look "not found".
 func (r *Run) raiseSecretFindings() {
 	if r.store == nil {
@@ -491,7 +491,7 @@ func (r *Run) raiseSecretFindings() {
 		f := &core.Finding{
 			ID:         uuid.NewString(),
 			ScanID:     r.findingScanID,
-			Title:      truncate(fmt.Sprintf("%s exposed in client asset — %s", note, truncate(source, 90)), 160),
+			Title:      truncate(fmt.Sprintf("%s exposed in client asset - %s", note, truncate(source, 90)), 160),
 			Severity:   sev,
 			Verdict:    core.VerdictVulnerable,
 			Confidence: 0.95,

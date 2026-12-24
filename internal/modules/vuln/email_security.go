@@ -12,7 +12,7 @@ import (
 )
 
 // EmailSecurity checks the domain's email spoofing protections via DNS:
-// SPF, DMARC, DKIM presence and MX records. DNS-only — no HTTP requests.
+// SPF, DMARC, DKIM presence and MX records. DNS-only - no HTTP requests.
 type EmailSecurity struct {
 	// LookupTXT / LookupMX are overridable for tests.
 	LookupTXT func(host string) ([]string, error)
@@ -64,7 +64,7 @@ func (m EmailSecurity) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 	if !spf {
 		if err := mc.AddFinding(ctx, &core.Candidate{
-			Title:    fmt.Sprintf("No SPF record — %s can be spoofed in email", domain),
+			Title:    fmt.Sprintf("No SPF record - %s can be spoofed in email", domain),
 			Severity: core.SevLow,
 			Asset:    domain, Kind: "email-security:spf",
 			Description: fmt.Sprintf("%s publishes no SPF (v=spf1) TXT record, so any mail server can send email claiming to come from @%s. Phishing against your users becomes trivial.", domain, domain),
@@ -88,10 +88,10 @@ func (m EmailSecurity) Run(ctx context.Context, mc *core.ModuleContext) error {
 	}
 	if !dmarc {
 		if err := mc.AddFinding(ctx, &core.Candidate{
-			Title:    fmt.Sprintf("No DMARC policy — %s", domain),
+			Title:    fmt.Sprintf("No DMARC policy - %s", domain),
 			Severity: core.SevLow,
 			Asset:    domain, Kind: "email-security:dmarc",
-			Description: fmt.Sprintf("%s publishes no DMARC record, so receivers get no instruction on rejecting spoofed mail from the domain — even with SPF in place.", domain),
+			Description: fmt.Sprintf("%s publishes no DMARC record, so receivers get no instruction on rejecting spoofed mail from the domain - even with SPF in place.", domain),
 			Remediation: "Publish a DMARC record (_dmarc TXT, v=DMARC1) starting at p=none with reports, then tighten to p=quarantine/reject.",
 			Prior:       0.9, Deterministic: true,
 		}); err != nil {
@@ -99,7 +99,7 @@ func (m EmailSecurity) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 	} else if strings.Contains(policy, "p=none") {
 		if err := mc.AddFinding(ctx, &core.Candidate{
-			Title:    fmt.Sprintf("DMARC policy is p=none (monitoring only) — %s", domain),
+			Title:    fmt.Sprintf("DMARC policy is p=none (monitoring only) - %s", domain),
 			Severity: core.SevInfo,
 			Asset:    domain, Kind: "email-security:dmarc-none",
 			Description: fmt.Sprintf("%s publishes DMARC with p=none, which reports spoofing but never blocks it. Spoofed mail is still delivered.", domain),

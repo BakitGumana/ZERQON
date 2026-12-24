@@ -89,7 +89,7 @@ func crtshSubs(ctx context.Context, mc *core.ModuleContext, host string) ([]stri
 	if !mc.CanRequest(ctx) {
 		return nil, fmt.Errorf("budget")
 	}
-	// osintGet retries 5xx/429/timeouts once — crt.sh wildcard queries
+	// osintGet retries 5xx/429/timeouts once - crt.sh wildcard queries
 	// routinely take 15s+ and shed load with 502/503
 	resp, err := osintGet(ctx, "https://crt.sh/?q=%25."+host+"&output=json")
 	if err != nil {

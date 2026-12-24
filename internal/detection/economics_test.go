@@ -28,7 +28,7 @@ func TestClassifyTiers(t *testing.T) {
 
 // TestChainImpactLeadPinsAssetValue (Session 3b): with a workspace asset
 // context, the chain narrative must OPEN with the asset-value-weighted
-// impact statement — "this IDOR exposes 40,000 student PII records" leads,
+// impact statement - "this IDOR exposes 40,000 student PII records" leads,
 // not "medium severity".
 func TestChainImpactLeadPinsAssetValue(t *testing.T) {
 	in := ChainInput{
@@ -109,10 +109,10 @@ func TestChainKillChainStages(t *testing.T) {
 	}
 }
 
-// stageField extracts the stage word from a "kill-chain stage: X — help" line.
+// stageField extracts the stage word from a "kill-chain stage: X - help" line.
 func stageField(line string) string {
 	rest := strings.TrimPrefix(line, "kill-chain stage: ")
-	if i := strings.Index(rest, " —"); i >= 0 {
+	if i := strings.Index(rest, " -"); i >= 0 {
 		return rest[:i]
 	}
 	return rest

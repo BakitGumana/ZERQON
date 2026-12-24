@@ -2,12 +2,12 @@ package tools
 
 // Session credentials (roadmap: authed exploitation). The operator's own
 // session for their own target, supplied per run, held in the Env (memory
-// only) — never persisted, never exported, and never auto-injected into
+// only) - never persisted, never exported, and never auto-injected into
 // command-shaped argv (secrets must not ride the trace as argv; CLI-tool
 // auth like sqlmap's --cookie stays the model's explicit, visible choice).
 //
 // Injection rule: session headers FILL IN but never OVERRIDE an explicit
-// header the call already carries — that is what makes A/B role diffing
+// header the call already carries - that is what makes A/B role diffing
 // work (the model sets Cookie explicitly and the session stays out of the
 // way).
 
@@ -17,8 +17,8 @@ import (
 
 // SessionCreds is one run's authenticated view.
 type SessionCreds struct {
-	CookieA string            // raw Cookie header — primary role
-	CookieB string            // raw Cookie header — second role (A/B diffing)
+	CookieA string            // raw Cookie header - primary role
+	CookieB string            // raw Cookie header - second role (A/B diffing)
 	Bearer  string            // Authorization: Bearer
 	Headers map[string]string // extra headers (X-API-Key, …)
 }

@@ -1,8 +1,8 @@
 package policy
 
-// G1.1 tests: ConsoleApprovals against the pipeline. The money path — an ask
+// G1.1 tests: ConsoleApprovals against the pipeline. The money path - an ask
 // rule blocks a tool call until the console's operator decides, and the
-// decision attributes — is the invariant-6 approval leg.
+// decision attributes - is the invariant-6 approval leg.
 
 import (
 	"context"

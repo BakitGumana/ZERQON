@@ -1,6 +1,6 @@
 // Package egress is the task's network boundary: an HTTP(S) proxy that only
 // dials allowlisted hosts, resolves each host ONCE, and dials only the
-// addresses it resolved (DNS pinning — a rebinding answer cannot redirect
+// addresses it resolved (DNS pinning - a rebinding answer cannot redirect
 // the connection), and that refuses a never-list of internal/metadata
 // ranges REGARDLESS of the allowlist. cmd/zerqon-egress-proxy wraps it as a
 // service.
@@ -88,7 +88,7 @@ func (p *Proxy) AddAllowed(entry string) {
 	p.Allowlist = append(p.Allowlist, entry)
 }
 
-// RevokeAllowed removes an allowlist entry at runtime — walking back an
+// RevokeAllowed removes an allowlist entry at runtime - walking back an
 // operator approval that should not stand (a typo, a host that turned out
 // to be wrong mid-task). Only exact entries match; returns whether
 // anything was removed. A revoked host stops being dialable immediately
@@ -430,7 +430,7 @@ func (p *Proxy) DialPinned(ctx context.Context, network, addr string) (net.Conn,
 
 // ServeHTTP handles CONNECT (tunnel to allowed host:port) and absolute-form
 // plain HTTP, both through DialPinned. A direct request for /healthz (URL
-// without authority — i.e. TO the proxy, not THROUGH it) answers 200 so the
+// without authority - i.e. TO the proxy, not THROUGH it) answers 200 so the
 // manager can wait for readiness.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodConnect {

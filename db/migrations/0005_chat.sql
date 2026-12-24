@@ -5,7 +5,7 @@
 --
 -- workspace_id stays TEXT on purpose: chat sessions may reference a v1
 -- workspace (public.workspaces carries TEXT ids) and must survive a
--- workspace delete without cascading — the console renders the name only.
+-- workspace delete without cascading - the console renders the name only.
 
 CREATE TABLE IF NOT EXISTS engine.chat_sessions (
 	id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -37,7 +37,7 @@ var kindCWE = []struct {
 	{"subdomain-takeover", "CWE-350"},
 }
 
-// fallbackCWE returns a CWE id for the kind, or "" when unmapped — we never
+// fallbackCWE returns a CWE id for the kind, or "" when unmapped - we never
 // guess rather than mislabel.
 func fallbackCWE(kind string) string {
 	k := strings.ToLower(kind)

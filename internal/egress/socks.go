@@ -1,8 +1,8 @@
 package egress
 
 // The SOCKS5 leg (RFC 1928, no-auth CONNECT only). Tools that ignore
-// HTTP_PROXY — raw-socket scanners and anything that speaks its own
-// protocol — route through here instead, and land in exactly the same
+// HTTP_PROXY - raw-socket scanners and anything that speaks its own
+// protocol - route through here instead, and land in exactly the same
 // policy: allowlist, deny rules, never-list, DNS pinning, audit lines.
 
 import (
@@ -186,7 +186,7 @@ func (p *Proxy) socksHandshake(conn net.Conn) (host, port string, rep byte, err 
 	return addr, strconv.Itoa(int(portNum)), 0, nil
 }
 
-// socksReply writes one SOCKS5 reply (BND.ADDR/PORT are zeroes — the client
+// socksReply writes one SOCKS5 reply (BND.ADDR/PORT are zeroes - the client
 // learns nothing about the proxy's own addresses).
 func socksReply(conn net.Conn, rep byte) error {
 	_, err := conn.Write([]byte{socksVersion, rep, 0x00, 0x01, 0, 0, 0, 0, 0, 0})

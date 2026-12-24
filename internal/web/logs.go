@@ -3,7 +3,7 @@ package web
 // System log stream (gap-closure G2.2): a process-wide ring buffer teed off
 // the stdlib log output (everything in the codebase logs through log.Printf
 // with a "source: message" shape) plus an SSE endpoint the console's Logs
-// page tails. Process-level by design — the stream works even when
+// page tails. Process-level by design - the stream works even when
 // PostgreSQL is down, which is exactly when you want it.
 
 import (
@@ -92,7 +92,7 @@ func parseLogLine(line string) LogEntry {
 		}
 	}
 	// source = the prefix before the first colon (short, wordish only:
-	// letters, digits, hyphens and underscores — "guard", "worker-2", "logx")
+	// letters, digits, hyphens and underscores - "guard", "worker-2", "logx")
 	if i := strings.Index(e.Msg, ": "); i > 0 && i <= 16 {
 		src := e.Msg[:i]
 		if strings.IndexFunc(src, func(r rune) bool {

@@ -1,7 +1,7 @@
 package web
 
 // G0 tests: the Docker auto-start flow is fully scripted through the injected
-// cmdRunner — no Docker required. The call log records joined argv so tests
+// cmdRunner - no Docker required. The call log records joined argv so tests
 // assert the exact commands (never other containers, never deletes).
 
 import (
@@ -134,7 +134,7 @@ func TestPGAutorDockerMissing(t *testing.T) {
 func TestPGAutorStartsDesktopAndStoppedContainer(t *testing.T) {
 	// The fake counts calls itself (no goroutine, no shared bool): the first
 	// engine probe fails (daemon down), everything after the Desktop start
-	// succeeds — the same sequence the real flow produces.
+	// succeeds - the same sequence the real flow produces.
 	psCalls := 0
 	readyCalls := 0
 	var desktopPath string

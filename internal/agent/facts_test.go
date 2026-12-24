@@ -32,7 +32,7 @@ func TestAgentOpensWithTargetMemory(t *testing.T) {
 	}
 	// a previous run learned something
 	if err := st.UpsertFact(&storage.Fact{WorkspaceID: "ws-mem", Kind: storage.FactAuthWall,
-		Key: target.URL + "/admin", Value: "401 wall on /admin — needs the session cookie"}); err != nil {
+		Key: target.URL + "/admin", Value: "401 wall on /admin - needs the session cookie"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -83,7 +83,7 @@ func TestTriagePriorDemotesRepeatedFPKind(t *testing.T) {
 	}
 
 	// history: two earlier ai_agent findings on this workspace were both
-	// marked false positives — the operator has spoken
+	// marked false positives - the operator has spoken
 	for i, fp := range []string{"fp-hist-1", "fp-hist-2"} {
 		if err := st.AddFinding(&core.Finding{ID: fmt.Sprintf("f-hist-%d", i), ScanID: scanID,
 			Title: "old " + fp, Severity: core.SevLow, Verdict: core.VerdictSuspected,

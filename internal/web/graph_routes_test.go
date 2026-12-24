@@ -131,7 +131,7 @@ func TestGraphCoverageJoinDefaultsUntested(t *testing.T) {
 	srv, gs, _, _ := newV2Server(t)
 	taskID, _, assetID := seedGraphChain(t, gs)
 
-	// A second company asset has no ledger row — it must default to untested.
+	// A second company asset has no ledger row - it must default to untested.
 	if _, _, err := gs.Observe(context.Background(), taskID, "", "api.chain.test"); err != nil {
 		t.Fatal(err)
 	}

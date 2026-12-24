@@ -52,7 +52,7 @@ func (CacheDeception) Run(ctx context.Context, mc *core.ModuleContext) error {
 		cacheable := isCacheable(resp.Headers)
 		if sim > 0.9 && cacheable {
 			// second-fetch proof (audit P2): cacheable HEADERS alone are a
-			// guess — the deception is only real when a SECOND fetch of the
+			// guess - the deception is only real when a SECOND fetch of the
 			// same path comes back from the cache (Age/X-Cache present, or
 			// identical body reproducing without origin churn). No second
 			// fetch, no finding: cacheable-but-not-cached is reported as a
@@ -62,21 +62,21 @@ func (CacheDeception) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 			second, err := mc.FetchScoped(ctx, probeURL)
 			if err != nil {
-				brain.Reason(mc, "suppressed", "cache_deception: second fetch failed — cannot prove the representation is actually cached")
+				brain.Reason(mc, "suppressed", "cache_deception: second fetch failed - cannot prove the representation is actually cached")
 				continue
 			}
 			cached := isCachedResponse(second.Headers)
 			if !cached && detection.Similarity(detection.Normalize(resp.Body), detection.Normalize(second.Body)) < 0.9 {
-				brain.Reason(mc, "belief", "cache_deception: second fetch differs and carries no cache-hit headers — headers were cacheable but nothing was stored")
+				brain.Reason(mc, "belief", "cache_deception: second fetch differs and carries no cache-hit headers - headers were cacheable but nothing was stored")
 				continue
 			}
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:       "Web cache deception — homepage cached under attacker-chosen path",
+				Title:       "Web cache deception - homepage cached under attacker-chosen path",
 				Severity:    core.SevHigh,
 				Asset:       probeURL,
 				URL:         probeURL,
 				Kind:        "cache-deception",
-				Description: fmt.Sprintf("Path %s returns the homepage content and a SECOND fetch of the same URL %s — the representation is genuinely cached and retrievable by anyone with the URL.", p, cachedProof(cached)),
+				Description: fmt.Sprintf("Path %s returns the homepage content and a SECOND fetch of the same URL %s - the representation is genuinely cached and retrievable by anyone with the URL.", p, cachedProof(cached)),
 				Remediation: "Do not cache responses based on path extension alone; strip cookies before caching and correct routing for unknown paths.",
 				Prior:       0.7, SimilarOK: true,
 				Baseline: baseline, Payload: second,
@@ -124,6 +124,6 @@ func isCacheable(h http.Header) bool {
 	if strings.Contains(cacheControl, "public") || strings.Contains(cacheControl, "max-age") {
 		return true
 	}
-	// no explicit policy: heuristic — caching headers present at all
+	// no explicit policy: heuristic - caching headers present at all
 	return h.Get("Age") != "" || h.Get("X-Cache") != "" || h.Get("CF-Cache-Status") != ""
 }

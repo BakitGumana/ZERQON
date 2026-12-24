@@ -6,21 +6,21 @@ archived under `legacy/` for reference only.
 
 ## Features
 
-- **59 built-in modules** — 9 recon (DNS, subdomains, CT logs, Wayback,
+- **59 built-in modules** - 9 recon (DNS, subdomains, CT logs, Wayback,
   crawl, tech, ports, secrets, JS analysis) + 50 vulnerability checks,
   plus your own YAML templates
-- **Verification engine** — every candidate is verified before it becomes
+- **Verification engine** - every candidate is verified before it becomes
   a finding: baseline diffing, soft-404 suppression, WAF honesty, and
   re-send reproducibility rounds
-- **Honest verdicts** — `vulnerable`, `suspected`, `inconclusive`, or
+- **Honest verdicts** - `vulnerable`, `suspected`, `inconclusive`, or
   `filtered`, each with a calibrated confidence score
-- **Polite-scan kit** — rate-limiting preset, proxy pool, UA/Referer rotation,
+- **Polite-scan kit** - rate-limiting preset, proxy pool, UA/Referer rotation,
   payload encoding, DNS-over-HTTPS, TLS/JA3 variety, and more
-- **Local web console** — live scan view, evidence drawer, triage,
+- **Local web console** - live scan view, evidence drawer, triage,
   recon/brain/extracted screens. Binds to `127.0.0.1` only
-- **ffuf-parity hammer** — `zerqon hammer` for content discovery
-- **Reports** — HTML, JSON, Markdown, SARIF
-- **Storage** — SQLite, with triage memory that remembers false positives
+- **ffuf-parity hammer** - `zerqon hammer` for content discovery
+- **Reports** - HTML, JSON, Markdown, SARIF
+- **Storage** - SQLite, with triage memory that remembers false positives
   across scans
 
 ## Quick start
@@ -46,10 +46,10 @@ dist/zerqon report --scan-id <id> --format html
 
 ## Where to go next
 
-- [Architecture](architecture.md) — how the engine, modules and
+- [Architecture](architecture.md) - how the engine, modules and
   verification pipeline fit together
-- [Modules](modules.md) — every module with its mode gate and behavior
-- [Safety](safety.md) — authorization rules and legal notes
+- [Modules](modules.md) - every module with its mode gate and behavior
+- [Safety](safety.md) - authorization rules and legal notes
 
 ## Safety
 

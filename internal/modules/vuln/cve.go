@@ -13,7 +13,7 @@ import (
 
 // CVE reports software version disclosures and matches them against a
 // curated table of well-known, well-documented vulnerabilities with exact
-// version ranges — including CISA KEV (Known Exploited) entries, which
+// version ranges - including CISA KEV (Known Exploited) entries, which
 // bump severity because they are actively exploited in the wild. Offline
 // and deterministic: no CVE feed fetching, only stable public facts.
 type CVE struct{}
@@ -84,9 +84,9 @@ func (CVE) Run(ctx context.Context, mc *core.ModuleContext) error {
 		if mc.CanRequest(ctx) {
 			if k, kerr := intel.FetchKEV(mc.Settings.KEVFeed); kerr == nil {
 				kev = k
-				brain.Reason(mc, "belief", fmt.Sprintf("cve: KEV catalog loaded (%s, %d entries) — CVE findings will be annotated with exploitation facts", k.CatalogVersion, k.Count))
+				brain.Reason(mc, "belief", fmt.Sprintf("cve: KEV catalog loaded (%s, %d entries) - CVE findings will be annotated with exploitation facts", k.CatalogVersion, k.Count))
 			} else {
-				brain.Reason(mc, "suppressed", "cve: KEV feed unavailable ("+kerr.Error()+") — enrichment skipped, findings unchanged")
+				brain.Reason(mc, "suppressed", "cve: KEV feed unavailable ("+kerr.Error()+") - enrichment skipped, findings unchanged")
 			}
 		}
 	}
@@ -124,7 +124,7 @@ func (CVE) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 		// live KEV enrichment (opt-in): when the CVE id sits in the
 		// operator's catalog, the finding says so with the catalog's own
-		// facts — this is what makes a "medium version disclosure" a
+		// facts - this is what makes a "medium version disclosure" a
 		// patch-today problem
 		if pv != nil && strings.HasPrefix(pv.cve, "CVE") {
 			if e, ok := kev.Lookup(pv.cve); ok {
@@ -160,7 +160,7 @@ func (CVE) Run(ctx context.Context, mc *core.ModuleContext) error {
 			mc.Shared.Brain().AddTech(core.TechEntry{Kind: "cms", Name: m[1], Evidence: "meta generator tag", Sources: []string{"cve"}})
 		}
 		if pv := matchProductVuln(m[1]); pv != nil {
-			brain.Reason(mc, "hypothesis", fmt.Sprintf("cve: generator meta %q matches known-vulnerable range — check the playbook/version findings", m[1]))
+			brain.Reason(mc, "hypothesis", fmt.Sprintf("cve: generator meta %q matches known-vulnerable range - check the playbook/version findings", m[1]))
 		}
 	}
 	return nil

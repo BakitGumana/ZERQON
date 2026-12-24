@@ -2,7 +2,7 @@ package policy
 
 // ScopeGate (governance A1, OPT-IN): when the operator enables it for a
 // task, a tool call that TARGETS a host outside the approved scope asks
-// first — through the same approvals queue as any ask rule. Default OFF:
+// first - through the same approvals queue as any ask rule. Default OFF:
 // the exploiter tier's no-host-restrictions posture is exactly what it was
 // until the operator names a scope. The gate asks, it never silently
 // allows, and with no approver wired it denies closed like every ask.
@@ -17,7 +17,7 @@ import (
 )
 
 // ScopeGate is the per-task target scope. Entries are hosts, "*.suffix"
-// wildcards, bare IPs or CIDRs — the same forms the egress allowlist
+// wildcards, bare IPs or CIDRs - the same forms the egress allowlist
 // speaks, so an operator approval reads the same in both places.
 type ScopeGate struct {
 	mu      sync.Mutex
@@ -125,15 +125,15 @@ func (g *ScopeGate) InScope(host string) bool {
 	return false
 }
 
-// urlInText catches targets the model embeds inside shell strings —
+// urlInText catches targets the model embeds inside shell strings -
 // `bash -c "curl https://out-of-scope.tld"` never yields a clean argv
 // token, and a scope gate that only read argv would be decorative.
 var urlInText = regexp.MustCompile(`(?i)\bhttps?://([a-z0-9._-]+|\[[0-9a-f:]+\])`)
 
 // ScopeTargets extracts every host a call aims at: the URL field, every
 // URL embedded in the rendered call, and a trailing bare-host argv token
-// (the nmap shape). A call with no extractable target — file tools, graph
-// tools — is always in scope: the gate judges NETWORK intent, and finding
+// (the nmap shape). A call with no extractable target - file tools, graph
+// tools - is always in scope: the gate judges NETWORK intent, and finding
 // none means there is nothing to judge.
 func ScopeTargets(call *Call) []string {
 	if call == nil {

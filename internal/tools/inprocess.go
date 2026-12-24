@@ -3,7 +3,7 @@ package tools
 // The in-process boundary (phase 5 wiring, first consumed by the chat
 // stack): policy.SandboxRunner over the registry's declared in-process
 // tools. HTTP, files, webfetch and ask_operator execute as plain function
-// calls — they are request/file operations, not process execution — but
+// calls - they are request/file operations, not process execution - but
 // they still arrive HERE only after the pipeline's gates, and their output
 // is framed by the pipeline afterwards (invariant 9). Command-shaped tools
 // never touch this runner: they go to the sandbox (invariant 8).

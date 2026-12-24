@@ -1,7 +1,7 @@
 package storage
 
 // C9 workspace-scope storage tests: the scope definition round-trips and
-// headers_json is write-only — reads expose presence, never values.
+// headers_json is write-only - reads expose presence, never values.
 
 import (
 	"encoding/json"
@@ -36,7 +36,7 @@ func TestWorkspaceScopeRoundTrip(t *testing.T) {
 	if !got.ScopeSubdomains || !got.ScopeEnforce {
 		t.Errorf("toggles not stored: %+v", got)
 	}
-	// write-only: the values never cross the JSON boundary — any client
+	// write-only: the values never cross the JSON boundary - any client
 	// (console, API consumer) sees presence, never the secret
 	blob, err := json.Marshal(got)
 	if err != nil {

@@ -69,7 +69,7 @@ func TestAgentRunLogsProbes(t *testing.T) {
 	}
 
 	// the model proposes the same URL each step; the real target
-	// (https://lab.local) is unreachable, so probes are transport errors —
+	// (https://lab.local) is unreachable, so probes are transport errors -
 	// the loop still runs, logs everything, and finishes honestly.
 	body, _ := json.Marshal(map[string]any{"max_steps": 2})
 	resp, err := http.Post(api.URL+"/api/scans/"+scanID+"/agent", "application/json", bytes.NewReader(body))
@@ -153,7 +153,7 @@ func TestAgentStopNoRun(t *testing.T) {
 }
 
 func TestAgentWriteRunApprovalFlow(t *testing.T) {
-	// the scan's target must match the model's proposed URLs — the
+	// the scan's target must match the model's proposed URLs - the
 	// dispatcher refuses anything else before the approval gate is reached
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {

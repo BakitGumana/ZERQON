@@ -1,7 +1,7 @@
 package storage
 
 // The task-platform store (governance F): categories, templates, relations
-// and per-task labels. The engine's task rows stay untouched — labels live
+// and per-task labels. The engine's task rows stay untouched - labels live
 // in a side table (0009), so the graph service and the campaign runtime are
 // unaware of the engagement layer.
 

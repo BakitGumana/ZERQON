@@ -1,6 +1,6 @@
 package browserauth
 
-// Session capture tests (Session 8b): the pure cookie logic — scoping to
+// Session capture tests (Session 8b): the pure cookie logic - scoping to
 // the target (never carrying the IdP's own cookies), header building, and
 // the manager's no-active-capture behavior. The full browser flow needs a
 // real Chrome window; the endpoints are thin over this logic.
@@ -72,7 +72,7 @@ func TestStartRequiresBrowserAndTarget(t *testing.T) {
 	if _, err := m.Start("", ""); err == nil {
 		t.Error("empty target accepted")
 	}
-	// a real Start would open a browser window — the headed flow is
+	// a real Start would open a browser window - the headed flow is
 	// verified manually; the unit surface is the guards above.
 	_ = strings.TrimSpace
 }

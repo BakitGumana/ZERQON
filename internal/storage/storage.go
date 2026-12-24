@@ -351,7 +351,7 @@ CREATE TABLE IF NOT EXISTS agent_log (
 CREATE INDEX IF NOT EXISTS idx_agent_log ON agent_log(scan_id, step);
 
 -- AI crawl-agent transcript (phase 6a-2): same contract as agent_log, but
--- keyed to a scrape — the crawl agent picks which pages to fetch next.
+-- keyed to a scrape - the crawl agent picks which pages to fetch next.
 CREATE TABLE IF NOT EXISTS agent_crawl_log (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
 	scrape_id  TEXT NOT NULL REFERENCES scrapes(id) ON DELETE CASCADE,
@@ -396,7 +396,7 @@ CREATE TABLE IF NOT EXISTS repeater_history (
 CREATE INDEX IF NOT EXISTS idx_repeater_history ON repeater_history(tab_id, id);
 
 -- HAMMER (v4.5): operator-driven fuzz runs. Results are records, not
--- findings — promotion is an explicit per-result operator action.
+-- findings - promotion is an explicit per-result operator action.
 CREATE TABLE IF NOT EXISTS hammer_jobs (
 	id          TEXT PRIMARY KEY,
 	name        TEXT,
@@ -470,7 +470,7 @@ CREATE INDEX IF NOT EXISTS idx_hammer_results_job ON hammer_results(job_id, matc
 			return fmt.Errorf("storage: migrate mission column: %w", err)
 		}
 	}
-	// parent_scan_id (Session 7): analyst→pentester handoff lineage —
+	// parent_scan_id (Session 7): analyst→pentester handoff lineage -
 	// a pentester child run records the analyst scan it inherits from.
 	if _, err := s.db.Exec(`ALTER TABLE scans ADD COLUMN parent_scan_id TEXT`); err != nil {
 		if !strings.Contains(err.Error(), "duplicate column") {
@@ -504,7 +504,7 @@ CREATE INDEX IF NOT EXISTS idx_hammer_results_job ON hammer_results(job_id, matc
 		return fmt.Errorf("storage: repeater_templates: %w", err)
 	}
 	// imported spec (v3 C11): redacted parse of the operator's document
-	// (candidates + auth hints — the raw upload never persists)
+	// (candidates + auth hints - the raw upload never persists)
 	if _, err := s.db.Exec(`ALTER TABLE workspaces ADD COLUMN spec_json TEXT NOT NULL DEFAULT ''`); err != nil {
 		if !strings.Contains(err.Error(), "duplicate column") {
 			return fmt.Errorf("storage: migrate spec_json: %w", err)
@@ -529,7 +529,7 @@ CREATE INDEX IF NOT EXISTS idx_hammer_results_job ON hammer_results(job_id, matc
 			return fmt.Errorf("storage: migrate workspace scope: %w", err)
 		}
 	}
-	// triage TTL (v4 A1, H-05): false-positive suppression can expire —
+	// triage TTL (v4 A1, H-05): false-positive suppression can expire -
 	// one bad triage must not silence a fingerprint forever
 	for _, col := range []string{
 		`ALTER TABLE triage ADD COLUMN expires_at DATETIME`,

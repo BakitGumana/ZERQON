@@ -5,7 +5,7 @@ package agent
 // target is not evidence. Docker reports its own failures with exit code
 // 125 and a signature line on stderr; the old behavior fed that text to the
 // model as if it were a tool result, marked the call as "already ran", and
-// let the repeat guard suppress every retry — starving the session of real
+// let the repeat guard suppress every retry - starving the session of real
 // results until a weak model started inventing them.
 //
 // What this is NOT: a way to hide genuine tool failures. A command that ran

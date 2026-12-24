@@ -15,7 +15,7 @@ import (
 )
 
 // slowOllama hangs on /api/chat until the client disconnects (or a hard 5 s
-// ceiling, so the test can never wedge on cleanup) — exactly what happens
+// ceiling, so the test can never wedge on cleanup) - exactly what happens
 // when an operator stops a job mid-finding.
 func slowOllama(t *testing.T) *httptest.Server {
 	t.Helper()

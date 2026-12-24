@@ -2,7 +2,7 @@ package tools
 
 // The web_search tool (roadmap phase 6): OSINT and CVE research mid-run,
 // without an API key. Backend: DuckDuckGo's HTML endpoint, parsed with
-// bounded regexes — deliberately simple, honestly capped at 8 results, and
+// bounded regexes - deliberately simple, honestly capped at 8 results, and
 // degrading to an honest error when the shape changes. RiskNetwork: it
 // dials the public internet.
 
@@ -28,7 +28,7 @@ func (w *WebSearch) Name() string { return "web_search" }
 func (w *WebSearch) Risk() Risk   { return RiskNetwork }
 
 func (w *WebSearch) Summary() string {
-	return "search the public web (keyless) — CVEs, exploit techniques, product docs"
+	return "search the public web (keyless) - CVEs, exploit techniques, product docs"
 }
 
 func (w *WebSearch) Describe() json.RawMessage {
@@ -98,13 +98,13 @@ func (w *WebSearch) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Re
 	matches := ddgLinkRE.FindAllStringSubmatch(string(body), k)
 	if len(matches) == 0 {
 		return &Result{Summary: "no results (or page shape changed)",
-			Output: []byte(fmt.Sprintf("no results parsed for %q — the search backend may have changed; refine the query or research offline", a.Query))}, nil
+			Output: []byte(fmt.Sprintf("no results parsed for %q - the search backend may have changed; refine the query or research offline", a.Query))}, nil
 	}
 	var b strings.Builder
 	for i, m := range matches {
 		title := html.UnescapeString(strings.TrimSpace(ddgJunkRE.ReplaceAllString(m[2], "")))
 		link := html.UnescapeString(m[1])
-		// DDG wraps outbound links: uddg=<real url> — unwrap when present.
+		// DDG wraps outbound links: uddg=<real url> - unwrap when present.
 		if i2 := strings.Index(link, "uddg="); i2 >= 0 {
 			if u, err := url.QueryUnescape(link[i2+5:]); err == nil {
 				link = u

@@ -14,7 +14,7 @@ import (
 // Private keys are NOT a regex verdict anymore: see pem.go. A PEM header in
 // a crypto library (JOSE importPKCS8 format checks) is suppressed, an
 // incomplete block is informational, and only locally-parsed key material is
-// reported — at High, because static analysis cannot demonstrate the impact
+// reported - at High, because static analysis cannot demonstrate the impact
 // a Critical claim requires.
 type Secrets struct{}
 
@@ -36,7 +36,7 @@ var secretSigs = []struct {
 	{regexp.MustCompile(`sk-[A-Za-z0-9]{20,}T3BlbkFJ[A-Za-z0-9]{20,}`), "OpenAI API key", core.SevHigh},
 	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`), "Hardcoded JWT", core.SevMedium},
 	// The two generic rules below are the FP-prone ones (documentation
-	// snippets, placeholder values, env references) — valueTemplateGuard
+	// snippets, placeholder values, env references) - valueTemplateGuard
 	// screens their matches before a finding is emitted.
 	{regexp.MustCompile(`(?i)(password|passwd|pwd)\s*[:=]\s*["'][^"'\s]{8,}["']`), "Embedded password", core.SevHigh},
 	{regexp.MustCompile(`(?i)api[_-]?key\s*[:=]\s*["'][A-Za-z0-9_-]{16,}["']`), "Generic API key", core.SevMedium},
@@ -93,7 +93,7 @@ func (Secrets) Run(ctx context.Context, mc *core.ModuleContext) error {
 					}
 				}
 				// mask at candidate creation (audit H-4): the full secret must
-				// never reach Payload.Body — it would be persisted into
+				// never reach Payload.Body - it would be persisted into
 				// evidence, the DB, reports and the console
 				masked := maskSecret(match)
 				if err := mc.AddFinding(ctx, &core.Candidate{
@@ -171,7 +171,7 @@ func scanPrivateKeys(ctx context.Context, mc *core.ModuleContext, u string, prob
 		if !hit.Valid {
 			description = fmt.Sprintf(
 				"A PEM private-key block on %s (label %q) carries body text that is not parseable key material "+
-					"(fingerprint %s). It may be truncated, corrupted or deliberately fake — reported as an incomplete structure, not an exposure.",
+					"(fingerprint %s). It may be truncated, corrupted or deliberately fake - reported as an incomplete structure, not an exposure.",
 				u, hit.Label, hit.Fingerprint)
 			remediation = "Verify the block is not a truncated real key in deployed content; remove incomplete key material from client bundles."
 			reasoning = append(reasoning, "observation: base64 body present but pem/x509 parsing failed locally")
@@ -191,7 +191,7 @@ func scanPrivateKeys(ctx context.Context, mc *core.ModuleContext, u string, prob
 			Deterministic: true,
 			Prior:         pemPrior(hit),
 			// an incomplete block is a confirmed observation, not an exploit
-			// claim — the pipeline reports it inconclusive, never vulnerable
+			// claim - the pipeline reports it inconclusive, never vulnerable
 			Observation: !hit.Valid,
 			Baseline:    &core.Probe{Status: 200, Body: ""},
 			Payload:     &core.Probe{Status: probe.Status, Headers: probe.Headers, Body: masked},
@@ -229,7 +229,7 @@ func pemTags(hit pemHit) []string {
 
 // pemEvidenceSummary renders the finding's evidence WITHOUT the key body:
 // label, fingerprint and a masked context line. The base64 material is never
-// included — it must not reach evidence, the DB, reports or the console.
+// included - it must not reach evidence, the DB, reports or the console.
 func pemEvidenceSummary(hit pemHit) string {
 	label := hit.Label
 	if label == "" {

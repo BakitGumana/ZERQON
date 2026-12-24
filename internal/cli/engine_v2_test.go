@@ -19,7 +19,7 @@ func TestCheckEngineAcceptsV2(t *testing.T) {
 
 func TestEngineV2RequiresModel(t *testing.T) {
 	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
-	// No config file: local AI is disabled — v2 must say so clearly rather
+	// No config file: local AI is disabled - v2 must say so clearly rather
 	// than silently falling back to v1.
 	err := executeScan("https://t.example", &scanOptions{engine: "v2", mode: "safe"})
 	if err == nil || !strings.Contains(err.Error(), "engine v2 needs a model") {

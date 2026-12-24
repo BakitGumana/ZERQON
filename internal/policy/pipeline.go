@@ -5,7 +5,7 @@ package policy
 // Execute; there is deliberately no other entry point to the sandbox.
 //
 // Operator decision (2026-12): the target and scope gates were REMOVED by
-// request — the exploiter tier runs without host restrictions. Governance
+// request - the exploiter tier runs without host restrictions. Governance
 // A2 restored enforced egress differently: workers ride a task-internal
 // docker network whose only exit is the allowlisted, never-listed,
 // DNS-pinning, audited proxy sidecar (see sandbox.PolicyRunner.EnforceEgress).
@@ -155,7 +155,7 @@ func (p *Pipeline) SetTurbo(on bool) {
 // Turbo reports the current switch state.
 func (p *Pipeline) Turbo() bool { return p.turbo.On() }
 
-// Execute runs the full gate sequence. Every outcome — run or declined — is
+// Execute runs the full gate sequence. Every outcome - run or declined - is
 // traced, so the console can show why a tool did or did not run.
 func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 	if req == nil || req.Call == nil {
@@ -171,7 +171,7 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 	}
 	// 1.5. scope (OPT-IN target gate): out-of-scope targets ask through
 	// the same approvals queue as any ask rule; no approver wired = deny
-	// closed. Turbo does NOT auto-approve a scope ask — the operator who
+	// closed. Turbo does NOT auto-approve a scope ask - the operator who
 	// enabled the scope named hosts for a reason, and the convenience
 	// switch must not un-name them.
 	decidedBy := ""
@@ -195,7 +195,7 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 		}
 	}
 	// 2. approval: interception rules, denylist first. Turbo (when the
-	// switch is on) auto-approves asks; it NEVER overrides a deny — an
+	// switch is on) auto-approves asks; it NEVER overrides a deny - an
 	// operator deny rule that silently stops applying while a convenience
 	// switch is on is a governance footgun, and the audit trail recording
 	// the override does not make the blast radius smaller. Deny refuses,

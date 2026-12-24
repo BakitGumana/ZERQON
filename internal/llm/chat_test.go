@@ -353,7 +353,7 @@ func TestOllamaChatLengthFinish(t *testing.T) {
 
 func TestChatJSONStillWorksAfterRefactor(t *testing.T) {
 	// Guard: the advisory path must behave identically after the Chat
-	// refactor — same json format, same decode, same usage accounting.
+	// refactor - same json format, same decode, same usage accounting.
 	srv := fakeOllama(t, `{"ok":true}`)
 	defer srv.Close()
 

@@ -1,6 +1,6 @@
 // Package intel holds opt-in external threat feeds. Everything here is
 // OFF by default: the scanner makes no external calls unless the operator
-// configures a feed URL. Parsed data is deterministic — no scoring, no AI.
+// configures a feed URL. Parsed data is deterministic - no scoring, no AI.
 package intel
 
 import (

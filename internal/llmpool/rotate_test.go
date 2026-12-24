@@ -3,7 +3,7 @@ package llmpool
 // Rotation through the ChainModel adapter: the exploiter worker calls
 // ChainModel.Rotate per intent, so a two-profile chain ALTERNATES across
 // intents instead of profile #1 absorbing the whole campaign. The chain's
-// failover order is untouched — only the start offset moves.
+// failover order is untouched - only the start offset moves.
 
 import (
 	"context"

@@ -2,7 +2,7 @@ package auth
 
 // Secrets at rest (plan: AES-256-GCM in keys/secret.key, refuse to start
 // when sealed data exists without the key). Values are sealed with a fresh
-// nonce per write and authenticated — tampering fails to open.
+// nonce per write and authenticated - tampering fails to open.
 
 import (
 	"context"
@@ -35,7 +35,7 @@ type SecretsStore struct {
 }
 
 // LoadOrCreateKey resolves the sealing key in this order:
-//  1. ZERQON_SECRET_KEY (hex or base64, 32 bytes decoded) — for headless
+//  1. ZERQON_SECRET_KEY (hex or base64, 32 bytes decoded) - for headless
 //     deployments with no persistent disk, where a generated key file
 //     would not survive a restart and sealed data would be unrecoverable;
 //  2. keys/secret.key (created 0600 on first use).
@@ -82,7 +82,7 @@ func LoadOrCreateKey(dir string) ([]byte, error) {
 }
 
 // parseExternalKey decodes ZERQON_SECRET_KEY: 64 hex chars or 32 bytes
-// base64. A weak key is refused, not derived down to — the env var is a
+// base64. A weak key is refused, not derived down to - the env var is a
 // deployment choice, not an excuse for a short secret.
 func parseExternalKey(env string) ([]byte, error) {
 	if raw, err := hex.DecodeString(env); err == nil && len(raw) == 32 {

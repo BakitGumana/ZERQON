@@ -2,7 +2,7 @@ package scraper
 
 import "time"
 
-// Page is the per-page digest — everything the scraper extracted from one
+// Page is the per-page digest - everything the scraper extracted from one
 // fetched document. It is stored as JSON (without the HTML body) and is
 // what the console's page table and drawer render. Provenance rule: every
 // extracted item carries its source URL by construction (the page it came
@@ -67,7 +67,7 @@ type Form struct {
 }
 
 // Field is one form control (input/select/textarea). A select also
-// carries its options — on databanks and old PHP apps a dropdown IS the
+// carries its options - on databanks and old PHP apps a dropdown IS the
 // item list, and the collection stage enumerates it.
 type Field struct {
 	Name     string         `json:"name"`
@@ -105,7 +105,7 @@ const (
 	kindChallenge = "challenge"
 )
 
-// Ctx is a string found in a bundle with surrounding context — the
+// Ctx is a string found in a bundle with surrounding context - the
 // provenance rule from the methodology (URL + exact match + window).
 type Ctx struct {
 	Value   string `json:"value"`

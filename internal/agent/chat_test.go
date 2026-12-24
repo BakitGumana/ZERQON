@@ -201,7 +201,7 @@ func TestChatAgentEnvironmentFailureIsNotAResult(t *testing.T) {
 }
 
 // TestChatAgentForcesToolTurn: a clean-but-lazy answer to an action request
-// (zero attempts) is pushed to the tools twice, then passes — the gate
+// (zero attempts) is pushed to the tools twice, then passes - the gate
 // teaches without deadlocking.
 func TestChatAgentForcesToolTurn(t *testing.T) {
 	sp := newScriptedProvider(t,
@@ -462,7 +462,7 @@ func TestChatAgentApprovalPendingEvent(t *testing.T) {
 	sp := newScriptedProvider(t,
 		toolReply("bash", `{"command":["cat","/etc/passwd"]}`),
 		`{"answer":"done"}`)
-	// a nil result blocks until ctx done — the approval-wait shape; the
+	// a nil result blocks until ctx done - the approval-wait shape; the
 	// provider's second reply never gets consumed because the test cancels
 	// via a short timeout instead
 	slow := executorFunc(func(ctx context.Context, call *policy.Call) (*policy.Result, error) {

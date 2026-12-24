@@ -2,7 +2,7 @@ package vuln
 
 // Sink-targeted dom_xss tests (Session 5): the brain's JS intel turns
 // client-side parameter sources into injection points, and the sink
-// class (html vs exec) picks the payload variant. Pure-function tests —
+// class (html vs exec) picks the payload variant. Pure-function tests -
 // no browser needed.
 
 import (
@@ -69,7 +69,7 @@ func TestIntelDomTargets(t *testing.T) {
 			t.Errorf("intel target off-target: %s", target.u)
 		}
 	}
-	// the /account page (privileged, likely hosts the JS) or /about — but
+	// the /account page (privileged, likely hosts the JS) or /about - but
 	// at most 5 targets and never the /about page twice
 	if len(tg) > 5 {
 		t.Errorf("intel targets must stay bounded, got %d", len(tg))

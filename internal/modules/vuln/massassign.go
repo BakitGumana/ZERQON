@@ -17,7 +17,7 @@ import (
 // MassAssign tests whether state-changing endpoints accept privilege
 // fields the form never sends: appending "role=admin"/"is_admin=true" to
 // a legitimate submit and watching whether the privilege sticks. Requires
-// an authenticated session — without one there is nothing to elevate.
+// an authenticated session - without one there is nothing to elevate.
 // Reported as suspected: privilege stickiness needs manual confirmation.
 type MassAssign struct{}
 
@@ -37,7 +37,7 @@ var privilegeFields = []string{
 func (MassAssign) Run(ctx context.Context, mc *core.ModuleContext) error {
 	// requires a working session: without it the test proves nothing
 	if !mc.Settings.AuthEnabled || mc.Shared == nil || mc.Shared.Brain() == nil || !mc.Shared.Brain().Auth.LoggedIn {
-		brain.Reason(mc, "suppressed", "mass_assign: needs an authenticated session (configure credentials in Settings) — skipping honestly")
+		brain.Reason(mc, "suppressed", "mass_assign: needs an authenticated session (configure credentials in Settings) - skipping honestly")
 		return nil
 	}
 	forms := mc.Shared.Forms()

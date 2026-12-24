@@ -4,7 +4,7 @@ package storage
 // transcripts. Rows live in engine.chat_sessions / engine.chat_messages
 // (migration 0005). The transcript is the agent's context: it is re-read on
 // every turn and compacted client-side beyond a window, so the store stays
-// dumb — append + ordered read.
+// dumb - append + ordered read.
 
 import (
 	"context"

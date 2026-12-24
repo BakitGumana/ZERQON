@@ -73,7 +73,7 @@ func (m Cloud) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 			if resp.Status == 200 && strings.Contains(resp.Body, "<ListBucketResult") {
 				if err := mc.AddFinding(ctx, &core.Candidate{
-					Title:    fmt.Sprintf("Public cloud bucket with listing enabled — %s", n),
+					Title:    fmt.Sprintf("Public cloud bucket with listing enabled - %s", n),
 					Severity: core.SevHigh,
 					Asset:    bu, URL: bu, Kind: "cloud-bucket:" + n,
 					Description: fmt.Sprintf("%s returns an XML bucket listing. Anyone can enumerate every object stored in this bucket.", bu),

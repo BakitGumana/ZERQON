@@ -68,7 +68,7 @@ type BlobGetter interface {
 	Get(key string) ([]byte, error)
 }
 
-// tablesForTask discovers every engine.* table carrying a task_id column —
+// tablesForTask discovers every engine.* table carrying a task_id column -
 // the schema is the contract, so migrations that add tables join exports
 // automatically.
 func (a *Archiver) tablesForTask(ctx context.Context) ([]string, error) {
@@ -225,7 +225,7 @@ type ImportSummary struct {
 // import over the same task is idempotent for keyed tables.
 func (a *Archiver) Import(ctx context.Context, r io.Reader) (*ImportSummary, error) {
 	start := time.Now()
-	// The zip reader needs ReaderAt; buffer the archive (bounded — a 2 GiB
+	// The zip reader needs ReaderAt; buffer the archive (bounded - a 2 GiB
 	// archive is an operator error, refuse before eating the RAM).
 	data, err := io.ReadAll(io.LimitReader(r, 2<<30+1))
 	if err != nil {
@@ -302,7 +302,7 @@ func (a *Archiver) Import(ctx context.Context, r io.Reader) (*ImportSummary, err
 	return sum, nil
 }
 
-// importTable inserts every JSON line via jsonb_populate_record — the
+// importTable inserts every JSON line via jsonb_populate_record - the
 // schema types the values, so nothing is hand-converted.
 func (a *Archiver) importTable(ctx context.Context, table string, data []byte) (inserted, skipped int, errs []string) {
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
@@ -348,7 +348,7 @@ func CopyTo(ctx context.Context, path string, dest Destination) error {
 
 // DestinationFor resolves a destination URI. "s3://bucket/prefix" builds
 // the dependency-free SigV4 destination (s3.go); the endpoint and
-// credentials come from the environment — an archive URI never carries a
+// credentials come from the environment - an archive URI never carries a
 // secret.
 func DestinationFor(uri string) Destination {
 	if strings.HasPrefix(uri, "s3://") {
@@ -358,7 +358,7 @@ func DestinationFor(uri string) Destination {
 }
 
 // s3FromURI reads the S3 connection from the environment:
-// ZERQON_S3_ENDPOINT (required — the URI alone does not say which store
+// ZERQON_S3_ENDPOINT (required - the URI alone does not say which store
 // this is: AWS, R2 and MinIO all speak s3://), ZERQON_S3_ACCESS_KEY_ID +
 // ZERQON_S3_SECRET_ACCESS_KEY (required), ZERQON_S3_REGION (empty =
 // us-east-1 signing default) and ZERQON_S3_USE_PATH_STYLE ("1"/"true" for
@@ -380,7 +380,7 @@ func s3FromURI(uri string) Destination {
 type s3Refused struct{ uri string }
 
 func (s s3Refused) Put(context.Context, string, io.Reader) error {
-	return fmt.Errorf("archive: %s — set ZERQON_S3_ENDPOINT, ZERQON_S3_ACCESS_KEY_ID and ZERQON_S3_SECRET_ACCESS_KEY to use an S3 destination (ZERQON_S3_REGION optional; ZERQON_S3_USE_PATH_STYLE=1 for MinIO)", s.uri)
+	return fmt.Errorf("archive: %s - set ZERQON_S3_ENDPOINT, ZERQON_S3_ACCESS_KEY_ID and ZERQON_S3_SECRET_ACCESS_KEY to use an S3 destination (ZERQON_S3_REGION optional; ZERQON_S3_USE_PATH_STYLE=1 for MinIO)", s.uri)
 }
 
 func truncateStr(s string, n int) string {

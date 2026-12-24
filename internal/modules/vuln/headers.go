@@ -8,7 +8,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
-// Headers checks required security headers and cookie flags — with page
+// Headers checks required security headers and cookie flags - with page
 // context: a JSON API endpoint does not need CSP or framing protection,
 // and cookie-flag findings on session cookies belong to the session
 // module (which reasons about them more deeply). Duplicating them here
@@ -139,7 +139,7 @@ func (Headers) Run(ctx context.Context, mc *core.ModuleContext) error {
 	isHTTPS := strings.HasPrefix(base, "https://")
 	isHTML := isHTMLResponse(probe.Headers.Get("Content-Type"))
 	if !isHTML {
-		brain.Reason(mc, "belief", "headers: root responds "+probe.Headers.Get("Content-Type")+" (not HTML) — page-only headers (CSP, X-Frame-Options, Referrer-Policy) are not meaningful here and are skipped")
+		brain.Reason(mc, "belief", "headers: root responds "+probe.Headers.Get("Content-Type")+" (not HTML) - page-only headers (CSP, X-Frame-Options, Referrer-Policy) are not meaningful here and are skipped")
 	}
 
 	for _, hc := range headerChecks {
@@ -198,7 +198,7 @@ func (Headers) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 	}
 
-	// Cookie flags — non-session cookies only (the session module owns
+	// Cookie flags - non-session cookies only (the session module owns
 	// session-named cookies and reports them with deeper reasoning)
 	for _, c := range probe.Headers.Values("Set-Cookie") {
 		low := strings.ToLower(c)
@@ -223,10 +223,10 @@ func (Headers) Run(ctx context.Context, mc *core.ModuleContext) error {
 				sev := f.sev
 				note := ""
 				if f.flag == "secure" && !isHTTPS {
-					// on a plain-HTTP site the Secure attribute is moot —
+					// on a plain-HTTP site the Secure attribute is moot -
 					// the transport itself is the bigger problem
 					sev = string(core.SevLow)
-					note = " (the site itself serves plain HTTP — Secure alone would not help)"
+					note = " (the site itself serves plain HTTP - Secure alone would not help)"
 				}
 				if err := mc.AddFinding(ctx, &core.Candidate{
 					Title:         "Cookie " + name + " missing " + f.flag,

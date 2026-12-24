@@ -230,7 +230,7 @@ func TestSpecTemplateDedupeSharesTriedSet(t *testing.T) {
 
 func TestSpecAndTemplateSeedsReachFrontier(t *testing.T) {
 	// end-to-end through Run: a workspace with a saved template and an
-	// imported spec — both seed the frontier (cross-source dedupe holds)
+	// imported spec - both seed the frontier (cross-source dedupe holds)
 	target := newTargetServer(t)
 	st := agentStore(t)
 	if err := st.CreateWorkspace(workspaceRow("ws-seed")); err != nil {

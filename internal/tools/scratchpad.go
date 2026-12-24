@@ -1,6 +1,6 @@
 package tools
 
-// The scratchpad set (roadmap phase 3): the exploiter's private workspace —
+// The scratchpad set (roadmap phase 3): the exploiter's private workspace -
 // notes, a todo list, a threat model, and a coverage tracker. All four are
 // in-process tools persisting to the task directory.
 //
@@ -8,7 +8,7 @@ package tools
 // are RiskREAD even though they write files. The Risk axis grades what a
 // tool can do to the TARGET and the world beyond the task directory;
 // scratchpads only ever touch the operator's own task dir, so they stay
-// usable in read-only runs — a model that cannot take notes cannot run a
+// usable in read-only runs - a model that cannot take notes cannot run a
 // long methodology. The same reasoning now covers `files` (task-dir
 // confined); tools that touch the target or execute (sqli, bash) keep their
 // write/destructive grades.
@@ -228,7 +228,7 @@ func (t *Todo) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 // ---- threat_model -----------------------------------------------------------
 
 // ThreatModel is the run's attack-surface model: assets, trust boundaries,
-// hypotheses — written once and refined as evidence lands.
+// hypotheses - written once and refined as evidence lands.
 type ThreatModel struct{}
 
 func (t *ThreatModel) Name() string { return "threat_model" }
@@ -290,7 +290,7 @@ func (t *ThreatModel) Run(ctx context.Context, env *Env, raw json.RawMessage) (*
 // ---- coverage ---------------------------------------------------------------
 
 // Coverage is the tested-vs-missed tracker: every area the run touched gets
-// a row, so the final summary can say what was NOT tested — the auditor's
+// a row, so the final summary can say what was NOT tested - the auditor's
 // completeness report in miniature.
 type Coverage struct{}
 

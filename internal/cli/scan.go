@@ -114,7 +114,7 @@ var roastCmd = &cobra.Command{
 func init() {
 	addCommonScanFlags(scanCmd, &scanOpts)
 	addCommonScanFlags(roastCmd, &roastOpts)
-	// recon shares the scan flags and their tuning defaults — without this
+	// recon shares the scan flags and their tuning defaults - without this
 	// its options struct stayed zero-valued and every run failed validation
 	addCommonScanFlags(reconCmd, &reconOpts)
 	rootCmd.AddCommand(scanCmd, reconCmd, roastCmd)
@@ -133,7 +133,7 @@ func executeScan(target string, opts *scanOptions) error {
 		return err
 	}
 	// v2 runtime (roadmap v2-runtime stage 1): the orchestrator drives the
-	// campaign — heuristic planner, exploiter worker, same pipeline and
+	// campaign - heuristic planner, exploiter worker, same pipeline and
 	// sandbox as every other tier. Model config is required; findings and
 	// the report flow through the normal store.
 	if strings.EqualFold(strings.TrimSpace(opts.engine), "v2") {
@@ -232,7 +232,7 @@ func executeScan(target string, opts *scanOptions) error {
 
 	// dead-target fast-fail: stop the scan when the port is gone
 	httpClient.OnUnreachable = func() {
-		fmt.Println("\ntarget unreachable — ending scan early (10 consecutive connection failures)")
+		fmt.Println("\ntarget unreachable - ending scan early (10 consecutive connection failures)")
 		stop()
 	}
 
@@ -253,7 +253,7 @@ func executeScan(target string, opts *scanOptions) error {
 		settings.AssetContext = ws.AssetContext
 		fmt.Printf("workspace: %s", ws.Name)
 		if settings.AssetContext != "" {
-			fmt.Printf(" — asset context applied for impact phrasing")
+			fmt.Printf(" - asset context applied for impact phrasing")
 		}
 		fmt.Println()
 	}
@@ -376,7 +376,7 @@ func executeScan(target string, opts *scanOptions) error {
 	}
 	_ = st.UpdateScanRequests(pre.ID, result.Requests)
 	// module coverage (Session 8): persist the engine's per-module outcome
-	// map for CLI scans too — parity with the web runner, so the report's
+	// map for CLI scans too - parity with the web runner, so the report's
 	// coverage section works no matter which runner started the scan
 	if _, hasCoverage := result.Settings["coverage"]; hasCoverage {
 		_ = st.UpdateScanMetadata(pre.ID, result.Settings)
@@ -411,7 +411,7 @@ func executeScan(target string, opts *scanOptions) error {
 			return ferr
 		}
 		if hitsFailOn(fs, opts.failOn) {
-			fmt.Fprintf(os.Stderr, "CI gate: findings at or above %s severity — failing the build (use --fail-on none to disable)\n", opts.failOn)
+			fmt.Fprintf(os.Stderr, "CI gate: findings at or above %s severity - failing the build (use --fail-on none to disable)\n", opts.failOn)
 			os.Exit(2)
 		}
 	}
@@ -469,7 +469,7 @@ func runAnalystCLI(ctx context.Context, st *storage.Store, scanID string, cfg ll
 	}
 	a, err := analyst.NewFromConfig(st, cfg)
 	if err != nil {
-		fmt.Printf("local AI: unavailable (%v) — scan result unaffected\n", err)
+		fmt.Printf("local AI: unavailable (%v) - scan result unaffected\n", err)
 		return
 	}
 	verb := "reviewing"
@@ -479,7 +479,7 @@ func runAnalystCLI(ctx context.Context, st *storage.Store, scanID string, cfg ll
 	fmt.Printf("local AI: %s stored findings with %s (advisory only)\n", verb, a.Model())
 	res, err := a.Review(ctx, scanID, analyst.Options{Deep: deep, Force: deep})
 	if err != nil {
-		fmt.Printf("local AI: %v — scan result unaffected\n", err)
+		fmt.Printf("local AI: %v - scan result unaffected\n", err)
 		return
 	}
 	fmt.Printf("local AI: %d analyzed, %d skipped, %d failed, %d tokens", res.Analyzed, res.Skipped, res.Failed, res.Tokens)

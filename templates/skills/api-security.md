@@ -16,16 +16,16 @@ chained, deliberate version.
    a public listing, or sequential IDs).
 2. Re-request identity A's record WITH identity B's credentials: swap the
    cookie/bearer on the `http` tool (or use the `proxy` tool on the captured
-   exchange — it mutates and re-sends with a TrafficID).
+   exchange - it mutates and re-sends with a TrafficID).
 3. Proof is the DIFFERENTIAL: A's data returned to B, status 200.
    `diff_identity` compares two recorded exchanges and tells you
-   request_matches / body_equal / credentials same-or-different — the
+   request_matches / body_equal / credentials same-or-different - the
    output IS the finding's evidence chain. Values are never returned, so
    quote the fields yourself from the exchanges you opened.
 
 ## Mass assignment
 
-On profile/settings PUT/PATCH endpoints: add fields the UI never sends —
+On profile/settings PUT/PATCH endpoints: add fields the UI never sends -
 `"role":"admin"`, `"is_admin":true`, `"verified":true`. One field changed
 and the response reflects it = candidate; confirm with a second read after
 a fresh login.
@@ -41,7 +41,7 @@ read (list the created object as the admin) before reporting.
 
 `jwt_deep` module covers the classics (none-alg, kid injection, weak
 secret). Your manual addition: decode the token, flip the role/tenant
-claims, re-sign with `alg:none`, and watch whether the API honors it — one
+claims, re-sign with `alg:none`, and watch whether the API honors it - one
 request each, recorded, quoted.
 
 ## Reporting

@@ -1,7 +1,7 @@
 package report
 
 // Bounty-submission export (Session 3e): an impact-first markdown
-// template shaped like what a triage team actually reads — impact
+// template shaped like what a triage team actually reads - impact
 // statement, attack path, reproduction, evidence, suggested severity.
 // The workspace's asset-value context leads the submission, because
 // "this IDOR exposes 40,000 student PII records" ranks a program's
@@ -17,7 +17,7 @@ import (
 // Bounty renders the impact-first submission template for one scan.
 func Bounty(d *Data) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Vulnerability submission — %s\n\n", d.Scan.Target)
+	fmt.Fprintf(&b, "# Vulnerability submission - %s\n\n", d.Scan.Target)
 	fmt.Fprintf(&b, "*Generated from an authorized ZERQON assessment (%s mode, %d requests). All testing was performed against a target I am authorized to test.*\n",
 		d.Scan.Mode, d.Scan.Requests)
 
@@ -43,7 +43,7 @@ func Bounty(d *Data) string {
 	case d.Counts["medium"] > 0:
 		sug = "medium"
 	}
-	fmt.Fprintf(&b, "**%s** — based on %d vulnerable / %d suspected verified findings (full severity spread: critical %d, high %d, medium %d, low %d).\n",
+	fmt.Fprintf(&b, "**%s** - based on %d vulnerable / %d suspected verified findings (full severity spread: critical %d, high %d, medium %d, low %d).\n",
 		sug, d.Counts["verdict:vulnerable"], d.Counts["verdict:suspected"],
 		d.Counts["critical"], d.Counts["high"], d.Counts["medium"], d.Counts["low"])
 	if ctx := d.AssetContext(); ctx != "" && sug != "low" {
@@ -155,7 +155,7 @@ func chainItems(fs []storage.Finding) []item {
 // (Session 6).
 func WorkspaceBounty(ws *storage.Workspace, datas []*Data, notes []storage.Note) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Vulnerability submission — %s (%d target%s)\n\n", ws.Name, len(datas), plural(len(datas)))
+	fmt.Fprintf(&b, "# Vulnerability submission - %s (%d target%s)\n\n", ws.Name, len(datas), plural(len(datas)))
 	fmt.Fprintf(&b, "*Generated from authorized ZERQON assessments. All testing was performed against targets I am authorized to test.*\n\n")
 
 	// ---- impact first ----
@@ -185,9 +185,9 @@ func WorkspaceBounty(ws *storage.Workspace, datas []*Data, notes []storage.Note)
 		b.WriteString("**Strongest breach paths:**\n\n")
 		for _, tp := range paths {
 			if tp.title != "" {
-				fmt.Fprintf(&b, "- %s — %s\n", tp.target, tp.title)
+				fmt.Fprintf(&b, "- %s - %s\n", tp.target, tp.title)
 			} else {
-				fmt.Fprintf(&b, "- %s — no chained breach path (individual findings below)\n", tp.target)
+				fmt.Fprintf(&b, "- %s - no chained breach path (individual findings below)\n", tp.target)
 			}
 		}
 		b.WriteString("\n")
@@ -204,7 +204,7 @@ func WorkspaceBounty(ws *storage.Workspace, datas []*Data, notes []storage.Note)
 			}
 		}
 	}
-	fmt.Fprintf(&b, "**%s** — the worst severity observed across %d target(s) of this program.\n", sug, len(datas))
+	fmt.Fprintf(&b, "**%s** - the worst severity observed across %d target(s) of this program.\n", sug, len(datas))
 	if strings.TrimSpace(ws.AssetContext) != "" && sug != "low" {
 		b.WriteString("\nSeverity is raised by the data at stake: the asset context above is what an attacker monetizes.\n")
 	}

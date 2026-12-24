@@ -11,7 +11,7 @@ const (
 	ModeRoast      Mode = "roast" // recon + aggressive
 )
 
-// ScanSettings carries every tunable for a scan. One struct, one place —
+// ScanSettings carries every tunable for a scan. One struct, one place -
 // the v1 codebase duplicated ~40 CLI flags across three commands; that
 // duplication is what this replaces.
 type ScanSettings struct {
@@ -22,11 +22,11 @@ type ScanSettings struct {
 	Mission Mission `json:"mission,omitempty"`
 
 	// Scope confinement (opt-in): when false (the default) the host
-	// allowlist is inert — probes, redirects, crawls and agent requests
+	// allowlist is inert - probes, redirects, crawls and agent requests
 	// may reach any host the target's pages lead to, and the operator
 	// owns the target list. true restores confinement to the declared
 	// target (+subdomains), the behavior earlier audits called for.
-	// ScopeAllow/Deny are workspace patterns (C9) — when present they
+	// ScopeAllow/Deny are workspace patterns (C9) - when present they
 	// replace the seed-host allowlist; deny wins over allow.
 	EnforceScope    bool     `json:"enforce_scope"`
 	ScopeAllow      []string `json:"scope_allow,omitempty"`
@@ -96,7 +96,7 @@ type ScanSettings struct {
 	// attempted once at scan start). Credentials stay local to this
 	// machine's config/db and are never written into reports.
 	// AuthCookieB (Session 5, multi-role A/B): an OPTIONAL second session
-	// cookie for a different role — the auth_matrix module diffs access
+	// cookie for a different role - the auth_matrix module diffs access
 	// between role A, role B and anonymous on privileged URLs.
 	AuthEnabled bool   `json:"auth_enabled"`
 	AuthCookie  string `json:"auth_cookie,omitempty"`   // raw Cookie header value
@@ -124,7 +124,7 @@ type ScanSettings struct {
 
 	// Workspace (Session 3a): scans belong to a hunter workspace. The
 	// workspace's asset-value context rides along as AssetContext and
-	// drives the impact-economics layer — chains and reports phrase
+	// drives the impact-economics layer - chains and reports phrase
 	// impact by what the target actually holds.
 	WorkspaceID  string `json:"workspace_id,omitempty"`
 	AssetContext string `json:"asset_context,omitempty"`
@@ -137,7 +137,7 @@ type ScanSettings struct {
 
 	// Analyst → Pentester handoff (Session 7): a pentester run can be a
 	// CHILD of a completed analyst scan. It inherits the parent's target
-	// model (noise profile, filter profiles, parameter semantics — skips
+	// model (noise profile, filter profiles, parameter semantics - skips
 	// re-profiling entirely, so probes start calibrated) and carries the
 	// fingerprints of the findings it is sent to exploit. FocusRef pairs
 	// each fingerprint with its title/asset so the run can publish a

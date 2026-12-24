@@ -37,7 +37,7 @@ func runFakeServer() {
 	w := bufio.NewWriter(os.Stdout)
 	reply := func(id int64, result map[string]any) {
 		// id goes on the ENVELOPE (JSON-RPC 2.0), and the line must end
-		// with \n — the parent reads newline-delimited replies.
+		// with \n - the parent reads newline-delimited replies.
 		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":%s}`+"\n", id, mustJSON(result))
 		w.Flush()
 	}
@@ -53,7 +53,7 @@ func runFakeServer() {
 		}
 		switch {
 		case req.ID == 0:
-			// A notification (no id) gets NO reply — replying would poison
+			// A notification (no id) gets NO reply - replying would poison
 			// the parent's next read.
 			continue
 		case req.Method == "initialize":

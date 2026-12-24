@@ -2,14 +2,14 @@ package agent
 
 // Force-a-tool-turn gate (D of the chat reliability plan): the operator
 // asked for an action ("extract the data", "do it") and the model answered
-// without making a single tool attempt — usually by re-narrating an old
+// without making a single tool attempt - usually by re-narrating an old
 // finding. One nudge per pass (up to two), then the answer passes: the gate
 // teaches, it does not deadlock.
 //
 // Deliberately quiet when the model TRIED anything: a dispatch that failed,
 // a malformed call, an announcement nudge, an environment failure or an
 // earlier fabrication nudge all mean the model is already being steered by
-// another mechanism — piling a second demand ("call a tool") onto a model
+// another mechanism - piling a second demand ("call a tool") onto a model
 // whose tools are dead would contradict the honesty instructions ("answer
 // with what you have").
 

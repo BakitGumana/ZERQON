@@ -65,7 +65,7 @@ func runAnalyze(cmd *cobra.Command, _ []string) error {
 	}
 	cfg.Normalize()
 	if !cfg.Enabled {
-		return fmt.Errorf("local AI is disabled — enable it in Settings → Local AI, or set ZERQON_LLM_ENABLED=1 for this command")
+		return fmt.Errorf("local AI is disabled - enable it in Settings → Local AI, or set ZERQON_LLM_ENABLED=1 for this command")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -81,7 +81,7 @@ func runAnalyze(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("local AI: reviewing %s with %s (advisory only — verdicts never change)\n", analyzeOpts.scanID, a.Model())
+	fmt.Printf("local AI: reviewing %s with %s (advisory only - verdicts never change)\n", analyzeOpts.scanID, a.Model())
 	res, err := a.Review(ctx, analyzeOpts.scanID, analyst.Options{
 		Deep: analyzeOpts.deep, Force: analyzeOpts.force || analyzeOpts.deep, All: analyzeOpts.all,
 	})
@@ -103,9 +103,9 @@ func runAnalyze(cmd *cobra.Command, _ []string) error {
 	// phase 4: optional next-step plan (one model call, advisory text only)
 	if analyzeOpts.plan {
 		if !cfg.Features.Plan {
-			return fmt.Errorf("the planner is off — enable it under Settings → Local AI → What it may do")
+			return fmt.Errorf("the planner is off - enable it under Settings → Local AI → What it may do")
 		}
-		fmt.Println("local AI: planning next steps (advisory only — nothing runs automatically)…")
+		fmt.Println("local AI: planning next steps (advisory only - nothing runs automatically)…")
 		plan, err := a.Plan(ctx, analyzeOpts.scanID)
 		if err != nil {
 			return fmt.Errorf("plan: %w", err)
@@ -138,7 +138,7 @@ func printAnalyses(st *storage.Store, scanID string) error {
 		}
 		shown++
 		a := f.Analysis
-		fmt.Printf("  [%s] p%d %s — %s\n", a.Assessment, a.Priority, f.Title, a.Why)
+		fmt.Printf("  [%s] p%d %s - %s\n", a.Assessment, a.Priority, f.Title, a.Why)
 		for _, c := range a.NextChecks {
 			fmt.Printf("        next: %s\n", c)
 		}

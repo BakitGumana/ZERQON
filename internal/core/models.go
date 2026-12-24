@@ -31,7 +31,7 @@ var SeverityRank = map[Severity]int{
 
 // Verdict is the verification engine's honest assessment of a candidate
 // finding. "inconclusive" and "filtered" must never be reported as
-// "vulnerable" — this is the core of the false-positive reduction goal.
+// "vulnerable" - this is the core of the false-positive reduction goal.
 type Verdict string
 
 const (

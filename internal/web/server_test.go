@@ -165,7 +165,7 @@ func TestAPIScanStartsActiveWithoutConfirmation(t *testing.T) {
 	api := httptest.NewServer(srv.Handler())
 	defer api.Close()
 
-	// active mode starts with no permission flag, no confirm phrase —
+	// active mode starts with no permission flag, no confirm phrase -
 	// launching the scan IS the operator's decision
 	body, _ := json.Marshal(map[string]any{"target": "https://example.com", "mode": "active"})
 	resp, err := http.Post(api.URL+"/api/scans", "application/json", bytes.NewReader(body))

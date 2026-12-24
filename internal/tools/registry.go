@@ -51,7 +51,7 @@ type Env struct {
 	// never see it (secrets must not ride argv).
 	Session *SessionCreds
 	// Evidence (B1) lets the worker bind proof to its findings; Graph (B2)
-	// gives the worker trace memory over its peers. Both may be nil — the
+	// gives the worker trace memory over its peers. Both may be nil - the
 	// traffic tools report honestly when their store is absent.
 	Evidence *evidence.Verifier
 	Graph    *graph.Service

@@ -9,21 +9,21 @@ tags: [auth, jwt, idor, authorization, session, roles, takeover]
 
 1. Find an object reference (order id, user id, document uuid) in any
    authenticated endpoint.
-2. Baseline: your object, your session — the normal response.
+2. Baseline: your object, your session - the normal response.
 3. Probe: the SAME reference with an incrementing/decrementing/guessed id,
    your session unchanged. A different user's data returned = IDOR.
-4. Careful with UUIDs: pure-random UUIDs are not enumerable — report the
+4. Careful with UUIDs: pure-random UUIDs are not enumerable - report the
    exposure pattern honestly (sequential ints and short codes are; v4 UUIDs
    are not).
 
 ## JWT attacks, in order of cheapness
 
-- `alg: none` — strip the signature, keep the payload, see if it verifies.
-- Weak HMAC — common secrets (`secret`, `password`, the app's name); a
+- `alg: none` - strip the signature, keep the payload, see if it verifies.
+- Weak HMAC - common secrets (`secret`, `password`, the app's name); a
   hash-collision against a wordlist is fair game in the worker (bash +
   hashcat/john if present, or a python script).
-- `kid` injection — path traversal / SQLi in the key id.
-- Claim tampering — re-sign with `alg:none` or a cracked key; flip `role`,
+- `kid` injection - path traversal / SQLi in the key id.
+- Claim tampering - re-sign with `alg:none` or a cracked key; flip `role`,
   `admin`, `exp`.
 - Always keep a REAL token as baseline; compare the server's response to
   the tampered one.
@@ -37,8 +37,8 @@ makes the A/B cheap.
 
 ## Session weaknesses
 
-- Cookie flags (Secure/HttpOnly/SameSite) — report missing flags as low.
-- Fixation: set-cookie before login vs after — does the session id change?
+- Cookie flags (Secure/HttpOnly/SameSite) - report missing flags as low.
+- Fixation: set-cookie before login vs after - does the session id change?
 - Logout: does the old token still work afterwards?
 
 ## Honesty

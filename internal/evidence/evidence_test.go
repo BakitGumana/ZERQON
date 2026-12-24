@@ -79,7 +79,7 @@ func TestVerifyRequiresBoundTrafficAndQuote(t *testing.T) {
 		t.Fatal("program did not compute a fingerprint")
 	}
 
-	// 2. A quote that is not in the body never verifies — and the agent's
+	// 2. A quote that is not in the body never verifies - and the agent's
 	// verdict claim cannot override that.
 	final2, verified2, err := verifier.Report(ctx, &ReportSpec{
 		TaskID: "task-1", Module: "authz", Title: "Admin token disclosed (typo)",

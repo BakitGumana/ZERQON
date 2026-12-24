@@ -94,7 +94,7 @@ var webCmd = &cobra.Command{
 		token, _ := cmd.Flags().GetString("token")
 
 		// default addr: random free port on 127.0.0.1 (fixed port only via
-		// the explicit flag) — a predictable port is drive-by surface
+		// the explicit flag) - a predictable port is drive-by surface
 		if addr == "" {
 			p, err := web.FreePort()
 			if err != nil {
@@ -125,7 +125,7 @@ var webCmd = &cobra.Command{
 			staticDir = web.ResolveStaticDir()
 		}
 		fmt.Printf("  Console ready:  http://%s/?zerqon_token=%s\n", addr, token)
-		fmt.Println("  (token required on every API call — restarting generates a new one)")
+		fmt.Println("  (token required on every API call - restarting generates a new one)")
 		srv := web.NewWithToken(st, staticDir, token)
 		// The v2 engine schema lives in PostgreSQL; on the SQLite escape hatch
 		// the API correctly reports 503 instead of pretending the queue exists.

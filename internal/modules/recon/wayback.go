@@ -34,7 +34,7 @@ func (Wayback) Run(ctx context.Context, mc *core.ModuleContext) error {
 	u := waybackCdxBase + "?url=" +
 		url.QueryEscape("*."+host+"/*") +
 		"&output=json&collapse=urlkey&fl=original&limit=500"
-	// osintGet retries 5xx/429/timeouts once — the CDX API sheds load with
+	// osintGet retries 5xx/429/timeouts once - the CDX API sheds load with
 	// 503s and a single attempt produced zero results on most scans
 	resp, err := osintGet(ctx, u)
 	if err != nil {
@@ -64,7 +64,7 @@ func (Wayback) Run(ctx context.Context, mc *core.ModuleContext) error {
 			continue
 		}
 		// scope invariant (audit H-3): CDX rows are attacker-influenceable
-		// archival URLs — never let one into Shared.Pages (browser
+		// archival URLs - never let one into Shared.Pages (browser
 		// navigation target) unless it is inside the scan scope and https
 		if !mc.Scope.InScope(orig) || !strings.HasPrefix(strings.ToLower(orig), "https://") {
 			continue

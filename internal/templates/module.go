@@ -23,7 +23,7 @@ func (m TemplateModule) MinMode() core.Mode {
 }
 
 // Run GETs every configured path (bounded) and reports matches as
-// deterministic findings — one per matching path.
+// deterministic findings - one per matching path.
 func (m TemplateModule) Run(ctx context.Context, mc *core.ModuleContext) error {
 	base, err := core.BaseURL(mc.Settings.Target)
 	if err != nil {
@@ -51,7 +51,7 @@ func (m TemplateModule) Run(ctx context.Context, mc *core.ModuleContext) error {
 			sev = core.SevMedium
 		}
 		if err := mc.AddFinding(ctx, &core.Candidate{
-			Title:    fmt.Sprintf("%s — %s", t.Name, p),
+			Title:    fmt.Sprintf("%s - %s", t.Name, p),
 			Severity: sev,
 			Asset:    u, URL: u,
 			Kind:        "template:" + t.ID,

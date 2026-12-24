@@ -19,7 +19,7 @@ func finding(id, module, title, asset string) core.Finding {
 func TestChainBulkExtraction(t *testing.T) {
 	in := ChainInput{
 		Findings: []core.Finding{
-			finding("f1", "idor", "Possible IDOR — id", "/items"),
+			finding("f1", "idor", "Possible IDOR - id", "/items"),
 		},
 		Requests: 420,
 	}
@@ -51,7 +51,7 @@ func TestChainRequiresBothIngredients(t *testing.T) {
 func TestChainCloudTakeover(t *testing.T) {
 	in := ChainInput{
 		Findings: []core.Finding{
-			finding("f1", "ssrf", "SSRF — server fetched attacker URL", "/fetch"),
+			finding("f1", "ssrf", "SSRF - server fetched attacker URL", "/fetch"),
 		},
 		Profile: &core.TargetModel{Target: "x", Tech: []core.TechEntry{{Name: "AWS ELB"}}},
 	}
@@ -118,7 +118,7 @@ func TestChainDeterministic(t *testing.T) {
 }
 
 // TestChainFilteredIngredientNeverCritical (audit H-7): a chain built
-// from a FILTERED ingredient must never report "vulnerable critical" —
+// from a FILTERED ingredient must never report "vulnerable critical" -
 // the audit's worst-case integrity failure.
 func TestChainFilteredIngredientNeverCritical(t *testing.T) {
 	in := ChainInput{

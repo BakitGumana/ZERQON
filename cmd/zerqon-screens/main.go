@@ -1,4 +1,4 @@
-// zerqon-screens: dev utility — captures screenshots of every console
+// zerqon-screens: dev utility - captures screenshots of every console
 // screen for visual audits. Usage:
 //
 //	go run ./cmd/zerqon-screens <baseURL-with-token> <outDir>

@@ -1,4 +1,4 @@
-// zerqon-audit: dev utility — a REAL end-to-end console audit, not a visual
+// zerqon-audit: dev utility - a REAL end-to-end console audit, not a visual
 // skim. It boots the console over a THROWAWAY database (never the user's
 // zerqon.db), seeds it through the live API with authentic data (two real
 // scans against a local fixture site, a scraper run, repeater tabs,
@@ -9,7 +9,7 @@
 //  2. horizontal overflow (elements sticking out of the viewport)
 //  3. covered / non-clickable controls (elementFromPoint under another node)
 //  4. scroll containers whose content overflows but cannot scroll
-//  5. text touching (or overflowing) card borders — the spacing contract
+//  5. text touching (or overflowing) card borders - the spacing contract
 //  6. a click pass over every visible button/tab/nav (a denylist keeps
 //     side-effectful controls out), recording errors afterwards
 //  7. an API smoke pass over the GET endpoints the console reads
@@ -179,7 +179,7 @@ const auditJS = `(() => {
   };
   const all = [...document.querySelectorAll('*')];
   // 1. horizontal overflow: visible elements sticking out of the RIGHT
-  // edge (leftward spill never scrolls the page in LTR — off-canvas rails
+  // edge (leftward spill never scrolls the page in LTR - off-canvas rails
   // live there), and only when no ancestor clips them
   const clippedX = (el) => {
     for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
@@ -250,7 +250,7 @@ const auditJS = `(() => {
   // rounded, visibly surfaced blocks; text nodes resolve to their nearest
   // card ancestor and are measured against its inner (border-box) edge.
   // Range rects IGNORE clipping, so a negative gap on a clipped axis is
-  // NOT a defect — it is content scrolled out of (or below the fold of)
+  // NOT a defect - it is content scrolled out of (or below the fold of)
   // the card's own scroll container. Only an unclipped negative gap
   // overflows; a near-zero gap touches and is flagged on any axis.
   const cards = all.filter((el) => {
@@ -301,11 +301,11 @@ const auditJS = `(() => {
     // card really cannot show), or a near-zero gap on any axis (text at
     // a border, including a scroll container's first visible line).
     // Negative gaps on clipped axes are content scrolled out / below the
-    // fold of the card's own scroll container — by design, not a defect.
+    // fold of the card's own scroll container - by design, not a defect.
     // So is a near-zero gap at the far edge of an axis the card genuinely
     // SCROLLS on: that is the cut line of a full-bleed scroll viewport
     // (wide tables on mobile), not text touching a border. The near edge
-    // (left/top) stays a defect even when scrolling — content must start
+    // (left/top) stays a defect even when scrolling - content must start
     // inside the gutter.
     const scrollsX = card.scrollWidth - card.clientWidth > 2;
     const scrollsY = card.scrollHeight - card.clientHeight > 2;
@@ -408,7 +408,7 @@ func main() {
 	}
 	_ = os.MkdirAll(outDir, 0o755)
 
-	// 1. throwaway database — the user's real zerqon.db is never touched
+	// 1. throwaway database - the user's real zerqon.db is never touched
 	tmp, err := os.MkdirTemp("", "zerqon-audit-*")
 	if err != nil {
 		fmt.Println("temp:", err)
@@ -453,9 +453,9 @@ func seed(base, token, fixture string) {
 	fmt.Println("seed workspace:", code)
 	wsID, _ := m["id"].(string)
 
-	// scan 1: analyst — real findings for the findings/compare/brain screens
+	// scan 1: analyst - real findings for the findings/compare/brain screens
 	scan1 := startAndWait(base, token, fixture, "analyst")
-	// scan 2: recon — the second run the compare screen needs
+	// scan 2: recon - the second run the compare screen needs
 	seedRecon(base, token, fixture)
 
 	// triage one finding of scan 1 so chips/state render
@@ -532,7 +532,7 @@ func waitScrape(base, token string) {
 // seedRecon starts the recon run the compare screen needs, but does NOT
 // wait indefinitely: recon wave 0 legitimately calls third-party OSINT
 // (crt.sh, wayback) and a DNS brute that can stall minutes on a dev
-// machine. After a short window the scan is stopped via the API — a
+// machine. After a short window the scan is stopped via the API - a
 // stopped scan keeps everything it already gathered, and the browser
 // pass must audit a QUIESCENT database, not chase a live scan's SSE
 // events.
@@ -871,7 +871,7 @@ func clickPass(ctx context.Context, base, scanID string, iss issues) {
 			// the denylist must see the FULL accessible label: icon-only
 			// controls (trash / stop squares) carry their meaning in
 			// aria-label, and an unlabeled control is exactly where a
-			// destructive action hides — never click it blind
+			// destructive action hides - never click it blind
 			if strings.TrimSpace(item.Text) == "" || deny.MatchString(item.Text) {
 				continue
 			}

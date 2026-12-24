@@ -1,5 +1,5 @@
 -- Gap-closure G4.2: the chat agent's http tool captures traffic too, and a
--- chat session is not a task. Relax traffic_index.task_id to nullable — the
+-- chat session is not a task. Relax traffic_index.task_id to nullable - the
 -- FK stays (a supplied task id must exist); only NULL becomes legal. Chat
 -- exchanges show up on the Traffic page with an empty task column.
 

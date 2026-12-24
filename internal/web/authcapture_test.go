@@ -22,7 +22,7 @@ func TestCaptureEndpointsWithoutActiveCapture(t *testing.T) {
 	}
 
 	// finish with no capture → 409 (the middleware demands a JSON body on
-	// POSTs, so the client sends {} — doJSON covers that)
+	// POSTs, so the client sends {} - doJSON covers that)
 	resp2, _ := doJSON(t, "POST", api.URL+"/api/auth/capture/finish", map[string]any{})
 	if resp2.StatusCode != http.StatusConflict {
 		t.Fatalf("finish with none: %d, want 409", resp2.StatusCode)

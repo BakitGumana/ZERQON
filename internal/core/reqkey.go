@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// RequestKey is the dedupe identity for one request candidate — the same
+// RequestKey is the dedupe identity for one request candidate - the same
 // format the scraper's dictionary pass and the agent's frontier both use,
 // so two sources proposing the same request never double-spend a shared
 // budget. Format:

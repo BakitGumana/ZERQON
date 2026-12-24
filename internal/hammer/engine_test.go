@@ -423,7 +423,7 @@ func TestRunStopConditions(t *testing.T) {
 	t.Run("se stops on spurious errors", func(t *testing.T) {
 		// The error must land AFTER ≥5 successes (-se's sample precondition),
 		// and request order is not controllable from word order (semaphore
-		// wakeup order is unspecified) — so the SERVER counts: the first 6
+		// wakeup order is unspecified) - so the SERVER counts: the first 6
 		// requests succeed, everything after is dropped. Dropping EVERY
 		// later request (not just one) matters: the client transport
 		// silently retries a replayable GET whose kept-alive connection
@@ -496,7 +496,7 @@ func TestRunRateLimiterOnlyWhenSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	if d := time.Since(start); d < 250*time.Millisecond {
-		t.Fatalf("rate-20 run too fast (%v) — limiter not pacing", d)
+		t.Fatalf("rate-20 run too fast (%v) - limiter not pacing", d)
 	}
 }
 
@@ -569,7 +569,7 @@ func TestRunRedirectsOffByDefault(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// ffuf default: don't follow — the 301 with Location is the record
+	// ffuf default: don't follow - the 301 with Location is the record
 	eng := &Engine{Job: newTestJob(srv.URL, "old")}
 	res, err := eng.Run(context.Background())
 	if err != nil || len(res) != 1 || res[0].Status != 301 || res[0].Location != "/new" {

@@ -1,7 +1,7 @@
 package storage
 
 // HAMMER persistence (v4.5 W3). One row per fuzz job plus one row per
-// request outcome. Results are content-discovery records — they never
+// request outcome. Results are content-discovery records - they never
 // become findings here; promotion is an explicit operator action handled
 // by the web layer.
 
@@ -156,7 +156,7 @@ func (s *Store) FinishHammerJob(id, status string) error {
 	return err
 }
 
-// FailStaleHammerJobs marks running jobs stopped on startup — jobs run
+// FailStaleHammerJobs marks running jobs stopped on startup - jobs run
 // in-process, so a running row from a dead process is a lie (same rule as
 // FailStaleWebRunningScans).
 func (s *Store) FailStaleHammerJobs() error {

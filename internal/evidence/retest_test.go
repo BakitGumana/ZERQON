@@ -83,7 +83,7 @@ func TestReplayCheckWithoutBoundExchangeCannotConfirm(t *testing.T) {
 	ev := NewMemoryStore()
 	fID, _, _ := ev.AddFinding(context.Background(), &Finding{TaskID: "task-1", Title: "no proof", Fingerprint: "fp2"})
 	v := NewVerifier(ev, traffic.NewMemoryStore(), nil)
-	// A check error (no bound exchange to replay) becomes cannot_confirm —
+	// A check error (no bound exchange to replay) becomes cannot_confirm -
 	// recorded honestly, never "fixed" by silence.
 	outcome, err := v.Retest(context.Background(), fID, v.ReplayCheck(fID))
 	if err != nil {

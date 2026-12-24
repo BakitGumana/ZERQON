@@ -14,7 +14,7 @@ type WAF struct {
 	Blocked bool // the probe appears to have been blocked/challenged
 	Server  string
 	// Signature is true when a named product signature matched (Cloudflare,
-	// Akamai, …). The generic 403/429 rule has Signature=false — a bare 403
+	// Akamai, …). The generic 403/429 rule has Signature=false - a bare 403
 	// may equally be an authorization boundary, and the pipeline must
 	// disambiguate before calling it a filter (audit P2).
 	Signature bool

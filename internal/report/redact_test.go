@@ -1,7 +1,7 @@
 package report
 
 // PII redaction in exports (Session 6, audit item 7): evidence copied
-// from responses may contain scraped personal data — Build must redact
+// from responses may contain scraped personal data - Build must redact
 // it before ANY renderer (md/html/json/sarif/bounty) composes output.
 
 import (
@@ -52,7 +52,7 @@ func TestBuildRedactsPIIInEvidence(t *testing.T) {
 		}
 	}
 
-	// the JSON export — a raw dump of Data — is redacted too
+	// the JSON export - a raw dump of Data - is redacted too
 	for _, f := range d.Findings {
 		if f.ID == "pii-1" {
 			b, _ := json.Marshal(f.EvidenceRows)

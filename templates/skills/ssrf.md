@@ -18,7 +18,7 @@ name internal endpoints the crawler never sees.
    A callback landing = the server fetches attacker-controlled URLs. This
    alone is a finding (target makes blind outbound requests).
 2. **Redirect bypass**: if a scheme/host filter blocks the canary directly,
-   try redirect chains — an allowlisted redirector you control, `//evil`,
+   try redirect chains - an allowlisted redirector you control, `//evil`,
    `http:evil`, decimal/octal IP encodings.
 3. **Internal read**: once blind fetch is proven, read internal-only
    endpoints through the SSRF (cloud metadata `169.254.169.254`, admin
@@ -29,11 +29,11 @@ name internal endpoints the crawler never sees.
 
 ## Evidence
 
-- OOB callbacks arrive as OUT-OF-BAND observation messages — cite the
+- OOB callbacks arrive as OUT-OF-BAND observation messages - cite the
   canary id and timing.
 - For internal reads, capture the fetched content or a length/timing diff
   vs a deliberately-failing internal URL.
-- Redirect hops: the http tool records each hop — a 302 from an allowlisted
+- Redirect hops: the http tool records each hop - a 302 from an allowlisted
   URL to an internal one is the bypass proof.
 
 ## Reporting

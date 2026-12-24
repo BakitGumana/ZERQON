@@ -1,7 +1,7 @@
 package tools
 
 // B3: scan-output ingest. Hosts/URLs become program-computed assets, hits
-// become facts, nuclei results propose findings through the sink — and the
+// become facts, nuclei results propose findings through the sink - and the
 // tool stays confined to the task dir.
 
 import (

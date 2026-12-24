@@ -1,7 +1,7 @@
 package storage
 
 // AI agent transcript (phase 6a). Every probe the dispatcher sent lands here
-// in order — the full audit trail of what the model asked for and what came
+// in order - the full audit trail of what the model asked for and what came
 // back. Deleting the run clears it; the scan itself is untouched.
 
 import (
@@ -26,7 +26,7 @@ func (s *Store) AddAgentLog(scanID string, step int, method, url, why string, st
 	return s.AddAgentLogKind(scanID, "probe", step, method, url, why, status, snippet, reqErr)
 }
 
-// AddAgentLogKind records one transcript line with its kind (v3 C3) —
+// AddAgentLogKind records one transcript line with its kind (v3 C3) -
 // the same vocabulary the live terminal uses, so history replays
 // faithfully after a console restart.
 func (s *Store) AddAgentLogKind(scanID, kind string, step int, method, url, why string, status int, snippet, reqErr string) error {

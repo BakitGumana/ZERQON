@@ -7,7 +7,7 @@ package bench
 //
 // The plants mirror reality, not a CTF: reflected values are unencoded, the
 // SQL error is a leaked driver message, the redirect target is absolute,
-// cookies lack their flags. Nothing exotic — exactly the classes the
+// cookies lack their flags. Nothing exotic - exactly the classes the
 // registry claims to cover.
 
 import (
@@ -70,7 +70,7 @@ func StartFixture() (*Fixture, error) {
 	mux := http.NewServeMux()
 	f.routes(mux)
 	// Site-wide plants (the shape real misconfigurations take): every
-	// response reflects any Origin with credentials — the CORS module
+	// response reflects any Origin with credentials - the CORS module
 	// probes the ROOT page, so this must not be /cors-only.
 	f.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")

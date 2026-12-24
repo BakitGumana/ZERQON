@@ -6,7 +6,7 @@ tags: [recon, subdomains, subfinder, httpx, katana, dns, assets]
 # External surface expansion
 
 The sandbox has subfinder, httpx and katana. The v1 recon modules (subdomains,
-ct, wayback) already swept passively at scan time — this skill is the deeper,
+ct, wayback) already swept passively at scan time - this skill is the deeper,
 deliberate pass for campaigns.
 
 ## Enumeration
@@ -15,7 +15,7 @@ deliberate pass for campaigns.
   `-passive` (certificate/CT data only, zero target traffic) first, then the
   active sweep.
 - Cross-check with the campaign's existing assets (`record_fact` trail and
-  the recon module findings) — enumeration without dedup produces noise the
+  the recon module findings) - enumeration without dedup produces noise the
   planner has to wade through.
 
 ## Validation
@@ -23,7 +23,7 @@ deliberate pass for campaigns.
 Every discovered name gets ONE httpx probe:
 `["httpx","-l","/task/subs.txt","-silent","-status-code","-title"]`.
 Alive-and-different is the signal: a title or status that does not match the
-apex's wildcard response. Dead names are dropped — no asset, no finding.
+apex's wildcard response. Dead names are dropped - no asset, no finding.
 
 ## Where the surface actually is
 
@@ -31,7 +31,7 @@ apex's wildcard response. Dead names are dropped — no asset, no finding.
   sweeps these with fingerprints; your fact should name which).
 - Same-IP clusters: shared infrastructure → virtual-host routing tests.
 - New-origin apps (dev., staging., api., admin.): hand each to the
-  api-recon workflow — they historically run older, softer builds.
+  api-recon workflow - they historically run older, softer builds.
 
 ## Bring it home
 

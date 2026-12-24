@@ -1,7 +1,7 @@
 package traffic
 
 // HAR 1.2 import (governance D1): a HAR captured in the operator's own
-// browser (devtools, an extension, another tool) becomes captured traffic —
+// browser (devtools, an extension, another tool) becomes captured traffic -
 // the same store the evidence binder, the replay path and the ingest tools
 // read. Authenticated sessions arrive without a login flow: export from the
 // browser after logging in, import here, bind evidence.

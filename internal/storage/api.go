@@ -135,7 +135,7 @@ type Stats struct {
 
 // RiskScore maps severity counts to a 0..100 score, weighted by VERDICT
 // (audit M-2): only vulnerable findings count fully; suspected counts
-// half; filtered and inconclusive count zero — they are not proof.
+// half; filtered and inconclusive count zero - they are not proof.
 func RiskScore(counts map[string]int) int {
 	score := 0
 	for sev, weight := range map[string]int{"critical": 20, "high": 10, "medium": 5, "low": 2} {
@@ -255,7 +255,7 @@ func (s *Store) ListAssets(scanID string) ([]AssetRow, error) {
 // CountAssetsByType returns one scan's recon assets grouped by type,
 // largest group first. The CLI summary uses it so recon results
 // (subdomains, tech, endpoints, ports…) are visible without opening the
-// database — before this they were stored but never shown anywhere.
+// database - before this they were stored but never shown anywhere.
 func (s *Store) CountAssetsByType(scanID string) ([]AssetTypeCount, error) {
 	rows, err := s.db.Query(
 		`SELECT asset_type, COUNT(*) FROM assets WHERE scan_id = ? GROUP BY asset_type ORDER BY COUNT(*) DESC, asset_type`, scanID)

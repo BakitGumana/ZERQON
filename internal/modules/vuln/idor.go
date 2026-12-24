@@ -14,7 +14,7 @@ import (
 
 // IDOR reasons about object-level access control the way a human does:
 //  1. pick parameters that IDENTIFY objects (brain semantic roles, not a
-//     fixed name list — `categoryid`, `record`, `invoice_no` all qualify),
+//     fixed name list - `categoryid`, `record`, `invoice_no` all qualify),
 //  2. fetch several object ids and check "same template, different data"
 //     (identical layout would be a soft-404 twin; completely different
 //     pages are just different pages),
@@ -85,9 +85,9 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 		if n <= 1 {
 			vals = []string{itoa(n + 1), sample, "2"}
 		}
-		brain.Reason(mc, "hypothesis", fmt.Sprintf("idor: %s %q — crawl observed %s=%s; probing neighboring real objects %v instead of blind guesses", u, name, name, sample, vals))
+		brain.Reason(mc, "hypothesis", fmt.Sprintf("idor: %s %q - crawl observed %s=%s; probing neighboring real objects %v instead of blind guesses", u, name, name, sample, vals))
 	} else {
-		brain.Reason(mc, "hypothesis", fmt.Sprintf("idor: %s %q (role %s) — fetching object ids %v to compare object shapes", u, name, role, idValues))
+		brain.Reason(mc, "hypothesis", fmt.Sprintf("idor: %s %q (role %s) - fetching object ids %v to compare object shapes", u, name, role, idValues))
 	}
 
 	var first, second *core.Probe
@@ -101,7 +101,7 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 			return nil
 		}
 		if resp.Status != 200 {
-			brain.Reason(mc, "belief", fmt.Sprintf("idor: %s=%s answered %d — object not publicly listed, weaker hypothesis", name, v, resp.Status))
+			brain.Reason(mc, "belief", fmt.Sprintf("idor: %s=%s answered %d - object not publicly listed, weaker hypothesis", name, v, resp.Status))
 			continue
 		}
 		if first == nil {
@@ -121,7 +121,7 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 	// same template, different data: not identical (soft-404 twin) and not
 	// a different page entirely
 	if sim < 0.20 || sim > 0.97 {
-		brain.Reason(mc, "suppressed", fmt.Sprintf("idor: %s %q — ids returned %s bodies (sim %.2f); identical would be soft-404 noise, unrelated pages prove nothing", name, name, simWord(sim), sim))
+		brain.Reason(mc, "suppressed", fmt.Sprintf("idor: %s %q - ids returned %s bodies (sim %.2f); identical would be soft-404 noise, unrelated pages prove nothing", name, name, simWord(sim), sim))
 		return nil
 	}
 	probeURL := setParam(u, name, secondVal)
@@ -130,7 +130,7 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 	desc := fmt.Sprintf("Changing %s=1 to %s=2 returns a different object with the same page template, without any authorization difference. Manual verification needed to confirm the data belongs to another user.", name, name)
 
 	// authenticated differential: when the scan rides a session, fetch the
-	// same object anonymously — identical anonymous access is the strong
+	// same object anonymously - identical anonymous access is the strong
 	// confirmation a human pentester looks for.
 	authed := mc.Settings.AuthEnabled && mc.Shared != nil && mc.Shared.Brain() != nil && mc.Shared.Brain().Auth.LoggedIn
 	if authed {
@@ -139,19 +139,19 @@ func idorProbe(ctx context.Context, mc *core.ModuleContext, u, name, role string
 			case anon.Status == 200 && detection.Similarity(norm(anon.Body), norm(second.Body)) > 0.9:
 				prior = 0.85
 				desc = fmt.Sprintf("Object %s=%s is served IDENTICALLY without credentials (authenticated and anonymous responses match, %d). Object-level authorization is missing, not just weak.", name, secondVal, anon.Status)
-				brain.Reason(mc, "conclusion", fmt.Sprintf("idor: %s %q — CONFIRMED strong: object %s served to anonymous request too (200, sim > 0.9)", u, name, secondVal))
+				brain.Reason(mc, "conclusion", fmt.Sprintf("idor: %s %q - CONFIRMED strong: object %s served to anonymous request too (200, sim > 0.9)", u, name, secondVal))
 			case anon.Status == 401 || anon.Status == 403 || anon.Status == 302:
 				prior = 0.5
 				desc = fmt.Sprintf("Object %s=%s requires a session (anonymous answered %d), but different ids return different user data for the same session. Verify the ids belong to other users.", name, secondVal, anon.Status)
-				brain.Reason(mc, "belief", fmt.Sprintf("idor: %s %q — anonymous answered %d; id-switching within a session still worth manual review, prior lowered", u, name, anon.Status))
+				brain.Reason(mc, "belief", fmt.Sprintf("idor: %s %q - anonymous answered %d; id-switching within a session still worth manual review, prior lowered", u, name, anon.Status))
 			default:
-				brain.Reason(mc, "belief", fmt.Sprintf("idor: %s %q — anonymous answered %d; keeping moderate prior", u, name, anon.Status))
+				brain.Reason(mc, "belief", fmt.Sprintf("idor: %s %q - anonymous answered %d; keeping moderate prior", u, name, anon.Status))
 			}
 		}
 	}
 
 	return mc.AddFinding(ctx, &core.Candidate{
-		Title:    fmt.Sprintf("Possible IDOR — %s accepts arbitrary identifiers", name),
+		Title:    fmt.Sprintf("Possible IDOR - %s accepts arbitrary identifiers", name),
 		Severity: core.SevHigh,
 		Asset:    u, URL: probeURL, Kind: "idor:" + name,
 		Description: desc,

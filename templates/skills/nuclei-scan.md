@@ -18,7 +18,7 @@ BREADTH tool: use it to sweep, then verify what it claims before reporting.
   signal, then re-run `-severity low,info` only on endpoints you already
   suspect.
 - `-rl 10` if the target shows 429s; `-timeout 8` on slow hosts.
-- Output to a file (`-o /task/nuclei.jsonl -jsonl`) — never trust stdout
+- Output to a file (`-o /task/nuclei.jsonl -jsonl`) - never trust stdout
   alone.
 
 ## From output to campaign findings
@@ -28,7 +28,7 @@ ingest_scan_output {"path":"/task/nuclei.jsonl","format":"nuclei"}
 ```
 
 That converts every hit into a candidate finding through the program-owned
-sink (fingerprint, dedup, verdict are computed there — the tool's severity
+sink (fingerprint, dedup, verdict are computed there - the tool's severity
 is a proposal, not a verdict). Hosts and matched URLs become assets.
 
 ## Verify before you trust

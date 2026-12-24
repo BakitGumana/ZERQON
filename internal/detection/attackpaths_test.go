@@ -46,7 +46,7 @@ func TestAttackScenarioCoverage(t *testing.T) {
 func TestAttackScenarioEngineNamed(t *testing.T) {
 	cand := &core.Candidate{
 		Kind: "sqli-error:id", Asset: "/items", URL: "https://t/items?id=1'",
-		Title: "SQL injection (error-based, mysql) — id", Description: "d",
+		Title: "SQL injection (error-based, mysql) - id", Description: "d",
 	}
 	joined := strings.Join(AttackScenario(cand), " ")
 	if !strings.Contains(joined, "mysql") {

@@ -1,17 +1,17 @@
 package tools
 
 // The browser tool (roadmap phase 1): the exploiter tier's eyes on JS-heavy
-// targets — rendered content, JS evaluation, clicks, form fills, and
+// targets - rendered content, JS evaluation, clicks, form fills, and
 // screenshots as evidence. In-process like http/files: it is request
 // execution, not process execution, and it reaches here only after the
 // pipeline's gates, with the output framed afterwards (invariant 9).
 //
 // The same honesty rules as the scan modules apply: without an installed
-// Chrome-family browser the tool fails closed with a plain message — it
+// Chrome-family browser the tool fails closed with a plain message - it
 // never fakes a result. Each call runs in a fresh headless tab (stateless
 // tool calls; persistent login flows belong to the exploiter tier's session
 // machinery). Navigation URLs go through the pipeline's target gate via
-// GateURL — the browser may not leave the task's target any more than http
+// GateURL - the browser may not leave the task's target any more than http
 // may.
 
 import (
@@ -78,7 +78,7 @@ func (b *Browser) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Resu
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, fmt.Errorf("browser: args: %w", err)
 	}
-	// Scheme gate: the browser never opens file://, chrome://, data: —
+	// Scheme gate: the browser never opens file://, chrome://, data: -
 	// even though the pipeline already gated the URL, the tool fails
 	// closed on its own too (a tool that cannot escape is not argued out
 	// of escaping, same rule as files).
@@ -208,7 +208,7 @@ func (b *Browser) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Resu
 
 // runShared executes the action on the console's shared tab (governance C).
 // While the operator's lease is active every agent action is refused as a
-// RESULT — the model reads the refusal and asks for the browser back via
+// RESULT - the model reads the refusal and asks for the browser back via
 // ask_operator instead of retrying blind.
 func (b *Browser) runShared(ctx context.Context, env *Env, a browserArgs) (*Result, error) {
 	sb := env.SharedBrowser

@@ -2,8 +2,8 @@ package agent
 
 // C8 session tests: the operator's credentials ride every probe (memory
 // only), a dying session is caught by the canary (and re-authenticated
-// when credentials exist), role diffs raise authz findings, and — the
-// tripwire — the cookie value appears NOWHERE in the transcript, the
+// when credentials exist), role diffs raise authz findings, and - the
+// tripwire - the cookie value appears NOWHERE in the transcript, the
 // events, or the store.
 
 import (
@@ -105,14 +105,14 @@ func TestSessionCanaryReAuthenticates(t *testing.T) {
 				return
 			}
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte("401 — stale"))
+			_, _ = w.Write([]byte("401 - stale"))
 		default:
 			if strings.Contains(r.Header.Get("Cookie"), "REISSUED") {
 				_, _ = w.Write([]byte("root ok"))
 				return
 			}
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte("401 — stale root"))
+			_, _ = w.Write([]byte("401 - stale root"))
 		}
 	}))
 	defer target.Close()
@@ -168,7 +168,7 @@ func TestSessionLostContinuesUnauthenticated(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Cookie") != "" {
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte("401 — stale session"))
+			_, _ = w.Write([]byte("401 - stale session"))
 			return
 		}
 		_, _ = w.Write([]byte("anonymous view"))
@@ -210,7 +210,7 @@ func TestSessionLostContinuesUnauthenticated(t *testing.T) {
 
 func TestRoleDiffFindsAuthzGap(t *testing.T) {
 	// role a (admin cookie) sees the record; role b (user cookie) gets a
-	// 403 — wait, a diff the OTHER way is the interesting one: b sees
+	// 403 - wait, a diff the OTHER way is the interesting one: b sees
 	// DATA it should not. Here: a → 200 "admin data", b → 200 "user data",
 	// different lengths → material diff → authz finding.
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

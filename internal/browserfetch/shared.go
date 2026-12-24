@@ -5,7 +5,7 @@ package browserfetch
 //
 // The agent renders through it for evidence and JS-heavy checks; when a
 // human verification appears (captcha, email code, 2FA), the operator takes
-// over — the agent's browser actions are REFUSED while the lease is held,
+// over - the agent's browser actions are REFUSED while the lease is held,
 // the operator solves the challenge in the same tab (live view + input
 // relay), and on hand-back the agent continues exactly where the operator
 // left off. An idle lease expires automatically so an operator walking away
@@ -107,7 +107,7 @@ func NewShared(opts ...SharedOption) (*SharedBrowser, error) {
 }
 
 // State returns the effective lease (an expired operator hold reads as
-// released — auto-release on read).
+// released - auto-release on read).
 func (s *SharedBrowser) State() LeaseState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -154,7 +154,7 @@ func (s *SharedBrowser) TakeOver(by, reason string) LeaseState {
 }
 
 // HandBack releases the operator lease. The agent continues in the SAME
-// tab — the URL rides the returned state. Releasing an idle lease is a
+// tab - the URL rides the returned state. Releasing an idle lease is a
 // no-op that returns the current state.
 func (s *SharedBrowser) HandBack(by string) LeaseState {
 	s.mu.Lock()
@@ -270,7 +270,7 @@ func (s *SharedBrowser) OperatorClick(ctx context.Context, x, y float64) error {
 }
 
 // OperatorMouse relays a raw mouse action ("down", "move" or "up") so the
-// operator can click AND drag inside the live view. Moves are not recorded —
+// operator can click AND drag inside the live view. Moves are not recorded -
 // a drag fires dozens and would flood the action log.
 func (s *SharedBrowser) OperatorMouse(ctx context.Context, action string, x, y float64) error {
 	sess, err := s.leased()

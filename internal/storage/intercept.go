@@ -1,7 +1,7 @@
 package storage
 
 // Intercept rules + pending approvals (gap-closure G1.1). Engine-schema
-// PostgreSQL store with an in-memory twin for hermetic tests — the same
+// PostgreSQL store with an in-memory twin for hermetic tests - the same
 // shape as graph/evidence/traffic stores.
 
 import (
@@ -110,7 +110,7 @@ func ValidateInterceptRule(kind, pattern, action string) error {
 // ---- PostgreSQL -----------------------------------------------------------
 
 // InterceptPostgresStore persists rules + pending approvals in the engine
-// schema (migration 0004). Native $n placeholders — the v1 shim's dialect
+// schema (migration 0004). Native $n placeholders - the v1 shim's dialect
 // rewriting does not apply to engine stores.
 type InterceptPostgresStore struct {
 	db *sql.DB
@@ -183,7 +183,7 @@ func (p *InterceptPostgresStore) InsertPending(ctx context.Context, a *PendingAp
 	if a.ID == "" {
 		a.ID = uuid.NewString()
 	}
-	// 0006: task_id is nullable — chat asks have no task. A supplied id must
+	// 0006: task_id is nullable - chat asks have no task. A supplied id must
 	// still exist (the FK stays).
 	argv := "[]"
 	if len(a.Argv) > 0 {

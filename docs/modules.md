@@ -11,17 +11,17 @@ zerqon scan <target> --dry-run    # the exact plan for your flags, zero requests
 
 | Mode | Built-in modules | Adds |
 | --- | --- | --- |
-| `passive` | 9 | discovery + passive recon only — zero probing |
+| `passive` | 9 | discovery + passive recon only - zero probing |
 | `safe` | 23 | the non-intrusive vuln checks |
 | `active` | 50 | the probing checks (injection, XSS, SSRF, …) |
 | `aggressive` / `roast` | 59 | browser rendering, OOB, business-logic abuse |
 
 Mode gates are floors: a module with `min=active` never runs below
 `active`, whatever mode you started. The engine records what each module
-did (ran / errored / skipped with the reason) as scan coverage — the
+did (ran / errored / skipped with the reason) as scan coverage - the
 report's *Module coverage* section renders it.
 
-## Phase 0 — discovery (run first, feed `ScanShared`)
+## Phase 0 - discovery (run first, feed `ScanShared`)
 
 | Module | Checks | What it does |
 | --- | --- | --- |
@@ -33,14 +33,14 @@ report's *Module coverage* section renders it.
 | `tech` | 4 | Technology fingerprinting from headers and body signatures. |
 | `wayback` | 2 | Historical URL discovery via the Wayback Machine CDX API (in-scope https rows only). |
 
-## Phase 1 — recon (passive)
+## Phase 1 - recon (passive)
 
 | Module | Checks | What it does |
 | --- | --- | --- |
 | `js_analysis` | 2 | Analyzes in-scope JavaScript files for endpoints and secrets. |
 | `secrets` | 3 | Scans fetched pages for hardcoded secrets. |
 
-## Phase 1 — vuln checks, `safe` and above
+## Phase 1 - vuln checks, `safe` and above
 
 | Module | Checks | What it does |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ report's *Module coverage* section renders it.
 | `takeover` | 2 | Subdomain takeover probes. |
 | `tls` | 3 | TLS/HTTPS configuration check. |
 
-## Phase 1 — vuln checks, `active` and above
+## Phase 1 - vuln checks, `active` and above
 
 | Module | Checks | What it does |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ report's *Module coverage* section renders it.
 | `cache_poisoning` | 2 | Unkeyed-header cache poisoning with a three-fetch proof. |
 | `crlf` | 2 | HTTP response splitting / header injection via CRLF sequences. |
 | `directory_bruteforce` | 2 | Directory enumeration with a real taxonomy: 200-unique / 403 / soft-404 baseline, one recursion level. |
-| `email_injection` | 2 | Mail header injection (CRLF in email/subject fields) — suspected, echo-verified. |
+| `email_injection` | 2 | Mail header injection (CRLF in email/subject fields) - suspected, echo-verified. |
 | `header_reflection` | 3 | Reflected request headers and IP-trust bypass via proxy headers. |
 | `host_header` | 2 | Host-header injection probes. |
 | `idor` | 1 | Insecure direct object reference probes. |
@@ -91,7 +91,7 @@ report's *Module coverage* section renders it.
 | `websocket` | 3 | WebSocket handshake probes: unauthenticated connect, foreign-Origin acceptance (CSWSH), message reflection. |
 | `xss` | 1 | Reflected XSS probes. |
 
-## Phase 1 — vuln checks, `aggressive` only
+## Phase 1 - vuln checks, `aggressive` only
 
 | Module | Checks | What it does |
 | --- | --- | --- |

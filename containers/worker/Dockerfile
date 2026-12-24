@@ -6,20 +6,20 @@
 # Design notes:
 #   - Everything runs unprivileged: the panel execs with --user 65534:65534
 #     and --cap-drop ALL, so nmap falls back to TCP connect scans (no raw
-#     sockets) — by design, not by accident.
+#     sockets) - by design, not by accident.
 #   - The filesystem is read-only at exec time (--read-only, tmpfs /tmp).
 #     Anything a tool must persist goes to /task (the mounted task dir).
 #   - Version ARGs are pinned; bump with --build-arg and verify the upstream
 #     tag exists. apk tools update with the base image.
 #   - No shell anywhere on the execution path: the panel passes argv
-#     directly to `docker run <image> <argv>` — this file merely installs
+#     directly to `docker run <image> <argv>` - this file merely installs
 #     the binaries.
 
 # ---- nmap shim: TCP connect scans through the task proxy -------------------
 # The stock nmap ignores ALL_PROXY and the worker has no other route out, so
 # /usr/local/bin/nmap (ahead of /usr/bin on PATH) is the shim: connect scans
 # only (raw modes refused by flag), every connect is a SOCKS5 CONNECT through
-# the proxy, and a refused port reports inconclusive — never closed. The real
+# the proxy, and a refused port reports inconclusive - never closed. The real
 # nmap stays at /usr/bin/nmap for --version sanity checks.
 FROM golang:1.27-alpine AS nmapshim
 WORKDIR /src
@@ -127,13 +127,13 @@ RUN apk add --no-cache --virtual .wpscan-deps ruby ruby-dev build-base libxml2-d
  && ln -sf "$(command -v wpscan)" /opt/bin/wpscan \
  || echo "wpscan unavailable - the wpscan tool will fail honestly"
 
-# semgrep (phase 5, white-box tier): best-effort — some alpine/py combos
+# semgrep (phase 5, white-box tier): best-effort - some alpine/py combos
 # lack wheels; a failed install must not break the image build. The sast
 # tool fails honestly at runtime if the binary is absent.
 RUN python3 -m venv /opt/semgrep-venv \
  && (/opt/semgrep-venv/bin/pip install --no-cache-dir semgrep \
      && ln -s /opt/semgrep-venv/bin/semgrep /opt/bin/semgrep \
-     || echo "semgrep unavailable on this base — sast tool will fail honestly")
+     || echo "semgrep unavailable on this base - sast tool will fail honestly")
 
 # ---- wordlists --------------------------------------------------------------
 # One curated discovery list is enough for the default; operators can mount
@@ -157,7 +157,7 @@ USER 65534:65534
 WORKDIR /task
 
 # Smoke check: every binary the tool registry names must exist and run
-# (semgrep optional — see the install note above).
+# (semgrep optional - see the install note above).
 RUN set -eux; \
     for b in nmap nuclei subfinder httpx katana naabu ffuf sqlmap dnsx gau waybackurls nikto dalfox; do \
       command -v "$b" >/dev/null; \

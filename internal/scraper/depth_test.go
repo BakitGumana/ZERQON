@@ -85,7 +85,7 @@ func TestPaginationWalkAndEarlyStop(t *testing.T) {
 			if v := r.URL.Query().Get("page"); v != "" {
 				fmt.Sscanf(v, "%d", &n)
 			}
-			// pages 1-3 distinct; page 4+ repeats page 3's content —
+			// pages 1-3 distinct; page 4+ repeats page 3's content -
 			// the walk must stop there
 			if n > 3 {
 				n = 3

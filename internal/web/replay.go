@@ -16,7 +16,7 @@ import (
 // The Repeater: interactive request replay from the console. Rails that
 // remain: the method is whitelist-restricted, requests ride a rate-limited
 // client, and a manual budget caps replays per hour so the feature cannot
-// be abused as a proxy. The URL is unconstrained — the operator owns the
+// be abused as a proxy. The URL is unconstrained - the operator owns the
 // target list and replay is a hand-driven, human-paced action.
 type replayLimiter struct {
 	mu     sync.Mutex
@@ -82,7 +82,7 @@ func (s *Server) replay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !replays.allow() {
-		writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("manual replay budget exhausted (%d/hour) — try again later", replayBudgetPerHour))
+		writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("manual replay budget exhausted (%d/hour) - try again later", replayBudgetPerHour))
 		return
 	}
 

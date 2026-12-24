@@ -60,7 +60,7 @@ func (d *Data) AssetContext() string {
 var assetTypeOrder = []string{"subdomain", "certificate", "tech", "port", "ip",
 	"mx", "ns", "txt-spf", "txt-dmarc", "url", "endpoint"}
 
-// maxAssetList caps how many values of one type the report lists inline —
+// maxAssetList caps how many values of one type the report lists inline -
 // a crawl of a large site can produce hundreds of endpoints.
 const maxAssetList = 50
 
@@ -166,13 +166,13 @@ func Render(d *Data, format string) ([]byte, error) {
 
 func renderMarkdown(d *Data) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Scan report — %s\n\n", d.Scan.Target)
+	fmt.Fprintf(&b, "# Scan report - %s\n\n", d.Scan.Target)
 	fmt.Fprintf(&b, "- Scan ID: `%s`\n- Mode: %s\n- Status: %s\n- Requests: %d\n- Generated: %s\n",
 		d.Scan.ID, d.Scan.Mode, d.Scan.Status, d.Scan.Requests, d.Now)
 
 	// ---- executive summary ----
 	b.WriteString("\n## Executive summary\n\n")
-	fmt.Fprintf(&b, "**Risk score: %d/100** — %d findings (", d.Risk, len(d.Findings))
+	fmt.Fprintf(&b, "**Risk score: %d/100** - %d findings (", d.Risk, len(d.Findings))
 	sevOrder := []string{"critical", "high", "medium", "low", "info"}
 	var sevParts []string
 	for _, s := range sevOrder {
@@ -203,7 +203,7 @@ func renderMarkdown(d *Data) string {
 		if len(parent) > 8 {
 			parent = parent[:8]
 		}
-		fmt.Fprintf(&b, "**Handoff run:** this pentester run verified findings from analyst scan `%s` — it inherited that scan's target model and probed the focused assets.\n\n", parent)
+		fmt.Fprintf(&b, "**Handoff run:** this pentester run verified findings from analyst scan `%s` - it inherited that scan's target model and probed the focused assets.\n\n", parent)
 	}
 	if d.Mission != "" {
 		fmt.Fprintf(&b, "**Mission:** %s.\n\n", d.Mission)
@@ -213,13 +213,13 @@ func renderMarkdown(d *Data) string {
 	// advisory AI annotations (phase 3): say plainly what the ✦ marks are
 	if len(d.Analyses) > 0 {
 		models := aiModelsSentence(d)
-		fmt.Fprintf(&b, "\n> ✦ Findings marked **AI-assisted analysis** carry an advisory annotation from a local model (%s). It is a second opinion with provenance — it never changed a verdict, severity or confidence in this report.\n", models)
+		fmt.Fprintf(&b, "\n> ✦ Findings marked **AI-assisted analysis** carry an advisory annotation from a local model (%s). It is a second opinion with provenance - it never changed a verdict, severity or confidence in this report.\n", models)
 	}
 
 	// ---- kill chain (Session 3f): breach paths toward monetizable ends ----
 	// Chain findings carry their stage in the persisted reasoning evidence
-	// ("kill-chain stage: initial-access — …"), so the report reads it
-	// straight from the store — no re-correlation needed.
+	// ("kill-chain stage: initial-access - …"), so the report reads it
+	// straight from the store - no re-correlation needed.
 	var chains []storage.Finding
 	for _, f := range d.Findings {
 		if f.Module == "chaining" {
@@ -227,7 +227,7 @@ func renderMarkdown(d *Data) string {
 		}
 	}
 	if len(chains) > 0 {
-		b.WriteString("\n## Kill chain — breach paths\n\n")
+		b.WriteString("\n## Kill chain - breach paths\n\n")
 		stageOrder := []string{"initial-access", "escalation", "persistence", "impact"}
 		stageHelp := map[string]string{
 			"initial-access": "an entry door: how the attacker first gets in",
@@ -278,7 +278,7 @@ func renderMarkdown(d *Data) string {
 		if len(p.Auth.CookieNames) > 0 {
 			fmt.Fprintf(&b, "- **Session cookies:** %s\n", strings.Join(p.Auth.CookieNames, ", "))
 		}
-		fmt.Fprintf(&b, "- **Noise profile:** p50 %.0fms, body variance %.0f%%, soft-404 status %d — thresholds auto-calibrated from this\n",
+		fmt.Fprintf(&b, "- **Noise profile:** p50 %.0fms, body variance %.0f%%, soft-404 status %d - thresholds auto-calibrated from this\n",
 			p.Noise.TimingP50*1000, p.Noise.BodyVariance*100, p.Noise.Soft404Status)
 		fmt.Fprintf(&b, "- **Parameters classified:** %d\n", len(p.Params))
 	}
@@ -294,7 +294,7 @@ func renderMarkdown(d *Data) string {
 		for _, t := range order {
 			parts = append(parts, fmt.Sprintf("%d %s", len(byType[t]), t))
 		}
-		fmt.Fprintf(&b, "<details>\n<summary>%d recon assets mapped (%s) — click to expand</summary>\n\n",
+		fmt.Fprintf(&b, "<details>\n<summary>%d recon assets mapped (%s) - click to expand</summary>\n\n",
 			len(d.Assets), strings.Join(parts, ", "))
 		for _, t := range order {
 			vals := byType[t]
@@ -316,7 +316,7 @@ func renderMarkdown(d *Data) string {
 	fmt.Fprintf(&b, "| Severity | Verdict | Confidence | Title |\n|---|---|---|---|\n")
 	for _, f := range d.Findings {
 		// audit P3: finding titles carry user-influenced content (URLs,
-		// parameter names, header values) — escape pipes so they cannot
+		// parameter names, header values) - escape pipes so they cannot
 		// break the table, and brackets so they cannot forge links
 		fmt.Fprintf(&b, "| %s | %s | %.0f%% | %s |\n", f.Severity, f.Verdict, f.Confidence*100, mdEscape(f.Title))
 	}
@@ -403,11 +403,11 @@ func renderMarkdown(d *Data) string {
 		for _, c := range d.Coverage {
 			switch {
 			case c.Error:
-				fmt.Fprintf(&b, "- %s — **errored**\n", c.Name)
+				fmt.Fprintf(&b, "- %s - **errored**\n", c.Name)
 			case c.Ran:
 				// ran cleanly: listed compactly, no per-module prose
 			default:
-				fmt.Fprintf(&b, "- %s — *skipped: %s*\n", c.Name, c.Skipped)
+				fmt.Fprintf(&b, "- %s - *skipped: %s*\n", c.Name, c.Skipped)
 			}
 		}
 		if ran > 0 {
@@ -461,7 +461,7 @@ func aiBlockMarkdown(a *core.FindingAnalysis) string {
 	if a.Pass == core.PassDeep {
 		pass = ", deep review"
 	}
-	fmt.Fprintf(&b, "\n> ✦ **AI-assisted analysis** *(local model %s%s, prompt v%d)* — advisory only, not a verdict\n>\n", a.Model, pass, a.PromptVer)
+	fmt.Fprintf(&b, "\n> ✦ **AI-assisted analysis** *(local model %s%s, prompt v%d)* - advisory only, not a verdict\n>\n", a.Model, pass, a.PromptVer)
 	assessment := strings.ReplaceAll(string(a.Assessment), "_", " ")
 	fmt.Fprintf(&b, "> **Assessment:** %s · **Priority:** %d/5 · **Model confidence:** %.0f%%\n>\n", assessment, a.Priority, a.Confidence*100)
 	if a.Why != "" {
@@ -487,20 +487,20 @@ func aiBlockMarkdown(a *core.FindingAnalysis) string {
 func postureSentence(d *Data) string {
 	switch {
 	case d.Counts["critical"] > 0:
-		return "**Posture: critical issues are present — immediate remediation recommended.**"
+		return "**Posture: critical issues are present - immediate remediation recommended.**"
 	case d.Counts["high"] > 0:
-		return "**Posture: high-severity issues are present — schedule remediation this sprint.**"
+		return "**Posture: high-severity issues are present - schedule remediation this sprint.**"
 	case d.Counts["medium"] > 0:
-		return "Posture: medium-severity issues only — plan hardening work."
+		return "Posture: medium-severity issues only - plan hardening work."
 	case d.Risk > 0:
-		return "Posture: low-severity issues only — good overall hygiene."
+		return "Posture: low-severity issues only - good overall hygiene."
 	default:
-		return "Posture: no verified findings — clean run."
+		return "Posture: no verified findings - clean run."
 	}
 }
 
 // stageOf extracts a chain finding's kill-chain stage from its persisted
-// reasoning evidence ("kill-chain stage: initial-access — …"). Unknown → "".
+// reasoning evidence ("kill-chain stage: initial-access - …"). Unknown → "".
 func stageOf(f storage.Finding) string {
 	for _, ev := range f.EvidenceRows {
 		if ev.Kind != "reasoning" {
@@ -521,7 +521,7 @@ func stageOf(f storage.Finding) string {
 
 // mdEscape makes user-influenced strings safe inside the markdown report:
 // table pipes, link brackets, backticks and heading markers are neutralized
-// (audit P3 — titles/assets echo target-controlled values).
+// (audit P3 - titles/assets echo target-controlled values).
 func mdEscape(s string) string {
 	r := strings.NewReplacer(
 		"|", "\\|",
@@ -694,7 +694,7 @@ func renderSARIF(d *Data) ([]byte, error) {
 				} `json:"artifactLocation"`
 			} `json:"physicalLocation"`
 		} `json:"locations,omitempty"`
-		// phase 3: AI annotations ride in a property bag only — SARIF stays
+		// phase 3: AI annotations ride in a property bag only - SARIF stays
 		// deterministic and machine-readable, with no model prose
 		Properties map[string]any `json:"properties,omitempty"`
 	}
@@ -713,7 +713,7 @@ func renderSARIF(d *Data) ([]byte, error) {
 		var r sarifResult
 		r.RuleID = ruleID
 		r.Level = levels[string(f.Severity)]
-		r.Message.Text = f.Title + " — " + f.Description
+		r.Message.Text = f.Title + " - " + f.Description
 		if f.Asset != "" && strings.HasPrefix(f.Asset, "http") {
 			var loc struct {
 				PhysicalLocation struct {
@@ -758,7 +758,7 @@ func renderSARIF(d *Data) ([]byte, error) {
 }
 
 const htmlTmpl = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>RMW Report — {{.Scan.Target}}</title>
+<html><head><meta charset="utf-8"><title>RMW Report - {{.Scan.Target}}</title>
 <style>
  body { background:#0F172A; color:#E2E8F0; font-family: system-ui, sans-serif; margin: 0 auto; max-width: 940px; padding: 30px; }
  h1 { font-size: 20px; } h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color:#94A3B8; margin-top: 30px; } h3 { margin-top: 24px; font-size: 15px; }
@@ -792,8 +792,8 @@ const htmlTmpl = `<!DOCTYPE html>
 <div class="card">
   <span class="risk">{{.Risk}}/100</span>
   <p class="meta">critical {{index .Counts "critical"}} · high {{index .Counts "high"}} · medium {{index .Counts "medium"}} · low {{index .Counts "low"}} · vulnerable {{index .Counts "verdict:vulnerable"}} · suspected {{index .Counts "verdict:suspected"}} · filtered {{index .Counts "verdict:filtered"}} · inconclusive {{index .Counts "verdict:inconclusive"}}</p>
-  {{with .AssetContext}}<p class="ribbon">What this target holds: {{.}} — findings are ranked by what an attacker would actually monetize here.</p>{{end}}
-  {{if .Analyses}}<p class="ribbon">✦ Findings marked <b class="tag">AI-assisted analysis</b> carry an advisory annotation from a local model ({{aiModels .}}). It is a second opinion with provenance — it never changed a verdict, severity or confidence in this report.</p>{{end}}
+  {{with .AssetContext}}<p class="ribbon">What this target holds: {{.}} - findings are ranked by what an attacker would actually monetize here.</p>{{end}}
+  {{if .Analyses}}<p class="ribbon">✦ Findings marked <b class="tag">AI-assisted analysis</b> carry an advisory annotation from a local model ({{aiModels .}}). It is a second opinion with provenance - it never changed a verdict, severity or confidence in this report.</p>{{end}}
 </div>
 
 {{if .Profile}}
@@ -820,7 +820,7 @@ const htmlTmpl = `<!DOCTYPE html>
 
 {{if .Assets}}
 <details class="assets">
-<summary>Attack surface <span class="meta">— {{len .Assets}} recon assets mapped · collapsed, click to expand</span></summary>
+<summary>Attack surface <span class="meta">- {{len .Assets}} recon assets mapped · collapsed, click to expand</span></summary>
 <div class="card">
   <p class="meta">The full recon map: subdomains, stack, ports, DNS records, historical URLs. Kept collapsed so the findings above stay front and center.</p>
   {{range assetTypes}}<details class="asset-type">
@@ -833,7 +833,7 @@ const htmlTmpl = `<!DOCTYPE html>
 </details>
 {{end}}
 
-<h2>Kill chain — breach paths</h2>
+<h2>Kill chain - breach paths</h2>
 {{$chains := 0}}{{range .Findings}}{{if eq .Module "chaining"}}{{$chains = add $chains 1}}{{end}}{{end}}
 {{if gt $chains 0}}
 <div class="card">
@@ -865,7 +865,7 @@ const htmlTmpl = `<!DOCTYPE html>
 {{$attack := ""}}{{$reasoning := ""}}{{$conf := ""}}
 {{range .Evidence}}{{if eq .Kind "attack"}}{{$attack = .Content}}{{end}}{{if eq .Kind "reasoning"}}{{$reasoning = $reasoning .Content "\n"}}{{end}}{{if eq .Kind "confidence"}}{{$conf = .Content}}{{end}}{{end}}
 {{if $attack}}
-<div class="ribbon">Attack path — authorised testing only, derived from this scan's evidence</div>
+<div class="ribbon">Attack path - authorised testing only, derived from this scan's evidence</div>
 <ol>{{range $line := splitList "\n" $attack}}{{if $line}}<li>{{$line}}</li>{{end}}{{end}}</ol>
 {{end}}
 {{if $reasoning}}<p class="meta">Reasoning: {{$reasoning}}</p>{{end}}
@@ -873,7 +873,7 @@ const htmlTmpl = `<!DOCTYPE html>
 <p class="rem">Fix: {{.Remediation}}</p>
 {{with (aiFor .)}}
 <div class="ai-box">
-  <b class="tag">✦ AI-assisted analysis</b> <span class="meta">(local model {{.Model}}{{if eq .Pass "deep"}}, deep review{{end}}, prompt v{{.PromptVer}}) — advisory only, not a verdict</span><br>
+  <b class="tag">✦ AI-assisted analysis</b> <span class="meta">(local model {{.Model}}{{if eq .Pass "deep"}}, deep review{{end}}, prompt v{{.PromptVer}}) - advisory only, not a verdict</span><br>
   <b>{{assessment .Assessment}}</b> · priority {{.Priority}}/5 · model confidence {{printf "%.0f%%" (mul .Confidence 100)}}<br>
   {{.Why}}
   {{if .NextChecks}}<ul>{{range .NextChecks}}<li>{{.}}</li>{{end}}</ul>{{end}}

@@ -32,4 +32,4 @@ if (missing.length > 0) {
   for (const k of missing) console.error(`missing key "${k}" (used in ${used.get(k)})`);
   process.exit(1);
 }
-console.log(`check:i18n ok — ${used.size} keys used, ${defined.size} defined`);
+console.log(`check:i18n ok - ${used.size} keys used, ${defined.size} defined`);

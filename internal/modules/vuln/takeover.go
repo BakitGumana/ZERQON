@@ -114,7 +114,7 @@ func checkTakeover(ctx context.Context, mc *core.ModuleContext, name, cname stri
 	for _, sig := range sigs {
 		if strings.Contains(low, strings.ToLower(sig)) {
 			return mc.AddFinding(ctx, &core.Candidate{
-				Title:       "Subdomain takeover possible — " + name,
+				Title:       "Subdomain takeover possible - " + name,
 				Severity:    core.SevHigh,
 				Asset:       name,
 				URL:         "https://" + name,

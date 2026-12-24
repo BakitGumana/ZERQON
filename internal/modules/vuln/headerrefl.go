@@ -12,9 +12,9 @@ import (
 )
 
 // HeaderRefl probes two trust-boundary classes most scanners skip:
-//  1. Reflected request headers — a Referer/X-Forwarded-For value echoed
+//  1. Reflected request headers - a Referer/X-Forwarded-For value echoed
 //     into the page is a stored/queued XSS surface admins often view.
-//  2. IP-trust bypass — admin paths that answer 200 when
+//  2. IP-trust bypass - admin paths that answer 200 when
 //     X-Forwarded-For: 127.0.0.1 is claimed, but 403 without it: the app
 //     trusts client-supplied proxy headers for access control.
 type HeaderRefl struct{}
@@ -75,9 +75,9 @@ func headerReflProbe(ctx context.Context, mc *core.ModuleContext, page string) e
 	if reflectedIn == "" {
 		return nil
 	}
-	brain.Reason(mc, "conclusion", fmt.Sprintf("header_reflection: %s — injected header values are reflected in %s; header content reaches the page/headers unfiltered", page, reflectedIn))
+	brain.Reason(mc, "conclusion", fmt.Sprintf("header_reflection: %s - injected header values are reflected in %s; header content reaches the page/headers unfiltered", page, reflectedIn))
 	return mc.AddFinding(ctx, &core.Candidate{
-		Title:    fmt.Sprintf("Request headers reflected — %s", shortURL(page)),
+		Title:    fmt.Sprintf("Request headers reflected - %s", shortURL(page)),
 		Severity: core.SevLow,
 		Asset:    page, URL: page, Kind: "header-reflection",
 		Description: fmt.Sprintf("The Referer / X-Forwarded-For header values are reflected in %s. Header reflections become XSS where admins view logs/analytics panels (stored vector), and reveal header-based logic worth probing.", reflectedIn),
@@ -87,12 +87,12 @@ func headerReflProbe(ctx context.Context, mc *core.ModuleContext, page string) e
 		Reasoning: []string{
 			"hypothesis: header values may reach the response unfiltered",
 			fmt.Sprintf("observation: canary %q reflected in %s", reflMarker, reflectedIn),
-			"conclusion: header content reaches output — stored XSS surface where admins view it",
+			"conclusion: header content reaches output - stored XSS surface where admins view it",
 		},
 	})
 }
 
-// ipTrustProbe: the human check — does claiming to be localhost open the
+// ipTrustProbe: the human check - does claiming to be localhost open the
 // admin path?
 func ipTrustProbe(ctx context.Context, mc *core.ModuleContext, adminPath string) error {
 	if !mc.CanRequest(ctx) {
@@ -117,15 +117,15 @@ func ipTrustProbe(ctx context.Context, mc *core.ModuleContext, adminPath string)
 		return nil
 	}
 	if trusted.Status != 200 {
-		brain.Reason(mc, "belief", fmt.Sprintf("header_reflection: %s — X-Forwarded-For: 127.0.0.1 answered %d, no trust bypass", adminPath, trusted.Status))
+		brain.Reason(mc, "belief", fmt.Sprintf("header_reflection: %s - X-Forwarded-For: 127.0.0.1 answered %d, no trust bypass", adminPath, trusted.Status))
 		return nil
 	}
-	brain.Reason(mc, "conclusion", fmt.Sprintf("header_reflection: %s — 403 without X-Forwarded-For: 127.0.0.1, 200 WITH it: client-supplied header gates access", adminPath))
+	brain.Reason(mc, "conclusion", fmt.Sprintf("header_reflection: %s - 403 without X-Forwarded-For: 127.0.0.1, 200 WITH it: client-supplied header gates access", adminPath))
 	return mc.AddFinding(ctx, &core.Candidate{
-		Title:    fmt.Sprintf("IP trust bypass via X-Forwarded-For — %s", shortURL(adminPath)),
+		Title:    fmt.Sprintf("IP trust bypass via X-Forwarded-For - %s", shortURL(adminPath)),
 		Severity: core.SevHigh,
 		Asset:    adminPath, URL: adminPath, Kind: "ip-trust-bypass",
-		Description: fmt.Sprintf("The path answers %d normally but 200 when X-Forwarded-For: 127.0.0.1 is claimed. Access control trusts a client-supplied header — any attacker can claim to be localhost.", base.Status),
+		Description: fmt.Sprintf("The path answers %d normally but 200 when X-Forwarded-For: 127.0.0.1 is claimed. Access control trusts a client-supplied header - any attacker can claim to be localhost.", base.Status),
 		Remediation: "Never make authorization decisions from client-supplied headers (X-Forwarded-For, X-Real-IP); use network-level controls or authentication.",
 		Prior:       0.85,
 		Baseline:    base, Payload: trusted,
@@ -135,7 +135,7 @@ func ipTrustProbe(ctx context.Context, mc *core.ModuleContext, adminPath string)
 		Reasoning: []string{
 			"hypothesis: proxy headers may be trusted for access control on admin paths",
 			fmt.Sprintf("observation: %s answered %d anonymous but 200 with X-Forwarded-For: 127.0.0.1", adminPath, base.Status),
-			"conclusion: client-supplied header gates access — bypass confirmed by differential",
+			"conclusion: client-supplied header gates access - bypass confirmed by differential",
 		},
 	})
 }

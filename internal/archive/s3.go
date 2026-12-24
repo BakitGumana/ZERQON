@@ -3,7 +3,7 @@ package archive
 // S3-compatible destination, hand-rolled SigV4, no SDK. The archive
 // deliberately does not bundle aws-sdk-go (see DestinationFor), but the
 // cold-storage seam still wants an object store. SigV4 for PutObject/GetObject
-// is small: one canonical request, one HMAC chain — implementing it here works
+// is small: one canonical request, one HMAC chain - implementing it here works
 // against AWS S3, Cloudflare R2 and MinIO with zero new dependencies.
 
 import (
@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// s3Now is the clock seam — tests pin it so signatures are deterministic.
+// s3Now is the clock seam - tests pin it so signatures are deterministic.
 var s3Now = time.Now
 
 // emptyPayloadSHA256 is the hex sha256 of a zero-length body; SigV4 wants it
@@ -86,7 +86,7 @@ func NewS3Destination(endpoint, bucket, region, accessKeyID, secretAccessKey, pr
 // this client deliberately does not do.
 const s3MaxObjectBytes = 1 << 30
 
-// Put uploads r as object prefix/name. The body is read fully first — SigV4
+// Put uploads r as object prefix/name. The body is read fully first - SigV4
 // signs the payload hash, and a retryable streaming upload would need the
 // chunked variant of the algorithm.
 func (d *S3Destination) Put(ctx context.Context, name string, r io.Reader) error {
@@ -138,7 +138,7 @@ func (d *S3Destination) do(ctx context.Context, method, name string, body []byte
 
 // statusError turns a non-2xx response into an error carrying the status and
 // a short body snippet (S3 error XML names the actual failure, e.g.
-// SignatureDoesNotMatch vs NoSuchBucket — without it every failure looks alike).
+// SignatureDoesNotMatch vs NoSuchBucket - without it every failure looks alike).
 func (d *S3Destination) statusError(verb string, resp *http.Response) error {
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 	return fmt.Errorf("archive: s3: %s %s: HTTP %d: %s",
@@ -170,7 +170,7 @@ func (d *S3Destination) signedRequest(ctx context.Context, method, name string, 
 	req.Header.Set("x-amz-content-sha256", payloadHash)
 
 	// Canonical headers are exactly the ones we sign, sorted by lowercase
-	// name, values trimmed (SigV4 folds nothing else here — host,
+	// name, values trimmed (SigV4 folds nothing else here - host,
 	// content hash and date are all S3 requires for these verbs).
 	canonical := map[string]string{
 		"host":                 host,
@@ -229,7 +229,7 @@ func (d *S3Destination) signedRequest(ctx context.Context, method, name string, 
 
 // hostAndPath splits the addressing modes: virtual-host puts the bucket in
 // the hostname (bucket.endpoint), path-style keeps it as the first path
-// segment — the canonical URI must match what the server reconstructs, or the
+// segment - the canonical URI must match what the server reconstructs, or the
 // signature check fails on one mode and not the other.
 func (d *S3Destination) hostAndPath(name string) (host, rawPath string) {
 	u, err := url.Parse(d.Endpoint)

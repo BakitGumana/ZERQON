@@ -54,11 +54,11 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	}
 	if err != nil {
 		pgFailureScreen(stdout, err)
-		return fmt.Errorf("PostgreSQL is not reachable — see the steps above")
+		return fmt.Errorf("PostgreSQL is not reachable - see the steps above")
 	}
 	defer func() { _ = st.Close() }()
 
-	_, _ = fmt.Fprintln(stdout, "ZERQON — v2 console")
+	_, _ = fmt.Fprintln(stdout, "ZERQON - v2 console")
 	_, _ = fmt.Fprintln(stdout)
 
 	consoleURL := "http://" + addr + "/?zerqon_token=" + token
@@ -70,7 +70,7 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 	_, _ = fmt.Fprintln(stdout)
 	_, _ = fmt.Fprintf(stdout, "  Console ready:  %s\n", consoleURL)
 	if lanIP != "" {
-		_, _ = fmt.Fprintf(stdout, "  (bound to localhost only — not reachable from other devices as %s)\n", lanIP)
+		_, _ = fmt.Fprintf(stdout, "  (bound to localhost only - not reachable from other devices as %s)\n", lanIP)
 	}
 	if staticDir == "" {
 		if _, ok := webembed.UI(); ok {
@@ -176,7 +176,7 @@ func lanAddress() string {
 }
 
 // newLaunchToken generates the per-launch console auth token: 32 random
-// bytes, hex-encoded. One token per launch — restarting the console
+// bytes, hex-encoded. One token per launch - restarting the console
 // invalidates old links, which is the point.
 func newLaunchToken() string {
 	b := make([]byte, 32)

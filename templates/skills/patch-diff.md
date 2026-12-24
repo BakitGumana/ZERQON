@@ -14,8 +14,8 @@ code.
 Only changed lines matter. For each hunk ask:
 
 - What did the fix ADD? (a validation, an allowlist, a parameterized query,
-  an encoding, an authorization check) — that names the missing control.
-- What did it REMOVE or REORDER? (a length check, an early return) — that
+  an encoding, an authorization check) - that names the missing control.
+- What did it REMOVE or REORDER? (a length check, an early return) - that
   names the bypass.
 - What does the test change assert? Security-fix tests describe the exact
   exploit primitive in their fixtures.
@@ -34,7 +34,7 @@ Only changed lines matter. For each hunk ask:
 The bug is the OLD code. If the target still runs the pre-fix version,
 build the trigger from the diff and prove it with a recorded exchange. If
 the target is already patched, the diff still earns a `record_fact`
-(potential regression window) — and any OTHER host running the old version
+(potential regression window) - and any OTHER host running the old version
 inherits the finding.
 
 ## Reporting

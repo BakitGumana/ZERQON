@@ -133,7 +133,7 @@ func TestTrafficReplayRecordsNewExchange(t *testing.T) {
 	defer srv.Close()
 
 	st := traffic.NewMemoryStore()
-	// Absolute-form request line — the shape the recording proxy captures
+	// Absolute-form request line - the shape the recording proxy captures
 	// and replay therefore requires.
 	putExchange(t, st, "orig-0001", "GET", srv.URL+"/ping", 200,
 		[]byte("GET "+srv.URL+"/ping HTTP/1.1\r\nHost: "+strings.TrimPrefix(srv.URL, "http://")+"\r\n\r\n"),

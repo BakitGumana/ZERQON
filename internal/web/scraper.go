@@ -102,7 +102,7 @@ func (s *Server) startScrape(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, st)
 }
 
-// scrapeStatus handles GET /api/scrape — the live status the UI polls.
+// scrapeStatus handles GET /api/scrape - the live status the UI polls.
 func (s *Server) scrapeStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.Scrapes.Status())
 }
@@ -121,7 +121,7 @@ func (s *Server) listScrapes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rows)
 }
 
-// getScrape handles GET /api/scrapes/{id} — summary + page digests (no
+// getScrape handles GET /api/scrapes/{id} - summary + page digests (no
 // HTML) + items.
 func (s *Server) getScrape(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -162,7 +162,7 @@ func (s *Server) getScrape(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// dumpAllEntities collects every dump item (kind "dump:<entity>") — the
+// dumpAllEntities collects every dump item (kind "dump:<entity>") - the
 // per-entity kind needs a prefix scan, not an exact type match.
 func dumpAllEntities(st *storage.Store, scrapeID string) []storage.ScrapeItem {
 	all, err := st.ListScrapeItems(scrapeID, "")
@@ -196,7 +196,7 @@ func (s *Server) dumpExport(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(ex.Body)
 }
 
-// getScrapeHarvest handles GET /api/scrapes/{id}/harvest — the grouped
+// getScrapeHarvest handles GET /api/scrapes/{id}/harvest - the grouped
 // harvest report. Full values: the console is the only place PII is
 // visible; exports redact.
 func (s *Server) getScrapeHarvest(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +225,7 @@ func (s *Server) getScrapeHarvest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rep)
 }
 
-// getScrapePage handles GET /api/scrapes/{id}/pages/{pid} — one page's
+// getScrapePage handles GET /api/scrapes/{id}/pages/{pid} - one page's
 // full digest + raw HTML for the drawer. Full values: the console is the
 // only place PII is visible; exports redact.
 func (s *Server) getScrapePage(w http.ResponseWriter, r *http.Request) {
@@ -267,12 +267,12 @@ func (s *Server) stopScrape(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, s.Scrapes.Stop())
 }
 
-// deleteScrape handles DELETE /api/scrapes/{id} — refuses while running
+// deleteScrape handles DELETE /api/scrapes/{id} - refuses while running
 // (stop first), otherwise drops the row and cascades pages/items.
 func (s *Server) deleteScrape(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if st := s.Scrapes.Status(); st.Status == "running" && st.ScrapeID == id {
-		writeErr(w, http.StatusConflict, "scrape is running — stop it before deleting")
+		writeErr(w, http.StatusConflict, "scrape is running - stop it before deleting")
 		return
 	}
 	if err := s.Store.DeleteScrape(id); err != nil {
@@ -283,7 +283,7 @@ func (s *Server) deleteScrape(w http.ResponseWriter, r *http.Request) {
 }
 
 // exportScrape handles GET /api/scrapes/{id}/export?format=json|md|csv|zip
-// — every format is redacted before it leaves the process.
+// - every format is redacted before it leaves the process.
 func (s *Server) exportScrape(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	format := r.URL.Query().Get("format")

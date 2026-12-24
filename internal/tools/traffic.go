@@ -3,8 +3,8 @@ package tools
 // Traffic, evidence and trace tools (governance B1/B2): the worker can
 // search what the task captured, open one exchange, replay it, bind a
 // finding's proof, diff two exchanges and read its peers' execution traces.
-// Every tool is in-process and RiskRead except replay (RiskNetwork — it
-// sends a new request to the target) and bind (RiskWrite — it mutates the
+// Every tool is in-process and RiskRead except replay (RiskNetwork - it
+// sends a new request to the target) and bind (RiskWrite - it mutates the
 // evidence store).
 
 import (
@@ -397,7 +397,7 @@ func jsonLooseEqual(a, b []byte) bool {
 	return string(aj) == string(bj)
 }
 
-// normalizeJSON sorts object keys (marshal already does) and drops nothing —
+// normalizeJSON sorts object keys (marshal already does) and drops nothing -
 // large numeric ids are compared as floats per encoding/json. Good enough
 // for an equality SIGNAL; the tool never claims proof.
 func normalizeJSON(v any) (any, bool) {
@@ -465,7 +465,7 @@ func mustMarshal(v any) []byte {
 }
 
 // credentialDiff classifies how the two requests' credentials compared.
-// Values are NEVER returned — only the class.
+// Values are NEVER returned - only the class.
 func credentialDiff(a, b []byte) (class, detail string) {
 	ra, aerr := traffic.ParseRequest(a)
 	rb, berr := traffic.ParseRequest(b)

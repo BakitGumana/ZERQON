@@ -1,7 +1,7 @@
 package scraper
 
 // C1 multi-stack discovery tests: candidate ordering, subpath expansion,
-// the request-key dedupe, stack sniffing, and the operator budget — unit
+// the request-key dedupe, stack sniffing, and the operator budget - unit
 // tests for the pure helpers plus integration runs through a real scrape.
 // The full-run guards (GET-only, scope) live in integration_test.go.
 
@@ -275,7 +275,7 @@ func TestDictStackListProbedFirst(t *testing.T) {
 }
 
 func TestDictDedupesRobotsAgainstDirs(t *testing.T) {
-	// robots.txt Disallows /uploads/ — which is also a general dir entry:
+	// robots.txt Disallows /uploads/ - which is also a general dir entry:
 	// the tried-key dedupe must spend exactly ONE GET on it (404 → miss,
 	// so no crawl fetch can follow)
 	ds := newDictSite(t, func(mux *http.ServeMux) {

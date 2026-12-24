@@ -1,5 +1,5 @@
 -- Gap-closure G4.2: chat tool calls can hit ask rules too, and a chat
--- session is not a task. Relax intercept_pending.task_id to nullable — the
+-- session is not a task. Relax intercept_pending.task_id to nullable - the
 -- FK stays (a supplied task id must exist); only NULL becomes legal. The
 -- engine's own asks always carry a real task id and are unaffected.
 

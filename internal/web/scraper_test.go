@@ -239,7 +239,7 @@ func TestScrapeExportHeadersAndRedaction(t *testing.T) {
 	site := slowSite(t)
 
 	// run a real scrape to completion against the slow site (small + fast
-	// enough) — the engine tests cover fidelity; here we assert the
+	// enough) - the engine tests cover fidelity; here we assert the
 	// DOWNLOAD behavior: headers, attachment name, redaction notice.
 	_, body := doJSON(t, "POST", api.URL+"/api/scrape", map[string]any{
 		"target": site.URL, "max_pages": 2, "raw_html": true,

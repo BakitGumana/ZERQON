@@ -2,7 +2,7 @@ package hammer
 
 // Built-in wordlists (v4.5): themed starter lists embedded in the binary
 // and seeded into the operator's drop-in folder on first use. The folder
-// is the placeholder — dropping any .txt file there (one word per line,
+// is the placeholder - dropping any .txt file there (one word per line,
 // # comments allowed) makes it available to the console picker and to
 // `zerqon hammer -w name.txt` from any working directory. Seed never
 // overwrites: an operator's edited list wins over the embedded copy.
@@ -21,7 +21,7 @@ var wordlistFS embed.FS
 
 // DropDirREADME is written into the drop folder once: the placeholder that
 // tells the next operator (or future-you) what this directory is for.
-const DropDirREADME = `ZERQON HAMMER — wordlist drop folder
+const DropDirREADME = `ZERQON HAMMER - wordlist drop folder
 =====================================
 
 Drop any .txt file here (one word per line, lines starting with # are
@@ -30,7 +30,7 @@ comments) and it shows up in the console's Hammer screen and works with:
     zerqon hammer -u https://target/FUZZ -w yourlist.txt
 
 The files already here are built-in starter lists (recreate any of them
-by deleting the file — it is restored on the next launch).
+by deleting the file - it is restored on the next launch).
 `
 
 // WordlistDir is the operator wordlist drop folder (uploads land here,
@@ -82,7 +82,7 @@ func DefaultWordlists() []DefaultWordlist {
 
 // SeedDefaults copies any embedded starter list missing from the drop
 // folder (never overwriting) and drops the README placeholder. Returns
-// the names written. Best-effort by design — a read-only folder must not
+// the names written. Best-effort by design - a read-only folder must not
 // break launching a job.
 func SeedDefaults() []string {
 	dir := WordlistDir()
@@ -96,7 +96,7 @@ func SeedDefaults() []string {
 	for _, def := range DefaultWordlists() {
 		dst := filepath.Join(dir, def.Name)
 		if _, err := os.Stat(dst); err == nil {
-			continue // operator's copy wins — never overwrite
+			continue // operator's copy wins - never overwrite
 		}
 		data, err := wordlistFS.ReadFile("wordlist-data/" + def.Name)
 		if err != nil {
@@ -141,7 +141,7 @@ func ReadWordlistFile(path string) ([]string, error) {
 		lastErr = err
 	}
 	if os.IsNotExist(lastErr) {
-		return nil, fmt.Errorf("wordlist %q not found — drop it into %s or pass a full path", path, WordlistDir())
+		return nil, fmt.Errorf("wordlist %q not found - drop it into %s or pass a full path", path, WordlistDir())
 	}
 	return nil, lastErr
 }

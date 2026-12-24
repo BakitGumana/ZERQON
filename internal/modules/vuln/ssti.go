@@ -13,7 +13,7 @@ import (
 
 // SSTI probes discovered parameters for server-side template injection
 // using distinctive template-math canaries: a page that renders
-// {{7*'7'}} as 7777777 evaluated a template engine — and template
+// {{7*'7'}} as 7777777 evaluated a template engine - and template
 // injection is frequently remote-code execution. Almost no scanner tests
 // this per-parameter; the target model's filter profiles also tell the
 // module which params survive templating delimiters at all.
@@ -81,9 +81,9 @@ func sstiProbe(ctx context.Context, mc *core.ModuleContext, u, name string) erro
 		if engine == "" {
 			continue
 		}
-		brain.Reason(mc, "conclusion", fmt.Sprintf("ssti: %s %q — template canary %q EVALUATED to %q (%s): code executes inside the template engine", u, name, tp.Tmpl, tp.Result, engine))
+		brain.Reason(mc, "conclusion", fmt.Sprintf("ssti: %s %q - template canary %q EVALUATED to %q (%s): code executes inside the template engine", u, name, tp.Tmpl, tp.Result, engine))
 		return mc.AddFinding(ctx, &core.Candidate{
-			Title:    fmt.Sprintf("Server-side template injection (%s) — %s", engine, name),
+			Title:    fmt.Sprintf("Server-side template injection (%s) - %s", engine, name),
 			Severity: core.SevCritical,
 			Asset:    u, URL: probeURL, Kind: "ssti:" + name,
 			Description: fmt.Sprintf("The %s parameter is evaluated by a %s template engine: the math canary %q rendered as %q instead of reflecting literally. Template injection at this depth commonly escalates to remote code execution.", name, engine, tp.Tmpl, tp.Result),
@@ -93,8 +93,8 @@ func sstiProbe(ctx context.Context, mc *core.ModuleContext, u, name string) erro
 			Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, probeURL) },
 			Reasoning: []string{
 				fmt.Sprintf("hypothesis: %s %q may be interpolated into a server-side template", name, u),
-				fmt.Sprintf("observation: canary %q EVALUATED to %q — the raw template is absent from the response", tp.Tmpl, tp.Result),
-				fmt.Sprintf("conclusion: %s template engine executes attacker-supplied expressions — escalation to RCE is the standard next step", engine),
+				fmt.Sprintf("observation: canary %q EVALUATED to %q - the raw template is absent from the response", tp.Tmpl, tp.Result),
+				fmt.Sprintf("conclusion: %s template engine executes attacker-supplied expressions - escalation to RCE is the standard next step", engine),
 			},
 		})
 	}

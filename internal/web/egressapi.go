@@ -2,7 +2,7 @@ package web
 
 // Live egress control (governance A2): the operator walks back an approval
 // or walls off a host while a campaign runs. A change rebuilds the task's
-// proxy sidecar with the new policy — the panel owns the truth, the worker
+// proxy sidecar with the new policy - the panel owns the truth, the worker
 // never reaches a management surface of its own.
 
 import (

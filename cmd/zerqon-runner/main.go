@@ -1,6 +1,6 @@
 // zerqon-runner is the sandbox runner service (plan section 7): it owns a
 // Backend and exposes POST /v1/exec {spec} -> {stdout, stderr, exit}. The
-// panel never runs agent commands itself — it calls this API, whose worker
+// panel never runs agent commands itself - it calls this API, whose worker
 // containers are disposable and non-root.
 package main
 

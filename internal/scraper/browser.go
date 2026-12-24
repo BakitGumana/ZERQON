@@ -103,7 +103,7 @@ func (r *Run) noteCleanFetch() {
 
 // noteChallenge records one more challenged response. `decisive` marks the
 // target itself: a wall on the entry page means the whole run is blind, so
-// there is nothing to wait out — later stages only see vendor noise.
+// there is nothing to wait out - later stages only see vendor noise.
 func (r *Run) noteChallenge(vendor string, decisive bool) {
 	r.mu.Lock()
 	r.challengeStreak++

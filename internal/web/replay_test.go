@@ -70,7 +70,7 @@ func TestReplayInScope(t *testing.T) {
 
 func TestReplayAnyHost(t *testing.T) {
 	// the Repeater is unconstrained: a replay may target any host the
-	// operator types — here a second server unrelated to the scan's target
+	// operator types - here a second server unrelated to the scan's target
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "<html>other host answered</html>")
 	}))

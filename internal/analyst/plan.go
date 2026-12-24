@@ -2,7 +2,7 @@ package analyst
 
 // Next-step planner (phase 4). One model call over the scan's verified
 // findings + target model; the reply is validated, clamped, and stored in
-// the scan metadata. Steps are suggestions for the operator — nothing here
+// the scan metadata. Steps are suggestions for the operator - nothing here
 // can run, and the planner never sees or changes scope.
 
 import (

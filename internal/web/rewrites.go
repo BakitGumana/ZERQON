@@ -2,7 +2,7 @@ package web
 
 // The rewrite-rule CRUD (governance D3/D4): operator-only replay tampering.
 // Rules are created disabled; enabling is the explicit second action. No
-// agent-facing surface exists — the pipeline's untrusted frame never sees
+// agent-facing surface exists - the pipeline's untrusted frame never sees
 // this API, and the workers only receive the ENABLED rules as data.
 
 import (

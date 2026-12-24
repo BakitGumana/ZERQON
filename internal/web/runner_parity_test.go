@@ -1,7 +1,7 @@
 package web
 
 // v4 W1.5: the runner-parity meta-test. Every trust/transparency feature
-// reachable from the CLI runner MUST be reachable from the web runner —
+// reachable from the CLI runner MUST be reachable from the web runner -
 // the audit that caught the crawl-agent thrash (quarantine wired into the
 // scan loop but never the crawl loop) and the missing waterfall in
 // web-launched scans. Future "wired in one place only" drift fails here.
@@ -99,7 +99,7 @@ func TestWebRunnerParity(t *testing.T) {
 		t.Error("stage_waterfall missing from web scan metadata (CLI parity broken)")
 	}
 	// 3. suppressed persistence parity (H-06): the sink must have persisted
-	//    candidates if any were suppressed — assert the mechanism is armed
+	//    candidates if any were suppressed - assert the mechanism is armed
 	//    by checking the sink wiring indirectly: the metadata keys prove the
 	//    runner completed; the suppressed table is queryable without error
 	if _, err := st.ListSuppressed(launched.ScanID); err != nil {

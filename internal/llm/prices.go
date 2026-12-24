@@ -5,7 +5,7 @@ import "strings"
 // Approximate USD pricing per 1M tokens (input, output) for budget
 // accounting (roadmap phase 5). Prices drift constantly; these are
 // order-of-magnitude defaults for cost *accounting*, never billing. An
-// unknown model prices at zero with CostKnown=false — an honest "free
+// unknown model prices at zero with CostKnown=false - an honest "free
 // because unknown", not a fake number.
 type Price struct {
 	In  float64 // USD per 1M prompt tokens

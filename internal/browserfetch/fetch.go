@@ -35,7 +35,7 @@ import (
 
 // Fetcher is a one-shot renderer: every Fetch launches a throwaway headless
 // browser and tears it down. That costs ~1s, but it is only ever called after
-// the HTTP client was challenged — it must not leave a browser process behind
+// the HTTP client was challenged - it must not leave a browser process behind
 // between campaigns.
 type Fetcher struct {
 	execPath string
@@ -57,7 +57,7 @@ var fetcherSlots = make(chan struct{}, fetcherConcurrency)
 func New() (*Fetcher, error) {
 	p, ok := vuln.BrowserPath()
 	if !ok {
-		return nil, fmt.Errorf("no Chrome/Edge installed — browser fallback unavailable")
+		return nil, fmt.Errorf("no Chrome/Edge installed - browser fallback unavailable")
 	}
 	return &Fetcher{execPath: p, timeout: 30 * time.Second}, nil
 }
@@ -111,7 +111,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]s
 
 // Session is a persistent renderer: one headless browser kept alive across
 // renders, so the challenge is solved once and every later navigation rides
-// the cleared session — fast, and the fingerprint always matches, which is
+// the cleared session - fast, and the fingerprint always matches, which is
 // exactly what a shared cookie cannot do for a Go HTTP client. RenderPage is
 // serialized; the owner must call Close.
 type Session struct {
@@ -132,7 +132,7 @@ type Session struct {
 func NewSession() (*Session, error) {
 	p, ok := vuln.BrowserPath()
 	if !ok {
-		return nil, fmt.Errorf("no Chrome/Edge installed — browser fallback unavailable")
+		return nil, fmt.Errorf("no Chrome/Edge installed - browser fallback unavailable")
 	}
 	return &Session{execPath: p, timeout: 45 * time.Second}, nil
 }
@@ -140,7 +140,7 @@ func NewSession() (*Session, error) {
 // ensureLocked allocates the browser/tab and boots it once. s.mu must be held.
 // The browser's lifetime is bound to the context of its FIRST Run call, so
 // boot runs on the bare tab context (a per-call timeout here kills the browser
-// the moment that call ends — observed live: warm-up render fine, every later
+// the moment that call ends - observed live: warm-up render fine, every later
 // render "context canceled").
 func (s *Session) ensureLocked() error {
 	if !s.started {
@@ -217,7 +217,7 @@ func (s *Session) RenderPage(ctx context.Context, rawURL string) (int, string, [
 		return 0, "", nil, err
 	}
 	// per-call deadline derived from the tab context (safe only after the
-	// browser has run once — documented chromedp behavior)
+	// browser has run once - documented chromedp behavior)
 	runCtx, runCancel := context.WithTimeout(s.tabCtx, s.timeout)
 	defer runCancel()
 
@@ -269,7 +269,7 @@ func (s *Session) Click(x, y float64) error {
 // MouseDown, MouseMove and MouseUp dispatch raw left-button events so the
 // operator can drag inside the live view (sliders, canvas captchas, maps).
 // The pair down→up at the same point is a click; with moves between it is a
-// drag — CDP needs no extra click semantics from us.
+// drag - CDP needs no extra click semantics from us.
 func (s *Session) MouseDown(x, y float64) error {
 	return s.mouseButton(input.DispatchMouseEventTypeMousePressed, x, y)
 }
@@ -320,7 +320,7 @@ func (s *Session) Scroll(dx, dy float64) error {
 			return chromedp.Void{}, fmt.Errorf("browserfetch scroll (move): %w", err)
 		}
 		// The generated params struct tags deltaX/deltaY omitempty, which
-		// drops an axis that is zero — CDP rejects a mouseWheel event unless
+		// drops an axis that is zero - CDP rejects a mouseWheel event unless
 		// BOTH fields are present, so call the method with explicit JSON.
 		err := t.Call(c, input.DispatchMouseEvent.Method, wheelEventParams{
 			Type:   input.DispatchMouseEventTypeMouseWheel,
@@ -421,7 +421,7 @@ func (s *Session) WithTab(ctx context.Context, fn func(context.Context) error) e
 // and reloads itself; the SPA hydrates after that).
 func navigateAndSettle(runCtx context.Context, rawURL string, headers map[string]string, uaStripped *bool) (status int, finalURL, contentType, body string, err error) {
 	// Headless UA is a bot tell: Vercel hands HeadlessChrome the checkpoint.
-	// Report the same browser minus the "Headless" token — once per session.
+	// Report the same browser minus the "Headless" token - once per session.
 	//
 	// This is the FIRST chromedp call on a freshly created context, so an
 	// error here may be a failed Allocate. chromedp v0.23 leaves that context
@@ -462,7 +462,7 @@ func navigateAndSettle(runCtx context.Context, rawURL string, headers map[string
 	}
 
 	// NavigateResponse waits for the load event and reports the document's
-	// HTTP status — the caller needs it to tell a wall from real content.
+	// HTTP status - the caller needs it to tell a wall from real content.
 	resp, err := chromedp.Run(runCtx, chromedp.NavigateResponse(rawURL))
 	if err != nil {
 		return 0, "", "", "", fmt.Errorf("browserfetch navigate: %w", err)

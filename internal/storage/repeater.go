@@ -2,7 +2,7 @@ package storage
 
 // Repeater persistence (docs/scraper-plan.md companion): Burp-style
 // workbench tabs + per-send history, stored per workspace. Requests may
-// carry session cookies — the same exposure class as finding evidence,
+// carry session cookies - the same exposure class as finding evidence,
 // which already lives in this database by decision. History is capped
 // per tab (oldest pruned) so long sessions cannot grow unbounded.
 

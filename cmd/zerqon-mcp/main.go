@@ -2,14 +2,14 @@
 // findings, triage and the retest action. stdio JSON-RPC 2.0 (protocol
 // 2024-11-05), the minimum honest subset:
 //
-//	zerqon_health          — database posture
-//	zerqon_list_scans      — recent scans (id, target, mode, status, counts)
-//	zerqon_list_findings   — one scan's findings, most severe first
-//	zerqon_get_finding     — one finding with its evidence
-//	zerqon_retest          — re-run a finding's captured exchange (v2/pg)
+//	zerqon_health          - database posture
+//	zerqon_list_scans      - recent scans (id, target, mode, status, counts)
+//	zerqon_list_findings   - one scan's findings, most severe first
+//	zerqon_get_finding     - one finding with its evidence
+//	zerqon_retest          - re-run a finding's captured exchange (v2/pg)
 //
 // Deliberately NOT exposed: approvals (an MCP client must never answer an
-// ask-rule — that decision belongs to the console's operator), rule CRUD,
+// ask-rule - that decision belongs to the console's operator), rule CRUD,
 // and anything that starts a scan.
 //
 // Limits: requests ≤ 1 MiB, responses ≤ 512 KiB.

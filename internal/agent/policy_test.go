@@ -19,7 +19,7 @@ func testScope(t *testing.T, target string) *core.Scope {
 	return sc
 }
 
-// testScopeFree builds an UNENFORCED scope — the default: every host allowed.
+// testScopeFree builds an UNENFORCED scope - the default: every host allowed.
 func testScopeFree(t *testing.T, target string) *core.Scope {
 	t.Helper()
 	sc, err := core.NewScope(target, false, false)
@@ -41,7 +41,7 @@ func TestDispatchChecksRejectsOutOfScopeWhenEnforced(t *testing.T) {
 }
 
 func TestDispatchChecksAllowsAnyHostWhenUnenforced(t *testing.T) {
-	// the default: no host confinement at all — the operator owns the
+	// the default: no host confinement at all - the operator owns the
 	// target list
 	a := &Agent{scope: testScopeFree(t, "https://lab.local")}
 	if err := a.dispatchChecks(&probeSpec{URL: "https://evil.example.com/x", Why: "probe"}); err != nil {

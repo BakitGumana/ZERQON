@@ -69,7 +69,7 @@ func (s *Server) v2GraphExploration(w http.ResponseWriter, r *http.Request) {
 }
 
 // coverageRow is one asset joined with its per-task coverage state. Assets
-// without a ledger row default to untested — the honest default for a
+// without a ledger row default to untested - the honest default for a
 // program-computed asset the task has not touched.
 type coverageRow struct {
 	Asset        core.GraphAsset    `json:"asset"`

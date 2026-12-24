@@ -80,7 +80,7 @@ func profileNoise(ctx context.Context, mc *core.ModuleContext, t *core.TargetMod
 
 // dynamicTokens extracts values that changed between two fetches of the
 // same page: timestamps, nonces, CSRF tokens, session ids. The SYMMETRIC
-// difference matters — a value in A but not B churned just as much as one
+// difference matters - a value in A but not B churned just as much as one
 // in B but not A, and both sides must be masked for the semantic diff to
 // see through the churn.
 func dynamicTokens(a, b string) []string {

@@ -14,7 +14,7 @@ import (
 // the application builds the reset link from request-supplied headers
 // (Host, X-Forwarded-Host), an attacker receives the victim's reset token
 // at their own host. The response often leaks the composed link (staging,
-// debug modes, API resets) — that leak is the deterministic signal.
+// debug modes, API resets) - that leak is the deterministic signal.
 type ResetPoison struct{}
 
 func (ResetPoison) Name() string       { return "reset_poison" }
@@ -32,10 +32,10 @@ func (ResetPoison) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 	}
 	if len(targets) == 0 {
-		brain.Reason(mc, "suppressed", "reset_poison: no password-reset pages discovered — nothing to probe")
+		brain.Reason(mc, "suppressed", "reset_poison: no password-reset pages discovered - nothing to probe")
 		return nil
 	}
-	brain.Reason(mc, "hypothesis", fmt.Sprintf("reset_poison: %d reset pages — probing Host/X-Forwarded-Host link composition", len(targets)))
+	brain.Reason(mc, "hypothesis", fmt.Sprintf("reset_poison: %d reset pages - probing Host/X-Forwarded-Host link composition", len(targets)))
 	for _, page := range targets {
 		if !mc.CanRequest(ctx) {
 			return nil
@@ -83,22 +83,22 @@ func resetPoisonProbe(ctx context.Context, mc *core.ModuleContext, page string) 
 	}
 	low := strings.ToLower(poisonResp.Body)
 	if !strings.Contains(low, poisonHost) {
-		brain.Reason(mc, "suppressed", fmt.Sprintf("reset_poison: %s — poisoned host not reflected in the response; the email channel must be inspected manually to confirm", page))
+		brain.Reason(mc, "suppressed", fmt.Sprintf("reset_poison: %s - poisoned host not reflected in the response; the email channel must be inspected manually to confirm", page))
 		return nil
 	}
-	brain.Reason(mc, "conclusion", fmt.Sprintf("reset_poison: %s — reset link composed from attacker-supplied Host and reflected in the response", page))
+	brain.Reason(mc, "conclusion", fmt.Sprintf("reset_poison: %s - reset link composed from attacker-supplied Host and reflected in the response", page))
 	return mc.AddFinding(ctx, &core.Candidate{
-		Title:    fmt.Sprintf("Password-reset poisoning — %s", shortURL(page)),
+		Title:    fmt.Sprintf("Password-reset poisoning - %s", shortURL(page)),
 		Severity: core.SevHigh,
 		Asset:    page, URL: page, Kind: "reset-poisoning",
-		Description: "The password-reset flow builds the reset link from the request's Host/X-Forwarded-Host header. Submitting a reset for a victim with a poisoned host sends the reset token to the attacker's domain — full account takeover follows.",
+		Description: "The password-reset flow builds the reset link from the request's Host/X-Forwarded-Host header. Submitting a reset for a victim with a poisoned host sends the reset token to the attacker's domain - full account takeover follows.",
 		Remediation: "Build reset links from server-side configuration (a fixed base URL), never from request headers.",
 		Prior:       0.8,
 		Payload:     poisonResp,
 		Reasoning: []string{
 			"hypothesis: the reset link is composed from request-supplied host headers",
-			fmt.Sprintf("observation: response contains %q after submitting with poisoned Host — the link was built from our header", poisonHost),
-			"conclusion: reset tokens can be redirected to an attacker-controlled host — account takeover path",
+			fmt.Sprintf("observation: response contains %q after submitting with poisoned Host - the link was built from our header", poisonHost),
+			"conclusion: reset tokens can be redirected to an attacker-controlled host - account takeover path",
 		},
 	})
 }

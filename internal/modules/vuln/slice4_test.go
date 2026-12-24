@@ -11,7 +11,7 @@ import (
 )
 
 // TestHeadersJSONPageSkipsPageHeaders: an API endpoint returning JSON does
-// not need CSP/X-Frame-Options — flagging them was the classic medium-FP
+// not need CSP/X-Frame-Options - flagging them was the classic medium-FP
 // spam. HSTS/X-Content-Type-Options still apply to any content type.
 func TestHeadersJSONPageSkipsPageHeaders(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +37,7 @@ func TestHeadersJSONPageSkipsPageHeaders(t *testing.T) {
 }
 
 // TestCORSWildcardWithCredentialsIsInfo: ACAO:* with allow-credentials is
-// rejected by browsers themselves — it must NOT be reported as a
+// rejected by browsers themselves - it must NOT be reported as a
 // vulnerability (the old code called it critical).
 func TestCORSWildcardWithCredentialsIsInfo(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +71,7 @@ func TestCORSReflectedWithoutCredentials(t *testing.T) {
 	}
 	got := rec.all()
 	// the mock reflects EVERY origin, so both the foreign and the null
-	// probe report — both must be medium without credentials
+	// probe report - both must be medium without credentials
 	if len(got) != 2 {
 		t.Fatalf("a fully reflecting server reports both probes, got %d", len(got))
 	}
@@ -83,7 +83,7 @@ func TestCORSReflectedWithoutCredentials(t *testing.T) {
 }
 
 // TestCSRFSearchFormSuppressed: a bare search POST form has nothing to
-// forge — reporting it was noise.
+// forge - reporting it was noise.
 func TestCSRFSearchFormSuppressed(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><body><form method="post" action="/search"><input name="q"><input type="submit"></form></body></html>`))

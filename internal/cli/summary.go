@@ -37,7 +37,7 @@ func printSummary(result *core.ScanResult, st *storage.Store) {
 		}
 	}
 	// recon assets: the modules map the attack surface into the assets
-	// table, but that picture was previously invisible in the CLI —
+	// table, but that picture was previously invisible in the CLI -
 	// subdomains/tech/wayback results went straight to the database
 	if assetTypes, err := st.CountAssetsByType(result.ID); err == nil && len(assetTypes) > 0 {
 		parts := make([]string, 0, len(assetTypes))

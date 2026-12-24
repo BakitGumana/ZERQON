@@ -94,10 +94,10 @@ func TestReportImpactEconomicsAndNotes(t *testing.T) {
 		ID: "c1", ScanID: "scan-1", Title: "Chained: bulk data extraction", Severity: core.SevCritical,
 		Verdict: core.VerdictVulnerable, Confidence: 0.9, Module: "chaining",
 		Fingerprint: "chain-bulk",
-		Description: "Impact first: this target holds \"LMS holding 40,000 student PII records\" — ...",
+		Description: "Impact first: this target holds \"LMS holding 40,000 student PII records\" - ...",
 	}
 	chain.Evidence = append(chain.Evidence,
-		core.Evidence{Kind: "reasoning", Content: "kill-chain stage: impact — a monetizable end state: data leaves, money moves, systems break"},
+		core.Evidence{Kind: "reasoning", Content: "kill-chain stage: impact - a monetizable end state: data leaves, money moves, systems break"},
 		core.Evidence{Kind: "attack", Content: "1. enumerate IDs\n2. script the range"},
 	)
 	if err := st.AddFinding(chain); err != nil {
@@ -159,7 +159,7 @@ func TestBountyTemplate(t *testing.T) {
 	}
 	b := Bounty(d)
 	for _, want := range []string{
-		"# Vulnerability submission — https://demo.test",
+		"# Vulnerability submission - https://demo.test",
 		"fintech app moving customer payments",
 		"## Impact", "## Suggested severity", "critical",
 		"## Attack path & reproduction", "## Remediation",

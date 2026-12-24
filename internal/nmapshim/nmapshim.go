@@ -1,7 +1,7 @@
 // Package nmapshim is the worker's nmap: a TCP connect-scan front end whose
 // every dial rides the task's egress proxy. The stock nmap ignores
 // ALL_PROXY and the worker has no other route out, so /usr/local/bin/nmap
-// is this shim — raw-packet modes are refused (the worker has no raw-socket
+// is this shim - raw-packet modes are refused (the worker has no raw-socket
 // caps anyway), every connect is a SOCKS5 CONNECT through the proxy, and a
 // port the proxy refuses reports INCONCLUSIVE, never closed: through a
 // policy boundary, "refused by the proxy", "closed" and "unreachable" look
@@ -79,7 +79,7 @@ type Result struct {
 }
 
 // ParseArgv turns an nmap-style argv into Options. Everything outside the
-// accepted set is refused BY NAME — the model must see why its scan did not
+// accepted set is refused BY NAME - the model must see why its scan did not
 // run, not watch it vanish.
 func ParseArgv(argv []string) (*Options, error) {
 	o := &Options{
@@ -160,10 +160,10 @@ func ParseArgv(argv []string) (*Options, error) {
 // time, and neither the operator nor the target consented to that shape.
 func checkTarget(t string) error {
 	if strings.ContainsAny(t, "/,") {
-		return fmt.Errorf("%w: target %q: CIDRs and lists are refused — scan one host at a time", refusedFlag, t)
+		return fmt.Errorf("%w: target %q: CIDRs and lists are refused - scan one host at a time", refusedFlag, t)
 	}
 	if strings.Contains(t, "-") && net.ParseIP(strings.SplitN(t, "-", 2)[0]) != nil {
-		return fmt.Errorf("%w: target %q: IP ranges are refused — scan one host at a time", refusedFlag, t)
+		return fmt.Errorf("%w: target %q: IP ranges are refused - scan one host at a time", refusedFlag, t)
 	}
 	if t == "" {
 		return fmt.Errorf("%w: empty target", refusedFlag)
@@ -234,7 +234,7 @@ type hostResult struct {
 type DialProbe func(ctx context.Context, target string, port int) (open bool, err error)
 
 // Run executes a parsed scan. proxyAddr is the worker-visible SOCKS5 URL
-// (ALL_PROXY); an unusable proxy is a run-level failure — every port would
+// (ALL_PROXY); an unusable proxy is a run-level failure - every port would
 // be "inconclusive" for the same boring reason, and reporting that as a
 // scan result would be noise.
 func Run(ctx context.Context, o *Options, proxyAddr string) (*Result, error) {
@@ -306,7 +306,7 @@ func Run(ctx context.Context, o *Options, proxyAddr string) (*Result, error) {
 		hosts = append(hosts, hr)
 	}
 	// A proxy that never answered means NOTHING was scanned through the
-	// boundary — reporting a wall of "inconclusive" through a dead proxy
+	// boundary - reporting a wall of "inconclusive" through a dead proxy
 	// would be noise pretending to be a scan.
 	if executed.Load() == 0 && proxyErrs.Load() > 0 {
 		return nil, fmt.Errorf("nmap: the egress proxy is unreachable (%d connect attempts failed): nothing was scanned", proxyErrs.Load())
@@ -329,7 +329,7 @@ func Run(ctx context.Context, o *Options, proxyAddr string) (*Result, error) {
 func proxyHostPort(proxyEnv string) (string, error) {
 	s := strings.TrimSpace(proxyEnv)
 	if s == "" {
-		return "", errors.New("nmap: ALL_PROXY is not set — the worker has no route out and cannot scan (http tools still work)")
+		return "", errors.New("nmap: ALL_PROXY is not set - the worker has no route out and cannot scan (http tools still work)")
 	}
 	s = strings.TrimPrefix(s, "socks5://")
 	s = strings.TrimPrefix(s, "socks5h://")
@@ -343,7 +343,7 @@ func proxyHostPort(proxyEnv string) (string, error) {
 }
 
 // socksProbe is one SOCKS5 CONNECT through the proxy. The proxy resolves
-// the name (the worker never resolves — its DNS has no outside path), pins
+// the name (the worker never resolves - its DNS has no outside path), pins
 // the answer and enforces the never-list; every refusal collapses to
 // (false, nil): inconclusive.
 func socksProbe(ctx context.Context, proxy, target string, port int, timeout time.Duration) (bool, error) {

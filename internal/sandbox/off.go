@@ -21,7 +21,7 @@ func NewOff() (*Off, error) {
 	}
 	fmt.Fprintln(os.Stderr, `
 =======================================================================
- WARNING: ZERQON_SANDBOX=off — agent commands run ON THIS HOST, with
+ WARNING: ZERQON_SANDBOX=off - agent commands run ON THIS HOST, with
  the panel's own privileges, with no isolation. Never use against a
  target you do not fully trust, and never in production.
 =======================================================================`)

@@ -2,7 +2,7 @@ package web
 
 // HAMMER web API (v4.5 W3). The console's fuzzing surface: launch/list/
 // window/stop/delete/export/promote plus wordlist management. Results are
-// content-discovery records — promotion to a finding is an explicit
+// content-discovery records - promotion to a finding is an explicit
 // per-result operator action (suspected verdict, kind "hammer-hit"),
 // never automatic.
 
@@ -393,7 +393,7 @@ func (s *Server) stopHammerJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, job)
 }
 
-// deleteHammerJob stops a running job (if any) and deletes the row —
+// deleteHammerJob stops a running job (if any) and deletes the row -
 // results cascade.
 func (s *Server) deleteHammerJob(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -444,7 +444,7 @@ func (s *Server) exportHammerJob(w http.ResponseWriter, r *http.Request) {
 				res.Words, res.Lines, res.TimeMS, res.Matched)
 		}
 	case "md":
-		_, _ = fmt.Fprintf(w, "# HAMMER job %s — %s\n\n", job.Name, job.Target)
+		_, _ = fmt.Fprintf(w, "# HAMMER job %s - %s\n\n", job.Name, job.Target)
 		_, _ = fmt.Fprintf(w, "| # | URL | Status | Size | Words | Time (ms) |\n|---|---|---|---|---|---|\n")
 		for _, res := range results {
 			_, _ = fmt.Fprintf(w, "| %d | %s | %d | %d | %d | %d |\n",
@@ -499,7 +499,7 @@ func hammerFingerprint(url string, status int) string {
 }
 
 // promoteHammerResult turns one result into a suspected finding on the
-// job's linked scan (kind "hammer-hit"). The operator chose this row — the
+// job's linked scan (kind "hammer-hit"). The operator chose this row - the
 // record becomes a lead, not an auto-verdict.
 func (s *Server) promoteHammerResult(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -520,7 +520,7 @@ func (s *Server) promoteHammerResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if job.ScanID == "" {
-		writeErr(w, http.StatusBadRequest, "job has no linked scan — relaunch with scan_id")
+		writeErr(w, http.StatusBadRequest, "job has no linked scan - relaunch with scan_id")
 		return
 	}
 	res, err := s.Store.GetHammerResult(body.JobID, body.ResultID)
@@ -535,7 +535,7 @@ func (s *Server) promoteHammerResult(w http.ResponseWriter, r *http.Request) {
 	f := &core.Finding{
 		ID:         uuid.NewString(),
 		ScanID:     job.ScanID,
-		Title:      fmt.Sprintf("HAMMER hit — %s answered %d", res.URL, res.Status),
+		Title:      fmt.Sprintf("HAMMER hit - %s answered %d", res.URL, res.Status),
 		Severity:   core.SevLow,
 		Verdict:    core.VerdictSuspected, // operator-promoted record, not an auto-verdict
 		Confidence: 0.5,
@@ -637,7 +637,7 @@ func (s *Server) uploadHammerWordlist(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"name": name})
 }
 
-// mustJSONString marshals v or "{}"/"[]" — persistence must never fail a launch.
+// mustJSONString marshals v or "{}"/"[]" - persistence must never fail a launch.
 func mustJSONString(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {

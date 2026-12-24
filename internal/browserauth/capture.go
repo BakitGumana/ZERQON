@@ -1,6 +1,6 @@
 // Package browserauth implements browser-assisted session capture:
 // for sites whose only login is a third-party identity provider (Google
-// sign-in, SSO, OAuth), the scanner does NOT automate the provider —
+// sign-in, SSO, OAuth), the scanner does NOT automate the provider -
 // that breaks against bot detection, 2FA and device checks, and it is
 // out of scope by contract. Instead it opens a REAL, visible browser
 // window at the login page, the operator completes the login themselves,
@@ -33,7 +33,7 @@ func enableNetworkAction() chromedp.Action[chromedp.Void] {
 }
 
 // pollEvery is how often the open browser's cookies are sampled while
-// the operator logs in — the console shows a live cookie count.
+// the operator logs in - the console shows a live cookie count.
 const pollEvery = 2 * time.Second
 
 // Manager holds the console's single active capture (one browser window
@@ -126,7 +126,7 @@ func (m *Manager) StartWithSink(target, loginURL string, sink TrafficSink) (Stat
 	}
 	execPath, ok := vuln.BrowserPath()
 	if !ok {
-		return Status{}, fmt.Errorf("no Chrome/Edge installed — browser login needs a real browser window")
+		return Status{}, fmt.Errorf("no Chrome/Edge installed - browser login needs a real browser window")
 	}
 	if loginURL == "" {
 		loginURL = target
@@ -261,7 +261,7 @@ func (m *Manager) Status() Status {
 // Finish stops sampling, harvests the final cookies scoped to the target,
 // closes the browser window, and returns the session header + UA.
 //
-// It fails loudly — with the window left open — when the browser holds no
+// It fails loudly - with the window left open - when the browser holds no
 // cookies for the target: silently handing back an empty cookie header
 // would run the whole scan unauthenticated, and many Google-sign-in SPAs
 // keep their session in localStorage instead, which a scan cannot replay.
@@ -281,7 +281,7 @@ func (m *Manager) Finish() (Result, Status, error) {
 	mine := FilterCookies(cookies, c.targetHost)
 	if len(mine) == 0 {
 		return Result{}, m.SnapshotLocked(), fmt.Errorf(
-			"no cookies for %s yet — complete the login in the browser window, then click Use again (a site that keeps its session in localStorage instead of cookies cannot be captured this way)", c.targetHost)
+			"no cookies for %s yet - complete the login in the browser window, then click Use again (a site that keeps its session in localStorage instead of cookies cannot be captured this way)", c.targetHost)
 	}
 	res := Result{
 		CookieHeader: headerOf(mine),
@@ -338,7 +338,7 @@ func currentCookies(ctx context.Context) ([]*network.Cookie, error) {
 
 // FilterCookies keeps the cookies a scan against host would send: exact
 // host matches plus parent-domain cookies (".example.com" applies to
-// app.example.com). Everything else — including the IdP's own cookies —
+// app.example.com). Everything else - including the IdP's own cookies -
 // is dropped: the scan never carries identity-provider state.
 func FilterCookies(all []*network.Cookie, host string) []*network.Cookie {
 	host = strings.ToLower(host)

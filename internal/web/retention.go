@@ -3,7 +3,7 @@ package web
 // The retention sweeper (governance D2): captured traffic is sensitive
 // (cookies, session material) and grows unbounded. ZERQON_TRAFFIC_RETENTION_
 // DAYS sets the window (0 = keep forever, the old behavior); an hourly sweep
-// deletes older exchanges EXCEPT the ones bound evidence references — a
+// deletes older exchanges EXCEPT the ones bound evidence references - a
 // verified finding never loses its proof. `Prune now` runs the same pass on
 // demand.
 
@@ -31,7 +31,7 @@ func trafficRetentionDays() int {
 }
 
 // StartRetentionSweeper launches the hourly prune loop. PostgreSQL only
-// (the v2 traffic store); a store or evidence error is logged, never fatal —
+// (the v2 traffic store); a store or evidence error is logged, never fatal -
 // the next tick retries.
 func (s *Server) StartRetentionSweeper() {
 	days := trafficRetentionDays()
@@ -80,7 +80,7 @@ func (s *Server) pruneTraffic(ctx context.Context, days int) (int, error) {
 func (s *Server) v2TrafficPrune(w http.ResponseWriter, r *http.Request) {
 	days := trafficRetentionDays()
 	if days == 0 {
-		writeErr(w, http.StatusConflict, "retention is off — set ZERQON_TRAFFIC_RETENTION_DAYS to enable pruning")
+		writeErr(w, http.StatusConflict, "retention is off - set ZERQON_TRAFFIC_RETENTION_DAYS to enable pruning")
 		return
 	}
 	n, err := s.pruneTraffic(r.Context(), days)

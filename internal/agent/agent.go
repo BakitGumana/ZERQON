@@ -4,7 +4,7 @@
 // limited HTTP client. The model never holds a socket and never sees more
 // power than a validated probe.
 //
-// This package is explicitly networked — that is its whole purpose. The
+// This package is explicitly networked - that is its whole purpose. The
 // advisory analyst (internal/analyst) remains request-free by design.
 // Agent discoveries are stored as suspected-grade findings for human
 // confirmation; they are never verdicts.
@@ -30,7 +30,7 @@ const (
 	HardMaxSteps      = 120
 	DefaultSnippetCap = 400
 	MaxDiscoveries    = 15
-	// rate: an operator range, not a hardcoded ceiling (v3 C6) — the
+	// rate: an operator range, not a hardcoded ceiling (v3 C6) - the
 	// politeness floor is 0.5 req/s and auto-backoff guards the rest
 	DefaultRate  = 1.0
 	MinAgentRate = 0.5
@@ -72,7 +72,7 @@ type Options struct {
 	OOBDomain string
 
 	// Session (v3 C8): the operator's own credentials for their own
-	// target — memory-only for the run. Roles enables A/B diffing.
+	// target - memory-only for the run. Roles enables A/B diffing.
 	Session *SessionCredentials
 	Roles   []string
 
@@ -155,7 +155,7 @@ type discoveryRec struct {
 // New wires an agent for one scan: the model client, a scoped HTTP client
 // built from the scan's target, and the scope used for every validation.
 // The optional rate is the operator's req/s choice (clamped 0.5–10;
-// unset = the polite default 1) — a range, not a ceiling (v3 C6).
+// unset = the polite default 1) - a range, not a ceiling (v3 C6).
 func New(st *storage.Store, model llm.Client, cfg llm.Config, target string, rate ...float64) (*Agent, error) {
 	if st == nil || model == nil {
 		return nil, fmt.Errorf("agent: nil store or model")
@@ -255,12 +255,12 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	if opts.DeltaFrom != "" {
 		// delta seeds (C6): every URL the previous run probed is a known
-		// surface — re-probing it under a new session/delta is the point
+		// surface - re-probing it under a new session/delta is the point
 		if rows, derr := a.store.ListAgentLog(opts.DeltaFrom, 200); derr == nil {
 			for _, r := range rows {
 				if u := strings.TrimSpace(r.URL); u != "" {
 					fr.Push(Candidate{URL: u, Depth: 0, Source: "delta",
-						Reason: "probed by the previous run — re-check under current conditions"})
+						Reason: "probed by the previous run - re-check under current conditions"})
 				}
 			}
 		}
@@ -294,7 +294,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 		// spec + template seeds (C11): the workspace's imported spec and
 		// saved Repeater templates join the frontier before anything runs.
-		// The stored spec is the redacted parse — credentials never persist.
+		// The stored spec is the redacted parse - credentials never persist.
 		if wrapper, gerr := a.store.WorkspaceSpec(scan.WorkspaceID); gerr == nil && wrapper != "" {
 			var parsed ParsedSpec
 			if json.Unmarshal([]byte(wrapper), &parsed) == nil {
@@ -327,7 +327,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 
 		// 1a. the frontier drives when it can: pop → dispatch. A skipped
-		// candidate is logged and fed back — no strike, no refusal row
+		// candidate is logged and fed back - no strike, no refusal row
 		// (v3 prime directive: skips are statuses, not errors).
 		if c, ok := fr.Pop(); ok {
 			spec, verr := validateProbe(&rawProbe{URL: c.URL, Method: c.Method, Why: candidateWhy(c)}, a.scope, a.AllowWrites)
@@ -433,7 +433,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 			continue
 		}
 
-		// 2. dispatcher validates hard (scope, rules) — refuse, don't fix.
+		// 2. dispatcher validates hard (scope, rules) - refuse, don't fix.
 		//    Refusals are logged with the attempted URL: the transcript must
 		//    show every request the model asked for, including refused ones.
 		spec, verr := validateProbe(raw, a.scope, a.AllowWrites)
@@ -479,7 +479,7 @@ func (a *Agent) Run(ctx context.Context, opts Options) (*Result, error) {
 }
 
 // storeFacts writes this run's learned facts into the workspace memory
-// (C10): every discovery becomes a note keyed by its URL — the next run
+// (C10): every discovery becomes a note keyed by its URL - the next run
 // opens calibrated.
 func (a *Agent) storeFacts() {
 	if a.wsID == "" {
@@ -565,7 +565,7 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 	} else {
 		status = probe.Status
 		// structured digest (v3 C6): shape + signatures + cookie NAMES +
-		// cluster count, with a brief excerpt — never a raw body slice
+		// cluster count, with a brief excerpt - never a raw body slice
 		bh = bodyHash(probe.Body)
 		a.hashCounts[bh]++
 		snippet = buildDigest(status, probe.Headers, probe.Body, a.hashCounts[bh])
@@ -608,7 +608,7 @@ func (a *Agent) sendProbe(ctx context.Context, opts Options, step int, spec *pro
 // handleSignals runs the baseline diff on one dispatched probe: every
 // raised signal becomes an immediate suspected finding (evidence attached),
 // a transcript + terminal line, and depth+1 follow-up candidates in the
-// frontier. Advisory only — suspected grade, never verdicts. Triage
+// frontier. Advisory only - suspected grade, never verdicts. Triage
 // priors (C10) scale the confidence: a signal kind the operator keeps
 // marking FP on this workspace is demoted automatically.
 func (a *Agent) handleSignals(opts Options, step int, spec *probeSpec, pr *probeResult, res *Result, fr *Frontier, tracker *signalTracker) {
@@ -616,7 +616,7 @@ func (a *Agent) handleSignals(opts Options, step int, spec *probeSpec, pr *probe
 		return
 	}
 	// triage prior (C10): FP-heavy history for the agent module on this
-	// workspace demotes confidence — "the scanner remembers". Computed
+	// workspace demotes confidence - "the scanner remembers". Computed
 	// ONCE for the whole batch: signals landed earlier in this step must
 	// not dilute the history the later signals are judged against.
 	demote := false
@@ -640,7 +640,7 @@ func (a *Agent) handleSignals(opts Options, step int, spec *probeSpec, pr *probe
 		}
 		res.Discoveries++
 		a.found = append(a.found, discoveryRec{url: spec.URL, title: f.Title})
-		findLine := f.Title + " — " + sig.Detail
+		findLine := f.Title + " - " + sig.Detail
 		_ = a.store.AddAgentLogKind(opts.ScanID, EventFind, step, spec.Method, spec.URL, findLine, pr.Status, "", "")
 		a.emit(opts.Emitter, "scan", opts.ScanID, EventFind, findLine, spec.URL, step, pr.Status)
 

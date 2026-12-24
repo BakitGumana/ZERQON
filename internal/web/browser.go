@@ -111,7 +111,7 @@ func (s *Server) browserView(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	// The lease is the console's view priority; the stream is read-only —
+	// The lease is the console's view priority; the stream is read-only -
 	// it must NOT extend an operator hold (actions extend, viewing doesn't).
 	ctx := r.Context()
 	tick := time.NewTicker(1500 * time.Millisecond)

@@ -2,7 +2,7 @@ package web
 
 // Companies route (gap-closure G5, inventory 191-192): the read-only
 // company grouping for the console's account footer. Companies are a P1
-// concept — one operator account groups assets and tasks under them; the
+// concept - one operator account groups assets and tasks under them; the
 // switcher stays read-only until per-company workspaces land.
 
 import (

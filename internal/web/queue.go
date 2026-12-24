@@ -1,7 +1,7 @@
 package web
 
 // Scan queue (Session 4): the console runs one scan at a time (one live
-// bus, one budget), but hunters work in batches — a list of subdomains to
+// bus, one budget), but hunters work in batches - a list of subdomains to
 // roast overnight. Queued scans launch automatically, in order, when the
 // current scan finishes. Queued items are removed, never started, while
 // the operator is still choosing.
@@ -123,7 +123,7 @@ func (s *Server) removeQueueItem(w http.ResponseWriter, r *http.Request) {
 
 // pumpQueue launches the next queued scan after one finishes. Called from
 // runScan's cleanup; when a queued scan itself finishes, its cleanup pumps
-// again — the queue drains one-by-one.
+// again - the queue drains one-by-one.
 func (s *Server) pumpQueue() {
 	if s.liveBusAny() != nil {
 		return // a scan is running; its finish will pump again

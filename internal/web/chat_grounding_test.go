@@ -1,7 +1,7 @@
 package web
 
 // G4.2 grounding tests: the workspace + scans + findings block the chat
-// agent sees, and the findings tool's read-only lookup — over a real
+// agent sees, and the findings tool's read-only lookup - over a real
 // (file-backed) v1 store.
 
 import (

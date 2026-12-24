@@ -187,7 +187,7 @@ func TestV2RunLifecycle(t *testing.T) {
 // TestV2RunResolvesTargetFromGraphTask pins the console "Run" flow end to
 // end: a task queued via POST /api/v2/tasks lives only in the engine graph
 // (no scan row yet), and starting its campaign with an EMPTY body must
-// resolve target/goal from that task row — never 400 with "no target".
+// resolve target/goal from that task row - never 400 with "no target".
 func TestV2RunResolvesTargetFromGraphTask(t *testing.T) {
 	t.Setenv("ZERQON_WORKER_NET", "open") // no docker in unit tests; see TestV2RunLifecycle
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

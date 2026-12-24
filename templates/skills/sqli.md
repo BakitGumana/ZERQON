@@ -13,7 +13,7 @@ Before sqlmap, confirm injectability by hand with the http tool:
 - boolean: a condition that flips content (`id=1 AND 1=1` vs `1=2`)
 - time: `SLEEP(5)` vs `SLEEP(0)` control (see methodology)
 
-Only when the diff is real, escalate to sqlmap — it automates extraction but
+Only when the diff is real, escalate to sqlmap - it automates extraction but
 fires many requests; the operator's budget pays for them.
 
 ## Driving sqlmap in the worker
@@ -22,7 +22,7 @@ fires many requests; the operator's budget pays for them.
 - Start level=1 risk=1. Escalate only when the cheap pass is empty AND the
   manual diff said there is something there.
 - POST bodies: `["sqlmap","-u","<url>","--data","x=1&y=2","--batch"]`
-- Session files persist in /task — a resumed run reuses them; delete the
+- Session files persist in /task - a resumed run reuses them; delete the
   task-side session (files tool) to force a clean re-test.
 - It is a RiskWrite tool: this run must be write-enabled or the call is
   refused. When approved, prefer extraction (`--dump -T users -C user,pass`)
@@ -40,6 +40,6 @@ fires many requests; the operator's budget pays for them.
 
 ## Honest grading
 
-Error-based SQL errors in a response are SUSPECTED, not confirmed — some
+Error-based SQL errors in a response are SUSPECTED, not confirmed - some
 applications echo DB errors by design with no injectable path. A working
 UNION/boolean/time diff is the evidence that upgrades it.

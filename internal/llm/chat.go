@@ -9,7 +9,7 @@ import (
 //
 // ChatClient extends the advisory Client with one capability: a multi-turn
 // chat loop where the model may declare and call tools. The transport is
-// still deliberately dumb — it moves turns and tool calls; it never runs
+// still deliberately dumb - it moves turns and tool calls; it never runs
 // anything, never decides, and never talks to a scan target. The caller
 // (the exploiter's dispatcher) owns tool execution through the policy
 // pipeline, exactly as the GET-only agent owns its probes.
@@ -36,7 +36,7 @@ type Tool struct {
 }
 
 // ToolCall is one function invocation the model requested. Args is the raw
-// JSON object the model produced — possibly malformed (truncated output,
+// JSON object the model produced - possibly malformed (truncated output,
 // hallucinated syntax); the dispatcher owns validation and counts bad calls
 // the same way the GET agent counts invalid probes.
 type ToolCall struct {
@@ -64,7 +64,7 @@ const (
 	FinishLength    FinishReason = "length"     // token budget exhausted
 )
 
-// ChatRequest is one round trip. Messages is the full transcript — the
+// ChatRequest is one round trip. Messages is the full transcript - the
 // transport keeps no server-side state, so the caller replays history every
 // call (the exploiter keeps its transcript in the run store).
 type ChatRequest struct {

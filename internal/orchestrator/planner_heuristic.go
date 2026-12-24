@@ -11,7 +11,7 @@ package orchestrator
 //   4. anything else (work in flight)          → noop
 //
 // Guardrails, all deterministic:
-//   - the ladder is kind-based: one recon intent, one exploit intent —
+//   - the ladder is kind-based: one recon intent, one exploit intent -
 //     planner loops (the classic v2 failure mode) are impossible by
 //     construction;
 //   - budget guard: when TokensLeft is under the floor, finish with
@@ -123,7 +123,7 @@ func (p *HeuristicPlanner) Decide(ctx context.Context, view *PlanView) (Decision
 	if reconDone && !exploitDone {
 		objective := "prove impact on the task target"
 		if len(reconSummary) > 0 {
-			objective += " — recon reported: " + strings.Join(reconSummary, "; ")
+			objective += " - recon reported: " + strings.Join(reconSummary, "; ")
 		}
 		return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
 			Objective: IntentObjective(IntentKindExploit, objective),
@@ -137,7 +137,7 @@ func (p *HeuristicPlanner) Decide(ctx context.Context, view *PlanView) (Decision
 		return Decision{Kind: DecisionFinish, Reason: core.ReasonGoalProved}, nil
 	}
 
-	// 4. work exists but has not finished (or produced no usable state) —
+	// 4. work exists but has not finished (or produced no usable state) -
 	// the engine wakes the planner again on the next write.
 	return Decision{Kind: DecisionNoop}, nil
 }

@@ -1,7 +1,7 @@
 package agent
 
-// Frontier (v3 C2): the agent's memory. Every candidate request — seeded
-// from findings, proposed by the model as a follow-up, or imported later —
+// Frontier (v3 C2): the agent's memory. Every candidate request - seeded
+// from findings, proposed by the model as a follow-up, or imported later -
 // waits here with its depth and provenance. Pop yields the next probe;
 // the tried set spans the WHOLE run so no source can double-propose a
 // request. Rejections are statuses, not errors: a skipped candidate is
@@ -34,7 +34,7 @@ type Candidate struct {
 	Headers map[string]string `json:"headers,omitempty"` // spec/template headers (credential-stripped)
 }
 
-// Push statuses — all non-errors: the caller logs and moves on.
+// Push statuses - all non-errors: the caller logs and moves on.
 const (
 	Queued       = "queued"
 	SkipTried    = "tried"        // already dispatched this run
@@ -147,7 +147,7 @@ func (f *Frontier) SeedKnown(rawURL string) {
 }
 
 // Pop yields the next probe: pinned candidates first (operator-steered),
-// then FIFO. The popped candidate is marked tried — it never re-queues,
+// then FIFO. The popped candidate is marked tried - it never re-queues,
 // even if its dispatch is later skipped.
 func (f *Frontier) Pop() (Candidate, bool) {
 	f.mu.Lock()
@@ -169,7 +169,7 @@ func (f *Frontier) Pop() (Candidate, bool) {
 }
 
 // Tried reports whether a request was already dispatched (or queued) this
-// run — the model's repeat-proposals are logged as skipped, not re-sent.
+// run - the model's repeat-proposals are logged as skipped, not re-sent.
 func (f *Frontier) Tried(method, rawURL string) bool {
 	key, err := core.RequestKey(method, rawURL)
 	if err != nil {
@@ -180,7 +180,7 @@ func (f *Frontier) Tried(method, rawURL string) bool {
 	return f.tried[key]
 }
 
-// MarkDispatched records a request as seen without queueing it — the
+// MarkDispatched records a request as seen without queueing it - the
 // model's free proposals enter the tried set the moment they dispatch,
 // so a repeat proposal is caught by Tried on the next step.
 func (f *Frontier) MarkDispatched(method, rawURL string) {
@@ -236,7 +236,7 @@ func (f *Frontier) Len() int {
 }
 
 // Peek returns up to n queued candidates in pop order (pinned first)
-// WITHOUT dispatching them — the model's view of the frontier.
+// WITHOUT dispatching them - the model's view of the frontier.
 func (f *Frontier) Peek(n int) []Candidate {
 	f.mu.Lock()
 	defer f.mu.Unlock()

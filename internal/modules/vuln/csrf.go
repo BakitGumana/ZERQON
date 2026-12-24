@@ -9,7 +9,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
-// CSRF scans crawled pages for POST forms that lack a CSRF token — with
+// CSRF scans crawled pages for POST forms that lack a CSRF token - with
 // judgment about which forms actually matter: a login or state-changing
 // form without a token is a real finding; a bare search form is noise
 // (nothing to forge); and on a target with no session at all there is
@@ -42,7 +42,7 @@ func (CSRF) Run(ctx context.Context, mc *core.ModuleContext) error {
 	if b := mc.Shared.Brain(); b != nil {
 		hasSession = b.Auth.LoggedIn || len(b.Auth.CookieNames) > 0
 		if !hasSession {
-			brain.Reason(mc, "belief", "csrf: no session cookies observed and no working credentials — cross-site requests ride nothing, findings will be low severity")
+			brain.Reason(mc, "belief", "csrf: no session cookies observed and no working credentials - cross-site requests ride nothing, findings will be low severity")
 		}
 	}
 	// scan the homepage plus crawled pages
@@ -78,12 +78,12 @@ func (CSRF) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 			sev, why := csrfJudgment(action, inner, hasSession)
 			if sev == "" {
-				brain.Reason(mc, "suppressed", "csrf: form "+action+" on "+page+" is a benign form (search/subscribe class) — nothing state-changing to forge")
+				brain.Reason(mc, "suppressed", "csrf: form "+action+" on "+page+" is a benign form (search/subscribe class) - nothing state-changing to forge")
 				continue
 			}
-			brain.Reason(mc, "conclusion", "csrf: form "+action+" on "+page+" lacks a token — "+why)
+			brain.Reason(mc, "conclusion", "csrf: form "+action+" on "+page+" lacks a token - "+why)
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:       "POST form without CSRF protection — " + action,
+				Title:       "POST form without CSRF protection - " + action,
 				Severity:    sev,
 				Asset:       page,
 				URL:         page,
@@ -118,7 +118,7 @@ func csrfJudgment(action, inner string, hasSession bool) (core.Severity, string)
 	case benignActionRe.MatchString(action):
 		return "", "" // search/newsletter class: nothing to forge
 	default:
-		// unknown purpose: report low — manual review decides
+		// unknown purpose: report low - manual review decides
 		return core.SevLow, "purpose unclear from the form, manual review advised"
 	}
 }

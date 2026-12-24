@@ -72,7 +72,7 @@ func analyzeJWT(ctx context.Context, mc *core.ModuleContext, base, token string)
 		_ = json.Unmarshal(cb, &c)
 	}
 
-	// alg: none — signature not required at all
+	// alg: none - signature not required at all
 	if strings.EqualFold(h.Alg, "none") || h.Alg == "" {
 		return emitAuthFinding(mc, base, token, "JWT with alg=none accepted", core.SevCritical, "auth-jwt-none",
 			"The server issues/accepts a JWT with no signature (alg none). Anyone can forge tokens.",

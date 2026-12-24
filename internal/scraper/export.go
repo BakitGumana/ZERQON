@@ -19,7 +19,7 @@ type Export struct {
 }
 
 // BuildExport assembles a scrape dump in the requested format. EVERY
-// format runs the redaction pass first — exports never carry full PII or
+// format runs the redaction pass first - exports never carry full PII or
 // secret values, no exceptions (the locked PII decision).
 func BuildExport(st *storage.Store, scrapeID, format string) (*Export, error) {
 	// format validates before the lookup: a typo'd format is a client
@@ -152,7 +152,7 @@ func exportJSON(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []
 
 func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, apis []*APIPath, harvest *HarvestReport, configs []map[string]any, exposures []map[string]any, configleaks []map[string]any, base string) (*Export, error) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Scrape — %s\n\n", row.Target)
+	fmt.Fprintf(&b, "# Scrape - %s\n\n", row.Target)
 	fmt.Fprintf(&b, "- status: %s (%s)\n", row.Status, row.StopWhy)
 	fmt.Fprintf(&b, "- pages: %d · bundles: %d · API paths: %d · %.1f KB\n", row.Pages, row.Bundles, row.APIPaths, float64(row.TotalBytes)/1024)
 	fmt.Fprintf(&b, "- PII and secrets are redacted in exports (full values are console-only)\n\n")
@@ -167,7 +167,7 @@ func exportMarkdown(row *storage.ScrapeRow, pages []Page, bundles []*Bundle, api
 		for _, bu := range bundles {
 			fmt.Fprintf(&b, "### %s\n\n- sha256: `%s`\n", bu.URL, bu.SHA256)
 			if bu.SourcemapFound {
-				b.WriteString("- **source map shipped** — original source recoverable\n")
+				b.WriteString("- **source map shipped** - original source recoverable\n")
 			}
 			if len(bu.Secrets) > 0 {
 				b.WriteString("- secrets (fingerprinted):\n")

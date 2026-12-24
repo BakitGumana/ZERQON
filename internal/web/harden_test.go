@@ -27,7 +27,7 @@ func hardenedServer(t *testing.T) (*Server, string) {
 }
 
 // TestDriveByCSRFRejected: a cross-origin form/text POST (the classic CSRF,
-// no preflight possible) is rejected — by Origin, by content type, and by
+// no preflight possible) is rejected - by Origin, by content type, and by
 // the missing token. Any one of the three layers is enough.
 func TestDriveByCSRFRejected(t *testing.T) {
 	srv, _ := hardenedServer(t)
@@ -61,7 +61,7 @@ func TestDriveByCSRFRejected(t *testing.T) {
 }
 
 // TestTokenRequiredOnAPI: with a token configured, API requests without it
-// are 403 — including from same-origin-looking clients.
+// are 403 - including from same-origin-looking clients.
 func TestTokenRequiredOnAPI(t *testing.T) {
 	srv, tok := hardenedServer(t)
 	h := srv.Handler()
@@ -101,7 +101,7 @@ func TestTokenRequiredOnAPI(t *testing.T) {
 }
 
 // TestWSTokenCheck: the WS handshake upgrades to GET with
-// Connection: Upgrade — the token middleware must accept token-bearing
+// Connection: Upgrade - the token middleware must accept token-bearing
 // handshakes and reject bare ones (the upgrade itself fails without a real
 // WS client, but the auth layer runs first either way).
 func TestWSTokenCheck(t *testing.T) {
@@ -204,7 +204,7 @@ func TestStaticEmbeddedFallback(t *testing.T) {
 	}
 }
 
-// TestNoTokenConfiguredMeansOpenAPILayer: tests pass an empty token — the
+// TestNoTokenConfiguredMeansOpenAPILayer: tests pass an empty token - the
 // middleware then skips the token check (the Origin layer still runs).
 func TestNoTokenConfiguredMeansOpenAPILayer(t *testing.T) {
 	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "notok.db"))

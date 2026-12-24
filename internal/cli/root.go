@@ -1,4 +1,4 @@
-// Package cli wires the cobra command tree. Shared flags live here once —
+// Package cli wires the cobra command tree. Shared flags live here once -
 // the v1 Python CLI copy-pasted ~40 flags across three commands.
 package cli
 
@@ -20,8 +20,8 @@ const Source = "github.com/IloveSinigang666/zerqon"
 
 var rootCmd = &cobra.Command{
 	Use:   "zerqon",
-	Short: "ZERQON — authorised website vulnerability assessment",
-	Long: `ZERQON v2 (Go) — ` + Source + `
+	Short: "ZERQON - authorised website vulnerability assessment",
+	Long: `ZERQON v2 (Go) - ` + Source + `
 
 Reconnaissance and vulnerability checks for targets you own or have
 explicit written permission to test. Run with no arguments for the
@@ -56,7 +56,7 @@ func run(args []string) error {
 
 // normalizeFfufFlags rewrites ffuf-style single-dash long flags to the
 // double-dash form pflag actually parses. ffuf spells every flag with one
-// dash (`ffuf -mc 200 -ac -of csv`) and muscle memory carries over — but
+// dash (`ffuf -mc 200 -ac -of csv`) and muscle memory carries over - but
 // cobra reads `-mc` as the shorthand cluster `-m -c` and fails with
 // "unknown shorthand flag", or silently misparses (`-of csv` becomes
 // `-o f` with "csv" dropped as a positional). A token is rewritten only
@@ -130,7 +130,7 @@ func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().StringVar(&opts.oobListen, "oob-listen", "", "OOB callback listener address (default 127.0.0.1:8943)")
 	cmd.Flags().BoolVar(&opts.authEnabled, "auth", false, "use provided credentials for authenticated testing")
 	cmd.Flags().StringVar(&opts.authCookie, "auth-cookie", "", "raw Cookie header for authenticated requests")
-	cmd.Flags().StringVar(&opts.authCookieB, "auth-cookie-b", "", "second role's cookie — enables the multi-role A/B authorization matrix (auth_matrix module)")
+	cmd.Flags().StringVar(&opts.authCookieB, "auth-cookie-b", "", "second role's cookie - enables the multi-role A/B authorization matrix (auth_matrix module)")
 	cmd.Flags().StringVar(&opts.authLoginURL, "auth-login-url", "", "login page URL for form login")
 	cmd.Flags().StringVar(&opts.authUser, "auth-user", "", "username for form login")
 	cmd.Flags().StringVar(&opts.authPass, "auth-pass", "", "password for form login")
@@ -142,7 +142,7 @@ func addCommonScanFlags(cmd *cobra.Command, opts *scanOptions) {
 	cmd.Flags().StringVar(&opts.failOn, "fail-on", "", "CI mode: exit non-zero when a finding reaches this severity (low|medium|high|critical)")
 	cmd.Flags().StringVar(&opts.notifyWebhook, "notify-webhook", "", "POST a completion summary to this webhook URL (Discord/Slack/generic)")
 	cmd.Flags().StringVar(&opts.notifyKind, "notify-kind", "generic", "webhook payload style: generic|discord|slack")
-	cmd.Flags().StringVar(&opts.workspace, "workspace", "", "assign the scan to a workspace (id or name) — its asset-value context drives impact phrasing in chains/reports")
+	cmd.Flags().StringVar(&opts.workspace, "workspace", "", "assign the scan to a workspace (id or name) - its asset-value context drives impact phrasing in chains/reports")
 	cmd.Flags().StringVar(&opts.kevFeed, "kev-feed", "", "opt-in CISA KEV catalog URL (JSON) - annotates CVE findings with known-exploitation facts")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "print the full scan plan (modules, ladder, budget) and send ZERO requests (v4)")
 	cmd.Flags().BoolVar(&opts.recallMode, "paranoid", false, "recall mode: surface soft-404/declined candidates as filtered findings instead of dropping them (v4)")

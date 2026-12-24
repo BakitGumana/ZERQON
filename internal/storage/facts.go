@@ -1,7 +1,7 @@
 package storage
 
 // Workspace facts (v3 C10): the agent's cumulative memory about one
-// target group — auth walls, WAF fingerprints, parameter semantics, dead
+// target group - auth walls, WAF fingerprints, parameter semantics, dead
 // endpoints, operator notes. Every run opens with what previous runs
 // learned, so the first probe is already calibrated.
 
@@ -75,7 +75,7 @@ func (s *Store) DeleteFact(id string) error {
 
 // WorkspaceTriagePrior computes the false-positive rate of one finding
 // module across a workspace's triage history (C10): the agent's signal
-// confidence is scaled by it — a signal type the operator always marks FP
+// confidence is scaled by it - a signal type the operator always marks FP
 // on this target is demoted automatically.
 func (s *Store) WorkspaceTriagePrior(workspaceID, module string) (fpRate float64, n int, err error) {
 	rows, err := s.db.Query(

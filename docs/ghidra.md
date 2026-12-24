@@ -1,7 +1,7 @@
 # Ghidra sidecar (governance E)
 
 Native binary analysis for the v2 workers: seven `ghidra_*` tools that talk
-to a headless Ghidra REST sidecar over an internal Docker network. Opt-in —
+to a headless Ghidra REST sidecar over an internal Docker network. Opt-in -
 without the overlay every tool answers "not configured" and the campaign
 runs HTTP-only, exactly as it did before.
 
@@ -15,7 +15,7 @@ ZERQON_GHIDRA_URL=http://ghidra:9090
 
 `docker-compose.ghidra.yml` hardens the sidecar: internal network (no host
 port, no egress), read-only rootfs, `cap_drop: ALL`, `no-new-privileges`,
-bounded pids/memory/cpus. Binaries are **analyzed, never executed** — the
+bounded pids/memory/cpus. Binaries are **analyzed, never executed** - the
 sidecar contract has no execution endpoint by design.
 
 ## The contract
@@ -33,20 +33,20 @@ The tools speak seven JSON endpoints under `ZERQON_GHIDRA_URL`:
 | `/attack_surface` | GET | `{"exports":[...],"entry":[...],"ranked":[...]}` |
 
 `ZERQON_GHIDRA_IMAGE` selects the sidecar image (any service implementing
-this contract works); the analysis workspace lives on the sidecar's tmpfs —
+this contract works); the analysis workspace lives on the sidecar's tmpfs -
 uploads are capped at 256 MiB.
 
 ## Tools (worker tier)
 
 `ghidra_status`, `ghidra_analyze`, `ghidra_job`, `ghidra_functions`,
-`ghidra_decompile`, `ghidra_strings`, `ghidra_attack_surface` — registered
+`ghidra_decompile`, `ghidra_strings`, `ghidra_attack_surface` - registered
 always, honest "not configured" results without the sidecar. The `ghidra`
 skill pack (loaded via `load_skill`) carries the operator workflow: upload
 → analyze → survey strings/attack surface → read selectively.
 
 ## RE MCP (optional, config-only)
 
-Reverse-engineering beyond Ghidra rides the existing MCP client — no core
+Reverse-engineering beyond Ghidra rides the existing MCP client - no core
 code, just config. Example `~/.zerqon/mcp-servers.json` entry for a
 containerized RE assistant:
 

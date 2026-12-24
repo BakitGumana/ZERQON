@@ -2,7 +2,7 @@ package storage
 
 // Workspaces are the hunter's organizational unit (Session 3a): one
 // program/asset group with its own scope document and asset-value context.
-// The asset-value context drives the impact-economics layer — chain
+// The asset-value context drives the impact-economics layer - chain
 // narratives and reports phrase impact by what the target actually holds
 // ("40,000 student PII records"), not by abstract severity labels.
 //
@@ -31,7 +31,7 @@ type Workspace struct {
 	CreatedAt    *time.Time `json:"created_at"`
 
 	// Scope definition (v3 C9): allow/deny patterns + subdomain toggle.
-	// ScopeEnforce defaults OFF — ticking it is what prefills
+	// ScopeEnforce defaults OFF - ticking it is what prefills
 	// enforce_scope on the workspace's runs (opt-in confinement).
 	ScopeAllow      string `json:"scope_allow,omitempty"`
 	ScopeDeny       string `json:"scope_deny,omitempty"`
@@ -39,7 +39,7 @@ type Workspace struct {
 	ScopeEnforce    bool   `json:"scope_enforce,omitempty"`
 
 	// HeadersJSON is WRITE-ONLY (C9): the console may store shared auth
-	// headers here, but no read path ever returns the values — clients
+	// headers here, but no read path ever returns the values - clients
 	// see only HeadersPresent. Never serialized into reports.
 	HeadersJSON    string `json:"-"`
 	HeadersPresent bool   `json:"headers_present,omitempty"`
@@ -99,7 +99,7 @@ func (s *Store) GetWorkspace(id string) (*Workspace, error) {
 	return &w, nil
 }
 
-// CreateWorkspace inserts a new workspace. Empty ids get a UUID — two
+// CreateWorkspace inserts a new workspace. Empty ids get a UUID - two
 // workspaces may be created within the same second.
 func (s *Store) CreateWorkspace(w *Workspace) error {
 	if w.ID == "" {
@@ -119,7 +119,7 @@ func (s *Store) CreateWorkspace(w *Workspace) error {
 }
 
 // UpdateWorkspaceHeaders sets or clears the workspace's shared auth
-// headers (C9): write-only storage — no read path returns the values.
+// headers (C9): write-only storage - no read path returns the values.
 func (s *Store) UpdateWorkspaceHeaders(id, headersJSON string) error {
 	res, err := s.db.Exec(`UPDATE workspaces SET headers_json = ? WHERE id = ?`, headersJSON, id)
 	if err != nil {
@@ -132,7 +132,7 @@ func (s *Store) UpdateWorkspaceHeaders(id, headersJSON string) error {
 }
 
 // UpdateWorkspace edits name/scope/asset context and the scope definition
-// (id must exist). headers_json is untouched here — see
+// (id must exist). headers_json is untouched here - see
 // UpdateWorkspaceHeaders (write-only storage, C9).
 func (s *Store) UpdateWorkspace(w *Workspace) error {
 	res, err := s.db.Exec(
@@ -150,7 +150,7 @@ func (s *Store) UpdateWorkspace(w *Workspace) error {
 }
 
 // DeleteWorkspace removes a workspace (except the default) and detaches
-// its scans — scans survive, they just return to the default workspace.
+// its scans - scans survive, they just return to the default workspace.
 func (s *Store) DeleteWorkspace(id string) error {
 	if id == DefaultWorkspaceID {
 		return errors.New("the default workspace cannot be deleted")
@@ -180,7 +180,7 @@ func (s *Store) SetScanWorkspace(scanID, workspaceID string) error {
 // ---- Hunter's notebook (Session 3c) ----
 
 // Note is one hunter's note. Notes attach to a workspace (general), a scan
-// (run notes) or a finding (fingerprint) — all optional except the body.
+// (run notes) or a finding (fingerprint) - all optional except the body.
 type Note struct {
 	ID          string     `json:"id"`
 	WorkspaceID string     `json:"workspace_id,omitempty"`
@@ -268,7 +268,7 @@ type ReconRow struct {
 	LastSeen  *time.Time `json:"last_seen,omitempty"`
 }
 
-// WorkspaceRecon aggregates assets across all scans of a workspace —
+// WorkspaceRecon aggregates assets across all scans of a workspace -
 // subdomains, endpoints, ports and technologies persist per workspace,
 // so nothing learned in earlier scans is lost to the next one.
 func (s *Store) WorkspaceRecon(workspaceID string) ([]ReconRow, error) {
@@ -289,7 +289,7 @@ func (s *Store) WorkspaceRecon(workspaceID string) ([]ReconRow, error) {
 	for rows.Next() {
 		var r ReconRow
 		// MIN/MAX aggregates come back as raw driver values (string or
-		// time depending on the driver) — convert defensively
+		// time depending on the driver) - convert defensively
 		var first, last any
 		if err := rows.Scan(&r.Value, &r.AssetType, &r.Source, &r.SeenCount, &first, &last); err != nil {
 			return nil, err

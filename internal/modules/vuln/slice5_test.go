@@ -56,7 +56,7 @@ func TestEvidenceChainsInFindings(t *testing.T) {
 }
 
 // TestPlaybookModule: a fake WordPress target gets playbook probes, and a
-// live wp-json response becomes a finding — while a random-path 200 without
+// live wp-json response becomes a finding - while a random-path 200 without
 // evidence does not.
 func TestPlaybookModule(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

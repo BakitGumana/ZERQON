@@ -1,7 +1,7 @@
 package storage
 
 // Repeater templates (v3 C11): operator-captured requests saved as
-// reusable seeds — the agent clones them and mutates one parameter at a
+// reusable seeds - the agent clones them and mutates one parameter at a
 // time through the signal pipeline. Human knowledge, poured into the
 // agent's frontier.
 
@@ -66,7 +66,7 @@ func (s *Store) DeleteTemplate(id string) error {
 	return err
 }
 
-// SetWorkspaceSpec stores an imported spec — the REDACTED parse
+// SetWorkspaceSpec stores an imported spec - the REDACTED parse
 // (candidates + auth hints), never the raw upload.
 func (s *Store) SetWorkspaceSpec(id, wrapper string) error {
 	res, err := s.db.Exec(`UPDATE workspaces SET spec_json = ? WHERE id = ?`, wrapper, id)

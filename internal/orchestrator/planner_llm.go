@@ -3,7 +3,7 @@ package orchestrator
 // The LLM planner (roadmap v2-runtime stage 3): one ChatJSON decision per
 // Decide, over a compact case file (task, intents + states, budget).
 //
-// Fail-closed contract: every parse/validation failure degrades to Noop —
+// Fail-closed contract: every parse/validation failure degrades to Noop -
 // a bad model reply must never kill a run, only waste one planning cycle
 // (the engine's stagnation guard ends runs that never progress).
 //
@@ -104,7 +104,7 @@ Rules:
   proved cannot start, so order multi-step chains this way.
 - action "add_intents": queue up to 3 next steps. kind is "recon"
   (deterministic mapping: DNS/subdomains/crawl/tech/secrets AND the reconn
-  chain that finds app ids, exposed APIs and dumps sample data — cheap, no
+  chain that finds app ids, exposed APIs and dumps sample data - cheap, no
   model needed) or "exploit" (an agent pass that probes and proves impact)
   or "audit" (an agent pass sweeping for completeness). Give each a
   specific, self-contained objective: the worker will not see this
@@ -151,7 +151,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 
 	case "finish":
 		// Honest reasons only: the budget guard above runs FIRST, so if we
-		// reach the model the budget is NOT exhausted — a model reply that
+		// reach the model the budget is NOT exhausted - a model reply that
 		// says "budget" is it echoing the prompt, and labelling the run
 		// budget_exhausted with 1.9M tokens left lies to the operator.
 		reason := core.ReasonModelFinish
@@ -297,7 +297,7 @@ func (p *LLMPlanner) heuristicFallback(ctx context.Context, view *PlanView, why 
 	if err != nil {
 		return Decision{Kind: DecisionNoop}, err
 	}
-	d.Hint = "llm planner bypassed — " + why + " — heuristic ladder decided"
+	d.Hint = "llm planner bypassed - " + why + " - heuristic ladder decided"
 	return d, nil
 }
 
@@ -322,7 +322,7 @@ func (p *LLMPlanner) budgetFloor() int64 {
 // the engine's three kinds. Discarding an intent because the model wrote
 // "reconnaissance" (or "enumeration", "attack", "review") starved entire
 // campaigns into the heuristic ladder. Unknown non-empty kinds become
-// exploit — the engine always has a worker for it.
+// exploit - the engine always has a worker for it.
 func normalizePlannerKind(k string) string {
 	k = strings.ToLower(strings.TrimSpace(k))
 	switch k {

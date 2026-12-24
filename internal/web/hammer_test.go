@@ -229,7 +229,7 @@ func TestHammerPromotionCreatesSuspectedFinding(t *testing.T) {
 	defer target.Close()
 	api, st := hammerAPI(t)
 
-	// a real scan row must exist — the FK enforces it
+	// a real scan row must exist - the FK enforces it
 	scanID := "scan-hammer-1"
 	if err := st.CreateScan(&core.ScanResult{
 		ID: scanID, Target: target.URL, Mode: "quick", Status: "completed",
@@ -345,7 +345,7 @@ func TestHammerLaunchWithDropFolderList(t *testing.T) {
 	api, _ := hammerAPI(t)
 	t.Setenv("ZERQON_WORDLIST_DIR", t.TempDir())
 
-	// a list dropped into the folder launches by NAME only — the server
+	// a list dropped into the folder launches by NAME only - the server
 	// reads the words itself (the placeholder promise: drop a file, use it)
 	drop := os.Getenv("ZERQON_WORDLIST_DIR")
 	if err := os.WriteFile(filepath.Join(drop, "mylist.txt"), []byte("admin\nmiss1\nmiss2\n"), 0o600); err != nil {

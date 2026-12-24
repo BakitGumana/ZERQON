@@ -78,7 +78,7 @@ func (c *Client) SetScope(sc *core.Scope) {
 // SetCookies feeds an external session (a real browser's jar) into every
 // client entry. This is how a solved bot challenge becomes a plain-HTTP
 // session for the rest of the scan. Cookies without a path are scoped to /
-// — a bare cookie dropped at /auth/login must still ride every request.
+// - a bare cookie dropped at /auth/login must still ride every request.
 func (c *Client) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	if u == nil || len(cookies) == 0 {
 		return
@@ -226,7 +226,7 @@ func newTransport(settings *core.ScanSettings, proxyURL string, pins *dnsPinner)
 		IdleConnTimeout:     30 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
 		// A custom DialTLSContext silently disables Go's automatic HTTP/2,
-		// while our dial still OFFERS h2 in ALPN — a server that picks h2
+		// while our dial still OFFERS h2 in ALPN - a server that picks h2
 		// then answers with binary HTTP/2 frames that the HTTP/1.1 loop
 		// reads as "malformed HTTP response \x00\x00\x12\x04..." (seen live
 		// against base44.app). Force the attempt so the h2 offer is honest:
@@ -284,11 +284,11 @@ func New(settings *core.ScanSettings) (*Client, error) {
 		pool = []string{st.Proxy} // single entry: "" (direct) or the configured proxy
 	}
 	// DNS pinning (v3 C9): on enforced runs the first resolution of every
-	// host is pinned for the client's lifetime — a later dial can never
+	// host is pinned for the client's lifetime - a later dial can never
 	// resolve to a different address, so a rebinding/rotating target can
 	// not smuggle an "in-scope" hostname elsewhere. Unenforced runs are
 	// untouched. Note: enforced runs use Go's standard TLS stack (no JA3
-	// rotation) — the pin wraps the plain dialer.
+	// rotation) - the pin wraps the plain dialer.
 	var pins *dnsPinner
 	if st.EnforceScope {
 		pins = &dnsPinner{pins: map[string]string{}}
@@ -401,7 +401,7 @@ func (c *Client) chooseClient(e *proxyEntry, noredirect bool) *http.Client {
 }
 
 // pick returns the next healthy proxy entry (round-robin). If every entry
-// is marked bad, the marks are cleared — a fully bad pool degrades to
+// is marked bad, the marks are cleared - a fully bad pool degrades to
 // retrying rather than refusing.
 func (c *Client) pick() *proxyEntry {
 	c.mu.Lock()
@@ -430,7 +430,7 @@ func (c *Client) markBad(e *proxyEntry) {
 	c.mu.Unlock()
 }
 
-// ri is a mutex-guarded random int — requests run concurrently.
+// ri is a mutex-guarded random int - requests run concurrently.
 func (c *Client) ri(n int) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

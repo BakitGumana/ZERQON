@@ -84,7 +84,7 @@ func TestReadWordlistFileResolvesDropFolder(t *testing.T) {
 	}
 	// comments and blanks are skipped
 	if _, err := ReadWordlistFile("README.md"); err == nil {
-		t.Log("README.md is not a .txt list — resolution may still find it; that's fine")
+		t.Log("README.md is not a .txt list - resolution may still find it; that's fine")
 	}
 	// a missing name points at the drop folder
 	_, err = ReadWordlistFile("no-such-list.txt")

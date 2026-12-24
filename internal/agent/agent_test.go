@@ -212,7 +212,7 @@ func TestAgentRunProbesAcrossHosts(t *testing.T) {
 	}
 }
 
-// hangModel blocks on ChatJSON until the context is cancelled — the
+// hangModel blocks on ChatJSON until the context is cancelled - the
 // "operator pressed Stop mid-probe" case.
 type hangModel struct{ model string }
 

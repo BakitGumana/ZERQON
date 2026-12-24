@@ -1,16 +1,16 @@
 package web
 
-// The Repeater workbench (Burp-style manual replay) — a dedicated screen
+// The Repeater workbench (Burp-style manual replay) - a dedicated screen
 // with persistent tabs and per-send history.
 //
 // Scope contract (operator decision, 2026-11): FREE-FORM. Unlike /api/replay
-// — which is locked to one scan's target — the Repeater sends whatever the
+// - which is locked to one scan's target - the Repeater sends whatever the
 // operator types to any host. That is deliberate: it grants no capability
 // curl does not, the console sits behind 127.0.0.1 + token, and the UI
 // carries a standing acknowledgment that the operator owns authorization.
 // The rails that DO stay: method whitelist, the shared manual replay
 // budget (60/hour), rate-limited client, response clipping, and scans
-// remain guardlist-forbidden from writing — the Repeater is manual action,
+// remain guardlist-forbidden from writing - the Repeater is manual action,
 // never part of a scan.
 
 import (
@@ -77,7 +77,7 @@ func (s *Server) sendRepeater(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !replays.allow() {
-		writeErr(w, http.StatusTooManyRequests, "manual replay budget exhausted (60/hour) — try again later")
+		writeErr(w, http.StatusTooManyRequests, "manual replay budget exhausted (60/hour) - try again later")
 		return
 	}
 
@@ -180,7 +180,7 @@ func (s *Server) createRepeaterTab(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, tab)
 }
 
-// updateRepeaterTab handles PUT /api/repeater/tabs/{id} — draft autosave.
+// updateRepeaterTab handles PUT /api/repeater/tabs/{id} - draft autosave.
 func (s *Server) updateRepeaterTab(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {

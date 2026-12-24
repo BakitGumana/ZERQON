@@ -156,7 +156,7 @@ func TestLLMPlannerNormalizesModelKinds(t *testing.T) {
 func TestLLMPlannerFailsOpenToLadder(t *testing.T) {
 	// Garbage output never kills the run and never half-parses an intent:
 	// the heuristic ladder decides instead (fail-OPEN to the deterministic
-	// campaign — the no_intents dead-run a 4B model produced).
+	// campaign - the no_intents dead-run a 4B model produced).
 	for _, body := range []string{
 		`not json at all`,
 		`{"action":"add_intents","intents":[{"kind":"exploit","objective":""}]}`,
@@ -181,7 +181,7 @@ func TestLLMPlannerFailsOpenToLadder(t *testing.T) {
 
 func TestLLMPlannerDedupeFallsBackToLadder(t *testing.T) {
 	// The model re-lists an intent that already exists: the dedupe skips
-	// it and the HEURISTIC fallback decides — with recon done, the ladder
+	// it and the HEURISTIC fallback decides - with recon done, the ladder
 	// adds the exploit intent (the campaign continues instead of noop-
 	// spiraling into stagnation).
 	m := &scriptedPlannerModel{replies: []string{

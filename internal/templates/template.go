@@ -87,7 +87,7 @@ func migrateLegacyTemplates(oldDir, newDir string) {
 
 // Load parses every *.yaml/*.yml in the given dirs (first hit per id wins;
 // duplicate ids later in the list are ignored). Files that fail to parse
-// or validate come back as errors — one bad template never stops the scan.
+// or validate come back as errors - one bad template never stops the scan.
 func Load(dirs ...string) (loaded []*Template, errs []TemplateError) {
 	seen := map[string]bool{}
 	seenFiles := map[string]bool{}

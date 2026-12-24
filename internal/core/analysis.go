@@ -46,7 +46,7 @@ const PayloadPromptVersion = 2
 
 // PayloadDraft is one LLM-drafted request for the operator to review in the
 // Repeater. It is a SUGGESTION: nothing ever sends it automatically, and a
-// draft's results are Repeater history — never findings or verdicts. The
+// draft's results are Repeater history - never findings or verdicts. The
 // URL must stay on the original scan's target host (enforced server-side).
 type PayloadDraft struct {
 	FindingID   string      `json:"finding_id"`
@@ -68,7 +68,7 @@ type PayloadDraft struct {
 }
 
 // PlanStep is one suggested MANUAL check for the analyst. The planner can
-// never execute anything — steps are text the operator chooses to act on.
+// never execute anything - steps are text the operator chooses to act on.
 type PlanStep struct {
 	Title    string `json:"title"`
 	Why      string `json:"why"`

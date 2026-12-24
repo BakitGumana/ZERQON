@@ -120,7 +120,7 @@ func lockPostgres(ctx context.Context, db *sql.DB) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("migrate: lock connection: %w", err)
 	}
-	// 0x5A4552414F4E = "ZERQON" — an arbitrary, stable lock key.
+	// 0x5A4552414F4E = "ZERQON" - an arbitrary, stable lock key.
 	const lockKey = 0x5A4552414F4E
 	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, lockKey); err != nil {
 		// Not PostgreSQL (unknown function): run unlocked.

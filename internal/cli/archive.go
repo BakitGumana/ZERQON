@@ -3,7 +3,7 @@ package cli
 // zerqon archive (governance F): one engagement, one file. Export zips the
 // task's engine rows (schema-discovered) + traffic blobs with a SHA-256
 // manifest; import verifies hashes and restores rows idempotently.
-// PostgreSQL only — the engine schema is the archive's source of truth.
+// PostgreSQL only - the engine schema is the archive's source of truth.
 
 import (
 	"context"
@@ -121,7 +121,7 @@ func openEngineStore() (*storage.Store, *sql.DB, error) {
 		return nil, nil, err
 	}
 	if !st.IsPostgres() {
-		return nil, nil, fmt.Errorf("archive needs PostgreSQL (ZERQON_DB=postgres) — the engine schema is the archive's source")
+		return nil, nil, fmt.Errorf("archive needs PostgreSQL (ZERQON_DB=postgres) - the engine schema is the archive's source")
 	}
 	db := st.SQL()
 	return st, db, nil

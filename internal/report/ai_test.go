@@ -1,7 +1,7 @@
 package report
 
 // Phase 3: the advisory AI annotation must appear in Markdown/HTML/JSON as a
-// clearly-labelled second opinion with provenance — and SARIF must carry
+// clearly-labelled second opinion with provenance - and SARIF must carry
 // only a small property bag, never model prose.
 
 import (

@@ -1,7 +1,7 @@
 package traffic
 
-// The SOCKS5 front-end (governance D5): point anything that speaks SOCKS5 —
-// a browser profile, curl --socks5, an agent's proxy env — at the recording
+// The SOCKS5 front-end (governance D5): point anything that speaks SOCKS5 -
+// a browser profile, curl --socks5, an agent's proxy env - at the recording
 // proxy without configuring HTTP proxies per tool. Design limits, on purpose:
 //
 //   - LOOPBACK CLIENTS ONLY: a connection from a non-loopback address is

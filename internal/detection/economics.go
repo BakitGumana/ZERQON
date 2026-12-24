@@ -4,7 +4,7 @@ package detection
 // ("fintech LMS holding 40,000 student PII records") turns chain
 // narratives from abstract severity labels into concrete breach value.
 // A "medium" IDOR that exposes 40,000 PII records leads with the 40,000
-// records, not the label — this is how an attacker (and a defender's
+// records, not the label - this is how an attacker (and a defender's
 // budget holder) actually ranks findings.
 //
 // All logic is deterministic keyword classification over the free-text
@@ -90,14 +90,14 @@ var monetization = map[string]string{
 
 // impactLead builds the narrative OPENING for a chain, asset-value
 // weighted. The plan's example: "this IDOR exposes 40,000 student PII
-// records" leads the narrative — the tier and the context phrase do that.
+// records" leads the narrative - the tier and the context phrase do that.
 func impactLead(assetContext string) string {
 	tier := PrimaryTier(assetContext)
 	ctx := strings.TrimSpace(assetContext)
 	if ctx == "" {
 		return fmt.Sprintf("Impact first: %s.", monetization[tier.Name])
 	}
-	return fmt.Sprintf("Impact first: this target holds %q — %s.", ctx, monetization[tier.Name])
+	return fmt.Sprintf("Impact first: this target holds %q - %s.", ctx, monetization[tier.Name])
 }
 
 // ---- Kill-chain classification (Session 3f) ----

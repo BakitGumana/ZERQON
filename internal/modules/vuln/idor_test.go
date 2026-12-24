@@ -21,7 +21,7 @@ func idorProfile(mc *core.ModuleContext, tsURL, param string) {
 }
 
 // TestIDORFindsObjectSwitch: ids 1 and 2 return the same page template with
-// different object data — the classifier-selected param must produce a
+// different object data - the classifier-selected param must produce a
 // finding the old name-regex would have missed (param named "record").
 func TestIDORFindsObjectSwitch(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +47,7 @@ func TestIDORFindsObjectSwitch(t *testing.T) {
 }
 
 // TestIDORIgnoresSoft404Twin: ids returning IDENTICAL bodies (soft-404
-// style server) must not produce findings — "same body" proves nothing.
+// style server) must not produce findings - "same body" proves nothing.
 func TestIDORIgnoresSoft404Twin(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
@@ -105,7 +105,7 @@ func TestIDORUnauthDifferential(t *testing.T) {
 	}
 }
 
-// TestIDORNameFallbackWithoutBrain: no brain profile (tests/legacy) — the
+// TestIDORNameFallbackWithoutBrain: no brain profile (tests/legacy) - the
 // old name-regex path still works.
 func TestIDORNameFallbackWithoutBrain(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

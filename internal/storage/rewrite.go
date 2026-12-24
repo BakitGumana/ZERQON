@@ -1,7 +1,7 @@
 package storage
 
 // The rewrite-rule store (governance D3/D4): operator-authored replay
-// tampering, declarative only. Rules are created DISABLED — enabling is an
+// tampering, declarative only. Rules are created DISABLED - enabling is an
 // explicit second action, the same fail-safe the intercept rules use.
 
 import (

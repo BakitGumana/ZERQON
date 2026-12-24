@@ -62,7 +62,7 @@ func TestAdaptiveVariantsRespectFilter(t *testing.T) {
 }
 
 // TestXSSAdaptsToStripping: a server that strips > but keeps < (a real
-// filter shape) is still exploitable with an unclosed tag — the fixed
+// filter shape) is still exploitable with an unclosed tag - the fixed
 // variant list never tried it.
 func TestXSSAdaptsToStripping(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,7 +85,7 @@ func TestXSSAdaptsToStripping(t *testing.T) {
 }
 
 // TestInjectionNumericBoolean: a target that strips ALL quotes still has
-// SQLi through numeric context — the adaptive loop must find it via the
+// SQLi through numeric context - the adaptive loop must find it via the
 // numeric boolean pair the old fixed list never sent.
 func TestInjectionNumericBoolean(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +116,7 @@ func TestInjectionNumericBoolean(t *testing.T) {
 	}
 }
 
-// TestSSTIDetected: a Jinja-style target renders {{7*'7'}} as 7777777 —
+// TestSSTIDetected: a Jinja-style target renders {{7*'7'}} as 7777777 -
 // the SSTI module must report it; a literal-reflection target must not.
 func TestSSTIDetected(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

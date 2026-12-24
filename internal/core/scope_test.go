@@ -47,7 +47,7 @@ func TestScopeInScope(t *testing.T) {
 }
 
 func TestScopeUnenforcedAllowsEverything(t *testing.T) {
-	// the default: confinement is opt-in — an unenforced scope allows
+	// the default: confinement is opt-in - an unenforced scope allows
 	// every host and the allowlist is inert
 	free, err := NewScope("https://example.com", true, false)
 	if err != nil {

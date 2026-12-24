@@ -110,12 +110,12 @@ func (s *ScanShared) JSList() []string {
 
 // vendorChunkRe matches build-plumbing bundles: framework, polyfills,
 // webpack glue, vendored node modules. They almost never carry app
-// secrets — route/page chunks do.
+// secrets - route/page chunks do.
 var vendorChunkRe = regexp.MustCompile(`(?i)(webpack|polyfills?|framework|vendors?|node_modules|runtime~)`)
 
 // PrioritizeJS dedupes the discovered bundles and orders them
 // deterministically: app code first (alphabetical), vendor plumbing last.
-// The discovery list lives in a Go map — its iteration order is RANDOMIZED
+// The discovery list lives in a Go map - its iteration order is RANDOMIZED
 // per call, and a truncation over a random order made every run analyze a
 // different random sample of the site's bundles: the same scan found an
 // exposed API key once and then "lost" it on the re-run.

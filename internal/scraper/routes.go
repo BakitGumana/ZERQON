@@ -2,7 +2,7 @@ package scraper
 
 // Generated routes (v3 C7): the dictionary pass leads with the DETECTED
 // stack and the robots blocklist, but the richest source of likely paths
-// is the target itself — SPA router declarations in its markup and inline
+// is the target itself - SPA router declarations in its markup and inline
 // scripts. `path: '/users/:id'` becomes /users/1: params sampled, fed to
 // the dictionary pass as generated candidates.
 

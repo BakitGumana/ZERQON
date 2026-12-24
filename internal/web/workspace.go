@@ -92,7 +92,7 @@ func (s *Server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// headers are write-only (C9): set/clear via the dedicated path, never
-	// echoed back — reads expose only headers_present (set at read time)
+	// echoed back - reads expose only headers_present (set at read time)
 	if body.HeadersJSON != nil {
 		if err := s.Store.UpdateWorkspaceHeaders(ws.ID, *body.HeadersJSON); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -104,7 +104,7 @@ func (s *Server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 
 // importSpec imports an OpenAPI/Postman/HAR document into the workspace
 // (v3 C11): parsed and validated up front, stored as the workspace's spec
-// — the agent's seeds regenerate from it on every start.
+// - the agent's seeds regenerate from it on every start.
 // POST /api/workspaces/{id}/import.
 func (s *Server) importSpec(w http.ResponseWriter, r *http.Request) {
 	ws, ok := s.workspaceOr404(w, r)
@@ -125,7 +125,7 @@ func (s *Server) importSpec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// store the REDACTED parse (credential headers already stripped into
-	// auth hints) — the raw document never persists, so a pasted HAR cookie
+	// auth hints) - the raw document never persists, so a pasted HAR cookie
 	// cannot leak back out of spec_json
 	wrapper, _ := json.Marshal(parsed)
 	if err := s.Store.SetWorkspaceSpec(ws.ID, string(wrapper)); err != nil {
@@ -297,7 +297,7 @@ func (s *Server) workspaceRecon(w http.ResponseWriter, r *http.Request) {
 // workspace: intel entries from the persisted target models (endpoints,
 // hidden parameters, DOM sinks, secrets baked into bundles, source maps,
 // third-party scripts) plus secret/exposed-file findings. Deduped by
-// kind+value, newest scan wins. Values stay as the source stored them —
+// kind+value, newest scan wins. Values stay as the source stored them -
 // secrets were masked at detection time, and no scraped PII is included:
 // this is inventory + proofs, not harvested content.
 func (s *Server) workspaceExtracted(w http.ResponseWriter, r *http.Request) {
@@ -346,7 +346,7 @@ func (s *Server) workspaceExtracted(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		// secret and exposed-file findings are inventory material too
-		// (secrets are masked at detection time — the finding carries the
+		// (secrets are masked at detection time - the finding carries the
 		// masked form, never the raw value)
 		if fs, _ := s.Store.ListFindings(sc.ID); fs != nil {
 			for _, f := range fs {
@@ -354,7 +354,7 @@ func (s *Server) workspaceExtracted(w http.ResponseWriter, r *http.Request) {
 				case "secrets":
 					v := f.Title
 					if f.Asset != "" {
-						v = f.Title + " — " + f.Asset
+						v = f.Title + " - " + f.Asset
 					}
 					add("secret", v, f.Asset, "", sc.ID, sc.Target, when)
 				case "exposed_files":
@@ -530,7 +530,7 @@ func (s *Server) bountyExport(w http.ResponseWriter, r *http.Request) {
 
 // workspaceBounty renders the WORKSPACE-level submission (Session 6):
 // the latest completed scan per distinct target, composed with the
-// workspace's asset context and notes — the version handed to a bug
+// workspace's asset context and notes - the version handed to a bug
 // bounty program that covers several targets. ?preview=1 serves it
 // inline for the console's preview pane; default is a download.
 func (s *Server) workspaceBounty(w http.ResponseWriter, r *http.Request) {

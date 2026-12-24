@@ -1,7 +1,7 @@
 package core
 
 // Per-host rate limiting + circuit breaker (v4 A4, register H-38/H-39):
-// the shared TokenBucket is one global budget — a hostile or dead host can
+// the shared TokenBucket is one global budget - a hostile or dead host can
 // starve every other module of it, and one slow host can burn the whole
 // scan's wall time. HostLimiter gives every host its own slice of the rate,
 // its own in-flight cap, and its own breaker: a host that keeps failing
@@ -16,7 +16,7 @@ import (
 )
 
 // ErrHostCircuitOpen is returned when a host's breaker is open. Callers
-// MUST treat it as skip+log+feedback — never as a scan-fatal error.
+// MUST treat it as skip+log+feedback - never as a scan-fatal error.
 var ErrHostCircuitOpen = errors.New("host circuit open (per-host breaker): requests to this host paused")
 
 // HostLimiterConfig tunes the per-host slicing. Zero values take defaults.

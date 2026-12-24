@@ -17,7 +17,7 @@ type SchemaField struct {
 }
 
 // Schema captures the shape of an entity collection from its first record
-// (methodology Step 8). GET-based oracles only — no write probes are ever
+// (methodology Step 8). GET-based oracles only - no write probes are ever
 // sent to discover it.
 type Schema struct {
 	Fields   []SchemaField `json:"fields,omitempty"`
@@ -27,7 +27,7 @@ type Schema struct {
 
 // WriteProbe is a PLAN, not an action: what the operator would fire in the
 // Repeater to test the write boundary (the empty-POST schema oracle). The
-// scraper never executes it — the GET-only ceiling is absolute.
+// scraper never executes it - the GET-only ceiling is absolute.
 type WriteProbe struct {
 	Method       string `json:"method"`
 	Body         string `json:"body"`
@@ -61,7 +61,7 @@ const (
 // stageAPIs walks same-host API candidates: one GET per path, status
 // taxonomy + reconn verdict, schema capture from the first record, tiny
 // param probes, the anon-vs-authed permission map, the opt-in OPTIONS
-// probe, and — never executed — the write-probe plan. Returns the walked
+// probe, and - never executed - the write-probe plan. Returns the walked
 // paths for the dump stage.
 func (r *Run) stageAPIs(candidates []string, fingerprint string) []*APIPath {
 	r.setStage("apis")
@@ -158,7 +158,7 @@ func (r *Run) stageAPIs(candidates []string, fingerprint string) []*APIPath {
 
 // attachProbePlan emits the write-probe PLAN for writable-looking paths.
 // This is the Step-10 resolution: the operator gets the exact empty-POST
-// the methodology describes — prefilled into the Repeater — and the
+// the methodology describes - prefilled into the Repeater - and the
 // scraper itself stays read-only, always.
 func attachProbePlan(ap *APIPath, fingerprint string) {
 	writable := ap.Anon == stData || ap.Anon == stEmpty || ap.Anon == "401" || ap.Anon == "403"
@@ -172,11 +172,11 @@ func attachProbePlan(ap *APIPath, fingerprint string) {
 	ap.ProbePlan = &WriteProbe{
 		Method: "POST",
 		Body:   "{}",
-		Expect: "4xx validation error enumerating required fields (the cheapest schema oracle); a 2xx means writes are open — stop and reassess scope",
+		Expect: "4xx validation error enumerating required fields (the cheapest schema oracle); a 2xx means writes are open - stop and reassess scope",
 		Risk:   "state-changing: creates real records. Run only with written authorization, prefer is_sample rows, delete your probes.",
 	}
 	if ap.Schema != nil && ap.Schema.IsSample {
-		ap.ProbePlan.TargetSample = "an is_sample=true row was captured — probe that instead of production data"
+		ap.ProbePlan.TargetSample = "an is_sample=true row was captured - probe that instead of production data"
 	}
 }
 

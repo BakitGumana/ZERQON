@@ -1,10 +1,10 @@
 package agent
 
 // Anti-fabrication gate (C of the chat reliability plan): a weak model with
-// no working tools will narrate results it never obtained — user rows,
+// no working tools will narrate results it never obtained - user rows,
 // response timings, endpoint dumps. The gate cross-references the answer's
 // evidentiary claims against the session's real evidence corpus (grounding,
-// operator messages, tool results — assistant prose is NOT evidence, so a
+// operator messages, tool results - assistant prose is NOT evidence, so a
 // hallucination cannot verify itself).
 //
 // Precision over recall: only claims a model cannot make without having run

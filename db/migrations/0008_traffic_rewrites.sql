@@ -1,7 +1,7 @@
 -- 0008_traffic_rewrites.sql
 --
 -- Governance D3/D4: operator-authored rewrite rules, applied at REPLAY time
--- (Repeater, the traffic_replay tool). Declarative vocabulary only — no
+-- (Repeater, the traffic_replay tool). Declarative vocabulary only - no
 -- scripting engine, no agent-facing API. Match on host/path/body substring;
 -- act on headers, path, body, delay or drop.
 

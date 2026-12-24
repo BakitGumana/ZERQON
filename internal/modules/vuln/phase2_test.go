@@ -41,7 +41,7 @@ func TestPollutionDetected(t *testing.T) {
 }
 
 // TestPollutionHTMLReflectionSuppressed: a server that merely reflects the
-// payload in HTML is NOT prototype pollution — the echo signal requires a
+// payload in HTML is NOT prototype pollution - the echo signal requires a
 // JSON-structural position.
 func TestPollutionHTMLReflectionSuppressed(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +144,7 @@ func TestHeaderReflectionFound(t *testing.T) {
 }
 
 // TestIPTrustBypass: admin path 403s normally, 200s with a claimed
-// localhost X-Forwarded-For — the differential is the finding.
+// localhost X-Forwarded-For - the differential is the finding.
 func TestIPTrustBypass(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		xff := r.Header.Get("X-Forwarded-For")

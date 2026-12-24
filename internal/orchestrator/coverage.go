@@ -1,7 +1,7 @@
 package orchestrator
 
 // The coverage ledger (roadmap v2, operator-visibility tier): every intent
-// the planner adds is a CELL — a commitment with a recorded outcome. Cells
+// the planner adds is a CELL - a commitment with a recorded outcome. Cells
 // auto-close from intent completion (success or failure: the outcome is
 // the fact, and a failed pass is closed "failed", not left open forever);
 // the operator closes a stuck one with a WAIVE, which is a decision with a
@@ -78,7 +78,7 @@ func (c *Coverage) RegisterForIntent(in *core.Intent) {
 	c.order = append(c.order, key)
 }
 
-// CloseForIntent records the intent outcome on its cell — success or
+// CloseForIntent records the intent outcome on its cell - success or
 // failure, the outcome is the fact.
 func (c *Coverage) CloseForIntent(in *core.Intent, outcome string) {
 	if c == nil || in == nil {

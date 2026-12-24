@@ -31,17 +31,17 @@ func newRoleServer(b string, anonOpen, bDenied bool) *roleServer {
 		cookie := r.Header.Get("Cookie")
 		switch {
 		case strings.Contains(cookie, "sessionA"):
-			w.Write([]byte("<html><body>ADMIN PANEL — users, settings, logs</body></html>"))
+			w.Write([]byte("<html><body>ADMIN PANEL - users, settings, logs</body></html>"))
 		case strings.Contains(cookie, "sessionB"):
 			if rs.bDenied {
 				w.WriteHeader(http.StatusForbidden)
 				w.Write([]byte("forbidden"))
 				return
 			}
-			w.Write([]byte("<html><body>ADMIN PANEL — users, settings, logs</body></html>"))
+			w.Write([]byte("<html><body>ADMIN PANEL - users, settings, logs</body></html>"))
 		default:
 			if rs.anonOpen {
-				w.Write([]byte("<html><body>ADMIN PANEL — users, settings, logs</body></html>"))
+				w.Write([]byte("<html><body>ADMIN PANEL - users, settings, logs</body></html>"))
 				return
 			}
 			w.Write([]byte("<html><body>Please log in</body></html>"))

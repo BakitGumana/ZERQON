@@ -134,7 +134,7 @@ func dictCandidates(extras, detected []string) []string {
 }
 
 // dictBases returns the path prefixes every candidate is tried under: the
-// root first, then the target's own subpath — an /app/ deployment gets
+// root first, then the target's own subpath - an /app/ deployment gets
 // /app/admin/ as well as /admin/, because most real stacks mount the app
 // below the host root.
 func dictBases(base *url.URL) []string {

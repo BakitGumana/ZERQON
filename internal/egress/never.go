@@ -2,8 +2,8 @@ package egress
 
 // The never-list: destinations the proxy refuses REGARDLESS of the
 // allowlist. An allowlist says what a task may talk to; the never-list says
-// what nothing may ever dial — loopback, RFC1918, link-local, cloud
-// metadata, CGNAT — so a confused allowlist entry or a rebinding answer
+// what nothing may ever dial - loopback, RFC1918, link-local, cloud
+// metadata, CGNAT - so a confused allowlist entry or a rebinding answer
 // cannot aim a worker at the host, the daemon or the metadata service.
 //
 // Three forms are checked in one place (Denied):
@@ -73,7 +73,7 @@ type NeverList struct {
 // NewNeverList builds the never-list: the built-in ranges plus extra
 // entries (the host's docker subnets, operator config). Entries are CIDRs
 // or bare IPs; a bare IP is a /32 (v4) or /128 (v6). Duplicates are
-// dropped. An unparseable entry is an error — the never-list must never
+// dropped. An unparseable entry is an error - the never-list must never
 // silently drop a range somebody asked to deny.
 func NewNeverList(extra []string) (*NeverList, error) {
 	n := &NeverList{}
@@ -163,7 +163,7 @@ func (n *NeverList) Denied(ip net.IP) (string, bool) {
 	}
 	// IPv4-mapped (::ffff:a.b.c.d), NAT64 (64:ff9b::/96) and 6to4
 	// (2002:aabb:ccdd::) all smuggle an IPv4 address inside a v6 wrapper;
-	// judge the embedded IPv4, never the wrapper — a NAT64 or 6to4 path to
+	// judge the embedded IPv4, never the wrapper - a NAT64 or 6to4 path to
 	// a metadata address IS a metadata address.
 	if isMappedV6(ip16) {
 		return n.deniedV4(net.IP(ip16[12:16]).To4(), "ipv4-mapped "+net.IP(ip16[12:16]).String())

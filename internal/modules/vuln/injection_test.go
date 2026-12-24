@@ -81,7 +81,7 @@ func TestInjectionBooleanBased(t *testing.T) {
 func TestInjectionTimeBased(t *testing.T) {
 	// a REAL sleep oracle: the server sleeps exactly the requested amount
 	// (parsed from the payload), so the dose-response gate sees 1s, 1s,
-	// then ~2s on the doubled dose — the delay SCALES.
+	// then ~2s on the doubled dose - the delay SCALES.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("id")
 		if n := parseSleep(id); n > 0 {
@@ -108,7 +108,7 @@ func TestInjectionTimeBased(t *testing.T) {
 func TestInjectionTimeNoiseSuppressed(t *testing.T) {
 	// the false-positive shape from the live auditor scan: the endpoint
 	// answers SLOWLY whenever the payload carries a sleep marker but the
-	// delay is CONSTANT — it does not scale with the requested dose. Two
+	// delay is CONSTANT - it does not scale with the requested dose. Two
 	// slow rounds used to read as a critical time oracle; the dose-response
 	// gate must suppress it.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

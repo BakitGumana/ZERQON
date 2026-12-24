@@ -61,7 +61,7 @@ func sleepConstant(payload string) int {
 	return n
 }
 
-// dosePayload rewrites a time-based payload's sleep constant to n — the
+// dosePayload rewrites a time-based payload's sleep constant to n - the
 // dose-response probe: a real oracle scales with the dose, noise does not.
 func dosePayload(payload string, n int) string {
 	return doseRe.ReplaceAllStringFunc(payload, func(m string) string {
@@ -146,7 +146,7 @@ func (in Injection) targets(mc *core.ModuleContext) []param {
 		}
 	}
 	if skippedStatic > 0 {
-		brain.Reason(mc, "hypothesis", fmt.Sprintf("injection: skipped %d static-asset URL(s) — parameters on .js/.css/image files are served verbatim and cannot reach a database", skippedStatic))
+		brain.Reason(mc, "hypothesis", fmt.Sprintf("injection: skipped %d static-asset URL(s) - parameters on .js/.css/image files are served verbatim and cannot reach a database", skippedStatic))
 	}
 	if len(out) == 0 {
 		base, err := core.BaseURL(mc.Settings.Target)
@@ -231,7 +231,7 @@ func setParam(rawURL, name, value string) string {
 }
 
 // setParamHPP builds an HTTP-parameter-pollution probe: the same parameter
-// appears twice — a benign value first, then the payload.
+// appears twice - a benign value first, then the payload.
 func setParamHPP(rawURL, name, benign, value string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -323,7 +323,7 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 
 	// 0. Character survival: one canary probe records what the server lets
 	//    through. Quote marks that were stripped or encoded cannot break
-	//    SQL, so the error/boolean rounds use only surviving candidates —
+	//    SQL, so the error/boolean rounds use only surviving candidates -
 	//    and when NO quote survives, a numeric boolean pair runs instead
 	//    (no quotes required at all).
 	baseRegion, _ := get("rmwsqli")
@@ -364,9 +364,9 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 		}
 	}
 	if !filterKnown {
-		brain.Reason(mc, "belief", fmt.Sprintf("injection: %s %q — canary not reflected (error-only page), filter unknown — trying all quote candidates", p.u, p.name))
+		brain.Reason(mc, "belief", fmt.Sprintf("injection: %s %q - canary not reflected (error-only page), filter unknown - trying all quote candidates", p.u, p.name))
 	} else if len(marks) < 3 {
-		brain.Reason(mc, "belief", fmt.Sprintf("injection: %s %q character survival — raw: %q · stripped: %q · encoded: %d — %d quote candidate(s) left for breakout attempts", p.u, p.name, survived, stripped, len(encoded), len(marks)))
+		brain.Reason(mc, "belief", fmt.Sprintf("injection: %s %q character survival - raw: %q · stripped: %q · encoded: %d - %d quote candidate(s) left for breakout attempts", p.u, p.name, survived, stripped, len(encoded), len(marks)))
 	}
 
 	// 1. Error-based: surviving quote marks only; the
@@ -380,23 +380,23 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 		dbErr := detection.FingerprintDBError(resp.Body)
 		if dbErr != nil && detection.FingerprintDBError(baseline.Body) == nil {
 			payloadURL := setParam(p.u, p.name, mark)
-			brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q — %s error fingerprint on %q payload (baseline clean): %s", p.u, p.name, dbErr.Engine, mark, dbErr.Snippet))
+			brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q - %s error fingerprint on %q payload (baseline clean): %s", p.u, p.name, dbErr.Engine, mark, dbErr.Snippet))
 			return mc.AddFinding(ctx, &core.Candidate{
-				Title:    fmt.Sprintf("SQL injection (error-based, %s) — %s", dbErr.Engine, p.name),
+				Title:    fmt.Sprintf("SQL injection (error-based, %s) - %s", dbErr.Engine, p.name),
 				Severity: core.SevCritical,
 				Asset:    p.u, URL: payloadURL, Kind: "sqli-error:" + p.name,
 				Description: "A single " + mark + " triggered a " + dbErr.Engine + " database error not present in the normal response, indicating unescaped input reaches SQL. Server said: " + dbErr.Snippet,
 				Remediation: "Use parameterized queries; never interpolate user input into SQL.",
 				Prior:       0.85,
 				Baseline:    baseline, Payload: resp,
-				// v4 W1.2 (H-02): independent baseline re-fetch — a stale or
+				// v4 W1.2 (H-02): independent baseline re-fetch - a stale or
 				// tampered cached baseline gets discarded by the pipeline
 				RefetchBaseline: func(rctx context.Context) (*core.Probe, error) { return get("1") },
 				Resend:          func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, payloadURL) },
 				Reasoning: []string{
 					fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped", p.name, p.u, role),
 					fmt.Sprintf("observation: %q payload produced a %s error the clean baseline does not contain", mark, dbErr.Engine),
-					"conclusion: input breaks SQL syntax — engine fingerprint names the stack for exploitation and remediation",
+					"conclusion: input breaks SQL syntax - engine fingerprint names the stack for exploitation and remediation",
 				},
 			})
 		}
@@ -411,7 +411,7 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 	if len(marks) == 0 {
 		trueVal, falseVal = "1 AND 1=1", "1 AND 1=2"
 		boolKind = "numeric"
-		brain.Reason(mc, "belief", fmt.Sprintf("injection: %s %q — no quote survived the filter, switching to numeric boolean oracle (1 AND 1=1 / 1 AND 1=2)", p.u, p.name))
+		brain.Reason(mc, "belief", fmt.Sprintf("injection: %s %q - no quote survived the filter, switching to numeric boolean oracle (1 AND 1=1 / 1 AND 1=2)", p.u, p.name))
 	}
 	trueResp, err := get(trueVal)
 	if err != nil {
@@ -431,9 +431,9 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 			diff2 := 1 - detection.Similarity(norm(trueResp2.Body), norm(falseResp2.Body))
 			if diff2 > diffThreshold {
 				payloadURL := setParam(p.u, p.name, trueVal)
-				brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q — %s boolean split true/false differs (%.2f > %.2f), true matches baseline (%.2f), reproduced on round 2", p.u, p.name, boolKind, trueFalseDiff, diffThreshold, trueSimBaseline))
+				brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q - %s boolean split true/false differs (%.2f > %.2f), true matches baseline (%.2f), reproduced on round 2", p.u, p.name, boolKind, trueFalseDiff, diffThreshold, trueSimBaseline))
 				return mc.AddFinding(ctx, &core.Candidate{
-					Title:    fmt.Sprintf("SQL injection (boolean-based) — %s", p.name),
+					Title:    fmt.Sprintf("SQL injection (boolean-based) - %s", p.name),
 					Severity: core.SevCritical,
 					Asset:    p.u, URL: payloadURL, Kind: "sqli-boolean:" + p.name,
 					Description: "The server returns different content for a true vs false SQL condition (confirmed twice, beyond this target's own response noise), and the true response matches the normal page.",
@@ -445,7 +445,7 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 					Reasoning: []string{
 						fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped", p.name, p.u, role),
 						fmt.Sprintf("observation: %s boolean true/false bodies differ %.2f (threshold %.2f accounts for the target's %.2f noise), true matches baseline (%.2f)", boolKind, trueFalseDiff, diffThreshold, variance, trueSimBaseline),
-						"conclusion: the condition executes server-side — boolean oracle confirmed on a second independent round",
+						"conclusion: the condition executes server-side - boolean oracle confirmed on a second independent round",
 					},
 				})
 			}
@@ -497,10 +497,10 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 			continue // not reproducible: skip
 		}
 		// dose-response gate: a REAL sleep oracle scales with the requested
-		// dose — double the sleep constant and the delay must (roughly)
+		// dose - double the sleep constant and the delay must (roughly)
 		// double. Network noise delays a request the same amount regardless
 		// of the payload (seen live against a static chunk: "delays" of
-		// 14.5s, 7.5s, then 47.5s on the same payload — CDN jitter under the
+		// 14.5s, 7.5s, then 47.5s on the same payload - CDN jitter under the
 		// scan's own load, read as a time oracle).
 		if n := sleepConstant(tp); n > 0 {
 			start = time.Now()
@@ -512,25 +512,25 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 			doseDelay := dose.Seconds() - median.Seconds()
 			if base <= 0 || doseDelay < 1.5*base || doseDelay < 0.8*2*float64(n) {
 				brain.Reason(mc, "suppressed", fmt.Sprintf(
-					"injection: %s %q — delay %.2fs/%.2fs vs baseline %.2fs did NOT scale when the sleep dose doubled to %ds (%.2fs): network noise, not a time oracle",
+					"injection: %s %q - delay %.2fs/%.2fs vs baseline %.2fs did NOT scale when the sleep dose doubled to %ds (%.2fs): network noise, not a time oracle",
 					p.u, p.name, first.Seconds(), second.Seconds(), median.Seconds(), 2*n, dose.Seconds()))
 				continue
 			}
 		}
-		brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q — time-based delay %.2fs then %.2fs vs baseline %.2fs, dose-response confirmed on a doubled sleep", p.u, p.name, first.Seconds(), second.Seconds(), median.Seconds()))
+		brain.Reason(mc, "conclusion", fmt.Sprintf("injection: %s %q - time-based delay %.2fs then %.2fs vs baseline %.2fs, dose-response confirmed on a doubled sleep", p.u, p.name, first.Seconds(), second.Seconds(), median.Seconds()))
 		if err := mc.AddFinding(ctx, &core.Candidate{
-			Title:    fmt.Sprintf("SQL injection (time-based) — %s", p.name),
+			Title:    fmt.Sprintf("SQL injection (time-based) - %s", p.name),
 			Severity: core.SevCritical,
 			Asset:    p.u, URL: setParam(p.u, p.name, tp), Kind: "sqli-time:" + p.name,
-			Description:   fmt.Sprintf("Response delayed %.2fs then %.2fs (baseline median %.2fs) by a sleep payload — input reaches a wait/exec path.", first.Seconds(), second.Seconds(), median.Seconds()),
+			Description:   fmt.Sprintf("Response delayed %.2fs then %.2fs (baseline median %.2fs) by a sleep payload - input reaches a wait/exec path.", first.Seconds(), second.Seconds(), median.Seconds()),
 			Remediation:   "Use parameterized queries; never interpolate user input into SQL.",
 			Deterministic: true, Prior: 0.9,
 			Baseline: &core.Probe{Status: baseline.Status, Body: fmt.Sprintf("baseline median %.2fs", median.Seconds())},
 			Payload:  &core.Probe{Status: resp.Status, Body: fmt.Sprintf("delayed %.2fs, %.2fs", first.Seconds(), second.Seconds())},
 			Reasoning: []string{
 				fmt.Sprintf("hypothesis: %s %q (role %s) may reach SQL unescaped; baseline timing median %.2fs", p.name, p.u, role, median.Seconds()),
-				fmt.Sprintf("observation: sleep payload delayed %.2fs then %.2fs (threshold %.2fs) — reproduced on an independent round", first.Seconds(), second.Seconds(), threshold.Seconds()),
-				"conclusion: the delay is injected server-side and reproducible — time oracle confirmed",
+				fmt.Sprintf("observation: sleep payload delayed %.2fs then %.2fs (threshold %.2fs) - reproduced on an independent round", first.Seconds(), second.Seconds(), threshold.Seconds()),
+				"conclusion: the delay is injected server-side and reproducible - time oracle confirmed",
 			},
 		}); err != nil {
 			return err
@@ -542,7 +542,7 @@ func (in Injection) probe(ctx context.Context, mc *core.ModuleContext, p param) 
 func (in Injection) baselineTiming(ctx context.Context, mc *core.ModuleContext, p param) (time.Duration, error) {
 	// three REAL fetches (the shared baseline cache would contribute a ~0
 	// sample that drags the median down). Windows timer quantization can
-	// measure a real sub-millisecond round trip as exactly 0 — such
+	// measure a real sub-millisecond round trip as exactly 0 - such
 	// samples are floored to 1ms so the median reflects a network round
 	// trip, never a clock artifact.
 	var samples []time.Duration

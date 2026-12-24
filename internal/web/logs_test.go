@@ -44,7 +44,7 @@ func TestLogHubClassification(t *testing.T) {
 
 func TestLogsSnapshotRoute(t *testing.T) {
 	AttachLogHub()
-	srv := New(nil, "") // no V2 — the log surface must work regardless
+	srv := New(nil, "") // no V2 - the log surface must work regardless
 	before := len(hub.snapshot())
 	log.Printf("probe-route-line: hello")
 	deadline := time.Now().Add(2 * time.Second)

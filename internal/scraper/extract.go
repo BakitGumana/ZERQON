@@ -17,7 +17,7 @@ import (
 var emailRe = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 
 // phoneRe is conservative: requires a leading + or a bracketed area code
-// or clear separator groups, then 9-15 digits total — enough to skip
+// or clear separator groups, then 9-15 digits total - enough to skip
 // versions, dates and IDs that plain digit runs would match.
 var phoneRe = regexp.MustCompile(`(?:\+[0-9][0-9()\-\s.]{8,}[0-9])|(?:\([0-9]{2,4}\)[0-9()\-\s.]{6,}[0-9])`)
 
@@ -174,7 +174,7 @@ func extractPage(body []byte, base *url.URL) *Page {
 			case "select":
 				// a select is a form field AND an item list: capture the
 				// options so the collection stage can enumerate them.
-				// Recorded at PAGE level — JS-driven pages (printexam.php)
+				// Recorded at PAGE level - JS-driven pages (printexam.php)
 				// carry bare selects with no <form> around them.
 				name := attr(n, "name")
 				if name == "" {
@@ -207,7 +207,7 @@ func extractPage(body []byte, base *url.URL) *Page {
 					name := attr(n, "name")
 					if name == "" {
 						// JS-driven logins key off element ids, not names
-						// (index.php reads getElementById("password")) — a
+						// (index.php reads getElementById("password")) - a
 						// control with only an id is still a form field,
 						// and a password one is still a credential gate
 						name = attr(n, "id")
@@ -354,7 +354,7 @@ func attr(n *html.Node, key string) string {
 	return ""
 }
 
-// hasAttr reports attribute PRESENCE — boolean attributes like `required`
+// hasAttr reports attribute PRESENCE - boolean attributes like `required`
 // parse with an empty value, so attr() alone cannot see them.
 func hasAttr(n *html.Node, key string) bool {
 	for _, a := range n.Attr {

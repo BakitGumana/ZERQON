@@ -10,9 +10,9 @@ import (
 // Intercept rules decide whether a tool call runs, needs a human, or is
 // denied. Three kinds (plan section 5):
 //
-//	string — substring match on the rendered call
-//	regex  — regexp match on the rendered call
-//	argv   — a JSON array of 1–8 tokens; matches ONLY a single simple command
+//	string - substring match on the rendered call
+//	regex  - regexp match on the rendered call
+//	argv   - a JSON array of 1–8 tokens; matches ONLY a single simple command
 //	         whose parsed argv starts with the pattern, positionally. Flags
 //	         after the prefix are irrelevant by construction; pipes, lists,
 //	         redirections, prefix assignments, subshells, background jobs,

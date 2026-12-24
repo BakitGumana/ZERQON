@@ -41,7 +41,7 @@ func (s *Store) FinishScan(id, status string) error {
 // UpdateScanMetadata merges key/value pairs into the scan's metadata JSON
 // (Session 8: module coverage from the engine lands here). A metadata value
 // of literal `null` (scans created without settings) unmarshals to a nil
-// map — it is replaced with an empty map instead of panicking.
+// map - it is replaced with an empty map instead of panicking.
 func (s *Store) UpdateScanMetadata(id string, kv map[string]string) error {
 	var raw string
 	if err := s.db.QueryRow(`SELECT COALESCE(metadata, '{}') FROM scans WHERE id = ?`, id).Scan(&raw); err != nil {
@@ -229,7 +229,7 @@ type Finding struct {
 	TriageStatus string          `json:"triage_status,omitempty"` // confirmed | false_positive | ignored
 
 	// Analysis is the advisory local-model annotation (phase 1). It never
-	// changes Verdict/Severity/Confidence — it rides beside them.
+	// changes Verdict/Severity/Confidence - it rides beside them.
 	Analysis *core.FindingAnalysis `json:"analysis,omitempty"`
 }
 
@@ -295,7 +295,7 @@ func (s *Store) ListFindings(scanID string) ([]Finding, error) {
 }
 
 // CountFindings returns severity AND verdict counts for a scan (verdict
-// keys are prefixed "verdict:" — the dashboard/reports render both).
+// keys are prefixed "verdict:" - the dashboard/reports render both).
 func (s *Store) CountFindings(scanID string) (map[string]int, error) {
 	rows, err := s.db.Query(`SELECT severity, COUNT(*) FROM findings WHERE scan_id = ? GROUP BY severity`, scanID)
 	if err != nil {
@@ -381,7 +381,7 @@ func (s *Store) MergeFinding(f *core.Finding, target string) (merged bool, err e
 
 // Triage records a human decision on a finding fingerprint (triage memory).
 // ttlDays > 0 puts a TTL on the decision: a false_positive whose TTL lapses
-// stops suppressing (v4 A1, H-05) — one bad triage must not silence a
+// stops suppressing (v4 A1, H-05) - one bad triage must not silence a
 // fingerprint forever. Re-triaging an existing fingerprint is an UPDATE,
 // which is also the un-suppress path (status flips, TTL resets).
 func (s *Store) Triage(fingerprint, status, note string, ttlDays int) error {
@@ -409,7 +409,7 @@ func (s *Store) Triage(fingerprint, status, note string, ttlDays int) error {
 
 // TriageStatus looks up a previously decided fingerprint. Returns "" when
 // unknown OR when the decision's TTL has lapsed (a false positive past its
-// expiry is no longer a suppression — the finding re-arms on the next scan).
+// expiry is no longer a suppression - the finding re-arms on the next scan).
 func (s *Store) TriageStatus(fingerprint string) (string, error) {
 	var status string
 	var expires sql.NullTime

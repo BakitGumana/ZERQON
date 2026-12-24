@@ -11,7 +11,7 @@ import (
 // CORS reasons about Access-Control responses the way the spec does:
 // reflecting a foreign origin IS dangerous (with credentials: any site
 // reads authenticated responses), but ACAO: * with credentials:true is
-// NOT exploitable — browsers reject wildcard+credentials, so flagging it
+// NOT exploitable - browsers reject wildcard+credentials, so flagging it
 // critical was a false positive class. Severity follows exploitability.
 type CORS struct{}
 
@@ -67,15 +67,15 @@ func (CORS) Run(ctx context.Context, mc *core.ModuleContext) error {
 				// NOT exploitable: browsers refuse credentials on wildcard
 				// origins per the fetch spec. Report as info-level config
 				// smell, never a vulnerability.
-				brain.Reason(mc, "suppressed", "cors: wildcard origin with allow-credentials=true is rejected by browsers themselves — flagged as config note, not a finding")
+				brain.Reason(mc, "suppressed", "cors: wildcard origin with allow-credentials=true is rejected by browsers themselves - flagged as config note, not a finding")
 				continue
 			}
 			exploitable = true
 			severity = core.SevLow
-			credNote = " Wildcard without credentials: any site can read public responses — only a concern if responses carry private data."
+			credNote = " Wildcard without credentials: any site can read public responses - only a concern if responses carry private data."
 			why = "wildcard origin"
 		default:
-			brain.Reason(mc, "belief", "cors: "+p.origin+" answered "+acao+" — origin not trusted, correctly configured")
+			brain.Reason(mc, "belief", "cors: "+p.origin+" answered "+acao+" - origin not trusted, correctly configured")
 			continue
 		}
 		if !exploitable {

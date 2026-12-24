@@ -17,7 +17,7 @@ import (
 
 // desyncFramingListener simulates the vulnerable chain: a request carrying
 // Transfer-Encoding is answered after its CL-body, then the connection
-// HANGS (the back-end is waiting for TE framing that never completes) —
+// HANGS (the back-end is waiting for TE framing that never completes) -
 // the timing signature. A plain-CL request (the control) is answered
 // normally for both A and B.
 func desyncFramingListener(t *testing.T) net.Listener {

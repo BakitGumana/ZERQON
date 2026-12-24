@@ -18,7 +18,7 @@ import (
 // random ClientHello from the pool below, so passive fingerprinting (JA3)
 // sees several different "browsers" during one scan.
 //
-// Constraint: rotated TLS runs over HTTP/1.1 only — the transports get a
+// Constraint: rotated TLS runs over HTTP/1.1 only - the transports get a
 // non-empty TLSNextProto map, which disables HTTP/2. Mixing utls with h2
 // ALPN is unreliable, and JA3 rotation loses nothing on 1.1.
 
@@ -228,14 +228,14 @@ func dialTLSViaProxy(rng *rand.Rand, proxyURL string, insecure bool) func(ctx co
 
 func utlsDialOn(ctx context.Context, raw net.Conn, cfg *utls.Config, rng *rand.Rand) (net.Conn, error) {
 	id := pickFingerprint(rng)
-	// Browser hello presets carry the browser's own ALPN — h2 included —
+	// Browser hello presets carry the browser's own ALPN - h2 included -
 	// which overrides cfg.NextProtos. A front that picks h2 then answers
 	// binary HTTP/2 frames to the HTTP/1.1-only rotated transports
 	// ("malformed HTTP response \x00\x00\x12\x04...", seen live against
-	// base44.app: the auth test used defaults and passed while the scan —
-	// running with tls-rotate — failed). The rotated stack is HTTP/1.1
+	// base44.app: the auth test used defaults and passed while the scan -
+	// running with tls-rotate - failed). The rotated stack is HTTP/1.1
 	// by design: build the preset SPEC, pin its ALPN to http/1.1, and
-	// apply it as a custom hello — mutating the state after
+	// apply it as a custom hello - mutating the state after
 	// BuildHandshakeState never reaches the wire.
 	spec, err := utls.UTLSIdToSpec(id)
 	if err != nil {

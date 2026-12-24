@@ -2,7 +2,7 @@ package tools
 
 // The load_skill tool (roadmap phase 3): the model's on-demand window into
 // the skills package's markdown playbooks. Direct name lookup when the
-// model knows which pack it wants; retrieval by query otherwise — embedding
+// model knows which pack it wants; retrieval by query otherwise - embedding
 // similarity when the run has a model with embeddings, keyword scoring
 // always. RiskRead: reading knowledge touches nothing.
 
@@ -63,7 +63,7 @@ func (t *SkillTool) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Re
 		sk, ok := t.Store.Get(name)
 		if !ok {
 			return &Result{Summary: "unknown pack " + name,
-				Output: []byte(fmt.Sprintf("no pack named %q — available: %s", name, strings.Join(t.Store.Names(), ", ")))}, nil
+				Output: []byte(fmt.Sprintf("no pack named %q - available: %s", name, strings.Join(t.Store.Names(), ", ")))}, nil
 		}
 		return renderSkill(sk, "loaded by name"), nil
 	}

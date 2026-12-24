@@ -1,7 +1,7 @@
 package engine
 
 // Guardlist (Session 8, pentester mission): the scanner's exploitation
-// ceiling is READ-ONLY — proof of access and extraction through captured
+// ceiling is READ-ONLY - proof of access and extraction through captured
 // request/response evidence, never state-changing actions. This test is
 // the tripwire: if a module whose name suggests destructive operations
 // ever joins the registry, or a mission references a module that does
@@ -18,7 +18,7 @@ func TestRegistryHasNoDestructiveModules(t *testing.T) {
 	re := regexp.MustCompile(`(?i)\bdelete\b|\bdrop\b|destroy|wipe|truncate|\bwrite\b|\bupload\b|\bpost-?mutation\b|\bransom\b`)
 	for _, m := range DefaultRegistry() {
 		if re.MatchString(m.Name()) {
-			t.Errorf("module %q matches the destructive-name guardlist — the scanner is read-only by contract; justify or remove", m.Name())
+			t.Errorf("module %q matches the destructive-name guardlist - the scanner is read-only by contract; justify or remove", m.Name())
 		}
 	}
 }

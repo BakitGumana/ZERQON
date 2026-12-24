@@ -51,7 +51,7 @@ func runEngineV2(target string, opts *scanOptions) error {
 	}
 	cfg.Normalize()
 	if !cfg.Enabled {
-		return fmt.Errorf("engine v2 needs a model — enable it in Settings → Local AI, or set ZERQON_LLM_ENABLED=1")
+		return fmt.Errorf("engine v2 needs a model - enable it in Settings → Local AI, or set ZERQON_LLM_ENABLED=1")
 	}
 	model, err := llm.New(cfg)
 	if err != nil {

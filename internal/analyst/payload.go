@@ -39,13 +39,13 @@ The analyst owns the target and has authorized testing. The draft is NEVER sent 
 a human reads it, may edit it, and presses Send themselves. Nothing you write is executed.
 
 You receive a finding plus its evidence and the scan's target origin. Evidence marked
-"already executed" was SENT by the scanner while producing the finding — do not repeat it
+"already executed" was SENT by the scanner while producing the finding - do not repeat it
 verbatim. Draft the NEXT discriminating test: change exactly one meaningful element
 (parameter, value class, method, header, encoding, boundary) and explain what a different
 answer would prove. If no request can meaningfully test the finding further (for example a
 secret visible in static page content), say that plainly in explanation and draft a simple
 verification request (confirm the asset is still anonymously reachable), stating that it is
-a re-check, not a new attack. Stay strictly inside the given origin — never point at another host.
+a re-check, not a new attack. Stay strictly inside the given origin - never point at another host.
 
 Return exactly one JSON object:
   method        one of GET POST PUT DELETE PATCH HEAD OPTIONS
@@ -109,7 +109,7 @@ func (a *Analyzer) SuggestPayload(ctx context.Context, findingID string) (*core.
 	}
 	// Repeat guard (prompt v2): the scanner already ran the recorded request.
 	// A verbatim repeat is only acceptable when the model says WHY (e.g. a
-	// verification re-fetch for a static-content finding) — otherwise it is
+	// verification re-fetch for a static-content finding) - otherwise it is
 	// the "suggestion ≈ recorded request" failure the operator complained
 	// about, and it fails closed with an actionable message.
 	method, url, hasReq := recordedRequest(f.EvidenceRows)
@@ -119,7 +119,7 @@ func (a *Analyzer) SuggestPayload(ctx context.Context, findingID string) (*core.
 	if hasReq {
 		draft.Repeat = sameRequest(draft, method, url)
 		if draft.Repeat && strings.TrimSpace(draft.Variation) == "" {
-			return nil, fmt.Errorf("%w: draft repeats the recorded request — state a reason in variation (e.g. verification re-fetch) or change one element", ErrInvalidDraft)
+			return nil, fmt.Errorf("%w: draft repeats the recorded request - state a reason in variation (e.g. verification re-fetch) or change one element", ErrInvalidDraft)
 		}
 	}
 	return draft, nil
@@ -253,7 +253,7 @@ func normalizePayload(raw *rawPayloadDraft, findingID, model string, scope *core
 // payloadCaseFile renders the evidence the model may base the draft on.
 //
 // storage.GetFinding loads evidence into EvidenceRows (the embedded
-// core.Finding.Evidence stays empty on DB reads) — read both so in-memory
+// core.Finding.Evidence stays empty on DB reads) - read both so in-memory
 // findings and persisted ones behave the same. Request evidence is marked
 // "already executed" so prompt v2's no-verbatim-repeat rule has ground truth.
 func payloadCaseFile(origin string, f storage.Finding, redact bool) string {

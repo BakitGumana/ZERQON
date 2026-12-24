@@ -23,14 +23,14 @@ Start where attacker input enters, not where the app starts:
 
 For each sink, trace the parameter backwards: sanitized? validated against
 an allowlist? type-cast? A sink with direct parameter flow is a finding
-candidate — build the PoC request against the live target with the `http`
+candidate - build the PoC request against the live target with the `http`
 tool and capture the proof.
 
 ## Using the tools
 
 - `sast` with `--config auto --json /task/` gives a baseline sweep; feed the
   flagged files into your own reading rather than trusting the rule set.
-- `files` tool reads task-dir files; `grep`-style reading is on you — read
+- `files` tool reads task-dir files; `grep`-style reading is on you - read
   the interesting files fully, not line fragments.
 - Findings from code still need LIVE proof: the report requires a captured
   exchange (`bind_finding_traffic`) or an explicitly-labeled white-box note.

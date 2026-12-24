@@ -5,7 +5,7 @@
 // JSON-RPC) and http (JSON-RPC POST per call).
 //
 // The client implements the minimum honest subset: initialize handshake,
-// tools/list, tools/call. No resources, no prompts, no sampling — the
+// tools/list, tools/call. No resources, no prompts, no sampling - the
 // exploiter needs tools, and a narrow client is an auditable client.
 package mcp
 
@@ -143,7 +143,7 @@ func NewStdio(ctx context.Context, command string, args []string, env map[string
 	}
 	cmd.Stderr = os.Stderr // server logs stay visible
 	// Sealed env: only what the operator configured, plus the OS minimum.
-	// Windows children hang at startup without SystemRoot — carry the
+	// Windows children hang at startup without SystemRoot - carry the
 	// process-essential variables verbatim, nothing else from the panel.
 	cmd.Env = minimalEnv()
 	for k, v := range env {

@@ -83,7 +83,7 @@ func TestFPFNParity(t *testing.T) {
 		}
 		if !tc.mustFind {
 			if f != nil && f.Verdict == core.VerdictVulnerable {
-				t.Errorf("%s: FALSE POSITIVE — reported vulnerable (verdict=%s, reason=%s)", tc.name, f.Verdict, reason)
+				t.Errorf("%s: FALSE POSITIVE - reported vulnerable (verdict=%s, reason=%s)", tc.name, f.Verdict, reason)
 			}
 			if suppressed && tc.contains != "" && !strings.Contains(reason, tc.contains) {
 				t.Errorf("%s: suppression reason %q must mention %q", tc.name, reason, tc.contains)
@@ -91,7 +91,7 @@ func TestFPFNParity(t *testing.T) {
 			continue
 		}
 		if f == nil {
-			t.Errorf("%s: FALSE NEGATIVE — no finding surfaced (suppressed=%v, reason=%s)", tc.name, suppressed, reason)
+			t.Errorf("%s: FALSE NEGATIVE - no finding surfaced (suppressed=%v, reason=%s)", tc.name, suppressed, reason)
 			continue
 		}
 		if tc.verdict != "" && f.Verdict != tc.verdict {
@@ -101,7 +101,7 @@ func TestFPFNParity(t *testing.T) {
 }
 
 // TestBooleanFNReproduced: a reproducible boolean differential MUST be
-// caught — the pipeline's core promise against false negatives. With a
+// caught - the pipeline's core promise against false negatives. With a
 // module prior (the way the engine actually runs), it reaches vulnerable;
 // with no prior it must at least reach suspected (the honest floor).
 func TestBooleanFNReproduced(t *testing.T) {
@@ -126,7 +126,7 @@ func TestBooleanFNReproduced(t *testing.T) {
 		t.Errorf("reproducible differential (module prior) must be vulnerable, got %s (%.2f)", f.Verdict, f.Confidence)
 	}
 
-	// no prior at all: the honest floor is suspected — never silent
+	// no prior at all: the honest floor is suspected - never silent
 	sink2 := &Sink{VerifyRounds: 2}
 	f2, suppressed2, _, err := sink2.verify(context.Background(), mc, &core.Candidate{
 		Title: "boolean SQLi (no prior)", Kind: "sqli-bool", Asset: "/items",

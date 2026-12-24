@@ -7,7 +7,7 @@ on:
 
 jobs:
   # Two SEPARATE jobs, not a matrix with `services:`: GitHub Actions does
-  # not run service containers on Windows runners — the postgres service
+  # not run service containers on Windows runners - the postgres service
   # killed the Windows leg at "Initialize containers" before a single test
   # ran, and fail-fast cancelled Linux with it. Windows is unit-only by
   # design; only Linux exercises the stores against real PostgreSQL.

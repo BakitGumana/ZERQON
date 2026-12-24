@@ -33,10 +33,10 @@ func (s *Server) AttachV2(st *storage.Store, blobDir string) {
 	interceptStore := storage.NewInterceptPostgresStore(db)
 
 	// LLM profiles: keys are sealed under the machine-local keys dir
-	// (auth.DefaultKeysDir — never CWD-relative: a launcher starting the
+	// (auth.DefaultKeysDir - never CWD-relative: a launcher starting the
 	// console from another folder must not derive a different sealing key
 	// from the same database). A missing or wrong key is not startup-fatal
-	// here — the profiles routes surface it — but it must be LOUD: a silent
+	// here - the profiles routes surface it - but it must be LOUD: a silent
 	// nil reads as "PostgreSQL required" on the chat screen.
 	var llmStore storage.LLMProfileStore
 	if key, kerr := auth.LoadOrCreateKey(auth.DefaultKeysDir()); kerr != nil {

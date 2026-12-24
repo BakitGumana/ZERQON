@@ -47,7 +47,7 @@ func TestRedirectScopeEscapeBlockedWhenEnforced(t *testing.T) {
 
 // TestRedirectFollowsAnywhereByDefault pins the default: with the scope
 // unenforced (settings.EnforceScope=false) a redirect may leave the
-// original target — the operator owns the target list.
+// original target - the operator owns the target list.
 func TestRedirectFollowsAnywhereByDefault(t *testing.T) {
 	var mu sync.Mutex
 	otherHits := 0

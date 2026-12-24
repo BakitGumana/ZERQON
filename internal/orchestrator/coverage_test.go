@@ -1,7 +1,7 @@
 package orchestrator
 
 // The coverage ledger's contract: intents register cells idempotently,
-// completion closes them with the recorded outcome (success OR failure —
+// completion closes them with the recorded outcome (success OR failure -
 // the outcome is the fact), a waive is a named operator decision on an
 // OPEN cell only, and every entry point is nil-safe because tests and
 // CLI runs build engines without a ledger.

@@ -1,7 +1,7 @@
 package web
 
 // G4.3 route tests over the memory chat store: session CRUD, the transcript
-// read and the SSE send path with a scripted provider (answer-only — the
+// read and the SSE send path with a scripted provider (answer-only - the
 // tool gate behavior is covered by the agent and policy suites).
 
 import (

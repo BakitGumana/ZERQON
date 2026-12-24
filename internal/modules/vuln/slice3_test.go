@@ -84,7 +84,7 @@ func TestXSSTokenParamSkipped(t *testing.T) {
 }
 
 // TestOpenRedirectDifferential: benign internal value must stay internal
-// (sane), escape value must redirect out — the differential is what the
+// (sane), escape value must redirect out - the differential is what the
 // finding states.
 func TestOpenRedirectDifferential(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +117,7 @@ func TestOpenRedirectDifferential(t *testing.T) {
 }
 
 // TestOpenRedirectNotInputDriven: a server that redirects EVERYWHERE
-// regardless of input is not input-driven — suppressed honestly.
+// regardless of input is not input-driven - suppressed honestly.
 func TestOpenRedirectNotInputDriven(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// escapes no matter what the input says

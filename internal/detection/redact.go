@@ -2,8 +2,8 @@ package detection
 
 // PII redaction (Session 6, audit item 7): the console and reports are
 // for authorized attackers, not data harvesters. When evidence happens
-// to contain scraped personal data — an email in a JSON response, a
-// phone number in an admin record — that data must NOT flow into any
+// to contain scraped personal data - an email in a JSON response, a
+// phone number in an admin record - that data must NOT flow into any
 // exported artifact. Redaction is applied when reports are built: the
 // raw bytes stay only in the local SQLite store, and the console
 // reveals a full value only on an explicit per-instance click.
@@ -25,7 +25,7 @@ var (
 	// same 3-2-4 grouping, so this covers the common family.
 	reNationalID = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
 	// 13-19 digit card numbers with optional separators (Luhn is NOT
-	// verified — false positives mask a few long order numbers, which
+	// verified - false positives mask a few long order numbers, which
 	// is the safe direction).
 	reCard = regexp.MustCompile(`\b(?:\d{4}[\s-]?){3}\d{1,4}\b`)
 )
@@ -55,7 +55,7 @@ func piiCounts(s string) map[string]int {
 	return counts
 }
 
-// ContainsPII reports whether any redaction pattern matches — used by
+// ContainsPII reports whether any redaction pattern matches - used by
 // the evidence pipeline to flag "contains personal data" before display.
 func ContainsPII(s string) bool {
 	for _, n := range piiCounts(s) {

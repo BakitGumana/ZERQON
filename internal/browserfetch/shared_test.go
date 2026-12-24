@@ -1,7 +1,7 @@
 package browserfetch
 
 // The lease state machine (governance C): who controls the shared browser,
-// auto-expiry, and the refusal contract. These tests never boot a browser —
+// auto-expiry, and the refusal contract. These tests never boot a browser -
 // the lease paths are pure state; only the render paths touch Chrome.
 
 import (

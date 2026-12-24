@@ -42,7 +42,7 @@ func (HostHeader) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 		if strings.Contains(resp.Body, probeHost) && !strings.Contains(baseline.Body, probeHost) {
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:       fmt.Sprintf("Host header reflected via %s — poisoning possible", hdr),
+				Title:       fmt.Sprintf("Host header reflected via %s - poisoning possible", hdr),
 				Severity:    core.SevMedium,
 				Asset:       "/",
 				URL:         base,

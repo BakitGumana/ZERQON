@@ -25,7 +25,7 @@ func noiseMC(nonce string, variance float64) *core.ModuleContext {
 var _ = fmt.Sprintf // keep fmt for the page builder below
 
 // page returns a product page whose only difference is a rotating view
-// counter (5 digits — deliberately NOT caught by the generic volatile
+// counter (5 digits - deliberately NOT caught by the generic volatile
 // patterns, which mask 7+-digit runs, so the test exercises the brain's
 // measured-tokens path, not the static regexes).
 func page(nonce string) string {
@@ -34,7 +34,7 @@ func page(nonce string) string {
 
 // TestNoiseAwareSuppression pins the Slice-2 false-positive kill: a payload
 // that differs from the baseline ONLY by the target's own rotating token
-// must be suppressed when the brain profiled the target — and (control)
+// must be suppressed when the brain profiled the target - and (control)
 // must have passed through on a target without a profile.
 func TestNoiseAwareSuppression(t *testing.T) {
 	// without brain: the naive comparison sees different bodies -> finding
@@ -53,7 +53,7 @@ func TestNoiseAwareSuppression(t *testing.T) {
 	}
 
 	// with brain: the same pair is suppressed as noise (both sides of the
-	// churn are masked — the symmetric difference)
+	// churn are masked - the symmetric difference)
 	mc := noiseMC("", 0.12)
 	if s := mc.Shared.Brain(); s != nil {
 		s.Noise.DynamicTokens = []string{"18412", "39177"}
@@ -77,7 +77,7 @@ func TestNoiseAwareSuppression(t *testing.T) {
 
 // TestRealSignalSurvivesNoise: a payload that differs by real content
 // (not just the rotating token) must STILL become a finding on the same
-// noisy target — the noise awareness cannot silence true positives.
+// noisy target - the noise awareness cannot silence true positives.
 func TestRealSignalSurvivesNoise(t *testing.T) {
 	mc := noiseMC("", 0.12)
 	if s := mc.Shared.Brain(); s != nil {

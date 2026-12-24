@@ -61,7 +61,7 @@ func (Session) Run(ctx context.Context, mc *core.ModuleContext) error {
 			}
 			seenCookie[key] = true
 			low := strings.ToLower(raw)
-			// flags live in the attribute section after the first ';' —
+			// flags live in the attribute section after the first ';' -
 			// the cookie NAME or VALUE containing "secure"/"httponly" must
 			// not count as the flag being present
 			attrs := low
@@ -73,7 +73,7 @@ func (Session) Run(ctx context.Context, mc *core.ModuleContext) error {
 			longLived := strings.Contains(low, "max-age=") && !expiresSoon(low)
 			if longLived {
 				if err := mc.AddFinding(ctx, &core.Candidate{
-					Title:       "Long-lived session cookie — " + name,
+					Title:       "Long-lived session cookie - " + name,
 					Severity:    core.SevMedium,
 					Asset:       page,
 					URL:         page,
@@ -89,7 +89,7 @@ func (Session) Run(ctx context.Context, mc *core.ModuleContext) error {
 
 			// flags on session cookies specifically (medium regardless of page)
 			if !strings.Contains(attrs, "secure") || !strings.Contains(attrs, "httponly") {
-				brain.Reason(mc, "conclusion", "session: cookie "+name+" served without Secure/HttpOnly on "+page+" — session theft is trivial with any XSS or HTTP downgrade")
+				brain.Reason(mc, "conclusion", "session: cookie "+name+" served without Secure/HttpOnly on "+page+" - session theft is trivial with any XSS or HTTP downgrade")
 				if err := mc.AddFinding(ctx, &core.Candidate{
 					Title:       "Session cookie " + name + " missing security flags",
 					Severity:    core.SevMedium,

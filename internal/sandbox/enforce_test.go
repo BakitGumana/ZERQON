@@ -1,6 +1,6 @@
 package sandbox
 
-// EnforceEgress posture tests: the boundary now FAILS CLOSED by default —
+// EnforceEgress posture tests: the boundary now FAILS CLOSED by default -
 // a sidecar that cannot start must stop the run, not silently hand the
 // worker the open bridge. The downgrade exists only when the operator
 // names it (ZERQON_EGRESS_ENFORCE=open).
@@ -58,7 +58,7 @@ func TestEnforceEgressFailsClosedByDefault(t *testing.T) {
 		t.Fatalf("boundary failure must fail the run closed, got: %v", err)
 	}
 	if r.Net != NetAllowlist {
-		t.Fatalf("posture silently downgraded to %s — the downgrade must be opt-in", r.Net)
+		t.Fatalf("posture silently downgraded to %s - the downgrade must be opt-in", r.Net)
 	}
 }
 

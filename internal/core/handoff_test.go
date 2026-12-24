@@ -1,7 +1,7 @@
 package core
 
 // Engine-side handoff test (Session 7): a child run with ParentScanID
-// INHERITS the parent's target model through ProfileLoader — modules see
+// INHERITS the parent's target model through ProfileLoader - modules see
 // the parent's calibrated noise profile from their first request, and
 // re-profiling is skipped entirely.
 
@@ -69,7 +69,7 @@ func TestHandoffInheritsTargetModel(t *testing.T) {
 	// no Brain builder is wired, so the ONLY way a module can see a model
 	// is the handoff inheritance
 	if cap.seen == nil {
-		t.Fatal("module saw no model — inheritance failed")
+		t.Fatal("module saw no model - inheritance failed")
 	}
 	if cap.seen.Noise.TimingP50 != 0.042 {
 		t.Errorf("inherited model noise mismatch: %+v", cap.seen.Noise)

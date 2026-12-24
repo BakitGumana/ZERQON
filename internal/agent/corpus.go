@@ -730,7 +730,7 @@ func (c *Corpus) entityVocabulary(cap int) []string {
 }
 
 // Discovered returns what the session learned: entity names, the app id
-// (24-hex preferred) and the origin — enough to drive a dump or download.
+// (24-hex preferred) and the origin - enough to drive a dump or download.
 func (c *Corpus) Discovered() map[string]any {
 	appID := c.operativeID()
 	c.mu.Lock()

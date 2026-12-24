@@ -15,7 +15,7 @@ import (
 func TestRepeaterSendFreeForm(t *testing.T) {
 	api, _ := wsTestServer(t)
 	// the deliberate scope decision: the Repeater sends to ANY host the
-	// operator types — the target here is an arbitrary httptest server
+	// operator types - the target here is an arbitrary httptest server
 	// unrelated to any scan
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

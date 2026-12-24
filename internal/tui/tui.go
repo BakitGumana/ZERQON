@@ -213,7 +213,7 @@ func (a *tuiAssetSink) AddAsset(ctx context.Context, mc *core.ModuleContext, ass
 
 func (m model) View() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("ZERQON — v2 console") + "\n")
+	b.WriteString(titleStyle.Render("ZERQON - v2 console") + "\n")
 	b.WriteString(mutedStyle.Render("enter to scan · tab to change mode · q to quit") + "\n\n")
 	b.WriteString(m.input.View())
 	b.WriteString("  " + goodStyle.Render("["+modes[m.mode]+"]"))

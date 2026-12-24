@@ -4,12 +4,12 @@ package agent
 // Supplied per run through the start body, held in memory only, never in
 // a prompt, never in the transcript, never persisted. Three pieces:
 //
-//	injection   — cookie/bearer/custom headers ride every probe
-//	canary      — before the first authed probe and every 15 steps, GET
+//	injection   - cookie/bearer/custom headers ride every probe
+//	canary      - before the first authed probe and every 15 steps, GET
 //	              the target root; 401/403 or a login redirect means the
 //	              session died: re-authenticate (credentials supplied) or
 //	              continue unauthenticated, loudly
-//	role diff   — in A/B mode every GET is replayed as the other roles;
+//	role diff   - in A/B mode every GET is replayed as the other roles;
 //	              a material response difference between roles is a
 //	              suspected broken-authorization finding
 
@@ -36,8 +36,8 @@ const canaryEvery = 15
 
 // SessionCredentials is one run's authenticated view. Memory-only.
 type SessionCredentials struct {
-	CookieA  string            // raw Cookie header — role A (primary)
-	CookieB  string            // raw Cookie header — role B (A/B diffing)
+	CookieA  string            // raw Cookie header - role A (primary)
+	CookieB  string            // raw Cookie header - role B (A/B diffing)
 	Bearer   string            // Authorization: Bearer
 	Headers  map[string]string // extra headers (X-API-Key, …)
 	LoginURL string            // form login page for re-authentication
@@ -128,21 +128,21 @@ func (a *Agent) checkSession(ctx context.Context, opts Options, step int) {
 	if a.session.LoginURL != "" && a.session.Username != "" {
 		if cookie, lerr := a.formLogin(ctx); lerr == nil && cookie != "" {
 			a.session.CookieA = cookie
-			line := "session lost — re-authenticated"
+			line := "session lost - re-authenticated"
 			_ = a.store.AddAgentLogKind(opts.ScanID, EventCanary, step, "POST", a.session.LoginURL, line, 0, "", "")
 			a.emit(opts.Emitter, "scan", opts.ScanID, EventCanary, line, a.session.LoginURL, step, 0)
 			return
 		}
 	}
 	a.sessionActive = false
-	line := "session lost — continuing unauthenticated (findings from here reflect the anonymous view)"
+	line := "session lost - continuing unauthenticated (findings from here reflect the anonymous view)"
 	_ = a.store.AddAgentLogKind(opts.ScanID, EventCanary, step, "GET", a.target, line, 0, "", "")
 	a.emit(opts.Emitter, "scan", opts.ScanID, EventCanary, line, a.target, step, 0)
 }
 
 // formLogin performs the operator-supplied form login and returns the
 // session cookie the response set. Common username/password field names
-// are both populated — harmless for the real one, covers the usuals.
+// are both populated - harmless for the real one, covers the usuals.
 func (a *Agent) formLogin(ctx context.Context) (string, error) {
 	if strings.TrimSpace(a.session.LoginURL) == "" {
 		return "", fmt.Errorf("no login url")
@@ -226,7 +226,7 @@ func (a *Agent) roleDiff(ctx context.Context, opts Options, step int, spec *prob
 		}
 		a.roleSeen[key] = true
 		title := truncate("[AI agent] role-diff on "+path, 160)
-		desc := truncate(fmt.Sprintf("role %s saw status %d (len %d) while role a saw %d (len %d) on %s — possible broken authorization; confirm which role should see what.",
+		desc := truncate(fmt.Sprintf("role %s saw status %d (len %d) while role a saw %d (len %d) on %s - possible broken authorization; confirm which role should see what.",
 			role, probe.Status, len(probe.Body), primary.Status, len(primary.Body), spec.URL), 300)
 		f := &core.Finding{
 			ID:          uuid.NewString(),
@@ -255,7 +255,7 @@ func (a *Agent) roleDiff(ctx context.Context, opts Options, step int, spec *prob
 		if err := a.store.AddFinding(f); err == nil {
 			res.Discoveries++
 			a.found = append(a.found, discoveryRec{url: spec.URL, title: f.Title})
-			line := f.Title + " — " + desc
+			line := f.Title + " - " + desc
 			_ = a.store.AddAgentLogKind(opts.ScanID, EventFind, step, "GET", spec.URL, line, probe.Status, "", "")
 			a.emit(opts.Emitter, "scan", opts.ScanID, EventFind, line, spec.URL, step, probe.Status)
 		}

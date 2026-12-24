@@ -40,7 +40,7 @@ func (GraphQL) Run(ctx context.Context, mc *core.ModuleContext) error {
 
 		if resp.Status == 200 && strings.Contains(low, "__schema") {
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:       "GraphQL introspection enabled — " + p,
+				Title:       "GraphQL introspection enabled - " + p,
 				Severity:    core.SevLow,
 				Asset:       p,
 				URL:         endpoint,
@@ -55,7 +55,7 @@ func (GraphQL) Run(ctx context.Context, mc *core.ModuleContext) error {
 		}
 		if strings.Contains(low, "graphiql") || strings.Contains(low, "graphql-playground") {
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:         "GraphiQL/Playground IDE exposed — " + p,
+				Title:         "GraphiQL/Playground IDE exposed - " + p,
 				Severity:      core.SevLow,
 				Asset:         p,
 				URL:           endpoint,

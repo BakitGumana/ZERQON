@@ -94,7 +94,7 @@ func TestCrawlAgentNeverRefetches(t *testing.T) {
 		model:   "m",
 		summary: `{"summary":"Crawled one fresh page."}`,
 		probes: []string{
-			`{"url":"` + target.URL + `/admin","why":"already fetched — must be refused"}`,
+			`{"url":"` + target.URL + `/admin","why":"already fetched - must be refused"}`,
 			`{"url":"` + target.URL + `/fresh","why":"a fresh page"}`,
 		},
 	}

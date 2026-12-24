@@ -1,7 +1,7 @@
 package skills
 
 // The shipped packs must always parse: a broken front matter or an empty
-// body would silently shrink the model's catalog (Load skips nothing — it
+// body would silently shrink the model's catalog (Load skips nothing - it
 // fails, so CI catches it here).
 
 import (

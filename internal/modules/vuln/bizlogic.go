@@ -27,7 +27,7 @@ var commerceActionRe = regexp.MustCompile(`(?i)(checkout|cart|order|buy|pay|purc
 var numericFieldRe = regexp.MustCompile(`(?i)(qty|quantity|count|price|amount|total|cost|value|unit)`)
 
 // tamperValues: the classic negative-input attacks. Zero is deliberately
-// excluded — many carts treat qty=0 as "remove item" legitimately.
+// excluded - many carts treat qty=0 as "remove item" legitimately.
 var tamperValues = []string{"-1", "-100"}
 
 func (BizLogic) Run(ctx context.Context, mc *core.ModuleContext) error {
@@ -46,7 +46,7 @@ func (BizLogic) Run(ctx context.Context, mc *core.ModuleContext) error {
 }
 
 func bizProbe(ctx context.Context, mc *core.ModuleContext, action string, fields []string) error {
-	brain.Reason(mc, "hypothesis", fmt.Sprintf("biz_logic: %s is a commerce form — probing numeric fields for negative-value acceptance", action))
+	brain.Reason(mc, "hypothesis", fmt.Sprintf("biz_logic: %s is a commerce form - probing numeric fields for negative-value acceptance", action))
 
 	// find the numeric fields to tamper with
 	var numerics []string
@@ -99,15 +99,15 @@ func bizProbe(ctx context.Context, mc *core.ModuleContext, action string, fields
 			rejected := strings.Contains(low, "invalid") || strings.Contains(low, "must be") ||
 				strings.Contains(low, "error") || strings.Contains(low, "rejected")
 			if !successHint || rejected {
-				brain.Reason(mc, "suppressed", fmt.Sprintf("biz_logic: %s %s=%s answered %d without a success marker — inconclusive, not asserted", action, nf, tv, resp.Status))
+				brain.Reason(mc, "suppressed", fmt.Sprintf("biz_logic: %s %s=%s answered %d without a success marker - inconclusive, not asserted", action, nf, tv, resp.Status))
 				continue
 			}
-			brain.Reason(mc, "conclusion", fmt.Sprintf("biz_logic: %s accepted %s=%s (%d, success markers present) — no server-side validation on the numeric field", action, nf, tv, resp.Status))
+			brain.Reason(mc, "conclusion", fmt.Sprintf("biz_logic: %s accepted %s=%s (%d, success markers present) - no server-side validation on the numeric field", action, nf, tv, resp.Status))
 			return mc.AddFinding(ctx, &core.Candidate{
-				Title:    fmt.Sprintf("Business logic: negative %s accepted — %s", nf, shortURL(action)),
+				Title:    fmt.Sprintf("Business logic: negative %s accepted - %s", nf, shortURL(action)),
 				Severity: core.SevHigh,
 				Asset:    action, URL: action, Kind: "biz-logic-negative:" + nf,
-				Description: fmt.Sprintf("Submitting %s=%s to %s was ACCEPTED with success markers in the response. A negative quantity/price typically reduces the bill below zero or triggers a refund — direct financial loss. Verified against a positive-control submit; review the created object to confirm the tampered value persisted.", nf, tv, action),
+				Description: fmt.Sprintf("Submitting %s=%s to %s was ACCEPTED with success markers in the response. A negative quantity/price typically reduces the bill below zero or triggers a refund - direct financial loss. Verified against a positive-control submit; review the created object to confirm the tampered value persisted.", nf, tv, action),
 				Remediation: "Validate all numeric inputs server-side: reject non-positive quantities/prices and recompute totals from server-side prices, never from client values.",
 				Prior:       0.6,
 				Baseline:    benignResp, Payload: resp,
@@ -117,8 +117,8 @@ func bizProbe(ctx context.Context, mc *core.ModuleContext, action string, fields
 				Resend:    func(rctx context.Context) (*core.Probe, error) { return mc.FetchScopedForm(rctx, action, tampered) },
 				Reasoning: []string{
 					fmt.Sprintf("hypothesis: %s trusts client-supplied numeric fields", action),
-					fmt.Sprintf("observation: %s=%s accepted (%d) with success markers; positive control also accepted — no validation layer", nf, tv, resp.Status),
-					"conclusion: negative-value order path confirmed at HTTP level — verify the persisted object",
+					fmt.Sprintf("observation: %s=%s accepted (%d) with success markers; positive control also accepted - no validation layer", nf, tv, resp.Status),
+					"conclusion: negative-value order path confirmed at HTTP level - verify the persisted object",
 				},
 			})
 		}

@@ -3,8 +3,8 @@ package scraper
 // Full-run integration test: a fake site with content pages, a login wall,
 // an SPA shell, sibling chunks, a fake BaaS API (one entity readable, one
 // gated), robots/sitemap seeds and a PWA manifest. The request-method
-// counter is the guardlist of this package: across a WHOLE scrape — crawl,
-// bundles, maps, API walk, param probes — not one non-GET may leave the
+// counter is the guardlist of this package: across a WHOLE scrape - crawl,
+// bundles, maps, API walk, param probes - not one non-GET may leave the
 // process, and foreign hosts must never be contacted.
 
 import (
@@ -71,7 +71,7 @@ func newCountedSite(t *testing.T) *countedSite {
 			</body></html>`, strings.Repeat("product text ", 60))
 	})
 	// the harvested document: cataloged, and downloaded ONLY when the
-	// operator opted in — the default run must never fetch it
+	// operator opted in - the default run must never fetch it
 	mux.HandleFunc("/docs/manual.pdf", func(w http.ResponseWriter, r *http.Request) {
 		cs.mu.Lock()
 		cs.docHits++
@@ -115,7 +115,7 @@ func newCountedSite(t *testing.T) *countedSite {
 			var awsKey=%q;var api="https://api.vendor.test/v2";`, testAWSKey)
 	})
 	mux.HandleFunc("/assets/app.js.map", func(w http.ResponseWriter, r *http.Request) {
-		http.NotFound(w, r) // maps not shipped — the honest 404 path
+		http.NotFound(w, r) // maps not shipped - the honest 404 path
 	})
 	mux.HandleFunc("/assets/chunk-x.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
@@ -157,7 +157,7 @@ func newCountedSite(t *testing.T) *countedSite {
 		fmt.Fprint(w, `[{"id":"s1","value":"s3cret","is_sample":false}]`)
 	})
 	// the collection fixture: a public list page whose select holds the
-	// items, and per-item views that each carry a table + a contact —
+	// items, and per-item views that each carry a table + a contact -
 	// exactly the exam-databank pattern (printexam.php → testview.php)
 	mux.HandleFunc("/printexam.php", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -198,7 +198,7 @@ func newCountedSite(t *testing.T) *countedSite {
 	})
 	// hidden-but-public surfaces: an open directory listing at a
 	// dictionary path, and a real page behind a robots.txt Disallow.
-	// Nothing links to either — only the dictionary pass can find them.
+	// Nothing links to either - only the dictionary pass can find them.
 	mux.HandleFunc("/uploads/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, `<html><head><title>Index of /uploads</title></head><body>
@@ -243,7 +243,7 @@ func (cs *countedSite) assertGETOnly(t *testing.T) {
 		}
 	}
 	if cs.methods["EXT-GET"] != 0 {
-		t.Errorf("the foreign host was contacted %d times — scope breach", cs.methods["EXT-GET"])
+		t.Errorf("the foreign host was contacted %d times - scope breach", cs.methods["EXT-GET"])
 	}
 }
 
@@ -334,7 +334,7 @@ func TestFullScrapeRun(t *testing.T) {
 	}
 
 	// harvest: contacts from the index, a table row + a cataloged
-	// document from /products — and downloads OFF means the document
+	// document from /products - and downloads OFF means the document
 	// was never fetched (catalog-only by contract)
 	harvest, err := st.ListScrapeItems(final.ScrapeID, "harvest")
 	if err != nil {
@@ -360,7 +360,7 @@ func TestFullScrapeRun(t *testing.T) {
 	if doc == nil {
 		t.Errorf("document not cataloged: %v", hkinds)
 	} else if doc.Mined != "" || doc.ContentType != "" {
-		t.Errorf("downloads are opt-in — the doc must not be fetched/mined: %+v", doc)
+		t.Errorf("downloads are opt-in - the doc must not be fetched/mined: %+v", doc)
 	}
 	cs.mu.Lock()
 	hits := cs.docHits
@@ -445,12 +445,12 @@ func TestFullScrapeRun(t *testing.T) {
 		t.Errorf("gated entity should be 401 anonymously: %+v (have %v)", secretAP, mapKeys(byPath))
 	}
 	if secretAP != nil && secretAP.Authed != "" {
-		t.Errorf("no session configured — permission map must be empty: %+v", secretAP)
+		t.Errorf("no session configured - permission map must be empty: %+v", secretAP)
 	}
 	if student.Schema == nil || len(student.Schema.Fields) < 3 || !student.Schema.IsSample {
 		t.Errorf("schema capture: %+v", student.Schema)
 	}
-	if len(student.Params) < 2 { // limit/skip/sort/fields — at least two proven
+	if len(student.Params) < 2 { // limit/skip/sort/fields - at least two proven
 		t.Errorf("param probes: %v", student.Params)
 	}
 	if student.ProbePlan == nil || student.ProbePlan.Method != "POST" {
@@ -544,7 +544,7 @@ func TestScrapeDownloadsOptIn(t *testing.T) {
 		t.Errorf("pdf fetched %d times, want exactly 1", doc)
 	}
 	if pic != 0 {
-		t.Errorf("the image was downloaded %d time(s) — unmineable files must be skipped", pic)
+		t.Errorf("the image was downloaded %d time(s) - unmineable files must be skipped", pic)
 	}
 }
 

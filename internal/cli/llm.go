@@ -74,7 +74,7 @@ func runLLMTest(cmd *cobra.Command, _ []string) error {
 	}
 	fmt.Printf("models ......... %s\n", summarizeTags(tags))
 	if !containsTag(tags, cfg.Model) {
-		fmt.Printf("warning ........ %q is not installed — run `ollama pull %s`\n", cfg.Model, cfg.Model)
+		fmt.Printf("warning ........ %q is not installed - run `ollama pull %s`\n", cfg.Model, cfg.Model)
 	}
 
 	var probe struct {

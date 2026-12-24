@@ -56,7 +56,7 @@ func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 			g.Go(func() error {
 				// FetchScoped, not Client.Get: on a bot-mitigated host every
 				// page must render through the wired browser (the gateway
-				// owns scope, budget and the challenge fallback — bypassing
+				// owns scope, budget and the challenge fallback - bypassing
 				// it is how the crawl once mapped Vercel's ecosystem instead
 				// of the app behind the wall)
 				resp, err := mc.FetchScoped(gctx, u)
@@ -69,7 +69,7 @@ func (Crawl) Run(ctx context.Context, mc *core.ModuleContext) error {
 				for link, params := range extractLinks(u, resp.Body, mc) {
 					if len(params) > 0 {
 						// params key on the PATH (query stripped): /items?id=7
-						// and /items?id=9 are the same endpoint — keying on
+						// and /items?id=9 are the same endpoint - keying on
 						// the full URL produced duplicate probe targets
 						if lp, err := url.Parse(link); err == nil {
 							pathOnly := lp.Scheme + "://" + lp.Host + lp.Path
@@ -133,7 +133,7 @@ func extractLinks(base, body string, mc *core.ModuleContext) map[string][]string
 
 	// <script src="..."> → in-scope JS files for js_analysis; OFF-scope
 	// scripts are the ecosystem inventory (Session 3h): third-party code
-	// the target loads — supply-chain visibility, zero extra requests
+	// the target loads - supply-chain visibility, zero extra requests
 	for _, m := range scriptSrcRe.FindAllStringSubmatch(body, -1) {
 		raw := strings.TrimSpace(m[1])
 		if raw == "" {

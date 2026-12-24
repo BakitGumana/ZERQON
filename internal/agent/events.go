@@ -15,7 +15,7 @@ import "time"
 const (
 	EventThink    = "think"    // the model's reasoning for its next move
 	EventProbe    = "probe"    // a request went out
-	EventSkip     = "skip"     // dispatcher/validation skip — logged, fed back, never repeated
+	EventSkip     = "skip"     // dispatcher/validation skip - logged, fed back, never repeated
 	EventSignal   = "signal"   // baseline-diff hit (C4): the endpoint behaved differently
 	EventFind     = "find"     // an immediate suspected finding landed with evidence
 	EventCanary   = "canary"   // session health check (C8): OK | re-authed | lost

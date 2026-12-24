@@ -50,7 +50,7 @@ func (OAuthTester) Run(ctx context.Context, mc *core.ModuleContext) error {
 			clientIDs[m[1]] = true
 		}
 		// implicit-flow tokens in URLs (token leakage): the first hit is
-		// the finding — a page leaking one token leaks the class. The old
+		// the finding - a page leaking one token leaks the class. The old
 		// loop returned on every path, so it only ever saw the first match
 		// anyway; the single-match form says what the code does.
 		if m := oauthTokenInURLRe.FindStringSubmatch(probe.Body); m != nil {

@@ -3,7 +3,7 @@ package cli
 // zerqon secrets rotate: re-seal every stored secret under a fresh key and
 // swap the key file. The database rewrite happens in one transaction
 // (auth.RotateSecrets); the key file is replaced only after that succeeds,
-// with the old key kept as secret.key.bak — a crash mid-rotation leaves the
+// with the old key kept as secret.key.bak - a crash mid-rotation leaves the
 // old key valid for every row, never a half-rotated store.
 
 import (
@@ -35,7 +35,7 @@ func init() {
 
 func runSecretsRotate(cmd *cobra.Command, args []string) error {
 	if os.Getenv("ZERQON_SECRET_KEY") != "" {
-		return fmt.Errorf("ZERQON_SECRET_KEY is set: the key comes from the environment, file rotation would be a lie — rotate the deployment secret instead")
+		return fmt.Errorf("ZERQON_SECRET_KEY is set: the key comes from the environment, file rotation would be a lie - rotate the deployment secret instead")
 	}
 	dir := auth.DefaultKeysDir()
 	oldRaw, err := os.ReadFile(filepath.Join(dir, "secret.key"))
@@ -75,7 +75,7 @@ func runSecretsRotate(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Printf("[ok] re-sealed %d secret(s); new key written to %s (old key kept as .bak)\n", n, keyPath)
 	if n == 0 {
-		fmt.Println("[note] no stored secrets existed — the key file was rotated anyway")
+		fmt.Println("[note] no stored secrets existed - the key file was rotated anyway")
 	}
 	return nil
 }

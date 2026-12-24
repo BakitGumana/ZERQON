@@ -124,7 +124,7 @@ func TestCoverageMarkReport(t *testing.T) {
 
 func TestScratchpadsAreRiskRead(t *testing.T) {
 	// The write gate in the exploiter loop refuses RiskWrite tools in
-	// read-only runs. Scratchpads MUST NOT be refused there — they never
+	// read-only runs. Scratchpads MUST NOT be refused there - they never
 	// touch the target. If someone "fixes" the grade to RiskWrite, long
 	// read-only runs lose their memory; this test pins the semantics.
 	for _, tool := range []Tool{&Notes{}, &Todo{}, &ThreatModel{}, &Coverage{}} {

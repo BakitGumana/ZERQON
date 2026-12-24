@@ -6,7 +6,7 @@ import (
 )
 
 // Response intelligence: read what the server DID with special characters
-// and templates. This is the "noticing" half of the adaptive engine — the
+// and templates. This is the "noticing" half of the adaptive engine - the
 // mutation layer (modules) reads these profiles to construct the next
 // payload instead of firing a fixed list.
 
@@ -16,7 +16,7 @@ const CharCanary = `'"\` + "`" + `<>{}[]$;=/*!?#%& ()`
 
 // charEncodings maps a character to the encodings servers commonly emit
 // for it. If the raw char is absent but an encoding is present, the char
-// was encoded — and WHICH encoding names the framework's behavior.
+// was encoded - and WHICH encoding names the framework's behavior.
 var charEncodings = map[byte][]string{
 	'\'': {"%27", "&#39;", "&#x27;", "\\'", "&apos;"},
 	'"':  {"%22", "&quot;", "\\\"", "&#34;"},
@@ -66,7 +66,7 @@ func charCounts(region string) map[byte]int {
 // CharSurvivalDiff compares the reflection region of a marker-only probe
 // (baseline) against a canary probe carrying the alphabet: only characters
 // the canary INTRODUCED (more occurrences than the baseline region had)
-// count as survived/encoded — the page's own markup existed in both
+// count as survived/encoded - the page's own markup existed in both
 // regions and is excluded. Char-level, because a surviving char often
 // rides inside a larger token (ok()).
 func CharSurvivalDiff(baselineBody, canaryBody, alphabet, marker string) (survived, stripped string, encoded map[byte]string) {
@@ -101,7 +101,7 @@ func CharSurvivalDiff(baselineBody, canaryBody, alphabet, marker string) (surviv
 		}
 	}
 	// encoding residue: ';', '#', '&' introduced by the encoding strings
-	// themselves (e.g. &#39;) are byproducts, not survived characters —
+	// themselves (e.g. &#39;) are byproducts, not survived characters -
 	// drop any survived char fully explained by the matched encodings
 	residue := ""
 	for _, enc := range encoded {

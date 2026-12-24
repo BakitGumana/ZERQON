@@ -3,7 +3,7 @@ package agent
 // Spec import (v3 C11): OpenAPI / Postman / HAR → frontier candidates.
 // Parsing is tolerant (a spec that half-parses still seeds what it can)
 // and CREDENTIAL-SAFE: cookie/authorization headers are stripped from
-// candidates and reported as auth hints — plaintext secrets only ever
+// candidates and reported as auth hints - plaintext secrets only ever
 // reach the workspace's write-only headers store when the operator opts
 // in. Relative paths are joined onto the agent's target.
 
@@ -25,7 +25,7 @@ var credHeaders = map[string]bool{
 }
 
 // ParsedSpec is the outcome of one import: frontier candidates (URLs may
-// be relative — the caller joins them onto the target) plus the auth
+// be relative - the caller joins them onto the target) plus the auth
 // header NAMES the spec carried (hints for the session panel).
 type ParsedSpec struct {
 	Candidates []Candidate
@@ -61,7 +61,7 @@ func seedCandidate(method, rawURL, reason string, headers map[string]string, bas
 	if base != "" && strings.HasPrefix(u, "/") {
 		u = strings.TrimRight(base, "/") + u
 	}
-	// relative paths (no base in the spec) pass through — the agent joins
+	// relative paths (no base in the spec) pass through - the agent joins
 	// them onto its own target at seed time
 	if _, err := url.Parse(u); err != nil {
 		return
@@ -268,7 +268,7 @@ func TemplateCandidates(tmpls []storage.RequestTemplate) []Candidate {
 const maxTemplateMutations = 8
 
 // templateMutations builds one variant per query parameter, mutating a
-// single value at a time (all other params untouched) — the conservative
+// single value at a time (all other params untouched) - the conservative
 // shape the plan calls for. Keys are sorted so runs are deterministic.
 func templateMutations(base Candidate, name string) []Candidate {
 	u, err := url.Parse(base.URL)

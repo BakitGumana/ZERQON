@@ -74,7 +74,7 @@ func newRun(st *storage.Store, target, workspaceID string, opts Options, ss *Scr
 	if err != nil {
 		return nil, fmt.Errorf("http client: %w", err)
 	}
-	// the anonymous twin: identical transport, never authenticated — the
+	// the anonymous twin: identical transport, never authenticated - the
 	// Stage C walk uses it to record the unauthenticated view, then the
 	// authed client re-walks gated paths for the permission map.
 	cs.AuthCookie = ""
@@ -148,7 +148,7 @@ func RunOnce(ctx context.Context, st *storage.Store, target, workspaceID, scanID
 }
 
 // run executes the stages and finalizes the record. All stage
-// helpers are sequential — the scrape is deliberately serialized.
+// helpers are sequential - the scrape is deliberately serialized.
 func (r *Run) run() {
 	scripts, manifests := r.stageCrawl()
 	// A wall is terminal: mining bundles/APIs from a challenge page is how
@@ -265,7 +265,7 @@ var (
 //
 // Two rounds: round one exhausts the link graph (target + robots/sitemap
 // seeds), then a bounded dictionary pass probes common paths nothing
-// links to, and round two crawls whatever it uncovered — the discovered
+// links to, and round two crawls whatever it uncovered - the discovered
 // pages go through the exact same classify/digest/link-follow flow.
 func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 	r.setStage("crawl")
@@ -288,7 +288,7 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 		queue = append(queue, u)
 	}
 
-	// the target itself is the first URL dequeued — an unreachable target
+	// the target itself is the first URL dequeued - an unreachable target
 	// must fail the run, not be masked behind seed requests. (The seen map
 	// starts EMPTY: pre-marking the target here is how it silently never
 	// got crawled.)
@@ -411,7 +411,7 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 			}
 			// GET-form expansion (C7): a form with method=GET is a
 			// discovered parameterized endpoint the crawl would miss.
-			// Login pages count too — their GET forms are surface, and
+			// Login pages count too - their GET forms are surface, and
 			// credential fields are never filled.
 			if page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin {
 				r.expandGETForms(u, page, seen, enqueue)
@@ -420,7 +420,7 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 			// fetched. WAF-empty pages yield links too (C7): a challenge
 			// page that 200s with the real navigation is a dead end no more.
 			// Enqueue through the same scope policy as the seeds: same
-			// host, target's scheme, fragment stripped — a "#!" anchor
+			// host, target's scheme, fragment stripped - a "#!" anchor
 			// (bootstrap pattern) is the page itself, not a second fetch.
 			if page.Kind == kindContent || page.Kind == kindShell || page.Kind == kindLogin || page.Kind == kindWAFEmpty {
 				for _, l := range page.Links {
@@ -449,16 +449,16 @@ func (r *Run) stageCrawl() (scripts []string, manifests []string) {
 var disallowRe = regexp.MustCompile(`(?im)^\s*Disallow:\s*(\S+)`)
 
 // probeDictionary GETs the multi-stack dictionary plus robots.txt Disallow
-// paths — the discovery pass for surfaces that are public but linked from
+// paths - the discovery pass for surfaces that are public but linked from
 // nowhere. v3 C1: probe order robots extras → DETECTED stacks (the
 // sniffer's verdict from the crawl) → general dirs → config paths → the
 // remaining stacks' lists; every candidate is tried at root AND under the
 // target's own subpath (/app/ target → /app/admin/ AND /admin/); candidates
-// dedupe by request key (core.RequestKey — the same format the agent
+// dedupe by request key (core.RequestKey - the same format the agent
 // frontier uses) so no source double-spends the budget. Probes are plain
 // GETs under the same rate/timeout/scope as the crawl; ONLY live responses
 // are enqueued for the normal crawl (classify, digest, link-follow).
-// Misses (404s, transport errors) leave no trace in the dump — the probe
+// Misses (404s, transport errors) leave no trace in the dump - the probe
 // itself was the request.
 func (r *Run) probeDictionary(base *url.URL, extras []string, seen map[string]bool, enqueue func(*url.URL)) {
 	r.setStage("dictionary")
@@ -492,7 +492,7 @@ func (r *Run) probeDictionary(base *url.URL, extras []string, seen map[string]bo
 				continue // already crawled (or the target itself): deduped, no spend
 			}
 			probed++
-			// NOTE: seen is only read here — enqueue owns the marking, and it
+			// NOTE: seen is only read here - enqueue owns the marking, and it
 			// dedupes against the same map
 			r.setCurrent(u.String())
 			resp, err := r.client.Get(r.ctx, u.String(), r.baseHeaders())
@@ -514,7 +514,7 @@ func (r *Run) probeDictionary(base *url.URL, extras []string, seen map[string]bo
 }
 
 // seedFromRobots harvests Sitemap: lines from robots.txt and pulls their
-// <loc> entries directly (sitemaps are URL sources, not crawl targets —
+// <loc> entries directly (sitemaps are URL sources, not crawl targets -
 // letting them into the queue stored them as waf-empty pages). Disallow
 // paths come back as advisory candidates for the dictionary pass: the
 // operator's own blocklist is the oldest hidden-path map there is.
@@ -586,7 +586,7 @@ func (r *Run) fetchManifests(manifests []string) {
 }
 
 // savePage persists digest (+ optional gzip HTML); storage failures never
-// kill the run — they are recorded and the crawl continues.
+// kill the run - they are recorded and the crawl continues.
 func (r *Run) savePage(p *Page, htmlGz []byte) {
 	digest, err := json.Marshal(p)
 	if err != nil {
@@ -597,7 +597,7 @@ func (r *Run) savePage(p *Page, htmlGz []byte) {
 
 // ---- helpers --------------------------------------------------------------
 
-// prefixKey is the first path segment — the per-prefix cap key that stops
+// prefixKey is the first path segment - the per-prefix cap key that stops
 // calendar/search-style URL explosions from eating the page budget.
 func prefixKey(u *url.URL) string {
 	p := u.Path
@@ -618,7 +618,7 @@ var pageParamRe = regexp.MustCompile(`^(page|p|pg|offset|start|from|pagina|page_
 // walkPagination enqueues the next page of a paginated listing (C7): a
 // content page carrying ?page=N&… walks to N+1, bounded by the run-level
 // pagination budget (1/4 of the page budget) with duplicate-content early
-// stop — a page whose text hash equals its predecessor's ends the chain.
+// stop - a page whose text hash equals its predecessor's ends the chain.
 func (r *Run) walkPagination(u *url.URL, page *Page, seen map[string]bool, enqueue func(*url.URL)) {
 	q := u.Query()
 	for _, k := range sortedQueryKeys(q) {
@@ -664,7 +664,7 @@ func (r *Run) walkPagination(u *url.URL, page *Page, seen map[string]bool, enque
 
 // expandGETForms enqueues the parameterized endpoints GET forms reveal
 // (C7): action URL + one benign dummy value per field. Password fields
-// are never filled — the expansion discovers surface, not credentials.
+// are never filled - the expansion discovers surface, not credentials.
 func (r *Run) expandGETForms(u *url.URL, page *Page, seen map[string]bool, enqueue func(*url.URL)) {
 	for _, f := range page.Forms {
 		if !strings.EqualFold(strings.TrimSpace(f.Method), "get") {

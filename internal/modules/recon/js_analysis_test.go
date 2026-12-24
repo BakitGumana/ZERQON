@@ -1,11 +1,11 @@
 package recon
 
 // JS bundle selection regression: JSList() comes from a Go map, so its
-// iteration order is RANDOMIZED per call — truncating that list made every
+// iteration order is RANDOMIZED per call - truncating that list made every
 // run analyze a different random sample of the site's bundles: the same
 // scan found an exposed API key once and then "lost" it on the re-run
 // (seen live on 8338logistics.delivery: analyst run #1 reported the
-// hardcoded Google key, analyst run #2 — same target, same cookie — did
+// hardcoded Google key, analyst run #2 - same target, same cookie - did
 // not). prioritizeJS must be deterministic, deduped, and put app code
 // before vendor plumbing.
 

@@ -112,7 +112,7 @@ func deriveEntities(pattern func(entity string) string, entities []string) []str
 }
 
 func init() {
-	// base44: /api/apps/{id}/entities/{E} — the reference adapter. Mount
+	// base44: /api/apps/{id}/entities/{E} - the reference adapter. Mount
 	// decision: an /api/apps/ literal in the bundle OR a head prefix
 	// starting /api/ proves the API mount; /apps/{id}/... without it is
 	// the SPA router's HTML fallback (200 + index.html).

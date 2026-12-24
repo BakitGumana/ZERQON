@@ -124,7 +124,7 @@ func (p *PGAutor) Ensure(ctx context.Context) error {
 func (p *PGAutor) startDesktop(ctx context.Context) error {
 	path, ok := dockerDesktopPath()
 	if !ok {
-		return fmt.Errorf("%w — start Docker manually, or set ZERQON_DB=sqlite", ErrDesktopMissing)
+		return fmt.Errorf("%w - start Docker manually, or set ZERQON_DB=sqlite", ErrDesktopMissing)
 	}
 	if runtime.GOOS == "windows" {
 		_, err := p.Run(ctx, "cmd", "/C", "start", "", path) // start "" = window title placeholder
@@ -177,7 +177,7 @@ func (p *PGAutor) waitEngine(ctx context.Context) error {
 
 // ensureContainer implements step 5. The exact-name filter means the output
 // can only ever be about zerqon-pg. Returns true when the container was
-// created or (re)started — i.e. PostgreSQL needs a readiness wait.
+// created or (re)started - i.e. PostgreSQL needs a readiness wait.
 func (p *PGAutor) ensureContainer(ctx context.Context) (bool, error) {
 	out, err := p.Run(ctx, "docker", "ps", "-a",
 		"--filter", "name=^"+pgContainerName+"$",
@@ -199,7 +199,7 @@ func (p *PGAutor) ensureContainer(ctx context.Context) (bool, error) {
 			pgImage); err != nil {
 			return false, fmt.Errorf("creating %s container: %w\n%s", pgContainerName, err, indent(out))
 		}
-		p.step("created " + pgContainerName + " (first run — data persists in the " + pgVolumeName + " volume)")
+		p.step("created " + pgContainerName + " (first run - data persists in the " + pgVolumeName + " volume)")
 		return true, nil
 	default:
 		// exists → status is "Up …" (running) or "Exited …"/"Created …" (stopped)
@@ -247,7 +247,7 @@ func indent(s string) string {
 // ---- env gates ----
 
 // pgWanted reports whether the configured system of record is PostgreSQL
-// (the default) — sqlite/file or an unknown value never spawns Docker.
+// (the default) - sqlite/file or an unknown value never spawns Docker.
 func pgWanted() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZERQON_DB"))) {
 	case "", "postgres", "postgresql", "pg":
@@ -277,7 +277,7 @@ func pgAutoEnabled() bool {
 var ensurePostgresHook = EnsurePostgres
 
 // EnsurePostgres runs the auto-start flow when enabled. A nil return means
-// "nothing to do or flow succeeded" — the caller retries storage.Open().
+// "nothing to do or flow succeeded" - the caller retries storage.Open().
 func EnsurePostgres(out io.Writer) error {
 	if !pgAutoEnabled() {
 		return nil
@@ -298,11 +298,11 @@ func EnsurePostgresForced(out io.Writer) error {
 // pgFailureScreen prints actionable guidance instead of a raw driver error.
 func pgFailureScreen(out io.Writer, cause error) {
 	_, _ = fmt.Fprintln(out)
-	_, _ = fmt.Fprintln(out, "  PostgreSQL is not reachable — the console could not start.")
+	_, _ = fmt.Fprintln(out, "  PostgreSQL is not reachable - the console could not start.")
 	_, _ = fmt.Fprintf(out, "  Cause: %v\n", cause)
 	_, _ = fmt.Fprintln(out)
 	_, _ = fmt.Fprintln(out, "  Pick one:")
-	_, _ = fmt.Fprintln(out, "   1. Start Docker Desktop and relaunch — the zerqon-pg container")
+	_, _ = fmt.Fprintln(out, "   1. Start Docker Desktop and relaunch - the zerqon-pg container")
 	_, _ = fmt.Fprintln(out, "      will be started for you automatically (this is the default).")
 	_, _ = fmt.Fprintln(out, "   2. Run your own PostgreSQL and point ZERQON_PG_DSN (or the")
 	_, _ = fmt.Fprintln(out, "      ZERQON_PG_* variables) at it.")

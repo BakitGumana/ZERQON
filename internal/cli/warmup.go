@@ -41,13 +41,13 @@ func warmCLITargetSession(ctx context.Context, client *httpclient.Client, settin
 	if vendor == "" {
 		return nil, nil
 	}
-	fmt.Printf("bot mitigation (%s): target is walled for plain HTTP clients — rendering through a browser session\n", vendor)
+	fmt.Printf("bot mitigation (%s): target is walled for plain HTTP clients - rendering through a browser session\n", vendor)
 
 	bs, berr := browserfetch.NewSession()
 	if berr != nil {
 		_ = st.AddReasoning(scanID, "auth", "warmup", "browser fallback unavailable: "+berr.Error(), nil)
 		_ = st.FinishScan(scanID, "failed")
-		return nil, fmt.Errorf("browser fallback unavailable: %w — supply a session cookie (--auth-cookie) and re-run", berr)
+		return nil, fmt.Errorf("browser fallback unavailable: %w - supply a session cookie (--auth-cookie) and re-run", berr)
 	}
 	solvedOnce := false
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -70,10 +70,10 @@ func warmCLITargetSession(ctx context.Context, client *httpclient.Client, settin
 		msg := "browser could not solve the wall after 3 renders"
 		_ = st.AddReasoning(scanID, "auth", "warmup", msg, nil)
 		_ = st.FinishScan(scanID, "failed")
-		return nil, fmt.Errorf("%s — the scan would only see the checkpoint, not the app; supply a session cookie (--auth-cookie) and re-run", msg)
+		return nil, fmt.Errorf("%s - the scan would only see the checkpoint, not the app; supply a session cookie (--auth-cookie) and re-run", msg)
 	}
 	_ = st.AddReasoning(scanID, "auth", "warmup",
-		fmt.Sprintf("browser session solved the %s challenge — engine fetches render through it", vendor), nil)
-	fmt.Printf("browser session solved the %s challenge — engine fetches render through it\n", vendor)
+		fmt.Sprintf("browser session solved the %s challenge - engine fetches render through it", vendor), nil)
+	fmt.Printf("browser session solved the %s challenge - engine fetches render through it\n", vendor)
 	return bs, nil
 }

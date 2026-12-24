@@ -22,7 +22,7 @@ import (
 )
 
 // scriptedOllama is a fake model server whose /api/chat replies pop
-// sequentially (unlike fakeOllama's fixed reply) — after the script runs
+// sequentially (unlike fakeOllama's fixed reply) - after the script runs
 // dry it repeats the last reply.
 func scriptedOllama(t *testing.T, replies []string) *httptest.Server {
 	t.Helper()

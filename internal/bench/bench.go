@@ -230,7 +230,7 @@ func RunCase(ctx context.Context, c Case, recallMode bool, timeout time.Duration
 		rep.Precision = float64(len(findings)-len(rep.FPFindings)) / float64(len(findings))
 	}
 	// Negatives: a hit is a finding whose probe URL lands on the negative
-	// path — the hard FP signal (a verifier that "kept silent" scores 0).
+	// path - the hard FP signal (a verifier that "kept silent" scores 0).
 	for _, p := range c.Planted {
 		if !p.Negative || p.Path == "" {
 			continue

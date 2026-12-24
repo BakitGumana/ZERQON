@@ -1,6 +1,6 @@
 // Package scraper implements the standalone website scraper: a read-only,
-// same-host crawler that dumps everything a target exposes — page digests,
-// raw HTML, JS-bundle intelligence, and the same-host API surface — into a
+// same-host crawler that dumps everything a target exposes - page digests,
+// raw HTML, JS-bundle intelligence, and the same-host API surface - into a
 // browsable, exportable archive.
 //
 // Contract (docs/scraper-plan.md):
@@ -40,7 +40,7 @@ import (
 // Options are the operator-tunable limits for one scrape. Zero values
 // normalize to the plan's defaults. Harvest is a pointer so the API can
 // distinguish "unset" (default ON) from an explicit opt-out.
-// CollectionSpec enumerates one item list and captures per-item views —
+// CollectionSpec enumerates one item list and captures per-item views -
 // the pattern behind list pages like an exam databank: a <select> holds
 // the items, and each view template (with {id}/{label} substituted)
 // becomes one fetched, classified, harvested page.
@@ -139,7 +139,7 @@ const (
 	maxAPIPaths     = 25 // one GET per candidate path
 	maxParamsPerPth = 4  // param variants per responding path
 	maxParamProbes  = 40 // total param GETs
-	// Stage A dictionary (v3 C1): one GET per common path — hidden-but-
+	// Stage A dictionary (v3 C1): one GET per common path - hidden-but-
 	// public pages (an admin panel, a backup dir, a debug script) are
 	// linked from nowhere, so no crawl or sitemap can find them. Budget is
 	// an operator option (Options.DictProbes): multi-stack lists + subpath
@@ -166,7 +166,7 @@ const (
 )
 
 // stackSniffer collects light stack fingerprints from every crawled
-// response — headers, body markers, link suffixes — so the dictionary pass
+// response - headers, body markers, link suffixes - so the dictionary pass
 // can lead with the DETECTED stack instead of burning its budget on a
 // flat, PHP-weighted list (v3 C1: a Node target used to score zero hits).
 // It is deliberately cheap: substring checks only, no parsing.
@@ -228,7 +228,7 @@ func (s *stackSniffer) observe(h http.Header, body []byte, links []Link) {
 }
 
 // detected returns stacks with at least one hit, most hits first, name as
-// the deterministic tiebreak — the dictionary pass probes matched lists in
+// the deterministic tiebreak - the dictionary pass probes matched lists in
 // exactly this order.
 func (s *stackSniffer) detected() []string {
 	s.mu.Lock()
@@ -277,7 +277,7 @@ type Status struct {
 }
 
 // PrefixCoverage is one top-level path prefix's discovery ratio (C7):
-// fetched vs known — the coverage bars the console render.
+// fetched vs known - the coverage bars the console render.
 type PrefixCoverage struct {
 	Fetched int `json:"fetched"`
 	Known   int `json:"known"`
@@ -285,7 +285,7 @@ type PrefixCoverage struct {
 
 // ErrScrapeRunning is returned by Start when a scrape is already active;
 // the web layer maps it to 409.
-var ErrScrapeRunning = errors.New("a scrape is already running — stop it first")
+var ErrScrapeRunning = errors.New("a scrape is already running - stop it first")
 
 // Manager is the console's single active scrape. It persists incrementally
 // through the Store so a stop or crash keeps partial results.
@@ -347,12 +347,12 @@ func (m *Manager) Stop() Status {
 type Run struct {
 	id              string
 	target          string // normalized base URL
-	host            string // lowercase hostname — the same-host boundary
+	host            string // lowercase hostname - the same-host boundary
 	wsID            string
 	opts            Options
 	store           *storage.Store
 	client          *httpclient.Client         // carries the operator's session (cookie), if any
-	anonClient      *httpclient.Client         // never carries the session — the anonymous walk
+	anonClient      *httpclient.Client         // never carries the session - the anonymous walk
 	authCookie      string                     // present? drives the permission-map re-walk
 	bearer          string                     // optional Authorization: Bearer value (memory-only)
 	headers         map[string]string          // extra operator session headers (memory-only)

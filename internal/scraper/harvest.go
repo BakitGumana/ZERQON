@@ -6,8 +6,8 @@ package scraper
 //   - table-row  every HTML table row as a structured record (a databank
 //                is mostly tables; the digest used to skip them)
 //   - contact    the digest's emails/phones/socials, aggregated site-wide
-//   - file       documents the site exposes — directory-listing entries
-//                with size/date, plus doc-extension links — cataloged,
+//   - file       documents the site exposes - directory-listing entries
+//                with size/date, plus doc-extension links - cataloged,
 //                not downloaded (downloads are a separate opt-in stage)
 //   - kv         label:value leakage in text and comments (internal
 //                hosts, versions, filesystem paths, db names)
@@ -69,7 +69,7 @@ type HField struct {
 }
 
 // docExts are the extensions worth cataloging as documents. Assets
-// outside this set (images, fonts) stay digest-only — the dump already
+// outside this set (images, fonts) stay digest-only - the dump already
 // records them as links.
 var docExts = map[string]bool{
 	".pdf": true, ".doc": true, ".docx": true, ".xls": true, ".xlsx": true,
@@ -90,7 +90,7 @@ var (
 	listingSizeRe = regexp.MustCompile(`>\s*(\d+(?:\.\d+)?)\s*([KMG]?)B?\s*<`)
 )
 
-// harvest counters live on the Run (mu-guarded) — caps are per run.
+// harvest counters live on the Run (mu-guarded) - caps are per run.
 type harvestCounters struct {
 	rows    int
 	records int
@@ -198,7 +198,7 @@ func (r *Run) harvestPage(u string, page *Page, body []byte, hc *harvestCounters
 		}
 	}
 
-	// 4. select options as list items — on databanks and old PHP apps a
+	// 4. select options as list items - on databanks and old PHP apps a
 	// dropdown IS the item list (printexam.php's examid holds ~1900 exams)
 	for _, s := range page.Selects {
 		if len(s.Options) == 0 {
@@ -316,7 +316,7 @@ func stripTags(s string) string {
 // ---- opt-in document downloads -------------------------------------------
 
 // mineableExts are the document types the metadata miners understand.
-// Downloads exist FOR the mining — a PNG or a 19MB PSD yields nothing,
+// Downloads exist FOR the mining - a PNG or a 19MB PSD yields nothing,
 // so the download stage skips everything else (they stay cataloged).
 var mineableExts = map[string]bool{
 	".pdf": true, ".doc": true, ".docx": true, ".xls": true,
@@ -361,7 +361,7 @@ func (r *Run) stageHarvestDownloads() {
 }
 
 // mineDocument extracts creator/title metadata from a downloaded
-// document: PDF info objects (uncompressed only — honest best-effort)
+// document: PDF info objects (uncompressed only - honest best-effort)
 // and Office core properties (docProps/core.xml inside the zip).
 func mineDocument(body []byte) string {
 	var found []string
@@ -425,7 +425,7 @@ type HarvestReport struct {
 }
 
 // BuildHarvestReport loads and groups a scrape's harvest items. Full
-// values — the caller redacts for exports.
+// values - the caller redacts for exports.
 func BuildHarvestReport(st *storage.Store, scrapeID string) (*HarvestReport, error) {
 	items, err := st.ListScrapeItems(scrapeID, "harvest")
 	if err != nil {

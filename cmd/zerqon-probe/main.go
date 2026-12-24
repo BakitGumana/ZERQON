@@ -1,4 +1,4 @@
-// zerqon-probe: dev utility — evaluates layout geometry in the live console
+// zerqon-probe: dev utility - evaluates layout geometry in the live console
 // for layout audits. Usage: go run ./cmd/zerqon-probe <baseURL-with-token> [exprJS|@file] [viewportWidth]
 package main
 

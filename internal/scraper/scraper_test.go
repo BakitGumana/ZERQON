@@ -56,7 +56,7 @@ func TestClassifyLoginByForm(t *testing.T) {
 }
 
 func TestClassifyLoginByIDOnlyFields(t *testing.T) {
-	// JS-driven logins key off element ids, not names — a password input
+	// JS-driven logins key off element ids, not names - a password input
 	// with only an id is still a credential gate and must classify login
 	// (real case: databank.uphsl.edu.ph reads getElementById("password")).
 	body := []byte(`<html><head><title>Test Databank Entry</title>
@@ -82,7 +82,7 @@ func TestClassifyLoginByIDOnlyFields(t *testing.T) {
 func TestClassifyWAFEmpty200(t *testing.T) {
 	// a 200 with a tiny body, no links, no images: a WAF page, not an
 	// "empty site" (methodology Step 2: label honestly). The body must not
-	// carry a challenge phrase — that is kindChallenge, not waf-empty.
+	// carry a challenge phrase - that is kindChallenge, not waf-empty.
 	body := []byte("<html><body>nothing here</body></html>")
 	p := extractPage(body, mustURL("http://x.test/"))
 	kind := classifyPage(200, "text/html", body, p)
@@ -293,7 +293,7 @@ func TestTemplateResolution(t *testing.T) {
 }
 
 func TestBase44GrammarWithoutAPIPrefix(t *testing.T) {
-	// base44 apps mount /apps/{id}/entities directly on the app origin —
+	// base44 apps mount /apps/{id}/entities directly on the app origin -
 	// the /api/apps/ shape is one variant, not the only one
 	paths := []string{"/apps/${t}/entities/User/me", "/apps/${t}/auth/login"}
 	if fp := detectFingerprint(nil, paths); fp != "base44" {
@@ -528,13 +528,13 @@ func TestMineDocument(t *testing.T) {
 }
 
 func TestExtractPageSelectOptions(t *testing.T) {
-	// a BARE select (no <form>) — the printexam.php pattern: options are
+	// a BARE select (no <form>) - the printexam.php pattern: options are
 	// text-as-value and must land in page.Selects for the collection stage
 	body := []byte(`<html><body>
 		<select name="examid" id="examid">
 			<option value="">Choose…</option>
-			<option>AMT 2121 — Aviation Math</option>
-			<option value="77">CS 101 — Intro</option>
+			<option>AMT 2121 - Aviation Math</option>
+			<option value="77">CS 101 - Intro</option>
 		</select></body></html>`)
 	p := extractPage(body, mustURL("http://x.test/printexam.php"))
 	var sel *Field
@@ -552,12 +552,12 @@ func TestExtractPageSelectOptions(t *testing.T) {
 	if sel.Options[0].Value != "" {
 		t.Errorf("explicit empty value (placeholder) must stay empty: %+v", sel.Options[0])
 	}
-	// text-as-value: no value attribute means the label IS the value —
+	// text-as-value: no value attribute means the label IS the value -
 	// the site's own JS navigates with option.text when value is absent
-	if sel.Options[1].Value != "AMT 2121 — Aviation Math" {
+	if sel.Options[1].Value != "AMT 2121 - Aviation Math" {
 		t.Errorf("text-as-value: %+v", sel.Options[1])
 	}
-	if sel.Options[2].Value != "77" || sel.Options[2].Label != "CS 101 — Intro" {
+	if sel.Options[2].Value != "77" || sel.Options[2].Label != "CS 101 - Intro" {
 		t.Errorf("value+label pair: %+v", sel.Options[2])
 	}
 }
@@ -580,7 +580,7 @@ func TestResolveCollectionURL(t *testing.T) {
 
 func TestWriteProbePlanIsAPlan(t *testing.T) {
 	// the Step-10 resolution: the plan exists, but the struct carries only
-	// instructions — there is no execution path in the scraper package.
+	// instructions - there is no execution path in the scraper package.
 	ap := &APIPath{Path: "/api/apps/x/entities/Event", Anon: stData, Schema: &Schema{IsSample: true}}
 	attachProbePlan(ap, "base44")
 	if ap.ProbePlan == nil {

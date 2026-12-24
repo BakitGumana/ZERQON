@@ -10,7 +10,7 @@ import (
 // in the UI, masked in exports". The console's page/drawer endpoints serve
 // digests untouched; every export path runs the functions below first.
 //
-// Contexts and comments are scrubbed TOO — a masked value next to its
+// Contexts and comments are scrubbed TOO - a masked value next to its
 // unmasked self inside the provenance window is a leak, not redaction.
 
 // MaskEmail keeps the domain (operationally useful) and masks the local
@@ -48,7 +48,7 @@ func MaskPhone(v string) string {
 }
 
 // MaskSecret keeps a short fingerprint: the first 4 chars plus a sha256
-// prefix — enough to recognize the same key across runs, useless to reuse.
+// prefix - enough to recognize the same key across runs, useless to reuse.
 func MaskSecret(v string) string {
 	if len(v) <= 4 {
 		return "***"
@@ -82,7 +82,7 @@ func RedactPage(p *Page) {
 }
 
 // RedactBundle masks secret values in a bundle record (in place) and
-// scrubs the raw secrets out of every context window in the record —
+// scrubs the raw secrets out of every context window in the record -
 // including literals that merely happen to sit near the key.
 func RedactBundle(b *Bundle) {
 	raws := make([]string, 0, len(b.Secrets))

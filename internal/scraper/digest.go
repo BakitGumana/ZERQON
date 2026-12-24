@@ -2,7 +2,7 @@ package scraper
 
 // Exported single-page fetch (phase 6a-2): the AI crawl agent picks which
 // URL to fetch next; this is how that fetch becomes a first-class scrape
-// page — the same extract/classify pipeline Stage A uses, one URL at a time.
+// page - the same extract/classify pipeline Stage A uses, one URL at a time.
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 )
 
 // FetchDigest fetches one URL through the given client and returns its
-// standard digest (no HTML stored here — the caller decides).
+// standard digest (no HTML stored here - the caller decides).
 func FetchDigest(ctx context.Context, client *httpclient.Client, rawURL string, headers ...map[string]string) (*Page, error) {
 	var hdrs map[string]string
 	if len(headers) > 0 {

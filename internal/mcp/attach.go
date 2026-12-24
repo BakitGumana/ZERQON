@@ -1,6 +1,6 @@
 package mcp
 
-// Config + registry attachment (roadmap phase 6): a JSON list of servers —
+// Config + registry attachment (roadmap phase 6): a JSON list of servers -
 // stdio commands or http endpoints, each with an optional allowlist of
 // tools. Attachment namespaced every remote tool as <server>_<tool> so the
 // catalog stays readable and collisions impossible, and grades each

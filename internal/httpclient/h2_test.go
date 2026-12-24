@@ -2,7 +2,7 @@ package httpclient
 
 // HTTP/2 negotiation regression test: the transport's custom dial OFFERS h2
 // in ALPN, but a custom DialTLSContext silently disables Go's automatic
-// HTTP/2 — without ForceAttemptHTTP2 a server that picks h2 answers with
+// HTTP/2 - without ForceAttemptHTTP2 a server that picks h2 answers with
 // binary HTTP/2 frames the HTTP/1.1 loop reads as "malformed HTTP response
 // \x00\x00\x12\x04..." (seen live against a base44-hosted SPA).
 
@@ -60,7 +60,7 @@ func TestH2ALPNNegotiation(t *testing.T) {
 		return &http.Client{Transport: tr, Timeout: 15 * time.Second}
 	}
 
-	// the fixed configuration: h2 offered AND supported — the negotiated
+	// the fixed configuration: h2 offered AND supported - the negotiated
 	// protocol must actually be HTTP/2
 	resp, err := mk(true).Get(srv.URL)
 	if err != nil {
@@ -76,7 +76,7 @@ func TestH2ALPNNegotiation(t *testing.T) {
 		t.Errorf("body %q", string(body[:n]))
 	}
 
-	// the pre-fix configuration: h2 offered but transport HTTP/1.1-only —
+	// the pre-fix configuration: h2 offered but transport HTTP/1.1-only -
 	// must fail (this is the malformed-HTTP-response bug; if this ever
 	// succeeds, the test server stopped preferring h2 and the guard is void)
 	_, err = mk(false).Get(srv.URL)

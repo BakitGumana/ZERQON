@@ -191,7 +191,7 @@ func TestSOCKS5TunnelCapturesThroughRecorder(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("connect reply code=%d err=%v", code, err)
 	}
-	// Through the tunnel: the recorder speaks TLS to the CLIENT — for a
+	// Through the tunnel: the recorder speaks TLS to the CLIENT - for a
 	// plain-HTTP origin the client must speak HTTP inside the tunnel, but
 	// the recorder's CONNECT path always wraps TLS. So this client does a
 	// TLS handshake with the recorder's leaf for the origin host.

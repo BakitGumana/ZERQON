@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// ModuleCoverage records what one registry module did in a scan — the
+// ModuleCoverage records what one registry module did in a scan - the
 // auditor mission's completeness picture (Session 8).
 type ModuleCoverage struct {
 	Name    string `json:"name"`
@@ -69,7 +69,7 @@ type ReasonStore interface {
 }
 
 // Phased is optionally implemented by modules that must run in a specific
-// order relative to others. Phase 0 = discovery (crawl, DNS, tech) — these
+// order relative to others. Phase 0 = discovery (crawl, DNS, tech) - these
 // feed Shared data that phase-1 modules (the probing checks) consume. Any
 // module that does not implement Phased runs in phase 1.
 type Phased interface {
@@ -111,7 +111,7 @@ type AssetSink interface {
 
 // BrowserRenderer fetches a URL through a real browser. Bot-mitigation walls
 // (Vercel, Cloudflare) bind their clearance to the answering client's TLS
-// fingerprint — a solved cookie does not unblock the scan's HTTP client — so
+// fingerprint - a solved cookie does not unblock the scan's HTTP client - so
 // on a walled host the ONLY way a module sees the app is a real render.
 // Modules never call it directly: FetchScoped falls back to it when a
 // response is a checkpoint. Nil keeps the scan HTTP-only.
@@ -270,7 +270,7 @@ func (mc *ModuleContext) NextPathVariant(rawURL string) string {
 // When the answer is a bot-mitigation checkpoint and a browser is wired, the
 // page is rendered instead: the wall's clearance is bound to the answering
 // client's TLS fingerprint, so cookies cannot carry the scan's HTTP stack
-// through — only a real render can. Same-host URLs only: the renderer must
+// through - only a real render can. Same-host URLs only: the renderer must
 // never be pointed at third-party hosts the challenge page links to.
 func (mc *ModuleContext) FetchScoped(ctx context.Context, url string) (*Probe, error) {
 	if !mc.Scope.InScope(url) {
@@ -501,8 +501,8 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	shared.OOB = e.OOB
 
 	// Analyst → Pentester handoff (Session 7): a child run INHERITS the
-	// parent's persisted target model — noise profile, filter profiles,
-	// parameter semantics — and skips re-profiling entirely, so its
+	// parent's persisted target model - noise profile, filter profiles,
+	// parameter semantics - and skips re-profiling entirely, so its
 	// probes start calibrated from the first request. The focus manifest
 	// (the findings this run was sent to exploit) is published so the
 	// live stream shows the run's orders.
@@ -538,7 +538,7 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	if lim < 1 {
 		lim = 1
 	}
-	// Two-phase execution: discovery modules (phase 0 — crawl, DNS, tech)
+	// Two-phase execution: discovery modules (phase 0 - crawl, DNS, tech)
 	// complete BEFORE probing modules (phase 1) start, so Shared carries the
 	// discovered URLs/params/forms/JS the probing modules need.
 	var wave0, wave1 []Module
@@ -621,7 +621,7 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	// brain classifies discovered parameters (free), profiles target noise
 	// (~5 requests), and records the auth picture. Attack modules read the
 	// model instead of guessing; the console renders it in the Target tab.
-	// Handoff runs skip this — they inherited the parent's model above.
+	// Handoff runs skip this - they inherited the parent's model above.
 	if e.Brain != nil && ctx.Err() == nil && !handoffInherited {
 		e.buildTargetModel(ctx, settings, scope, shared, id)
 	}
@@ -629,7 +629,7 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	runWave(wave1)
 
 	// wave1 modules add intel, filter profiles and parameters after the
-	// model was first saved between the waves — re-save so the persisted
+	// model was first saved between the waves - re-save so the persisted
 	// profile reflects the FULL scan, not just the between-waves snapshot.
 	if e.ProfileStore != nil && shared.Brain() != nil {
 		if err := e.ProfileStore.SaveProfile(id, shared.Brain()); err != nil {
@@ -640,7 +640,7 @@ func (e *Engine) Run(ctx context.Context, settings *ScanSettings) (*ScanResult, 
 	result.Requests = shared.TotalRequests()
 
 	// Module coverage (Session 8): what every registry module did in this
-	// scan — ran, errored, or skipped WITH its reason. This is the
+	// scan - ran, errored, or skipped WITH its reason. This is the
 	// auditor mission's completeness picture and it goes into the scan
 	// metadata for the report's coverage section.
 	if len(e.Registry) > 0 {

@@ -61,7 +61,7 @@ func TestOffBackendRequiresEnvAndWarns(t *testing.T) {
 	}
 }
 
-// TestSelfTestFailsTheOffBackend: the loud backend cannot pass isolation —
+// TestSelfTestFailsTheOffBackend: the loud backend cannot pass isolation -
 // host env sealing holds only because execHost replaces the environment, but
 // path confinement (host fs visible) must fail.
 func TestSelfTestFailsTheOffBackend(t *testing.T) {

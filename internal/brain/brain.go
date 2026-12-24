@@ -44,7 +44,7 @@ func (Profiler) Profile(ctx context.Context, mc *core.ModuleContext, auth core.A
 
 // classifyDiscovered classifies every parameter the crawler found (query
 // and form) into semantic roles. Where the crawl harvested a sample VALUE
-// (link params carry their values), classification uses the shape too —
+// (link params carry their values), classification uses the shape too -
 // id=42 and token=<64-hex> with the same name classify very differently.
 func classifyDiscovered(mc *core.ModuleContext, t *core.TargetModel) {
 	n := 0

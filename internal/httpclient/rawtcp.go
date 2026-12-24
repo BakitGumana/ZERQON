@@ -1,7 +1,7 @@
 package httpclient
 
 // RawTCP transport (v4 G3, plan V4-23; register H-81): request smuggling
-// needs byte-level control of the wire — the stdlib client refuses ambiguous
+// needs byte-level control of the wire - the stdlib client refuses ambiguous
 // framing BY DESIGN (that is what makes it safe). This transport is a
 // deliberate, bounded exception: it speaks exactly ONE raw request per
 // connection ( smuggling detection needs the *server's* interpretation of
@@ -10,7 +10,7 @@ package httpclient
 //
 // Capabilities: arbitrary header sets (including duplicates the stdlib
 // would merge), custom bodies with explicit lengths, ports, and both
-// plaintext and TLS (skipping verification — the probe's own traffic).
+// plaintext and TLS (skipping verification - the probe's own traffic).
 // The client gains the capability; the smuggling MODULE stays a normal
 // verify()-gated producer.
 
@@ -161,7 +161,7 @@ func headEndIndex(b []byte) int {
 
 // readTwoResponses accumulates wire bytes, splitting response A from B by
 // A's ACTUAL length: its head-end plus its declared Content-Length (the
-// correct framing — a bare second boundary would mis-split when A's body
+// correct framing - a bare second boundary would mis-split when A's body
 // itself contains "\r\n\r\n"). A B that never completes normalizes to nil -
 // the timeout signature the smuggling module reads.
 func readTwoResponses(conn net.Conn, timeout time.Duration) ([]byte, []byte, error) {

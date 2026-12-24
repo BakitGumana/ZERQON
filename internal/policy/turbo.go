@@ -8,7 +8,7 @@ package policy
 // LONGER OVERRIDES OPERATOR DENY RULES. The original override treated the
 // switch as blanket consent; in practice an operator deny rule written for
 // one phase must not silently stop applying because a convenience toggle
-// is on — the audit trail recorded the override, but the blast radius was
+// is on - the audit trail recorded the override, but the blast radius was
 // already delivered by then. Deny refuses under turbo, exactly as it does
 // without it. What turbo also cannot touch:
 //   - the code-owned denylist (Match.FromDenylist) - always denies;

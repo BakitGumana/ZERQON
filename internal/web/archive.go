@@ -1,7 +1,7 @@
 package web
 
 // The archive routes (governance F): download one task's engagement
-// archive, upload one back. PostgreSQL only — the engine schema is the
+// archive, upload one back. PostgreSQL only - the engine schema is the
 // archive's source of truth.
 
 import (

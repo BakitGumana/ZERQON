@@ -1,7 +1,7 @@
 package agent
 
 // Environment-failure classification (A+B): docker's own failures are not
-// results — the model gets an unavailability notice instead of a fake tool
+// results - the model gets an unavailability notice instead of a fake tool
 // output, the call is not marked as ran, and retries are refused without
 // ever entering the repeat guard.
 

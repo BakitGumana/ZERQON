@@ -1,7 +1,7 @@
 package scraper
 
 // Platform-agnostic client-config harvest (reconn A). The first manual step
-// on any stack — hosted SPA or custom — is "find the id/config in the page,
+// on any stack - hosted SPA or custom - is "find the id/config in the page,
 // then use it". This mines config-shaped key/value pairs from every crawled
 // page and every bundle, stores them as scrape items (type "configleak"),
 // feeds discovered origins into the fingerprint detector, and gives the UI
@@ -204,7 +204,7 @@ func (r *Run) configOriginsSnapshot() []string {
 }
 
 // guessFingerprint names the stack from the target host, the mined config
-// origins and the head prefixes — the safety net when the bundle walk came
+// origins and the head prefixes - the safety net when the bundle walk came
 // up empty. A hosted platform's own domain is the strongest tell.
 func (r *Run) guessFingerprint() string {
 	if u := mustURL(r.target); u != nil {

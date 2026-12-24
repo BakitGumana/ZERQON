@@ -72,7 +72,7 @@ func redirectProbe(ctx context.Context, mc *core.ModuleContext, u, name string) 
 		return nil
 	}
 	// differential sanity check the human way: with a BENIGN internal value
-	// the redirect must stay on-site — a server that redirects everywhere
+	// the redirect must stay on-site - a server that redirects everywhere
 	// regardless of input would make the later escape meaningless.
 	sane := false
 	if !mc.CanRequest(ctx) {
@@ -82,7 +82,7 @@ func redirectProbe(ctx context.Context, mc *core.ModuleContext, u, name string) 
 		loc := benign.Headers.Get("Location")
 		sane = loc == "" || !isEscape(loc)
 		if !sane {
-			brain.Reason(mc, "suppressed", fmt.Sprintf("open_redirect: %s %q — benign internal value also escapes (%q); behavior is not input-driven, skipping honestly", u, name, loc))
+			brain.Reason(mc, "suppressed", fmt.Sprintf("open_redirect: %s %q - benign internal value also escapes (%q); behavior is not input-driven, skipping honestly", u, name, loc))
 			return nil
 		}
 	}
@@ -98,12 +98,12 @@ func redirectProbe(ctx context.Context, mc *core.ModuleContext, u, name string) 
 		noteWAF(mc, resp)
 		loc := resp.Headers.Get("Location")
 		if isEscape(loc) {
-			brain.Reason(mc, "conclusion", fmt.Sprintf("open_redirect: %s %q — benign value stays internal, escape value %q yields Location %q (input-driven redirect confirmed)", u, name, val, loc))
+			brain.Reason(mc, "conclusion", fmt.Sprintf("open_redirect: %s %q - benign value stays internal, escape value %q yields Location %q (input-driven redirect confirmed)", u, name, val, loc))
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:    fmt.Sprintf("Open redirect — %s redirects to attacker-controlled host", name),
+				Title:    fmt.Sprintf("Open redirect - %s redirects to attacker-controlled host", name),
 				Severity: core.SevMedium,
 				Asset:    u, URL: probeURL, Kind: "open-redirect:" + name,
-				Description: fmt.Sprintf("Setting %s=%s makes the server respond with a redirect to %q — useful for phishing via your domain. A benign internal value redirects internally (differential confirmed).", name, val, loc),
+				Description: fmt.Sprintf("Setting %s=%s makes the server respond with a redirect to %q - useful for phishing via your domain. A benign internal value redirects internally (differential confirmed).", name, val, loc),
 				Remediation: "Validate redirect targets against an allowlist of local paths or trusted hosts.",
 				Prior:       0.85,
 				Baseline:    baseline, Payload: resp,
@@ -111,7 +111,7 @@ func redirectProbe(ctx context.Context, mc *core.ModuleContext, u, name string) 
 				Reasoning: []string{
 					fmt.Sprintf("hypothesis: %s %q is a navigation target (redirect-role)", name, u),
 					"observation: benign internal value redirects on-site; escape value yields Location " + loc,
-					"conclusion: the redirect destination is input-driven — differential confirmed",
+					"conclusion: the redirect destination is input-driven - differential confirmed",
 				},
 			}); err != nil {
 				return err
@@ -121,9 +121,9 @@ func redirectProbe(ctx context.Context, mc *core.ModuleContext, u, name string) 
 		// client-side redirect: value echoed into script/meta refresh
 		low := strings.ToLower(resp.Body)
 		if strings.Contains(low, escapeHost) {
-			brain.Reason(mc, "conclusion", fmt.Sprintf("open_redirect: %s %q — escape value embedded client-side, navigation happens in the browser", u, name))
+			brain.Reason(mc, "conclusion", fmt.Sprintf("open_redirect: %s %q - escape value embedded client-side, navigation happens in the browser", u, name))
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:    fmt.Sprintf("Client-side redirect uses %s parameter — open redirect", name),
+				Title:    fmt.Sprintf("Client-side redirect uses %s parameter - open redirect", name),
 				Severity: core.SevLow,
 				Asset:    u, URL: probeURL, Kind: "open-redirect-client:" + name,
 				Description: fmt.Sprintf("The %s value is embedded in the page and drives a client-side navigation to %s.", name, escapeHost),

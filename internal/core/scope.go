@@ -194,7 +194,7 @@ func (s *Scope) patternMatches(p scopePattern, host, path string) bool {
 }
 
 // InScope reports whether the given URL/host may be requested. An
-// unenforced scope allows every host — confinement is opt-in. With
+// unenforced scope allows every host - confinement is opt-in. With
 // workspace patterns (C9): deny entries win, then allow entries; with no
 // allow entries the seed-host allowlist decides as before.
 func (s *Scope) InScope(target string) bool {

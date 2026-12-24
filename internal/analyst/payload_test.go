@@ -177,7 +177,7 @@ func TestSuggestPayloadAcceptsJustifiedRepeat(t *testing.T) {
 	st := testStore(t)
 	seedScan(t, st)
 	seedRepeatFinding(t, st)
-	fc := &fakeClient{model: "m", reply: `{"method":"GET","url":"https://lab.local/static/app.js.map","explanation":"confirms the map is still anonymously reachable","variation":"verification re-fetch of the recorded request — no new attack exists for static content","headers":[],"body":""}`}
+	fc := &fakeClient{model: "m", reply: `{"method":"GET","url":"https://lab.local/static/app.js.map","explanation":"confirms the map is still anonymously reachable","variation":"verification re-fetch of the recorded request - no new attack exists for static content","headers":[],"body":""}`}
 	a := analyzerFor(t, st, fc, llm.DefaultConfig())
 
 	draft, err := a.SuggestPayload(context.Background(), "f-repeat-1")

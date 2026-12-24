@@ -33,7 +33,7 @@ const xssMarker = "rmwx9y2q"
 const markerProbe = `'"()+=` + xssMarker
 
 // classifyContext reports where the marker reflects: "script" (inside a
-// <script> block), "url" (inside an href/src/action attribute — a
+// <script> block), "url" (inside an href/src/action attribute - a
 // javascript: or breakout there behaves differently), "attribute" (inside
 // some other open tag), or "html" (raw body).
 func classifyContext(body string) string {
@@ -53,7 +53,7 @@ func classifyContext(body string) string {
 	if lastTag >= 0 && lastClose < lastTag {
 		// inside an open tag: if the marker sits in the (still unclosed)
 		// value of a URL-bearing attribute, the value is consumed as a
-		// link, not as markup — a different breakout family applies
+		// link, not as markup - a different breakout family applies
 		if lastUnclosedAttrIsURL(before[lastTag:i]) {
 			return "url"
 		}
@@ -121,7 +121,7 @@ func encToStringMap(m map[byte]string) map[string]string {
 }
 
 // adaptiveVariants constructs breakout candidates from the OBSERVED filter
-// profile instead of a fixed list — the mutation half of the adaptive
+// profile instead of a fixed list - the mutation half of the adaptive
 // loop. Each variant uses only characters the server let through, in the
 // order a human would try them.
 func adaptiveVariants(ctx, survived, stripped, marker string) []string {
@@ -333,12 +333,12 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 	noteWAF(mc, resp)
 	ctxName := classifyContext(resp.Body)
 	if ctxName == "" {
-		brain.Reason(mc, "suppressed", fmt.Sprintf("xss: %s %q — marker did not reflect unencoded anywhere (output-escaped), parameter is safe for reflection", p.u, p.name))
+		brain.Reason(mc, "suppressed", fmt.Sprintf("xss: %s %q - marker did not reflect unencoded anywhere (output-escaped), parameter is safe for reflection", p.u, p.name))
 		return nil
 	}
 
 	// 1b. Character survival diff: a marker-only probe (baseline region)
-	//     followed by the full canary alphabet — only what the canary
+	//     followed by the full canary alphabet - only what the canary
 	//     INTRODUCED counts, so the page's own markup never pollutes the
 	//     profile.
 	baseRegion, err := send(xssMarker)
@@ -370,8 +370,8 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 			Encoded: encToStringMap(encoded),
 		})
 	}
-	brain.Reason(mc, "belief", fmt.Sprintf("xss: %s %q character survival — raw: %q · stripped: %q · encoded: %d — payloads adapted to this filter", p.u, p.name, survived, stripped, len(encoded)))
-	brain.Reason(mc, "hypothesis", fmt.Sprintf("xss: %s %q reflects into %s context — variants constructed from the observed filter", p.u, p.name, ctxName))
+	brain.Reason(mc, "belief", fmt.Sprintf("xss: %s %q character survival - raw: %q · stripped: %q · encoded: %d - payloads adapted to this filter", p.u, p.name, survived, stripped, len(encoded)))
+	brain.Reason(mc, "hypothesis", fmt.Sprintf("xss: %s %q reflects into %s context - variants constructed from the observed filter", p.u, p.name, ctxName))
 
 	// 2. Context breakout + evasion rounds until the canary reflects raw.
 	breakout := breakoutFor(ctxName)
@@ -393,12 +393,12 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 			continue
 		}
 		probeURL := setParamX(p.u, p.name, v)
-		brain.Reason(mc, "conclusion", fmt.Sprintf("xss: %s %q — breakout %q reflects RAW in %s context (variant round %d), executes in a victim's browser", p.u, p.name, breakout, ctxName, 1))
+		brain.Reason(mc, "conclusion", fmt.Sprintf("xss: %s %q - breakout %q reflects RAW in %s context (variant round %d), executes in a victim's browser", p.u, p.name, breakout, ctxName, 1))
 		if err := mc.AddFinding(ctx, &core.Candidate{
-			Title:    fmt.Sprintf("Reflected XSS (%s context) — %s", ctxName, p.name),
+			Title:    fmt.Sprintf("Reflected XSS (%s context) - %s", ctxName, p.name),
 			Severity: core.SevHigh,
 			Asset:    p.u, URL: probeURL, Kind: "xss-reflected:" + p.name,
-			Description: fmt.Sprintf("The %s parameter reflects into a %s context and the context breakout (%s) is returned unescaped — a crafted link executes script in a victim's browser. Marker: %s.", p.name, ctxName, breakout, xssMarker),
+			Description: fmt.Sprintf("The %s parameter reflects into a %s context and the context breakout (%s) is returned unescaped - a crafted link executes script in a victim's browser. Marker: %s.", p.name, ctxName, breakout, xssMarker),
 			Remediation: "HTML-escape user input on output and use contextual auto-escaping templates.",
 			Prior:       priorFor(ctxName),
 			Baseline:    baseline, Payload: resp2,
@@ -408,14 +408,14 @@ func xssProbe(ctx context.Context, mc *core.ModuleContext, p xssParam) error {
 			Reasoning: []string{
 				fmt.Sprintf("hypothesis: marker probe showed %s reflection into %s context", p.name, ctxName),
 				fmt.Sprintf("observation: context breakout %q reflects raw (unescaped)", breakout),
-				"conclusion: a crafted link executes script in a victim's browser — context-appropriate payload confirmed raw",
+				"conclusion: a crafted link executes script in a victim's browser - context-appropriate payload confirmed raw",
 			},
 		}); err != nil {
 			return err
 		}
 		return nil // one finding per parameter
 	}
-	brain.Reason(mc, "suppressed", fmt.Sprintf("xss: %s %q — every breakout variant for %s context was escaped/filtered, no raw reflection", p.u, p.name, ctxName))
+	brain.Reason(mc, "suppressed", fmt.Sprintf("xss: %s %q - every breakout variant for %s context was escaped/filtered, no raw reflection", p.u, p.name, ctxName))
 	return nil
 }
 

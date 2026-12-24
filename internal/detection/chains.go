@@ -9,7 +9,7 @@ import (
 )
 
 // The chaining engine: the pentester's most valuable skill, automated.
-// Individually, many findings look harmless — combined, they are breaches.
+// Individually, many findings look harmless - combined, they are breaches.
 // After a scan completes, ChainFindings correlates co-existing findings
 // into breach narratives (chains), each with combined severity, the linked
 // ingredients, and a step-by-step exploitation story.
@@ -60,16 +60,16 @@ func techHas(profile *core.TargetModel, substrings ...string) bool {
 }
 
 // chainRules: each rule fires only when ALL its ingredients co-exist in
-// one scan. Extend the table forever — every new module can join chains.
+// one scan. Extend the table forever - every new module can join chains.
 var chainRules = []chainRule{
 	{
 		id: "bulk-extraction", title: "Chained: bulk data extraction", severity: core.SevCritical,
 		stage: StageImpact,
 		narrative: []string{
 			"1. The IDOR lets the attacker read other users' objects by changing an identifier.",
-			"2. The scan itself made hundreds of requests without a single rate-limit response — nothing throttles enumeration.",
+			"2. The scan itself made hundreds of requests without a single rate-limit response - nothing throttles enumeration.",
 			"3. Script the id range end-to-end: every record leaves the database.",
-			"Defender priority: fix the object-level authorization AND add rate limiting — either alone breaks this chain.",
+			"Defender priority: fix the object-level authorization AND add rate limiting - either alone breaks this chain.",
 		},
 		match: func(fs []core.Finding, in ChainInput) ([]string, bool) {
 			idor := hasModule(fs, "idor")
@@ -83,7 +83,7 @@ var chainRules = []chainRule{
 		id: "admin-takeover", title: "Chained: admin account takeover", severity: core.SevCritical,
 		stage: StageEscalation,
 		narrative: []string{
-			"1. The password-reset flow composes its link from attacker-supplied headers — a reset token can be redirected to the attacker.",
+			"1. The password-reset flow composes its link from attacker-supplied headers - a reset token can be redirected to the attacker.",
 			"2. Alternatively, the reflected/scripted XSS runs in the admin's session, and session cookies without HttpOnly are readable by that script.",
 			"3. Either path yields an authenticated admin session.",
 			"Defender priority: server-side reset-link composition + HttpOnly cookies close both branches.",
@@ -109,7 +109,7 @@ var chainRules = []chainRule{
 		stage: StageImpact,
 		narrative: []string{
 			"1. The server fetches attacker-controlled URLs (SSRF confirmed).",
-			"2. The stack fingerprint places the app on a cloud provider — the instance metadata endpoint holds IAM role credentials.",
+			"2. The stack fingerprint places the app on a cloud provider - the instance metadata endpoint holds IAM role credentials.",
 			"3. SSRF the metadata endpoint (169.254.169.254) → exfiltrate the role's credentials → access buckets, databases and secrets with the server's own permissions.",
 			"Defender priority: block link-local/metadata addresses at the egress filter and require metadata v2 tokens.",
 		},
@@ -144,7 +144,7 @@ var chainRules = []chainRule{
 		stage: StageInitialAccess,
 		narrative: []string{
 			"1. The open redirect lets any link on your domain hand the user to an attacker-controlled page.",
-			"2. The target has login flows (discovered during the scan) — the redirect lands on a cloned login page.",
+			"2. The target has login flows (discovered during the scan) - the redirect lands on a cloned login page.",
 			"3. Victims enter credentials into a page they believe is yours because the journey started on your domain.",
 			"Defender priority: allowlist redirect targets; warn users on outbound navigation.",
 		},
@@ -161,8 +161,8 @@ var chainRules = []chainRule{
 		stage: StageInitialAccess,
 		narrative: []string{
 			"1. Credentials or configuration are already published (exposed file or hardcoded in JS).",
-			"2. The stack runs outdated software with known vulnerabilities — the published credentials are almost certainly reused there.",
-			"3. Use the exposed secrets for direct access, or the known CVEs as the entry — both doors are open today.",
+			"2. The stack runs outdated software with known vulnerabilities - the published credentials are almost certainly reused there.",
+			"3. Use the exposed secrets for direct access, or the known CVEs as the entry - both doors are open today.",
 			"Defender priority: rotate every exposed secret NOW and patch the flagged versions; exposure means compromise until proven otherwise.",
 		},
 		match: func(fs []core.Finding, in ChainInput) ([]string, bool) {
@@ -180,7 +180,7 @@ var chainRules = []chainRule{
 		narrative: []string{
 			"1. Request headers are reflected into pages (confirmed with the canary).",
 			"2. An admin surface exists on the same application.",
-			"3. Header values persist into request logs and analytics panels that admins view — the payload executes in the admin's context without any link containing it.",
+			"3. Header values persist into request logs and analytics panels that admins view - the payload executes in the admin's context without any link containing it.",
 			"Defender priority: encode header-derived output everywhere; treat logs as HTML-output surfaces.",
 		},
 		match: func(fs []core.Finding, in ChainInput) ([]string, bool) {
@@ -202,9 +202,9 @@ var chainRules = []chainRule{
 		stage: StageImpact,
 		narrative: []string{
 			"1. A state-changing form has no CSRF token.",
-			"2. The session cookies also lack SameSite/flags — the browser will send them on cross-site requests.",
+			"2. The session cookies also lack SameSite/flags - the browser will send them on cross-site requests.",
 			"3. An auto-submitting attacker page executes the action as the victim.",
-			"Defender priority: CSRF tokens AND cookie flags — each alone is bypassable; together they close the chain.",
+			"Defender priority: CSRF tokens AND cookie flags - each alone is bypassable; together they close the chain.",
 		},
 		match: func(fs []core.Finding, in ChainInput) ([]string, bool) {
 			csrf := hasModule(fs, "csrf")
@@ -229,7 +229,7 @@ func ingredients(fs []core.Finding, extra ...string) []string {
 
 // ChainFindings correlates the scan's verified findings into breach
 // narratives. Verdict-gated (audit H-7): only ingredients that reached at
-// least "suspected" with confidence ≥ 0.5 may feed a chain — a filtered or
+// least "suspected" with confidence ≥ 0.5 may feed a chain - a filtered or
 // inconclusive ingredient can no longer inflate a narrative to
 // "vulnerable CRITICAL". The chain's own verdict is capped at the weakest
 // ingredient's level: a chain is only as strong as its weakest verified
@@ -287,7 +287,7 @@ func ChainFindings(in ChainInput) []core.Candidate {
 				Prior:       0.85, Deterministic: true,
 				Reasoning: append(append([]string{
 					"rule: " + rule.id,
-					"kill-chain stage: " + string(rule.stage) + " — " + stageHelp[rule.stage],
+					"kill-chain stage: " + string(rule.stage) + " - " + stageHelp[rule.stage],
 					"impact tier: " + tier.Name + " (asset-value context from the workspace)",
 				}, ingredientVerdicts(ingredientsList, fs)...), ingredientsList...),
 			},
@@ -295,7 +295,7 @@ func ChainFindings(in ChainInput) []core.Candidate {
 		})
 	}
 	// impact economics: chains sort by monetizable tier first, severity
-	// second — the PII/financial end states lead the list, exactly how an
+	// second - the PII/financial end states lead the list, exactly how an
 	// attacker (and a triage queue) ranks them
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].tier.Rank != out[j].tier.Rank {

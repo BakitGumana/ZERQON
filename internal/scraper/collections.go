@@ -1,7 +1,7 @@
 package scraper
 
 // The collection stage: enumerate a <select>'s items from the crawl's
-// stored digests and fetch each per-item view — the engine behind list
+// stored digests and fetch each per-item view - the engine behind list
 // pages like an exam databank (printexam.php's examid dropdown →
 // testview.php?examid={id}). Every fetched view is a real page (digest +
 // raw HTML, drawer/export/ZIP all carry it) that also runs through the
@@ -17,12 +17,12 @@ import (
 	"strings"
 )
 
-// placeholderID matches punctuation-only option values ("#", "-", "—"):
+// placeholderID matches punctuation-only option values ("#", "-", "-"):
 // dropdown placeholders that would waste view fetches.
 var placeholderID = regexp.MustCompile(`^[^\w]+$`)
 
 // findSelectItems loads the run's stored digests and returns the deduped
-// items of every select matching name — the list may appear on several
+// items of every select matching name - the list may appear on several
 // pages; items merge by value.
 func (r *Run) findSelectItems(name string) []SelectOption {
 	pages, err := r.store.ListScrapePages(r.id)

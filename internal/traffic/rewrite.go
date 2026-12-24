@@ -2,8 +2,8 @@ package traffic
 
 // Rewrite rules (governance D3) + the tamper vocabulary (D4). Declarative
 // match/act pairs the OPERATOR authors; agents never see this API. Applied
-// at REPLAY time — the Repeater, the retest loop and the traffic_replay tool
-// — so a captured request can be re-sent with a swapped token, a changed
+// at REPLAY time - the Repeater, the retest loop and the traffic_replay tool
+// - so a captured request can be re-sent with a swapped token, a changed
 // path or an injected header without hand-editing wire bytes.
 //
 // Match: host / path / method substrings (all optional; every set field must
@@ -43,7 +43,7 @@ type RewriteRule struct {
 	MatchBody string    `json:"match_body,omitempty"` // substring, case-insensitive
 	Action    string    `json:"action"`               // RewriteAction
 	Header    string    `json:"header,omitempty"`     // set/remove-header
-	Value     string    `json:"value,omitempty"`      // set-header value / delay ms / —
+	Value     string    `json:"value,omitempty"`      // set-header value / delay ms / -
 	Find      string    `json:"find,omitempty"`       // rewrite-path / replace-body
 	Replace   string    `json:"replace,omitempty"`    // rewrite-path / replace-body
 	CreatedAt time.Time `json:"created_at,omitempty"`
@@ -200,7 +200,7 @@ func ReplayWithRules(ctx context.Context, rawReq []byte, rules []RewriteRule) ([
 var ErrRewriteDropped = fmt.Errorf("traffic: replay refused by a drop rule")
 
 // serializeRequest re-renders a parsed (and rule-modified) request as raw
-// wire bytes in ABSOLUTE form — the shape Replay requires.
+// wire bytes in ABSOLUTE form - the shape Replay requires.
 func serializeRequest(req *http.Request, body []byte) ([]byte, error) {
 	u := req.URL
 	if u == nil {
@@ -219,7 +219,7 @@ func serializeRequest(req *http.Request, body []byte) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString(req.Method + " " + scheme + "://" + u.Host + u.RequestURI() + " " + req.Proto + "\r\n")
 	// Host first, then the remaining headers in stable order. A rule may
-	// have replaced the Host header value — req.Host tracks it via Header
+	// have replaced the Host header value - req.Host tracks it via Header
 	// only if the rule wrote there; set-header on Host updates Header, so
 	// prefer the header when present.
 	host := req.Header.Get("Host")

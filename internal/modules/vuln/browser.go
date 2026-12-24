@@ -27,7 +27,7 @@ func (Browser) MinMode() core.Mode { return core.ModeAggressive }
 func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 	execPath, ok := browserExecPath()
 	if !ok {
-		mc.Logf("browser: no Chrome/Edge found — skipping (install Chrome or Edge for this module)")
+		mc.Logf("browser: no Chrome/Edge found - skipping (install Chrome or Edge for this module)")
 		return nil
 	}
 	pages := mc.Shared.Pages()
@@ -128,7 +128,7 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 				joined = joined[:400] + "…"
 			}
 			findings = append(findings, core.Candidate{
-				Title:    fmt.Sprintf("JavaScript errors on %s — %d console error(s)", shortURL(page), len(pageErrs)),
+				Title:    fmt.Sprintf("JavaScript errors on %s - %d console error(s)", shortURL(page), len(pageErrs)),
 				Severity: core.SevInfo,
 				Asset:    page, URL: page, Kind: "browser:console-errors",
 				Description: fmt.Sprintf("The page throws %d JavaScript error(s) when rendered in a real browser: %s", len(pageErrs), joined),
@@ -142,10 +142,10 @@ func (m Browser) Run(ctx context.Context, mc *core.ModuleContext) error {
 		// a challenge that only appears on real render (JS-only WAF walls)
 		if hasRenderedCaptchaMarker(rendered) {
 			findings = append(findings, core.Candidate{
-				Title:    fmt.Sprintf("Rendered challenge page — %s", shortURL(page)),
+				Title:    fmt.Sprintf("Rendered challenge page - %s", shortURL(page)),
 				Severity: core.SevInfo,
 				Asset:    page, URL: page, Kind: "browser:challenge",
-				Description: "A browser-rendered challenge page (CAPTCHA/WAF interstitial) was served for this URL — the site is actively bot-filtered, which affects scan coverage.",
+				Description: "A browser-rendered challenge page (CAPTCHA/WAF interstitial) was served for this URL - the site is actively bot-filtered, which affects scan coverage.",
 				Remediation: "If this is your site, consider allowlisting your own monitoring tooling; for scan coverage use slower rates.",
 				Prior:       0.55,
 				Baseline:    &core.Probe{Status: 200, Body: "render: normal"},

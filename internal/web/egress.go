@@ -40,7 +40,7 @@ type egressView struct {
 
 // v2TaskEgress reports the task's egress posture + the tail of its audit
 // file (last 50 decisions, newest last). Posture is the live environment
-// setting — the same call the runner makes.
+// setting - the same call the runner makes.
 func (s *Server) v2TaskEgress(w http.ResponseWriter, r *http.Request) {
 	taskID := r.PathValue("id")
 	if _, err := uuid.Parse(taskID); err != nil {
@@ -54,7 +54,7 @@ func (s *Server) v2TaskEgress(w http.ResponseWriter, r *http.Request) {
 	if v.Net != "allowlist" {
 		// The honest posture note: non-allowlist postures have no audit.
 		v.Entries = append(v.Entries, egressEntry{
-			Kind: "note", Detail: "posture is " + v.Net + " — no egress boundary is enforced for this run",
+			Kind: "note", Detail: "posture is " + v.Net + " - no egress boundary is enforced for this run",
 		})
 		writeJSON(w, http.StatusOK, v)
 		return
@@ -94,7 +94,7 @@ func (s *Server) v2TaskEgress(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Entries = append(v.Entries, e)
 	}
-	// Newest last in the file; the console wants newest first — tail 50.
+	// Newest last in the file; the console wants newest first - tail 50.
 	if len(v.Entries) > 50 {
 		v.Entries = v.Entries[len(v.Entries)-50:]
 	}

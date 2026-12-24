@@ -108,7 +108,7 @@ type PlaybookCheck struct {
 // FilterProfile records how a target's server treats special characters
 // in one parameter: which survived raw, which were stripped, and how the
 // rest were encoded. The adaptive engine reads this to construct the NEXT
-// payload instead of sending a fixed list — a pentester's "notice → adapt"
+// payload instead of sending a fixed list - a pentester's "notice → adapt"
 // loop.
 type FilterProfile struct {
 	Key      string            `json:"key"`                 // url|param
@@ -121,7 +121,7 @@ type FilterProfile struct {
 
 // IntelEntry is one piece of intelligence extracted from the target's
 // JavaScript: hidden endpoints, parameters, DOM sinks, config secrets or
-// exposed source maps — each with the file and code context it came from.
+// exposed source maps - each with the file and code context it came from.
 type IntelEntry struct {
 	Kind    string   `json:"kind"`              // endpoint | param | sink | secret | sourcemap
 	Value   string   `json:"value"`             // endpoint URL / param name / sink expression

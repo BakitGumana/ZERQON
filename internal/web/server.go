@@ -54,11 +54,11 @@ type Server struct {
 	live    map[string]*core.EventBus     // running scans by id
 	cancels map[string]context.CancelFunc // cancel funcs for running scans
 
-	// HAMMER (v4.5): in-process fuzz jobs — cancel handles per job id
+	// HAMMER (v4.5): in-process fuzz jobs - cancel handles per job id
 	hammerMu      sync.Mutex
 	hammerCancels map[string]context.CancelFunc
 
-	// advisory analysis jobs (phase 1): one worker across the server —
+	// advisory analysis jobs (phase 1): one worker across the server -
 	// the local GPU is a shared resource
 	analysisMu sync.Mutex
 	analyses   map[string]*analysisJob
@@ -120,7 +120,7 @@ func NewWithToken(st *storage.Store, staticDir, token string) *Server {
 // Handler assembles the routes with the security middleware in front:
 // Origin validation, per-launch token check, and JSON-only POST bodies.
 // Static/UI routes are served without the token (the token is injected
-// into the served HTML) — every /api/ route requires it.
+// into the served HTML) - every /api/ route requires it.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/scans", s.listScans)
@@ -246,7 +246,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/scrapes/{id}/agent/stop", s.postScrapeAgentStop)
 	mux.HandleFunc("DELETE /api/scrapes/{id}/agent", s.deleteScrapeAgent)
 
-	// HAMMER (v4.5): operator-driven fuzzing — results are records,
+	// HAMMER (v4.5): operator-driven fuzzing - results are records,
 	// promotion to findings is an explicit per-result action
 	mux.HandleFunc("POST /api/hammer/jobs", s.postHammerJob)
 	mux.HandleFunc("GET /api/hammer/jobs", s.listHammerJobs)
@@ -258,7 +258,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hammer/wordlists", s.listHammerWordlists)
 	mux.HandleFunc("POST /api/hammer/wordlists", s.uploadHammerWordlist)
 
-	// local AI (phase 0): config + endpoint probe only — analysis is off
+	// local AI (phase 0): config + endpoint probe only - analysis is off
 	// unless explicitly enabled, and never changes an engine verdict
 	mux.HandleFunc("GET /api/llm", s.getLLMConfig)
 	mux.HandleFunc("PUT /api/llm", s.putLLMConfig)
@@ -277,7 +277,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 // harden wraps the router with the console's drive-by defenses:
-//   - Origin (when present) must be one of the console's own origins —
+//   - Origin (when present) must be one of the console's own origins -
 //     a foreign Origin on any /api/ request or the WS handshake is a
 //     cross-site attack (CSRF/CSWSH) and is rejected.
 //   - When a per-launch Token is configured, every /api/ request must
@@ -322,7 +322,7 @@ func (s *Server) checkOrigin(r *http.Request) error {
 		return nil
 	}
 	// accept only when the origin's host:port matches the console's own
-	// Host — anything else is a cross-site request (CSRF/CSWSH)
+	// Host - anything else is a cross-site request (CSRF/CSWSH)
 	if u, err := url.Parse(origin); err == nil && u.Host == r.Host {
 		return nil
 	}
@@ -338,7 +338,7 @@ func (s *Server) tokenOK(r *http.Request) bool {
 }
 
 // shortID keeps the first 8 chars of a scan/workspace id for download
-// filenames — safe on short ids (tests, manual rows) where a bare [:8]
+// filenames - safe on short ids (tests, manual rows) where a bare [:8]
 // slice would panic.
 func shortID(id string) string {
 	if len(id) > 8 {
@@ -533,7 +533,7 @@ func (s *Server) authTest(w http.ResponseWriter, r *http.Request) {
 }
 
 // downloadReport serves a rendered scan report (md|html|json|sarif) as a
-// downloadable file — the console's export buttons.
+// downloadable file - the console's export buttons.
 func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
 	format := r.URL.Query().Get("format")
 	if format == "" {
@@ -665,7 +665,7 @@ func (s *Server) compareScans(w http.ResponseWriter, r *http.Request) {
 // renderCompareMarkdown renders the delta as a markdown changelog.
 func renderCompareMarkdown(base, against string, newF, resolvedF, changedF []scanDelta) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Scan delta — %s vs %s\n\n", base, against)
+	fmt.Fprintf(&b, "# Scan delta - %s vs %s\n\n", base, against)
 	fmt.Fprintf(&b, "**%d new · %d resolved · %d changed**\n\n", len(newF), len(resolvedF), len(changedF))
 	section := func(name string, items []scanDelta) {
 		fmt.Fprintf(&b, "## %s (%d)\n\n", name, len(items))
@@ -676,7 +676,7 @@ func renderCompareMarkdown(base, against string, newF, resolvedF, changedF []sca
 		for _, d := range items {
 			fmt.Fprintf(&b, "- **[%s/%s %.0f%%]** %s", d.Severity, d.Verdict, d.Confidence*100, d.Title)
 			if d.Asset != "" {
-				fmt.Fprintf(&b, " — `%s`", d.Asset)
+				fmt.Fprintf(&b, " - `%s`", d.Asset)
 			}
 			b.WriteString("\n")
 		}
@@ -823,7 +823,7 @@ type startScanBody struct {
 	EnforceScope bool `json:"enforce_scope"`
 
 	// v4 W1.3: recall mode (paranoid profile) + transport-level egress
-	// switch — console parity with the CLI flags
+	// switch - console parity with the CLI flags
 	RecallMode bool `json:"recall_mode"`
 	NoEgress   bool `json:"no_egress"`
 
@@ -924,7 +924,7 @@ func (s *Server) handoffScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if parent.Status != "completed" {
-		writeErr(w, http.StatusConflict, "parent scan is "+parent.Status+" — handoff needs a completed analyst run")
+		writeErr(w, http.StatusConflict, "parent scan is "+parent.Status+" - handoff needs a completed analyst run")
 		return
 	}
 	if len(body.Fingerprints) == 0 {
@@ -960,7 +960,7 @@ func (s *Server) handoffScan(w http.ResponseWriter, r *http.Request) {
 
 // missionReject validates a scan body's mission field. Returns the HTTP
 // status + message to reject with, or nil-ok when the body is acceptable.
-// Missions no longer gate on permission or confirmation phrases — the
+// Missions no longer gate on permission or confirmation phrases - the
 // operator's launch is the decision.
 func missionReject(body startScanBody) (int, string, bool) {
 	if body.Mission == "" {
@@ -1102,7 +1102,7 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 		}
 		settings.WorkspaceID = ws.ID
 		settings.AssetContext = ws.AssetContext
-		// workspace scope (C9): enforcement stays opt-in — the ticked
+		// workspace scope (C9): enforcement stays opt-in - the ticked
 		// scope_enforce prefills enforce_scope and hands the patterns in
 		if ws.ScopeEnforce {
 			settings.EnforceScope = true
@@ -1127,7 +1127,7 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 	s.mu.Lock()
 	if len(s.live) > 0 {
 		s.mu.Unlock()
-		writeErr(w, http.StatusConflict, "a scan is already running — stop it first")
+		writeErr(w, http.StatusConflict, "a scan is already running - stop it first")
 		return
 	}
 	s.live[scanID] = bus
@@ -1176,7 +1176,7 @@ func (s *Server) launchScan(w http.ResponseWriter, body startScanBody) {
 // GET to the target decides, and a persistent browser session solves the
 // wall. The SAME session is returned for the engine: the wall's clearance is
 // bound to the browser's TLS fingerprint, so sharing cookies with the scan's
-// HTTP client does not work — every walled fetch must render through this
+// HTTP client does not work - every walled fetch must render through this
 // browser. Reports (walled, solved, renderer); an unsolved wall is the
 // operator's decision point, not something to burn the scan on. Runs for
 // every v1 mission (recon/analyst/pentester/auditor) and every mode.
@@ -1195,7 +1195,7 @@ func (s *Server) warmTargetSession(ctx context.Context, bus *core.EventBus, clie
 	if vendor == "" {
 		return false, false, nil
 	}
-	s.warmEvent(bus, scanID, fmt.Sprintf("bot mitigation (%s): target is walled for plain HTTP clients — rendering through a browser session", vendor))
+	s.warmEvent(bus, scanID, fmt.Sprintf("bot mitigation (%s): target is walled for plain HTTP clients - rendering through a browser session", vendor))
 
 	bs, berr := browserfetch.NewSession()
 	if berr != nil {
@@ -1224,7 +1224,7 @@ func (s *Server) warmTargetSession(ctx context.Context, bus *core.EventBus, clie
 		s.warmEvent(bus, scanID, "browser could not solve the wall after 3 renders")
 		return true, false, nil
 	}
-	s.warmEvent(bus, scanID, fmt.Sprintf("browser session solved the %s challenge — engine fetches render through it", vendor))
+	s.warmEvent(bus, scanID, fmt.Sprintf("browser session solved the %s challenge - engine fetches render through it", vendor))
 	return true, true, bs
 }
 
@@ -1246,7 +1246,7 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		delete(s.live, scanID)
 		delete(s.cancels, scanID)
 		s.mu.Unlock()
-		// scan queue (Session 4): the slot just freed — launch the next
+		// scan queue (Session 4): the slot just freed - launch the next
 		// queued scan, if the operator queued one
 		s.pumpQueue()
 	}()
@@ -1262,7 +1262,7 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 		// An unsolved wall means every module would map the vendor's pages
 		// (the 06:04 analyst scan spent 934 requests on vercel-status,
 		// community.vercel.com and v0.app). Stop honestly instead.
-		msg := "scan aborted: the target is behind a bot-mitigation wall the browser could not solve. Supply a session cookie (Scan form or Settings capture) and re-run — otherwise the scan would only profile the vendor, not your app."
+		msg := "scan aborted: the target is behind a bot-mitigation wall the browser could not solve. Supply a session cookie (Scan form or Settings capture) and re-run - otherwise the scan would only profile the vendor, not your app."
 		bus.Publish(core.Event{Kind: core.EventScanError, ScanID: scanID, Message: msg})
 		_ = s.Store.AddReasoning(scanID, "auth", "warmup", msg, nil)
 		_ = s.Store.FinishScan(scanID, "failed")
@@ -1358,7 +1358,7 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	// scan so a dead port cannot burn the rest of the request budget.
 	client.OnUnreachable = func() {
 		bus.Publish(core.Event{Kind: core.EventScanError, ScanID: scanID,
-			Message: "target unreachable — ending scan early (10 consecutive connection failures)"})
+			Message: "target unreachable - ending scan early (10 consecutive connection failures)"})
 		stop()
 	}
 
@@ -1390,7 +1390,7 @@ func (s *Server) runScan(_ context.Context, bus *core.EventBus, client *httpclie
 	bus.Publish(core.Event{Kind: core.EventScanFinish, ScanID: scanID, Message: result.Status})
 
 	// chaining engine: correlate the verified findings into breach
-	// narratives (chains are findings too — they flow into counts/reports)
+	// narratives (chains are findings too - they flow into counts/reports)
 	chainMu.Lock()
 	collected := chainInput
 	chainMu.Unlock()
@@ -1505,7 +1505,7 @@ func (s *Server) scanEvents(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	ch := bus.Subscribe(256)
-	// audit P3: a disconnected WS must leave the bus — otherwise dead
+	// audit P3: a disconnected WS must leave the bus - otherwise dead
 	// channels accumulate for the lifetime of the scan process
 	defer bus.Unsubscribe(ch)
 	tick := time.NewTicker(5 * time.Second)
@@ -1546,11 +1546,11 @@ func (s *Server) sendEvent(ctx context.Context, conn *websocket.Conn, ev core.Ev
 
 // deleteScan removes a scan and all its children from the store (audit P3:
 // the console previously could only accumulate scans forever). A running
-// scan is refused — stop it first.
+// scan is refused - stop it first.
 func (s *Server) deleteScan(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if s.liveBus(id) != nil {
-		writeErr(w, http.StatusConflict, "scan is running — stop it before deleting")
+		writeErr(w, http.StatusConflict, "scan is running - stop it before deleting")
 		return
 	}
 	scan, err := s.Store.GetScan(id)
@@ -1563,7 +1563,7 @@ func (s *Server) deleteScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if scan.Status == "running" {
-		writeErr(w, http.StatusConflict, "scan is running in another process — force-stop it before deleting")
+		writeErr(w, http.StatusConflict, "scan is running in another process - force-stop it before deleting")
 		return
 	}
 	if err := s.Store.DeleteScan(id); err != nil {

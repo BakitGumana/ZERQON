@@ -1,6 +1,6 @@
 package web
 
-// Session 6: the workspace extracted-information inventory endpoint —
+// Session 6: the workspace extracted-information inventory endpoint -
 // the loot aggregated across every scan in the workspace, deduped by
 // kind+value with the newest scan winning.
 
@@ -134,7 +134,7 @@ func TestWorkspaceExtractedAggregatesAcrossScans(t *testing.T) {
 	}
 	for value, kind := range map[string]string{
 		"AWS key in bundle":               "secret",
-		"Secret pattern: AWS key — /.env": "secret",
+		"Secret pattern: AWS key - /.env": "secret",
 		"/backup/":                        "exposed-file",
 		"/static/app.js.map":              "sourcemap",
 		"returnUrl":                       "param",

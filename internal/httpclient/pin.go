@@ -1,7 +1,7 @@
 package httpclient
 
 // DNS pinning (v3 C9): on ENFORCED runs, every host's first resolution is
-// pinned for the client's lifetime — later dials reuse the pinned address
+// pinned for the client's lifetime - later dials reuse the pinned address
 // without re-resolving, so a rebinding or rotating-DNS target can never
 // move an in-scope hostname somewhere else mid-run. Unenforced runs are
 // untouched (the pinner is nil there). Enforced runs use the standard TLS

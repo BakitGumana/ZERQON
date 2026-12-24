@@ -12,7 +12,7 @@ import (
 
 // DNSOOB injects canary hostnames (Host header + Link-style values) and
 // reports callbacks on the shared listener. A callback proves the target
-// resolved and interacted with attacker-controlled DNS — the classic
+// resolved and interacted with attacker-controlled DNS - the classic
 // blind-detection shape for cache poisoning and rebinding preconditions.
 // Requires --oob-domain with wildcard DNS pointing at the listener.
 type DNSOOB struct {
@@ -25,7 +25,7 @@ func (DNSOOB) MinMode() core.Mode { return core.ModeAggressive }
 
 func (m DNSOOB) Run(ctx context.Context, mc *core.ModuleContext) error {
 	if mc.Settings.OOBDomain == "" || mc.Shared == nil || mc.Shared.OOB == nil {
-		mc.Logf("dns_oob: no --oob-domain configured — skipping (out-of-band needs a callback host)")
+		mc.Logf("dns_oob: no --oob-domain configured - skipping (out-of-band needs a callback host)")
 		return nil
 	}
 
@@ -102,11 +102,11 @@ func (m DNSOOB) Run(ctx context.Context, mc *core.ModuleContext) error {
 			kind := strings.TrimPrefix(k, strings.SplitN(k, ":", 2)[0]+":")
 			probeTarget := strings.SplitN(k, ":", 2)[1]
 			if err := mc.AddFinding(ctx, &core.Candidate{
-				Title:    fmt.Sprintf("Out-of-band DNS interaction — %s probe on %s", kind, shortURL(probeTarget)),
+				Title:    fmt.Sprintf("Out-of-band DNS interaction - %s probe on %s", kind, shortURL(probeTarget)),
 				Severity: core.SevMedium,
 				Asset:    probeTarget, URL: probeTarget,
 				Kind:        "oob-dns:" + kind,
-				Description: fmt.Sprintf("A canary hostname (%s.%s) injected via the %s vector produced a callback on the out-of-band listener — the target resolved and interacted with attacker-controlled DNS. This is the blind-detection signature for cache poisoning / rebinding preconditions.", hit, domain, kind),
+				Description: fmt.Sprintf("A canary hostname (%s.%s) injected via the %s vector produced a callback on the out-of-band listener - the target resolved and interacted with attacker-controlled DNS. This is the blind-detection signature for cache poisoning / rebinding preconditions.", hit, domain, kind),
 				Remediation: "Never feed user-controlled hostnames into DNS lookups or outbound requests; pin upstream hosts and validate Host headers.",
 				Prior:       0.8, Deterministic: true,
 			}); err != nil {

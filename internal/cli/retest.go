@@ -1,7 +1,7 @@
 package cli
 
 // zerqon retest (B4): the retest loop's CLI surface. Re-runs a v2 finding's
-// own captured exchange and applies the honest lifecycle. PostgreSQL only —
+// own captured exchange and applies the honest lifecycle. PostgreSQL only -
 // the v2 evidence store is where bound proof lives.
 
 import (
@@ -40,7 +40,7 @@ func runRetest(cmd *cobra.Command, args []string) error {
 	defer func() { _ = st.Close() }()
 
 	if !st.IsPostgres() {
-		return fmt.Errorf("zerqon retest needs PostgreSQL (ZERQON_DB=postgres) — the v2 evidence store is where bound proof lives")
+		return fmt.Errorf("zerqon retest needs PostgreSQL (ZERQON_DB=postgres) - the v2 evidence store is where bound proof lives")
 	}
 	db := st.SQL()
 	ts := traffic.NewPostgresStore(db, traffic.NewBlobStore(web.DefaultTrafficBlobDir()))
@@ -58,11 +58,11 @@ func runRetest(cmd *cobra.Command, args []string) error {
 	fmt.Printf("retest outcome: %s\n", outcome)
 	switch outcome {
 	case evidence.RetestStillReproducible:
-		fmt.Println("the bound quote still appears in the fresh response — the finding reproduces")
+		fmt.Println("the bound quote still appears in the fresh response - the finding reproduces")
 	case evidence.RetestFixed:
-		fmt.Println("the exchange no longer reproduces the quote — finding closed as fixed (original evidence preserved)")
+		fmt.Println("the exchange no longer reproduces the quote - finding closed as fixed (original evidence preserved)")
 	case evidence.RetestCannotConfirm:
-		fmt.Println("could not confirm — the replay failed or the quote did not reappear")
+		fmt.Println("could not confirm - the replay failed or the quote did not reappear")
 		fmt.Println("NOTE: cannot_confirm is NOT proof of a fix (denied target, missing dependency and transient errors look the same)")
 	}
 	if ferr == nil && f != nil {

@@ -106,7 +106,7 @@ func attachPlaybooks(mc *core.ModuleContext, t *core.TargetModel) {
 	}
 	t.AddPlaybook(checks)
 	for _, c := range checks {
-		t.Playbook = append(t.Playbook, fmt.Sprintf("%s — %s (%s)", c.Title, c.Why, c.Path))
+		t.Playbook = append(t.Playbook, fmt.Sprintf("%s - %s (%s)", c.Title, c.Why, c.Path))
 	}
 	reason(mc, "summary", fmt.Sprintf("playbook: %d product-specific checks derived from the detected stack (%s)", len(checks), strings.Join(names, ", ")))
 }

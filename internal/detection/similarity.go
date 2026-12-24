@@ -9,8 +9,8 @@ import (
 )
 
 // Similarity returns a 0..1 similarity ratio between two (already
-// normalized) response bodies. It computes two lenses — raw markup
-// (char diff + word Jaccard) and text-only (tags stripped) — and returns
+// normalized) response bodies. It computes two lenses - raw markup
+// (char diff + word Jaccard) and text-only (tags stripped) - and returns
 // the weaker one: genuinely different content must be low under BOTH
 // lenses, while soft-404 duplicates score ≈1 under both.
 func Similarity(a, b string) float64 {

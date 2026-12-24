@@ -59,7 +59,7 @@ type EventBus struct {
 }
 
 // Subscribe registers a new subscriber channel with the given buffer size.
-// The channel is returned bidirectional so the owner can Unsubscribe it —
+// The channel is returned bidirectional so the owner can Unsubscribe it -
 // treat it as receive-only in your code.
 func (b *EventBus) Subscribe(buf int) chan Event {
 	ch := make(chan Event, buf)
@@ -73,7 +73,7 @@ func (b *EventBus) Subscribe(buf int) chan Event {
 }
 
 // Unsubscribe removes a subscriber and closes its channel (audit P3:
-// WS disconnects must not leave dead channels on the bus — the dropped
+// WS disconnects must not leave dead channels on the bus - the dropped
 // counter also surfaces how lossy a subscription was).
 func (b *EventBus) Unsubscribe(ch chan Event) {
 	b.mu.Lock()
@@ -106,7 +106,7 @@ func (b *EventBus) Publish(ev Event) {
 	for _, ch := range subs {
 		select {
 		case ch <- ev:
-		default: // drop rather than stall the scan — but count it
+		default: // drop rather than stall the scan - but count it
 			b.mu.Lock()
 			b.dropped[ch]++
 			b.mu.Unlock()

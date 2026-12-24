@@ -1,6 +1,6 @@
 // Package skills is the knowledge-pack system (roadmap phase 3): markdown
 // playbooks the exploiter loads on demand, so its context carries expertise
-// only when it is relevant — the token-economical alternative to stuffing
+// only when it is relevant - the token-economical alternative to stuffing
 // every methodology into the system prompt.
 //
 // A pack is one markdown file with optional front matter:
@@ -57,7 +57,7 @@ func DirFromEnv() string {
 }
 
 // Load reads every .md pack under dir (non-recursive). An empty or missing
-// directory is an empty store, not an error — skills are an enhancement,
+// directory is an empty store, not an error - skills are an enhancement,
 // and a run without packs must still run.
 func Load(dir string) (*Store, error) {
 	s := &Store{}
@@ -155,7 +155,7 @@ func (s *Store) Get(name string) (Skill, bool) {
 }
 
 // Enrich pre-computes embedding vectors for the corpus. Optional: without
-// it, retrieval falls back to keyword scoring. Failures degrade honestly —
+// it, retrieval falls back to keyword scoring. Failures degrade honestly -
 // the store stays keyword-scored, Enrich returns the error for the caller
 // to log.
 func (s *Store) Enrich(ctx context.Context, client llm.Client) error {
@@ -197,7 +197,7 @@ func (s *Store) Relevant(query string, k int) []Skill {
 // RelevantWithVector returns the top-k packs by cosine similarity against a
 // pre-embedded query vector (the tool embeds the query via the run's model;
 // Enrich must have run first). Falls back to nothing when vectors are
-// absent — the caller then uses Relevant.
+// absent - the caller then uses Relevant.
 func (s *Store) RelevantWithVector(queryVec []float32, k int) []Skill {
 	if s.vectors == nil {
 		return nil
@@ -265,7 +265,7 @@ func cosine(a, b []float32) float64 {
 }
 
 func sqrt(x float64) float64 {
-	// Newton's method — avoids importing math for one function.
+	// Newton's method - avoids importing math for one function.
 	if x <= 0 {
 		return 0
 	}
@@ -282,7 +282,7 @@ func ScoreQuery(query string, sk Skill) float64 {
 }
 
 // keywordScore: tag hits weigh most (they are curated), then name, then
-// body term overlap. Pure string work — no model needed.
+// body term overlap. Pure string work - no model needed.
 func keywordScore(queryTokens []string, sk Skill) float64 {
 	if len(queryTokens) == 0 {
 		return 0

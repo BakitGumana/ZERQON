@@ -29,7 +29,7 @@ var ssrfProbes = []struct {
 	kind     string
 }{
 	{"http://169.254.169.254/latest/meta-data/", []string{"ami-id", "ami-launch", "instance-id", "iam/security-credentials"}, "ssrf-aws-metadata"},
-	// IMDSv2 (audit P3): hardened instances return 401 for plain GETs —
+	// IMDSv2 (audit P3): hardened instances return 401 for plain GETs -
 	// that 401 is itself fingerprintable proof the metadata service was
 	// reached from the server's network position.
 	{"http://169.254.169.254/latest/api/token", []string{"401", "unauthorized"}, "ssrf-aws-imdsv2-present"},
@@ -90,8 +90,8 @@ func (SSRF) Run(ctx context.Context, mc *core.ModuleContext) error {
 }
 
 func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) error {
-	brain.Reason(mc, "hypothesis", fmt.Sprintf("ssrf: %s %q — probing cloud-metadata and file-scheme fetches (out-of-band module covers blind SSRF separately)", u, name))
-	// baseline must NOT include the parameter value the crawl found —
+	brain.Reason(mc, "hypothesis", fmt.Sprintf("ssrf: %s %q - probing cloud-metadata and file-scheme fetches (out-of-band module covers blind SSRF separately)", u, name))
+	// baseline must NOT include the parameter value the crawl found -
 	// otherwise baseline == payload and soft-404 suppression kills the finding.
 	baseline, err := mc.FetchScoped(ctx, removeParam(u, name))
 	if err != nil {
@@ -108,7 +108,7 @@ func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) erro
 		}
 		noteWAF(mc, resp)
 		if w := detection.DetectWAF(resp); w != nil && w.Blocked {
-			brain.Reason(mc, "suppressed", fmt.Sprintf("ssrf: %s %q — %s probe was blocked by a WAF, not evidence of absence", u, name, pr.kind))
+			brain.Reason(mc, "suppressed", fmt.Sprintf("ssrf: %s %q - %s probe was blocked by a WAF, not evidence of absence", u, name, pr.kind))
 			continue
 		}
 		hit := ""
@@ -122,9 +122,9 @@ func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) erro
 		if hit == "" {
 			continue
 		}
-		brain.Reason(mc, "conclusion", fmt.Sprintf("ssrf: %s %q — response contains %q after requesting %s server-side", u, name, hit, pr.target))
+		brain.Reason(mc, "conclusion", fmt.Sprintf("ssrf: %s %q - response contains %q after requesting %s server-side", u, name, hit, pr.target))
 		if err := mc.AddFinding(ctx, &core.Candidate{
-			Title:    fmt.Sprintf("SSRF — server fetched attacker-controlled URL via %s", name),
+			Title:    fmt.Sprintf("SSRF - server fetched attacker-controlled URL via %s", name),
 			Severity: core.SevCritical,
 			Asset:    u, URL: probeURL, Kind: pr.kind + ":" + name,
 			Description: fmt.Sprintf("The %s parameter was used server-side: the response contains %q after requesting %s.", name, hit, pr.target),
@@ -138,8 +138,8 @@ func ssrfProbe(ctx context.Context, mc *core.ModuleContext, u, name string) erro
 			Resend: func(rctx context.Context) (*core.Probe, error) { return mc.FetchScoped(rctx, probeURL) },
 			Reasoning: []string{
 				fmt.Sprintf("hypothesis: %s %q is a server-side fetch candidate (role-based targeting)", name, u),
-				fmt.Sprintf("observation: after requesting %s the response contains %q — content only the server could have fetched", pr.target, hit),
-				"conclusion: the server fetches attacker-controlled URLs — blind SSRF is covered separately by the out-of-band module",
+				fmt.Sprintf("observation: after requesting %s the response contains %q - content only the server could have fetched", pr.target, hit),
+				"conclusion: the server fetches attacker-controlled URLs - blind SSRF is covered separately by the out-of-band module",
 			},
 		}); err != nil {
 			return err

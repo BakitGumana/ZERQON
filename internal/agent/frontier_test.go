@@ -172,10 +172,10 @@ func TestAgentRunFrontierFeedsFollowUps(t *testing.T) {
 		t.Fatalf("steps %d, want 2 (probe + frontier follow-up)", res.Steps)
 	}
 	if !rec.visited("/one") || !rec.visited("/two") {
-		t.Fatalf("target missed a request — the follow-up never dispatched (%v)", rec.seen)
+		t.Fatalf("target missed a request - the follow-up never dispatched (%v)", rec.seen)
 	}
 	// after the frontier drains, the model free-proposes until the script
-	// runs out (strike-out) — only the first two sends matter here
+	// runs out (strike-out) - only the first two sends matter here
 }
 
 // Resume: a checkpointed tried set makes repeat proposals skip instead of
@@ -215,7 +215,7 @@ func TestAgentRunResumeHonorsTriedSet(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 	if rec.count() != 0 {
-		t.Fatalf("target hit %d times — the resume tried-set was not honored", rec.count())
+		t.Fatalf("target hit %d times - the resume tried-set was not honored", rec.count())
 	}
 	if res.Stopped != "refused" {
 		t.Fatalf("repeat proposals should strike out, stopped=%q", res.Stopped)

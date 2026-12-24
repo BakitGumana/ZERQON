@@ -6,8 +6,8 @@ package tools
 // (invariant 6) and the SAME sandbox runs it (invariant 8).
 //
 // What changed: the deterministic argv builders (FillCall/CommandBuilder)
-// were REMOVED. The model now passes a raw command array per tool — the
-// same contract bash has — so it can drive arbitrary flags, tamper scripts
+// were REMOVED. The model now passes a raw command array per tool - the
+// same contract bash has - so it can drive arbitrary flags, tamper scripts
 // and techniques without a Go wrapper per technique. What each named tool
 // still contributes: a catalog hint for the model, an honest Risk grade
 // (sqli stays RiskWrite → approvals), and the sandbox + trace + frame path.
@@ -65,12 +65,12 @@ func Offensive() (*Registry, error) {
 		return nil, err
 	}
 	for _, t := range []Tool{
-		&Passthrough{"port_scan", "TCP port scan via nmap: [\"nmap\",\"-sT\",\"-Pn\",\"-T3\",\"-p\",\"<ports>\",\"<host>\"] (connect scans only — the worker has no raw-socket caps; every connect rides the task's egress proxy, one host at a time, and a refused port reports inconclusive, never closed)", RiskNetwork},
+		&Passthrough{"port_scan", "TCP port scan via nmap: [\"nmap\",\"-sT\",\"-Pn\",\"-T3\",\"-p\",\"<ports>\",\"<host>\"] (connect scans only - the worker has no raw-socket caps; every connect rides the task's egress proxy, one host at a time, and a refused port reports inconclusive, never closed)", RiskNetwork},
 		&Passthrough{"vuln_scan", "template vulnerability scan via nuclei: [\"nuclei\",\"-u\",\"<url>\",\"-nc\",\"-silent\"]", RiskNetwork},
 		&Passthrough{"sub_enum", "passive subdomain enumeration via subfinder: [\"subfinder\",\"-d\",\"<domain>\",\"-silent\"]", RiskNetwork},
 		&Passthrough{"http_probe", "one httpx probe pass: [\"httpx\",\"-u\",\"<url>\",\"-silent\"]", RiskNetwork},
 		&Passthrough{"dir_fuzz", "content discovery via ffuf: [\"ffuf\",\"-u\",\"<url>/FUZZ\",\"-w\",\"/opt/wordlists/common.txt\"]", RiskNetwork},
-		&Passthrough{"sqli", "sqlmap injection test: [\"sqlmap\",\"-u\",\"<url>\",\"--batch\"] — CAN CHANGE TARGET STATE", RiskWrite},
+		&Passthrough{"sqli", "sqlmap injection test: [\"sqlmap\",\"-u\",\"<url>\",\"--batch\"] - CAN CHANGE TARGET STATE", RiskWrite},
 		&Passthrough{"sast", "static analysis via semgrep against the task source: [\"semgrep\",\"--config\",\"auto\",\"--json\",\"/task/\"] (white-box tier; needs source in /task)", RiskRead},
 	} {
 		if err := r.Register(t, false); err != nil { // command-shaped: always the sandbox
@@ -103,7 +103,7 @@ func Offensive() (*Registry, error) {
 		}
 	}
 	// Scratchpads (phase 3): notes, todo, threat_model, coverage. All
-	// task-dir only, RiskRead — usable in read-only runs.
+	// task-dir only, RiskRead - usable in read-only runs.
 	for _, t := range []Tool{&Notes{}, &Todo{}, &ThreatModel{}, &Coverage{}} {
 		if err := r.Register(t, true); err != nil {
 			return nil, err

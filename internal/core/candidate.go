@@ -13,7 +13,7 @@ import (
 // (Defined in models.go; here we build the candidate contract.)
 
 // Candidate is a raw detection emitted by a module BEFORE verification.
-// The detection pipeline (internal/detection) turns it into a Finding —
+// The detection pipeline (internal/detection) turns it into a Finding -
 // or honestly reports it as inconclusive/filtered.
 type Candidate struct {
 	ID          string
@@ -36,7 +36,7 @@ type Candidate struct {
 	// the flagged observation. Resend, when non-nil, re-fires the payload
 	// probe for reproducibility checking. Deterministic marks checks whose
 	// result does not depend on server state (e.g. missing security
-	// header, exposed file with unique content) — they skip re-send rounds.
+	// header, exposed file with unique content) - they skip re-send rounds.
 	Baseline *Probe
 	Payload  *Probe
 	Resend   func(ctx context.Context) (*Probe, error)
@@ -50,7 +50,7 @@ type Candidate struct {
 	// Observation marks candidates that are confirmed informational
 	// observations rather than exploit claims (e.g. a malformed PEM block).
 	// The pipeline verifies the evidence deterministically but reports
-	// VerdictInconclusive — severity stays, "vulnerable" is never asserted.
+	// VerdictInconclusive - severity stays, "vulnerable" is never asserted.
 	Observation bool
 
 	// Kind is a stable classifier, e.g. "sqli-error", "exposed-file",

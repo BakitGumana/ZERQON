@@ -88,7 +88,7 @@ var moduleMeta = map[string]ModuleInfo{
 		Checks:   []string{"API key patterns (AWS, Google, Stripe, Slack…)", "Private key blocks (validated locally with the standard crypto parsers)", "Bearer/JWT tokens in HTML"},
 		How:      "Regex pass over response bodies collected during the scan; private-key markers are additionally parsed (pem/x509/ssh) before any finding. No extra requests.",
 		Where:    "Body content of in-scope pages.",
-		Probes:   []string{"(none — analysis only)"},
+		Probes:   []string{"(none - analysis only)"},
 		FPGuards: []string{"PEM headers without key material are suppressed (crypto-library format checks, regexes, docs)", "Placeholder/env-reference values are not credentials", "Only locally-parsed key material is reported, at high severity; incomplete blocks are informational", "Key material is never echoed: findings carry a sha256 fingerprint instead"},
 	},
 	"js_analysis": {
@@ -106,7 +106,7 @@ var moduleMeta = map[string]ModuleInfo{
 		Checks:   []string{"AWS/GitHub/Google/Stripe/OpenAI/Slack keys", "JWT tokens and PEM private keys", "Generic api_key / password assignments", "Client config leaks (app ids, service URLs)"},
 		How:      "The scrape chain's bundle miner and config harvester run their pattern pass over every fetched bundle and page; this bridge reports each distinct hit once, masked.",
 		Where:    "Client-rendered assets and inline config the anonymous browser can read.",
-		Probes:   []string{"(none — analysis of already-fetched assets)"},
+		Probes:   []string{"(none - analysis of already-fetched assets)"},
 		FPGuards: []string{"High-confidence shapes only; values are masked in findings and evidence, full values stay console-only", "One finding per source+pattern+value; capped per run"},
 	},
 	"headers": {
@@ -170,7 +170,7 @@ var moduleMeta = map[string]ModuleInfo{
 		How:      "Shifts object IDs in URLs/params and compares response size/status against the authorized baseline.",
 		Where:    "ID-bearing paths and parameters.",
 		Probes:   []string{"/invoice?id=1000→1001"},
-		FPGuards: []string{"Only flags responses with a different, plausible body — not identical soft-404s"},
+		FPGuards: []string{"Only flags responses with a different, plausible body - not identical soft-404s"},
 	},
 	"auth": {
 		Name: "auth", Category: "vuln",
@@ -385,7 +385,7 @@ var moduleMeta = map[string]ModuleInfo{
 		Checks:   []string{"POST forms missing a CSRF token field", "SameSite-less session cookies combined with tokenless forms"},
 		How:      "Parses crawled forms; a POST form without any hidden token field is flagged. Deterministic.",
 		Where:    "Forms discovered by the crawler.",
-		Probes:   []string{"(none — form analysis only)"},
+		Probes:   []string{"(none - form analysis only)"},
 		FPGuards: []string{"Ignores search/public forms; checks any token field name variants"},
 	},
 	"graphql": {
@@ -403,7 +403,7 @@ var moduleMeta = map[string]ModuleInfo{
 		Checks:   []string{"Missing Secure/HttpOnly/SameSite flags", "Overly long cookie lifetimes"},
 		How:      "Inspects Set-Cookie headers on responses received during the scan. Deterministic.",
 		Where:    "Cookie headers of crawled responses.",
-		Probes:   []string{"(none — header analysis only)"},
+		Probes:   []string{"(none - header analysis only)"},
 		FPGuards: []string{"Only session-looking cookies (session, token, auth) are judged"},
 	},
 	"api_discovery": {
@@ -420,7 +420,7 @@ var moduleMeta = map[string]ModuleInfo{
 		Summary:  "Probes public object-storage buckets named after the target.",
 		Checks:   []string{"S3 and GCS buckets derived from the hostname", "Buckets that allow anonymous listing"},
 		How:      "Builds ~11 bucket-name candidates from the host and probes their S3/GCS URLs directly (third-party hosts, outside scope checks).",
-		Where:    "s3.amazonaws.com and storage.googleapis.com only — never the target.",
+		Where:    "s3.amazonaws.com and storage.googleapis.com only - never the target.",
 		Probes:   []string{"GET https://target-assets.s3.amazonaws.com/"},
 		FPGuards: []string{"Only an actual <ListBucketResult> XML listing is flagged; AccessDenied/no-bucket responses are ignored"},
 	},
@@ -476,7 +476,7 @@ var moduleMeta = map[string]ModuleInfo{
 		How:      "Bounded concurrent GETs of a fixed sensitive-path list. Deterministic.",
 		Where:    "The target host root.",
 		Probes:   []string{"GET /.env", "GET /.git/config"},
-		FPGuards: []string{"Only flags responses with unique, file-specific content — never generic 200 pages"},
+		FPGuards: []string{"Only flags responses with unique, file-specific content - never generic 200 pages"},
 	},
 	"playbook": {
 		Name: "playbook", Category: "vuln",
@@ -554,14 +554,14 @@ var moduleMeta = map[string]ModuleInfo{
 		Name: "auth_matrix", Category: "vuln",
 		Summary:  "Multi-role A/B: diffs access to privileged URLs across role A, role B and anonymous.",
 		Checks:   []string{"anonymous access to authenticated pages", "no role separation between the two configured sessions", "role separation working (recorded as confirmation)"},
-		How:      "Fetches each privileged-looking URL three ways — the configured session (role A), the optional second cookie (role B), and deliberately anonymous — and diffs status + normalized body similarity.",
+		How:      "Fetches each privileged-looking URL three ways - the configured session (role A), the optional second cookie (role B), and deliberately anonymous - and diffs status + normalized body similarity.",
 		Where:    "Privileged-looking crawl results (admin/user/profile/settings/dashboard/account paths).",
 		Probes:   []string{"GET /admin as role A", "GET /admin with Cookie: (empty)", "GET /admin with Cookie: <role B>"},
 		FPGuards: []string{"Similarity threshold absorbs 200-with-login-page responses; role-separation successes are recorded as beliefs, never findings; requires a configured session to run at all"},
 	},
 }
 
-// ModuleInfoFor returns the metadata for one module (zero value if unmapped —
+// ModuleInfoFor returns the metadata for one module (zero value if unmapped -
 // the coverage test prevents that in CI).
 func ModuleInfoFor(m core.Module) ModuleInfo {
 	info, ok := moduleMeta[m.Name()]

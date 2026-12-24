@@ -584,7 +584,7 @@ func (a *Analyzer) scrapeIndexDocs(scrapeID string) ([]indexDoc, error) {
 		b.WriteString("page: ")
 		b.WriteString(p.URL)
 		if dg.Title != "" {
-			b.WriteString(" — ")
+			b.WriteString(" - ")
 			b.WriteString(dg.Title)
 		}
 		if dg.MetaDesc != "" {
