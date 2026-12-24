@@ -16,6 +16,10 @@ Local-first offensive security: a 59-module scanner with a verification engine, 
 
 [Quick start](#quick-start) · [Install](#install) · [Commands](#commands) · [How it works](#how-it-works) · [Features](#features) · [Configuration](#configuration) · [Security](#security)
 
+<img src="docs/zerqon-landing.png" alt="The ZERQON console landing page" width="100%" />
+
+<p><sub>The console's landing page - every screen lives two clicks from this rail, dark or light.</sub></p>
+
 </div>
 
 ---
