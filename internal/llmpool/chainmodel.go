@@ -142,10 +142,14 @@ func (m *ChainModel) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatR
 	for _, tc := range resp.ToolCalls {
 		reply.ToolCalls = append(reply.ToolCalls, llm.ToolCall{ID: tc.ID, Name: tc.Name, Args: tc.Arguments})
 	}
-	if len(reply.ToolCalls) > 0 {
-		reply.FinishReason = llm.FinishToolCalls
-	} else {
-		reply.FinishReason = llm.FinishStop
+	reply.FinishReason = resp.FinishReason
+	if reply.FinishReason == "" {
+		// Older pool paths without a mapped reason: infer as before.
+		if len(reply.ToolCalls) > 0 {
+			reply.FinishReason = llm.FinishToolCalls
+		} else {
+			reply.FinishReason = llm.FinishStop
+		}
 	}
 	return reply, chainUsage(resp), nil
 }

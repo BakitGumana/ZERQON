@@ -37,6 +37,17 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
   const [error, setError] = useState("");
   const [caps, setCaps] = useState<ToolCapability[] | null>(null);
   const [capsOpen, setCapsOpen] = useState(false);
+  // Sessions rail: collapsible so the conversation claims the full width.
+  // The choice persists like the workspace key.
+  const [railCollapsed, setRailCollapsed] = useState(
+    () => localStorage.getItem("zerqon.chat.rail") === "collapsed"
+  );
+  const toggleRail = () =>
+    setRailCollapsed((c) => {
+      const next = !c;
+      try { localStorage.setItem("zerqon.chat.rail", next ? "collapsed" : "open"); } catch { /* private mode */ }
+      return next;
+    });
   const abortRef = useRef<AbortController | null>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
 
@@ -284,22 +295,12 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
     }
   };
 
-  const header = (
-    <header className="page-head">
-      <div>
-        <h2>Chat</h2>
-        <p className="muted small">
-          Side questions, grounded in what the engine actually found. The agent can run tools -
-          every call passes the same policy gate as a worker, and an ask waits for your decision here.
-          Chat never writes the exploration graph.
-        </p>
-      </div>
-    </header>
-  );
+  // The old page-head ("Chat - Side questions, grounded in…") is gone: the
+  // conversation is the screen, and the caps panel below already explains
+  // what the AI may do.
 
   return (
-    <>
-      {header}
+    <div className="chat-page">
       {error && <div className="panel err mono small" style={{ marginBottom: 14 }}>{error}</div>}
       {/* What can the AI do here: the chat tier's real tool registry. */}
       <div className="panel panel-pad" style={{ marginBottom: 12 }}>
@@ -333,10 +334,18 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
           {dumpNote && <span className="mono small muted">{dumpNote}</span>}
         </div>
       )}
-      <div className="chat-layout">
+      <div className={`chat-layout${railCollapsed ? " rail-collapsed" : ""}`}>
+        {railCollapsed && (
+          <button className="btn-secondary small chat-rail-expand" onClick={toggleRail} title="Show sessions panel">
+            ⟩ Sessions
+          </button>
+        )}
         {/* sessions */}
         <div className="panel panel-pad chat-sessions">
-          <button className="btn-primary" style={{ width: "100%" }} onClick={() => void newChat()}>+ New chat</button>
+          <div style={{ display: "flex", gap: 6, alignItems: "stretch" }}>
+            <button className="btn-primary" style={{ flex: 1, minWidth: 0 }} onClick={() => void newChat()}>+ New chat</button>
+            <button className="btn-secondary small" title="Hide sessions" aria-label="Hide sessions panel" onClick={toggleRail}>⟨</button>
+          </div>
           <label className="small muted" style={{ display: "flex", gap: 6, alignItems: "center", margin: "10px 0 6px" }}>
             <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
             show archived
@@ -429,7 +438,7 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 

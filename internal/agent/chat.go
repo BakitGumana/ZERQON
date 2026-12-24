@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
@@ -591,6 +592,9 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 	var executed []string
 	stuck, toolTurns, finalTries, announceNudges, answerNudges := 0, 0, 0, 0, 0
 	fabricationNudged, gateDTries, malformedNudges := 0, 0, 0
+	// Length-cut continuation (see the FinishLength branch below).
+	lengthContinues, maxContinues := 0, 1
+	var partialAnswer string
 	autoProbed := false
 	finalMode := false
 	const maxStuck, maxFinalTries, maxNudges, maxAnswerNudges = 3, 2, 2, 1
@@ -632,6 +636,36 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 					llmpool.Message{Role: "assistant", Content: "answer tool called without text"},
 					llmpool.Message{Role: "system", Content: `the answer tool needs {"text":"your complete reply"}`})
 				continue
+			}
+			// A length-cut answer ends mid-sentence (the operator saw
+			// truncated findings with tables sheared in half). One
+			// continuation round: the model finishes from where it stopped.
+			// If the continuation is cut too, deliver it annotated instead
+			// of looping - an honest tail beats a silent one.
+			if resp.FinishReason == llm.FinishLength {
+				partialAnswer = text
+				if lengthContinues < maxContinues {
+					lengthContinues++
+					msgs = append(msgs,
+						llmpool.Message{Role: "assistant", Content: text},
+						llmpool.Message{Role: "system", Content: "your reply was cut at the model's token limit. Call the answer tool again with the REST of the reply only - continue exactly where you stopped, do not repeat what you already wrote."})
+					continue
+				}
+				text += "\n\n_[reply truncated at the model's token cap - ask it to continue]_"
+			}
+			if partialAnswer != "" {
+				// Stitch the continuation onto what was already written.
+				// A model that ignored "the rest only" and rewrote the
+				// whole reply (its text contains the partial's opening)
+				// replaces it instead of duplicating it.
+				head := partialAnswer
+				if len(head) > 80 {
+					head = head[:80]
+				}
+				if !strings.Contains(text, oneLine(head)) {
+					text = partialAnswer + "\n" + text
+				}
+				partialAnswer = ""
 			}
 			if looksLikeAnnouncement(text) && !finalMode {
 				if announceNudges >= maxNudges || finalMode {

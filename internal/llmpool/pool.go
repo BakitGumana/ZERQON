@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/llm"
 )
 
 // Format is the provider wire protocol.
@@ -89,6 +91,12 @@ type Response struct {
 	CompletionTokens int64
 	Profile          string
 	Model            string
+	// FinishReason is the neutral stop reason ("stop" | "tool_calls" |
+	// "length"), mapped from each provider's own field. A "length" finish
+	// means the token budget cut the reply - callers that must deliver a
+	// complete answer (chat) check it instead of silently ending
+	// mid-sentence.
+	FinishReason llm.FinishReason
 }
 
 // Total is the usage sum for budget gates.
@@ -778,7 +786,23 @@ func decodeAnthropic(prof Profile, body []byte) (*Response, error) {
 		return nil, fmt.Errorf("%s: empty completion", prof.Name)
 	}
 	return &Response{Text: text.String(), ToolCalls: calls, PromptTokens: r.Usage.InputTokens,
-		CompletionTokens: r.Usage.OutputTokens, Profile: prof.Name, Model: prof.Model}, nil
+		CompletionTokens: r.Usage.OutputTokens, Profile: prof.Name, Model: prof.Model,
+		FinishReason: anthropicFinish(r.StopReason, len(calls) > 0)}, nil
+}
+
+// anthropicFinish maps Anthropic's stop_reason to the neutral finish reason.
+func anthropicFinish(stop string, hasToolCalls bool) llm.FinishReason {
+	switch stop {
+	case "max_tokens":
+		return llm.FinishLength
+	case "tool_use":
+		return llm.FinishToolCalls
+	default:
+		if hasToolCalls {
+			return llm.FinishToolCalls
+		}
+		return llm.FinishStop
+	}
 }
 
 // ---- openai chat completions --------------------------------------------
@@ -968,8 +992,31 @@ func decodeOpenAI(prof Profile, body []byte) (*Response, error) {
 	if r.Usage.CompletionTokens != nil {
 		completion = *r.Usage.CompletionTokens
 	}
+	finish := llm.FinishStop
+	if len(r.Choices) > 0 {
+		finish = openAIFinishReason(r.Choices[0].FinishReason, len(calls) > 0)
+	} else if len(calls) > 0 {
+		finish = llm.FinishToolCalls
+	}
 	return &Response{Text: text, ToolCalls: calls, PromptTokens: r.Usage.PromptTokens,
-		CompletionTokens: completion, Profile: prof.Name, Model: prof.Model}, nil
+		CompletionTokens: completion, Profile: prof.Name, Model: prof.Model,
+		FinishReason: finish}, nil
+}
+
+// openAIFinishReason maps the chat-completions finish_reason to the neutral
+// finish reason.
+func openAIFinishReason(reason string, hasToolCalls bool) llm.FinishReason {
+	switch reason {
+	case "length":
+		return llm.FinishLength
+	case "tool_calls", "function_call":
+		return llm.FinishToolCalls
+	default:
+		if hasToolCalls {
+			return llm.FinishToolCalls
+		}
+		return llm.FinishStop
+	}
 }
 
 // ---- openai responses ----------------------------------------------------
@@ -989,6 +1036,12 @@ type responsesResp struct {
 		InputTokens  int64 `json:"input_tokens"`
 		OutputTokens int64 `json:"output_tokens"`
 	} `json:"usage"`
+	Status string `json:"status"`
+	// IncompleteDetails carries the reason a reply stopped early
+	// ("max_output_tokens") - the Responses API's version of finish_reason.
+	IncompleteDetails *struct {
+		Reason string `json:"reason"`
+	} `json:"incomplete_details"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
@@ -1118,8 +1171,15 @@ func decodeOpenAIResponses(prof Profile, body []byte) (*Response, error) {
 	if strings.TrimSpace(text.String()) == "" && len(calls) == 0 {
 		return nil, fmt.Errorf("%s: empty completion", prof.Name)
 	}
+	finish := llm.FinishStop
+	if r.Status == "incomplete" && r.IncompleteDetails != nil && r.IncompleteDetails.Reason == "max_output_tokens" {
+		finish = llm.FinishLength
+	} else if len(calls) > 0 {
+		finish = llm.FinishToolCalls
+	}
 	return &Response{Text: text.String(), ToolCalls: calls, PromptTokens: r.Usage.InputTokens,
-		CompletionTokens: r.Usage.OutputTokens, Profile: prof.Name, Model: prof.Model}, nil
+		CompletionTokens: r.Usage.OutputTokens, Profile: prof.Name, Model: prof.Model,
+		FinishReason: finish}, nil
 }
 
 // ---- ollama ---------------------------------------------------------------
@@ -1138,6 +1198,7 @@ type ollamaResp struct {
 	} `json:"message"`
 	PromptEvalCount int64 `json:"prompt_eval_count"`
 	EvalCount       int64 `json:"eval_count"`
+	DoneReason      string `json:"done_reason"`
 }
 
 // ollamaThink reports whether hidden reasoning stays enabled. Every caller of
@@ -1250,7 +1311,22 @@ func decodeOllama(prof Profile, body []byte) (*Response, error) {
 		return nil, fmt.Errorf("%s: empty completion", prof.Name)
 	}
 	return &Response{Text: r.Message.Content, ToolCalls: calls, PromptTokens: r.PromptEvalCount,
-		CompletionTokens: r.EvalCount, Profile: prof.Name, Model: prof.Model}, nil
+		CompletionTokens: r.EvalCount, Profile: prof.Name, Model: prof.Model,
+		FinishReason: ollamaFinishReason(r.DoneReason, len(calls) > 0)}, nil
+}
+
+// ollamaFinishReason maps Ollama's done_reason to the neutral finish reason.
+// Older Ollama builds omit done_reason entirely (treated as stop).
+func ollamaFinishReason(reason string, hasToolCalls bool) llm.FinishReason {
+	switch reason {
+	case "length":
+		return llm.FinishLength
+	default:
+		if hasToolCalls {
+			return llm.FinishToolCalls
+		}
+		return llm.FinishStop
+	}
 }
 
 func truncate(s string, n int) string {

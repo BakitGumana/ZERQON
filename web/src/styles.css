@@ -417,12 +417,31 @@ body::before {
 }
 
 /* ---- chat (G4): sessions rail + transcript filling the content height ----
-   Every screen is full-bleed now (the 1180px gutter rule is retired), so
-   the chat needs no opt-out class anymore. */
+   The chat is a fixed-position screen like the Browser live view: the
+   content column stops scrolling, the layout claims the remaining height,
+   and only the transcript scrolls internally (the composer stays pinned).
+   The old page-head is gone - the conversation IS the screen. */
+.content:has(> .chat-page) {
+  display: flex; flex-direction: column;
+  overflow: hidden; padding-bottom: 14px;
+}
+.chat-page {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column;
+}
+.chat-page > * { flex: none; }
+.chat-page > .chat-layout { flex: 1 1 0; min-height: 0; }
 .chat-layout {
   display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px;
   align-items: stretch;
-  height: calc(100vh - 138px); min-height: 440px;
+  position: relative; /* the floating expand button anchors here */
+  min-height: 0;
+}
+.chat-layout.rail-collapsed { grid-template-columns: minmax(0, 1fr); }
+.chat-layout.rail-collapsed .chat-sessions { display: none; }
+.chat-rail-expand {
+  position: absolute; top: 10px; left: 10px; z-index: 5;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, .25);
 }
 .chat-sessions { overflow-y: auto; min-height: 0; }
 .chat-transcript-panel { display: flex; flex-direction: column; min-height: 0; }

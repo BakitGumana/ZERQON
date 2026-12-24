@@ -201,6 +201,15 @@ export function SurfaceScreen() {
   }, [nodes]);
   const selectedNode = selected ? byId.get(selected) : undefined;
 
+  // Findings with a bound proof: an evidenced_by edge means a captured
+  // exchange is bound to that finding (the proof card reads it). Findings
+  // without one show "no proof bound" instead of a silently empty column.
+  const proven = useMemo(() => {
+    const s = new Set<string>();
+    for (const e of edges) if (e.kind === "evidenced_by") s.add(e.from);
+    return s;
+  }, [edges]);
+
   const layout = useMemo(() => layoutNodes(nodes, edges), [nodes, edges]);
 
   // related: the selected node plus its direct neighbors (edges dim out).
@@ -373,7 +382,7 @@ export function SurfaceScreen() {
               const dim = related ? !related.has(n.id) : false;
               return (
                 <div key={n.id} style={{ position: "absolute", left: p.x, top: p.y + HEADER_H, width: p.w, zIndex: 1 }}>
-                  <FlowNode n={n} selected={selected === n.id} dim={dim} onSelect={setSelected} />
+                  <FlowNode n={n} selected={selected === n.id} dim={dim} hasProof={proven.has(n.id)} onSelect={setSelected} />
                 </div>
               );
             })}
@@ -502,7 +511,7 @@ function oneLine(s: string) {
   return s.replace(/\s+/g, " ").trim();
 }
 
-function FlowNode(props: { n: SurfaceNode; selected: boolean; dim: boolean; onSelect: (id: string) => void }) {
+function FlowNode(props: { n: SurfaceNode; selected: boolean; dim: boolean; hasProof?: boolean; onSelect: (id: string) => void }) {
   const { n } = props;
   const isFinding = n.kind === "finding";
   // Solid surface (NOT the translucent glass panel): edges run behind the
@@ -535,6 +544,7 @@ function FlowNode(props: { n: SurfaceNode; selected: boolean; dim: boolean; onSe
     >
       <div style={{ display: "flex", gap: 5, alignItems: "center", minWidth: 0 }}>
         {isFinding && n.severity && <span className={sevClass(n.severity)}>{n.severity}</span>}
+        {isFinding && props.hasProof === false && <span className="chip muted">no proof bound</span>}
         {n.kind === "intent" && n.state && <span className="chip muted">{STATE_LABELS[n.state] ?? n.state}</span>}
         {n.kind === "goal" && <span className="chip muted">goal</span>}
         {n.kind === "proof" && <span className="chip ok">proof</span>}
