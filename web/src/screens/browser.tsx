@@ -228,8 +228,6 @@ export function BrowserScreen() {
         </div>
       )}
 
-      {error && <p className="chip err" style={{ display: "inline-block", marginBottom: 8 }}>{error}</p>}
-
       <div className="panel panel-pad" style={{ marginBottom: 8 }}>
         <div style={{ display: "flex", gap: 8, alignItems: "end", flexWrap: "wrap" }}>
           <label className="set-card-label" style={{ flex: 1, minWidth: 320 }}>
@@ -261,6 +259,10 @@ export function BrowserScreen() {
       </div>
 
       <div ref={stageRef} className={`panel browser-stage${png ? "" : " panel-pad"}`} style={{ position: "relative" }}>
+        {/* Transient state floats ON the frame instead of stacking around it:
+            in-flow panels above/below the stage steal flex height from it, so
+            the live view visibly shrank with every click. */}
+        {error && <div className="browser-overlay top"><p className="chip err">{error}</p></div>}
         {png ? (
           <img
             ref={imgRef}
@@ -280,16 +282,17 @@ export function BrowserScreen() {
             {state ? "browser attached - waiting for the first frame…" : "connecting to the shared browser…"}
           </p>
         )}
-      </div>
-
-      {state?.actions && state.actions.length > 0 && (
-        <div className="panel panel-pad" style={{ marginTop: 8 }}>
-          <h3>Action log</h3>
-          <div className="mono small muted" style={{ maxHeight: 110, overflowY: "auto" }}>
-            {state.actions.slice().reverse().map((a, i) => <div key={i}>{a}</div>)}
+        {state?.actions && state.actions.length > 0 && (
+          <div className="browser-overlay bottom">
+            <div className="browser-log">
+              <h3>Action log</h3>
+              <div className="mono small muted" style={{ maxHeight: 110, overflowY: "auto" }}>
+                {state.actions.slice().reverse().map((a, i) => <div key={i}>{a}</div>)}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -116,6 +117,11 @@ func (s *Server) browserView(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tick := time.NewTicker(1500 * time.Millisecond)
 	defer tick.Stop()
+	// The stream reports every failure to the client each tick; zerqon.log
+	// only needs each DISTINCT failure once (a boot failure's real reason -
+	// e.g. what chrome printed before dying - would otherwise never leave
+	// the UI chip and be lost on refresh).
+	lastErr := ""
 	for {
 		select {
 		case <-ctx.Done():
@@ -132,7 +138,12 @@ func (s *Server) browserView(w http.ResponseWriter, r *http.Request) {
 				sharedBrowserVM.updated = time.Now()
 				payload["png"] = sharedBrowserVM.png
 				browserMu.Unlock()
+				lastErr = ""
 			} else {
+				if err.Error() != lastErr {
+					log.Printf("browser view: %v", err)
+					lastErr = err.Error()
+				}
 				payload["error"] = err.Error()
 			}
 			b, _ := json.Marshal(payload)

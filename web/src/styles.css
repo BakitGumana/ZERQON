@@ -2579,6 +2579,34 @@ tr.row-hit td:first-child { box-shadow: inset 2px 0 0 var(--ok); }
   border-radius: 0;
 }
 
+/* Transient state (errors, action log) floats ON the live view instead of
+   stacking around it: in-flow siblings above/below the stage steal flex
+   height from it, so the frame visibly shrank step by step while the
+   operator clicked. Overlays keep the stage height constant. */
+.browser-overlay {
+  position: absolute; left: 10px; right: 10px; z-index: 2;
+  display: flex; flex-direction: column; gap: 6px;
+  /* the wrapper must never eat the pointer events the frame relay lives on */
+  pointer-events: none;
+}
+.browser-overlay.top { top: 10px; align-items: flex-start; }
+.browser-overlay.bottom { bottom: 10px; align-items: stretch; }
+.browser-overlay > * { pointer-events: auto; }
+.browser-overlay .chip.err {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  /* readable over an arbitrary page */
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
+}
+.browser-log {
+  background: color-mix(in srgb, var(--panel-2) 88%, transparent);
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  padding: 8px 10px 10px;
+  backdrop-filter: blur(4px);
+}
+.browser-log h3 { margin: 0 0 4px; font-size: 12px; }
+
 /* ---- shared page utilities (autonomous console + row actions) ---- */
 .split-2 {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
