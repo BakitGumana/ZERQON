@@ -2,7 +2,7 @@ package orchestrator
 
 // Stage 1 tests: heuristic planner ladder, exploiter worker delegation, and
 // one end-to-end engine run with the REAL planner + worker (fake model, fake
-// executor — no Docker in unit tests).
+// executor - no Docker in unit tests).
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/remediation"
 	"github.com/IloveSinigang666/zerqon/internal/scraper"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
@@ -186,7 +187,7 @@ func TestEngineV2EndToEnd(t *testing.T) {
 	// boundary, by design).
 	t.Setenv("ZERQON_WORKER_NET", "open")
 	// Reachable target: the recon ladder must complete (and fast) so the
-	// campaign sequencing — recon intent → exploit intent → finish — is
+	// campaign sequencing - recon intent → exploit intent → finish - is
 	// what's under test, not DNS failure timing.
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><head><title>e2e</title></head><body>ok</body></html>`))
@@ -199,8 +200,8 @@ func TestEngineV2EndToEnd(t *testing.T) {
 	}
 	defer st.Close()
 
-	// Model script (stage 2+): the RECON pass is the ModuleWorker — no
-	// model calls — so the script serves only the EXPLOIT pass:
+	// Model script (stage 2+): the RECON pass is the ModuleWorker - no
+	// model calls - so the script serves only the EXPLOIT pass:
 	// report one finding, then finish.
 	model := &fatFakeModel{script: []llm.ChatReply{
 		{ToolCalls: []llm.ToolCall{{ID: "e1", Name: "report_finding",
@@ -353,10 +354,14 @@ func TestModuleWorkerRunsReconnChain(t *testing.T) {
 }
 
 // recordingSink captures FindingReports for the bridge test.
-type recordingSink struct{ got []FindingReport }
+type recordingSink struct {
+	got     []FindingReport
+	intents []*core.Intent
+}
 
-func (s *recordingSink) Report(_ context.Context, _ *core.Intent, r *FindingReport) (string, bool, error) {
+func (s *recordingSink) Report(_ context.Context, in *core.Intent, r *FindingReport) (string, bool, error) {
 	s.got = append(s.got, *r)
+	s.intents = append(s.intents, in)
 	return "fid-" + r.Title, false, nil
 }
 
@@ -416,6 +421,58 @@ func TestModuleWorkerBridgesExposuresToEvidence(t *testing.T) {
 	}
 }
 
+// TestExploiterWorkerBridgesFindingsToEvidence pins the Surface fix: the
+// exploiter writes its own store, so without the bridge its findings never
+// reached the evidence store - the Surface showed a campaign that "found"
+// nothing. The bridge reports pass findings under the SAME intent (yields
+// edges) with the agent-authored fix and source label.
+func TestExploiterWorkerBridgesFindingsToEvidence(t *testing.T) {
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "expl-bridge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const scan = "scan-expl"
+	if err := st.CreateScan(&core.ScanResult{ID: scan, Target: "https://t.example", Mode: "v2", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddFinding(&core.Finding{
+		ID: "x1", ScanID: scan, Title: "SQL injection in login", Severity: core.SevHigh,
+		Verdict: core.VerdictSuspected, Module: "exploiter", Asset: "https://t.example/login",
+		Description: "payload altered the query", Remediation: "Parameterize the login query.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// An unrelated module finding must not ride the exploiter bridge.
+	if err := st.AddFinding(&core.Finding{
+		ID: "o1", ScanID: scan, Title: "Server banner", Severity: core.SevInfo, Module: "tech", Asset: "https://t.example",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sink := &recordingSink{}
+	w := &ExploiterWorker{Store: st, Findings: sink}
+	intent := &core.Intent{ID: "intent-expl", TaskID: scan, Objective: "prove impact"}
+	w.bridgeFindings(context.Background(), intent)
+
+	if len(sink.got) != 1 {
+		t.Fatalf("bridged %d findings, want 1 (exploiter only): %+v", len(sink.got), sink.got)
+	}
+	r := sink.got[0]
+	if r.Title != "SQL injection in login" || r.Severity != string(core.SevHigh) {
+		t.Fatalf("bridged report: %+v", r)
+	}
+	if r.Remediation != "Parameterize the login query." || r.RemediationSource != remediation.SourceAI {
+		t.Fatalf("fix not bridged with the ai label: %q %q", r.Remediation, r.RemediationSource)
+	}
+	if r.URL != "https://t.example/login" {
+		t.Fatalf("bridged URL: %q", r.URL)
+	}
+	if len(sink.intents) != 1 || sink.intents[0].ID != "intent-expl" {
+		t.Fatalf("bridge lost the intent: %+v", sink.intents)
+	}
+}
+
 func TestDispatchRoutesByKind(t *testing.T) {
 	var moduleCalled, exploitCalled bool
 	moduleW := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
@@ -464,7 +521,7 @@ func TestEngineV2ModuleThenExploit(t *testing.T) {
 	defer st.Close()
 
 	model := &fatFakeModel{script: []llm.ChatReply{
-		// The exploit pass (the recon pass is a ModuleWorker — no model calls).
+		// The exploit pass (the recon pass is a ModuleWorker - no model calls).
 		{ToolCalls: []llm.ToolCall{{ID: "e1", Name: "report_finding",
 			Args: json.RawMessage(`{"title":"Login form without lockout","severity":"low","description":"recon found /login"}`)}}, FinishReason: llm.FinishToolCalls},
 		{ToolCalls: []llm.ToolCall{{ID: "e2", Name: "finish",

@@ -30,6 +30,7 @@ import { LLMScreen } from "./screens/llm";
 import { LogsScreen } from "./screens/logs";
 import { AgentRegistryScreen } from "./screens/agentregistry";
 import { GraphScreen } from "./screens/graph";
+import { SurfaceScreen } from "./screens/surface";
 import { ChatScreen } from "./screens/chat";
 import { WorkspacesScreen } from "./screens/workspaces";
 import { ExportScreen } from "./screens/export";
@@ -1373,6 +1374,7 @@ export default function App() {
         {screen === "traffic" && <TrafficScreen />}
         {screen === "llm" && <LLMScreen />}
         {screen === "coverage" && <GraphScreen onOpenAutonomous={() => setScreen("autonomous")} />}
+        {screen === "surface" && <SurfaceScreen />}
         {screen === "chat" && (
           <ChatScreen
             seed={chatSeed}

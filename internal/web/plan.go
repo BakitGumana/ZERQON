@@ -2,7 +2,7 @@ package web
 
 // Next-step planner endpoints (phase 4). Generation is one model call,
 // synchronous and timeout-bounded; the plan is stored in the scan metadata
-// and is advisory text only — nothing in it can be executed by the console.
+// and is advisory text only - nothing in it can be executed by the console.
 
 import (
 	"net/http"
@@ -28,15 +28,25 @@ func (s *Server) postScanPlan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if !cfg.Enabled {
-		writeErr(w, http.StatusConflict, "local AI is disabled — enable it in Settings → Local AI first")
+	client, chain, err := s.advisoryClient(cfg)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !cfg.Features.Plan {
-		writeErr(w, http.StatusConflict, "the next-step planner is off — enable it under Settings → Local AI → What it may do")
+	if client == nil {
+		writeErr(w, http.StatusConflict, noAIConfigured)
 		return
 	}
-	a, err := analyst.NewFromConfig(s.Store, cfg)
+	if !chain && !cfg.Features.Plan {
+		writeErr(w, http.StatusConflict, "the next-step planner is off - enable it under Settings → Local AI → What it may do")
+		return
+	}
+	var a *analyst.Analyzer
+	if chain {
+		a, err = analyst.New(s.Store, client, cfg)
+	} else {
+		a, err = analyst.NewFromConfig(s.Store, cfg)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

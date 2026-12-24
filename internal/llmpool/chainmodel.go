@@ -35,10 +35,10 @@ type ChainModel struct {
 // NewChainModel adapts the pool to the engine's llm.ChatClient contract.
 func NewChainModel(p *Pool) *ChainModel { return &ChainModel{src: p} }
 
-// Rotate advances the pool's start offset: consecutive workers (intents)
-// begin their chain at a different profile, so two profiles alternate
-// instead of the first one absorbing every intent. Dormant until a caller
-// rotates — the orchestrator's exploiter worker calls this per intent.
+// Rotate advances the pool's start offset for chains without a starred
+// profile: consecutive workers (intents) begin at a different profile so
+// equal-priority fallbacks alternate. A starred profile is exclusive, so the
+// rotation offset is moot when the operator picked one model.
 func (m *ChainModel) Rotate() {
 	if m == nil {
 		return

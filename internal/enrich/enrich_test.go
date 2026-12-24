@@ -87,10 +87,19 @@ func newTestService(t *testing.T, r Resolver, p Prober) (*Service, *graph.Servic
 
 func runOne(t *testing.T, s *Service) {
 	t.Helper()
+	runOneFor(t, s, "")
+}
+
+func runOneFor(t *testing.T, s *Service, intentID string) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
-	s.Submit("host.test")
+	if intentID != "" {
+		s.SubmitFor(intentID, "host.test")
+	} else {
+		s.Submit("host.test")
+	}
 	// Submit twice: the second must be a no-op (one enrichment per campaign).
 	s.Submit("host.test")
 	deadline := time.Now().Add(2 * time.Second)
@@ -202,6 +211,32 @@ func TestEnrichRecordsFailuresHonestly(t *testing.T) {
 	}
 	if p.calls != 2 {
 		t.Fatalf("probe must try https then http once each (calls=%d)", p.calls)
+	}
+}
+
+func TestEnrichLinksFactsToOriginIntent(t *testing.T) {
+	r := &fakeResolver{ips: []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}}
+	p := &fakeProber{result: &ProbeResult{Status: 200, FinalURL: "https://host.test/", Bytes: 10}}
+	s, g := newTestService(t, r, p)
+	ctx := context.Background()
+	if err := g.AddNode(ctx, &core.ExplorationNode{
+		ID: "intent-1", TaskID: s.TaskID, Kind: core.NodeIntent, Title: "recon", CreatedBy: "planner",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runOneFor(t, s, "intent-1")
+	edges, err := g.Edges(ctx, s.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := 0
+	for _, e := range edges {
+		if e.Src == "intent-1" && e.Edge == core.EdgeYields {
+			linked++
+		}
+	}
+	if linked < 2 {
+		t.Fatalf("enrichment facts linked to intent = %d, want >= 2 (edges=%v)", linked, edges)
 	}
 }
 

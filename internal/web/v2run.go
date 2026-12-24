@@ -4,7 +4,7 @@ package web
 // orchestrator campaign per task. Job registry mirrors the exploiter's
 // (queued/running/done + cancel + the shared AI semaphore); the engine's
 // traces/findings/overview endpoints read the same stores, so observation
-// already exists — this file adds START and STOP.
+// already exists - this file adds START and STOP.
 
 import (
 	"context"
@@ -24,6 +24,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/remediation"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
 )
@@ -128,13 +129,14 @@ func (s *Server) postV2Run(w http.ResponseWriter, r *http.Request) {
 }
 
 // v2EngineModel resolves the model the autonomous engine runs on. The LLM
-// profile registry is authoritative when it has profiles: the ACTIVE profile
-// (the operator's star) runs first and the rest fail over behind it - the
-// same chain the chat screen uses. The single-model Local AI config is the
-// fallback for installs without profiles. The registry wins because the star
-// is the operator's explicit model choice; llm.json's model field predates
-// profiles and silently outranked them (observed live: the 9b was starred,
-// every autonomous run still served the 4b).
+// profile registry is authoritative when it has profiles: the ACTIVE
+// (starred) profile is the ONLY model used by the engine and chat - a star
+// means "use this model", never "try this one then quietly use another".
+// Profiles without a star fall back to a priority chain. The single-model
+// Local AI config is the fallback for installs without profiles. The
+// registry wins because llm.json's model field predates profiles and
+// silently outranked them (observed live: the 9b was starred, every
+// autonomous run still served the 4b).
 func (s *Server) v2EngineModel() (llm.ChatClient, *llmpool.Pool, error) {
 	if st := s.llmProfiles(); st != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -171,7 +173,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	}
 
 	// Target resolution: the body first, then the relational scan row, then
-	// the engine task row — a console-queued task lives ONLY in the graph
+	// the engine task row - a console-queued task lives ONLY in the graph
 	// (engine.tasks), and "Run" must work from that row alone.
 	target, goal, mode := strings.TrimSpace(body.Target), strings.TrimSpace(body.Goal), body.Mode
 	if s.Store != nil {
@@ -198,7 +200,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 
 	// Lock ordering: agentState() takes analysisMu itself, so it must run
 	// OUTSIDE this function's critical section (sync.Mutex is not
-	// reentrant — nesting them here deadlocked the duplicate-start check).
+	// reentrant - nesting them here deadlocked the duplicate-start check).
 	_, sem := s.agentState()
 	jobs := s.v2RunState()
 	s.analysisMu.Lock()
@@ -244,6 +246,9 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		if pool != nil {
 			if st := s.llmProfiles(); st != nil {
 				pool.OnAttempt = func(attempt llmpool.Attempt) {
+					if !attempt.OK {
+						return // the ledger records which model actually served
+					}
 					rctx, rcancel := context.WithTimeout(context.Background(), 15*time.Second)
 					defer rcancel()
 					_ = st.RecordUsage(rctx, &storage.LLMUsageRow{ // ledger best-effort
@@ -311,7 +316,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			// the console reads.
 			EvidenceStore: depsEvidenceStore(deps),
 			// Governance (C): the campaign's browser tool rides the
-			// console's shared tab — the take-over acts on the SAME tab.
+			// console's shared tab - the take-over acts on the SAME tab.
 			SharedBrowser: s.exposeSharedBrowser(),
 			// Governance (D3/D4): the operator's replay rewrite rules ride
 			// the workers' traffic_replay tool.
@@ -330,7 +335,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			return
 		}
 		// The engine's real terminal reason (goal_proved | no_intents |
-		// budget_exhausted | …) — never a hardcoded success.
+		// budget_exhausted | …) - never a hardcoded success.
 		s.finishV2Run(job, "done", "", eng.TerminalReason())
 	}()
 
@@ -568,11 +573,22 @@ func (a evidenceSinkAdapter) Report(ctx context.Context, in *core.Intent, r *orc
 	if severity == "" {
 		severity = evidence.SevMedium
 	}
-	finding, verified, err := a.v.Report(ctx, &evidence.ReportSpec{
+	spec := &evidence.ReportSpec{
 		TaskID: in.TaskID, IntentID: in.ID, Module: "v2-worker-" + id,
 		Title: r.Title, Severity: severity, Detail: r.Detail,
 		URL: r.URL, TrafficID: r.TrafficID, Quote: r.Quote,
-	})
+	}
+	// Fix source: "ai" for agent reports unless the report carries a source
+	// (bridged tool findings arrive labeled "tool"). An empty fix falls back
+	// to the catalog at verification time.
+	if strings.TrimSpace(r.Remediation) != "" {
+		source := r.RemediationSource
+		if strings.TrimSpace(source) == "" {
+			source = remediation.SourceAI
+		}
+		spec.Remediation, spec.RemediationSource = r.Remediation, source
+	}
+	finding, verified, err := a.v.Report(ctx, spec)
 	if err != nil || finding == nil {
 		return "", verified, err
 	}

@@ -1022,6 +1022,51 @@ export type LLMProfile = {
 
 export type LLMHealth = { profile: string; ok: boolean; error?: string };
 
+// One profile probe (per-profile Test button, or the draft Test before save).
+export type LLMProbeResult = {
+  ok: boolean;
+  error?: string;
+  models?: string[];
+  native_tools: boolean;
+};
+
+// ---- Session Surface (per-task projection: AI work → vulnerabilities) ----
+
+export type SurfaceRefs = {
+  intent_id?: string;
+  asset_id?: string;
+  finding_id?: string;
+  url?: string;
+  traffic_id?: string;
+  evidence_id?: string;
+};
+
+export type SurfaceNode = {
+  id: string;
+  lane: "assets" | "work" | "vulnerabilities";
+  kind: string; // goal | intent | asset kind | finding | proof
+  label: string;
+  detail?: string;
+  state?: string; // intent queue state / goal status
+  severity?: string;
+  verdict?: string;
+  status?: string;
+  remediation?: string;
+  remediation_source?: string; // tool | ai | catalog | generic
+  module?: string;
+  refs?: SurfaceRefs;
+};
+
+export type SurfaceEdge = { from: string; to: string; kind: string }; // spawns | yields | found_on | evidenced_by
+
+export type SurfaceGraph = {
+  task_id: string;
+  task?: { id: string; target: string; goal: string; mode: string; status: string };
+  nodes: SurfaceNode[];
+  edges: SurfaceEdge[];
+  counts?: Record<string, number>;
+};
+
 export type LLMUsageRow = {
   id: number;
   task_id?: string;
@@ -1236,7 +1281,7 @@ export const api = {
     }),
 
   // Live egress control (A2): walk back an approval or wall off a host
-  // while the campaign runs — the proxy sidecar is rebuilt with the new
+  // while the campaign runs - the proxy sidecar is rebuilt with the new
   // policy, and the response carries the allowlist that is now live.
   egressRevoke: (taskID: string, entry: string) =>
     req<EgressControlResponse>(`/api/v2/tasks/${taskID}/egress/revoke`, {
@@ -1613,6 +1658,20 @@ export const api = {
     }),
   llmHealth: () => req<LLMHealth[]>("/api/v2/llm/health"),
   llmUsage: (limit = 50) => req<LLMUsageRow[]>(`/api/v2/llm/usage?limit=${limit}`),
+  llmProfileModels: (id: string) => req<{ models: string[] }>(`/api/v2/llm/profiles/${id}/models`),
+  probeLLMProfile: (id: string) =>
+    req<LLMProbeResult>(`/api/v2/llm/profiles/${id}/probe`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
+  // Draft probe: fields not saved yet; the key rides this one request only.
+  testLLMProfileDraft: (p: { format: LLMProfile["format"]; base_url?: string; model: string; api_key?: string }) =>
+    req<LLMProbeResult>("/api/v2/llm/profiles/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(p),
+    }),
 
   // ---- system log ring (G2.2; process-level, works without PostgreSQL) ----
   logsSnapshot: () => req<LogEntry[]>(`/api/v2/logs`),
@@ -1626,6 +1685,7 @@ export const api = {
   v2Tasks: () => req<{ tasks: V2TaskLite[] | null }>("/api/v2/tasks?limit=50").then((r) => r.tasks ?? []),
   graphExploration: (taskId: string) => req<GraphExploration>(`/api/v2/tasks/${taskId}/graph/exploration`),
   graphCoverage: (taskId: string) => req<GraphCoverage>(`/api/v2/tasks/${taskId}/graph/coverage`),
+  taskSurface: (taskId: string) => req<SurfaceGraph>(`/api/v2/tasks/${taskId}/surface`),
   importAssets: (taskID: string, body: { assets?: string[]; text?: string; contain?: string[]; dry_run?: boolean }) =>
     req<CorpusReport>(`/api/v2/tasks/${taskID}/import-assets`, {
       method: "POST",
@@ -1649,7 +1709,8 @@ export const api = {
       body: JSON.stringify(p),
     }),
   deleteChatSession: (id: string) => req<{ ok: boolean }>(`/api/v2/chat/sessions/${id}`, { method: "DELETE" }),
-  chatMessages: (id: string) => req<ChatMessage[]>(`/api/v2/chat/sessions/${id}/messages`),
+  chatMessages: (id: string) =>
+    req<{ messages: ChatMessage[]; running: boolean }>(`/api/v2/chat/sessions/${id}/messages`),
   chatCancel: (id: string) =>
     req<{ ok: boolean }>(`/api/v2/chat/sessions/${id}/cancel`, {
       method: "POST",

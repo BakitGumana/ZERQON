@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,7 +115,7 @@ func AllowlistForTarget(target string) []string {
 }
 
 // Start brings up the task's boundary: internal network + proxy sidecar.
-// It is idempotent per task — a second Start returns the live Task.
+// It is idempotent per task - a second Start returns the live Task.
 func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) (*Task, error) {
 	m.mu.Lock()
 	if m.live == nil {
@@ -171,7 +172,7 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 	}
 
 	// The never-seed: every docker subnet and gateway this proxy could
-	// otherwise reach — its own task network, the default bridge, and any
+	// otherwise reach - its own task network, the default bridge, and any
 	// other user-defined network on the host. The proxy refuses these
 	// addresses even when a hostname in scope resolves to them, so a
 	// worker can never walk from an allowed hostname onto the operator's
@@ -235,7 +236,7 @@ func (m *Manager) launchProxy(ctx context.Context, runner CLIRunner, network, pr
 	}
 	// Dual-attach: the sidecar ALSO rides the default bridge, giving it a
 	// default route and working upstream DNS (an internal-only network has
-	// neither — observed live: "lookup ... server misbehaving"). The worker
+	// neither - observed live: "lookup ... server misbehaving"). The worker
 	// stays internal-only; every proxy dial is still allowlist-gated and
 	// DNS-pinned, so the bridge route belongs to the proxy, not the task.
 	if _, err := runner.Output(ctx, "network", "connect", "bridge", proxy); err != nil {
@@ -259,7 +260,14 @@ func (m *Manager) launchProxy(ctx context.Context, runner CLIRunner, network, pr
 		}
 	}
 	if !ready {
+		// The container's own logs say WHY (missing flag, port bind, crash):
+		// an opaque "never became ready" sent one operator hunting through
+		// docker by hand.
+		logs, _ := runner.Output(context.WithoutCancel(ctx), "logs", "--tail", "12", proxy)
 		_, _ = runner.Output(context.WithoutCancel(ctx), "rm", "-f", proxy)
+		if h := tail(logs); h != "" {
+			return fmt.Errorf("egress: proxy sidecar never became ready: %s", h)
+		}
 		return fmt.Errorf("egress: proxy sidecar never became ready")
 	}
 	return nil
@@ -267,7 +275,7 @@ func (m *Manager) launchProxy(ctx context.Context, runner CLIRunner, network, pr
 
 // restartProxy rebuilds the sidecar with the task's CURRENT policy. The
 // panel owns the truth: the worker never reaches a management surface, so
-// a change means a new container. In-flight tunnels drop — the next tool
+// a change means a new container. In-flight tunnels drop - the next tool
 // call dials through the fresh sidecar; the audit file (append-only, same
 // mount) survives.
 func (m *Manager) restartProxy(t *Task) error {
@@ -336,6 +344,37 @@ func (t *Task) AddDenied(entry string) error {
 	return t.mgr.restartProxy(t)
 }
 
+// AddAllowed widens the allowlist mid-task and rebuilds the sidecar: the
+// grant side of live control, wired to the console's approval flow (an
+// operator approving a call whose pinned host the seed allowlist did not
+// cover). A host on the deny list stays denied - the proxy checks deny
+// rules first, so a grant can never widen a walled-off host.
+func (t *Task) AddAllowed(entry string) error {
+	entry = strings.ToLower(strings.TrimSpace(entry))
+	if entry == "" {
+		return errors.New("egress: empty allow entry")
+	}
+	t.restartMu.Lock()
+	for _, have := range t.allow {
+		if strings.EqualFold(strings.TrimSpace(have), entry) {
+			t.restartMu.Unlock()
+			return nil // already allowed
+		}
+	}
+	t.allow = append(t.allow, entry)
+	t.restartMu.Unlock()
+	return t.mgr.restartProxy(t)
+}
+
+// AllowlistCovers reports whether host is dialable under entries - the
+// exact matching semantics the proxy applies (exact host, "*.suffix"
+// wildcard, IP-literal normalization). Callers check this BEFORE granting,
+// so an approval that adds nothing does not rebuild the sidecar.
+func AllowlistCovers(entries []string, host string) bool {
+	p := NewProxy(entries)
+	return p.Allowed(host)
+}
+
 // Close tears the task's sidecar down and removes the network. Best effort:
 // every failure is reported but never panics.
 func (m *Manager) Close(taskID string) {
@@ -365,7 +404,7 @@ func (t *Task) Close() {
 	t.mgr.Close(t.ID)
 }
 
-// Sweep force-removes every container and network labeled for the task —
+// Sweep force-removes every container and network labeled for the task -
 // the kill switch for a crashed or refused run.
 func (m *Manager) Sweep(ctx context.Context, taskID string) []string {
 	runner := m.Runner
@@ -428,7 +467,7 @@ func createNetwork(ctx context.Context, runner CLIRunner, network, taskID string
 // discoverNeverCIDRs collects every docker subnet and gateway the proxy
 // could otherwise reach: the task's own network, the default bridge, and
 // every other user-defined network on the host. The proxy refuses these
-// addresses even when a hostname in scope resolves to them — a worker must
+// addresses even when a hostname in scope resolves to them - a worker must
 // never be able to walk from an allowed hostname onto the operator's
 // container infrastructure or the host itself. Best effort: a network that
 // cannot be inspected is skipped (the proxy's builtin never-list still
@@ -535,16 +574,19 @@ func (m *Manager) EnsureImage(ctx context.Context) error {
 	m.mu.Unlock()
 
 	if _, err := runner.Output(ctx, "image", "inspect", image); err == nil {
-		m.mu.Lock()
-		m.image = true
-		m.mu.Unlock()
-		return nil
+		// The image exists - but is it CURRENT? A stale image (built before
+		// a flags/behavior change) kills every campaign with an opaque
+		// readiness failure. Probe the container contract; a mismatch
+		// rebuilds instead of failing at run time.
+		if imageCurrent(ctx, runner, image) {
+			m.mu.Lock()
+			m.image = true
+			m.mu.Unlock()
+			return nil
+		}
+		log.Printf("egress: sidecar image %s predates the current container contract (wire %s) - rebuilding", image, WireVersion)
 	}
-	// Build from the repo root (the panel's working directory).
-	buildCtx := strings.TrimSpace(os.Getenv("ZERQON_EGRESS_BUILDCTX"))
-	if buildCtx == "" {
-		buildCtx = "."
-	}
+	buildCtx := DefaultBuildCtx()
 	out, err := runner.Output(ctx, "build", "-q", "-t", image, "-f", "containers/egress/Dockerfile", buildCtx)
 	if err != nil {
 		return ErrNoImage
@@ -554,6 +596,38 @@ func (m *Manager) EnsureImage(ctx context.Context) error {
 	m.image = true
 	m.mu.Unlock()
 	return nil
+}
+
+// imageCurrent probes the image's sidecar binary with the container wire
+// version: `docker run --rm image -version`. The old image exits nonzero
+// (unknown flag) or answers with a stale version - both mean rebuild.
+func imageCurrent(ctx context.Context, runner CLIRunner, image string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := runner.Output(ctx, "run", "--rm", image, "-version")
+	return err == nil && strings.TrimSpace(string(out)) == WireVersion
+}
+
+// DefaultBuildCtx finds the docker build context for the sidecar image:
+// the env override, then the working directory (dev runs from the repo
+// root), then beside the executable (dist/zerqon.exe → repo root one level
+// up), else "." (the historical default).
+func DefaultBuildCtx() string {
+	if v := strings.TrimSpace(os.Getenv("ZERQON_EGRESS_BUILDCTX")); v != "" {
+		return v
+	}
+	if _, err := os.Stat(filepath.Join("containers", "egress", "Dockerfile")); err == nil {
+		return "."
+	}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		for _, root := range []string{dir, filepath.Dir(dir)} {
+			if _, err := os.Stat(filepath.Join(root, "containers", "egress", "Dockerfile")); err == nil {
+				return root
+			}
+		}
+	}
+	return "."
 }
 
 func (m *Manager) auditPath(taskID string) (string, error) {

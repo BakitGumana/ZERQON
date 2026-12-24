@@ -220,6 +220,19 @@ ON CONFLICT (id) DO NOTHING`
 	return err
 }
 
+func (p *PostgresStore) UpdateNodeStatus(ctx context.Context, taskID, nodeID, status string) error {
+	const q = `
+UPDATE engine.exploration_nodes SET status = $3 WHERE task_id = $1 AND id = $2`
+	res, err := p.db.ExecContext(ctx, q, taskID, nodeID, textOrNull(status))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (p *PostgresStore) AddEdge(ctx context.Context, edge *core.ExplorationEdge) error {
 	const q = `
 INSERT INTO engine.exploration_edges (task_id, src, dst, edge)
@@ -276,7 +289,7 @@ func (p *PostgresStore) ListEdges(ctx context.Context, taskID string) ([]core.Ex
 
 func (p *PostgresStore) UpsertAsset(ctx context.Context, candidate AssetCandidate) (*core.GraphAsset, bool, error) {
 	// xmax = 0 is true when the INSERT path ran (new tuple), false on the
-	// UPDATE path — the standard upsert-created detection without a
+	// UPDATE path - the standard upsert-created detection without a
 	// read-before-write race.
 	const q = `
 INSERT INTO engine.assets (company_id, kind, key, value, parent_id, dedup_key, created_at, updated_at)

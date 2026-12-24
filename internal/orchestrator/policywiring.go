@@ -2,7 +2,7 @@ package orchestrator
 
 // Governance wiring (gap-closure A1): BuildRuntime used to hand policy.New
 // only a sandbox and an in-process runner, so the v2 pipeline ran with an
-// empty rule set, no budget gate, no audit sink and no approver — the
+// empty rule set, no budget gate, no audit sink and no approver - the
 // sandbox and the untrusted frame were the only gates left.
 //
 // This file supplies the four missing seams from what the caller already
@@ -22,11 +22,12 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/mcp"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/IloveSinigang666/zerqon/internal/remediation"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
 )
 
-// TraceAppender is the trace seam the wiring needs — *graph.Service and the
+// TraceAppender is the trace seam the wiring needs - *graph.Service and the
 // in-memory test twin both satisfy it.
 type TraceAppender interface {
 	AddTrace(ctx context.Context, trace *core.Trace) error
@@ -61,7 +62,7 @@ var _ policy.TraceSink = GraphTraceSink{}
 // pipeline evaluator. The code-owned denylist always rides along: an
 // operator's always-allow rule can never override it.
 //
-// A storage failure is returned, not swallowed — running a campaign without
+// A storage failure is returned, not swallowed - running a campaign without
 // the operator's deny rules would be a silent posture downgrade.
 func RulesFromIntercept(ctx context.Context, st storage.InterceptStore) (*policy.Rules, error) {
 	if st == nil {
@@ -130,11 +131,17 @@ func (s evidenceFindingSink) SubmitFinding(ctx context.Context, c tools.FindingC
 	if severity == "" {
 		severity = evidence.SevInfo
 	}
-	f, _, err := s.v.Report(ctx, &evidence.ReportSpec{
+	spec := &evidence.ReportSpec{
 		TaskID: s.taskID, IntentID: s.intentID,
 		Module: firstNonEmptyStr(c.Module, "v2-worker"), Title: c.Title,
 		Severity: severity, Detail: c.Detail, URL: c.URL,
-	})
+	}
+	// Tool-authored fix (the detecting module's own text): labeled "tool".
+	// Empty falls back to the catalog at verification time.
+	if strings.TrimSpace(c.Remediation) != "" {
+		spec.Remediation, spec.RemediationSource = c.Remediation, remediation.SourceTool
+	}
+	f, _, err := s.v.Report(ctx, spec)
 	if err != nil || f == nil {
 		return "", err
 	}
@@ -149,7 +156,7 @@ func firstNonEmptyStr(a, b string) string {
 }
 
 // mcpAttach attaches configured remote MCP servers to the task's tool
-// registry. Config failures and per-server failures degrade to warnings —
+// registry. Config failures and per-server failures degrade to warnings -
 // the campaign runs with the tools it has, and the operator sees why.
 func mcpAttach(ctx context.Context, reg *tools.Registry, warn func(string)) {
 	cfgs, err := mcp.LoadConfig()

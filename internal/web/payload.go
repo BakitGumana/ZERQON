@@ -2,7 +2,7 @@ package web
 
 // Payload-draft endpoint (phase 5). One model call, synchronous and
 // timeout-bounded; the draft is returned to the console review modal and
-// is never stored. Nothing here sends anything — the Repeater's Send button
+// is never stored. Nothing here sends anything - the Repeater's Send button
 // is the only path to the network.
 
 import (
@@ -30,15 +30,25 @@ func (s *Server) postSuggestPayload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if !cfg.Enabled {
-		writeErr(w, http.StatusConflict, "local AI is disabled — enable it in Settings → Local AI first")
+	client, chain, err := s.advisoryClient(cfg)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !cfg.Features.Payloads {
-		writeErr(w, http.StatusConflict, "payload suggestions are off — enable them under Settings → Local AI → What it may do")
+	if client == nil {
+		writeErr(w, http.StatusConflict, noAIConfigured)
 		return
 	}
-	a, err := analyst.NewFromConfig(s.Store, cfg)
+	if !chain && !cfg.Features.Payloads {
+		writeErr(w, http.StatusConflict, "payload suggestions are off - enable them under Settings → Local AI → What it may do")
+		return
+	}
+	var a *analyst.Analyzer
+	if chain {
+		a, err = analyst.New(s.Store, client, cfg)
+	} else {
+		a, err = analyst.NewFromConfig(s.Store, cfg)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

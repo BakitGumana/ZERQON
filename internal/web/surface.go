@@ -1,0 +1,363 @@
+package web
+
+// The Session Surface (GET /api/v2/tasks/{id}/surface): a read-only, per-task
+// projection showing what the AI did and how it led to vulnerabilities.
+//
+// Honesty rules:
+//   - Every edge is provenance from stored data (exploration edges, finding
+//     intent ids, finding URLs, bound evidence). No inferred causation, no
+//     invented links.
+//   - Every vulnerability node carries a non-empty fix recommendation and a
+//     source label (tool | ai | catalog | generic). Old rows with empty
+//     remediation resolve through the catalog at read time.
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/remediation"
+)
+
+// surfaceLane is one column of the Surface graph.
+type surfaceLane string
+
+const (
+	laneAssets          surfaceLane = "assets"
+	laneWork            surfaceLane = "work"
+	laneVulnerabilities surfaceLane = "vulnerabilities"
+)
+
+// surfaceEdgeKind is the provenance of a link. Only stored relationships
+// qualify; the projection never infers one.
+type surfaceEdgeKind string
+
+const (
+	edgeSpawns      surfaceEdgeKind = "spawns"       // goal → intent (exploration edge)
+	edgeYields      surfaceEdgeKind = "yields"       // intent → finding (finding.intent_id)
+	edgeFoundOn     surfaceEdgeKind = "found_on"     // finding → asset (finding URL match)
+	edgeEvidencedBy surfaceEdgeKind = "evidenced_by" // finding → proof (bound evidence/traffic)
+)
+
+type surfaceTask struct {
+	ID     string `json:"id"`
+	Target string `json:"target"`
+	Goal   string `json:"goal"`
+	Mode   string `json:"mode"`
+	Status string `json:"status"`
+}
+
+type surfaceRefs struct {
+	IntentID   string `json:"intent_id,omitempty"`
+	AssetID    string `json:"asset_id,omitempty"`
+	FindingID  string `json:"finding_id,omitempty"`
+	URL        string `json:"url,omitempty"`
+	TrafficID  string `json:"traffic_id,omitempty"`
+	EvidenceID string `json:"evidence_id,omitempty"`
+}
+
+type surfaceNode struct {
+	ID   string      `json:"id"`
+	Lane surfaceLane `json:"lane"`
+	Kind string      `json:"kind"` // goal|intent|asset|finding
+	// Label is the one-line display text; Detail the expandable body.
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
+	// Work lane state (intent queue state / goal status).
+	State string `json:"state,omitempty"`
+	// Vulnerability lane fields.
+	Severity          string `json:"severity,omitempty"`
+	Verdict           string `json:"verdict,omitempty"`
+	Status            string `json:"status,omitempty"`
+	Remediation       string `json:"remediation,omitempty"`
+	RemediationSource string `json:"remediation_source,omitempty"`
+	// Finding-only: the module/check that reported it.
+	Module string       `json:"module,omitempty"`
+	Refs   *surfaceRefs `json:"refs,omitempty"`
+}
+
+type surfaceEdge struct {
+	From string          `json:"from"`
+	To   string          `json:"to"`
+	Kind surfaceEdgeKind `json:"kind"`
+}
+
+type surfaceGraph struct {
+	TaskID string         `json:"task_id"`
+	Task   *surfaceTask   `json:"task,omitempty"`
+	Nodes  []surfaceNode  `json:"nodes"`
+	Edges  []surfaceEdge  `json:"edges"`
+	Counts map[string]int `json:"counts,omitempty"`
+}
+
+// v2Surface renders the Session Surface projection.
+func (s *Server) v2Surface(w http.ResponseWriter, r *http.Request) {
+	deps := s.v2()
+	if deps == nil {
+		s.v2Unavailable(w)
+		return
+	}
+	id := r.PathValue("id")
+	ov, err := deps.Graph.Overview(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, graph.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "no such task")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	findings, err := deps.Evidence.ListFindings(r.Context(), id, 200)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, buildSurface(ov, findings, evidenceRows(deps.Evidence, findings)))
+}
+
+// evidenceRows fetches the proof rows for every finding (read-only helper;
+// per-finding failures degrade to no evidence edges, never to a 500).
+func evidenceRows(st evidence.Store, findings []evidence.Finding) map[string][]evidence.Evidence {
+	out := map[string][]evidence.Evidence{}
+	if st == nil {
+		return out
+	}
+	ctx := context.Background()
+	for _, f := range findings {
+		rows, err := st.ListEvidence(ctx, f.ID)
+		if err != nil {
+			continue
+		}
+		out[f.ID] = rows
+	}
+	return out
+}
+
+func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[string][]evidence.Evidence) *surfaceGraph {
+	g := &surfaceGraph{TaskID: ov.Task.ID, Nodes: []surfaceNode{}, Edges: []surfaceEdge{}}
+	if ov.Task != nil {
+		g.Task = &surfaceTask{
+			ID: ov.Task.ID, Target: ov.Task.Target, Goal: ov.Task.Goal,
+			Mode: ov.Task.Mode, Status: string(ov.Task.Status),
+		}
+	}
+
+	// ---- work lane: goals + intents from the exploration graph ----------
+	goalIDs := map[string]bool{}
+	workIDs := map[string]bool{}
+	for _, n := range ov.Nodes {
+		switch n.Kind {
+		case core.NodeGoal:
+			goalIDs[n.ID] = true
+			workIDs[n.ID] = true
+			g.Nodes = append(g.Nodes, surfaceNode{
+				ID: n.ID, Lane: laneWork, Kind: "goal",
+				Label: firstNonEmptySurface(n.Title, "Goal"), Detail: n.Body, State: n.Status,
+			})
+		case core.NodeIntent:
+			workIDs[n.ID] = true
+			g.Nodes = append(g.Nodes, surfaceNode{
+				ID: n.ID, Lane: laneWork, Kind: "intent",
+				Label: firstNonEmptySurface(n.Title, "Intent"), Detail: n.Body, State: n.Status,
+				Refs: &surfaceRefs{IntentID: n.ID},
+			})
+		}
+	}
+	// Stored exploration edges (spawns/derived_from): provenance only, and
+	// only when BOTH endpoints are nodes rendered on this Surface (edges to
+	// fact/finding exploration nodes would otherwise be orphaned lines).
+	for _, e := range ov.Edges {
+		if !workIDs[e.Src] || !workIDs[e.Dst] {
+			continue
+		}
+		kind := edgeSpawns
+		if e.Edge == core.EdgeDerivedFrom {
+			kind = surfaceEdgeKind(e.Edge)
+		}
+		g.Edges = append(g.Edges, surfaceEdge{From: e.Src, To: e.Dst, Kind: kind})
+	}
+
+	// ---- assets lane ------------------------------------------------------
+	// The asset table is company-scoped (it holds assets from other tasks).
+	// Surface only shows the assets THIS task's provenance actually points
+	// at: assets a finding landed on (URL match) or coverage recorded as
+	// exercised by one of this task's intents. Everything else would be a
+	// disconnected card with no line to the campaign.
+	assetByID := map[string]core.GraphAsset{}
+	for _, a := range ov.Assets {
+		assetByID[a.ID] = a
+	}
+	findingAsset := map[string]string{}
+	shownAssets := map[string]bool{}
+	for _, f := range findings {
+		if aid := matchAsset(assetByID, f.URL); aid != "" {
+			findingAsset[f.ID] = aid
+			shownAssets[aid] = true
+		}
+	}
+	for _, c := range ov.Coverage {
+		if !workIDs[c.LastIntentID] {
+			continue
+		}
+		if _, ok := assetByID[c.AssetID]; ok {
+			shownAssets[c.AssetID] = true
+		}
+	}
+	shownAssetNodes := map[string]bool{}
+	for _, a := range ov.Assets {
+		if !shownAssets[a.ID] {
+			continue
+		}
+		// Only assets with a URL-ish value carry meaning on the Surface.
+		if a.Kind != core.AssetEndpoint && a.Kind != core.AssetApp &&
+			a.Kind != core.AssetSubdomain && a.Kind != core.AssetRootDomain &&
+			a.Kind != core.AssetIP && a.Kind != core.AssetService {
+			continue
+		}
+		shownAssetNodes[a.ID] = true
+		g.Nodes = append(g.Nodes, surfaceNode{
+			ID: "asset:" + a.ID, Lane: laneAssets, Kind: string(a.Kind),
+			Label: firstNonEmptySurface(a.Value, a.Key),
+			Refs:  &surfaceRefs{AssetID: a.ID},
+		})
+	}
+	// Coverage provenance: intent → asset (tested cell), only between nodes
+	// that exist in the rendered lanes.
+	for _, c := range ov.Coverage {
+		if !workIDs[c.LastIntentID] || !shownAssetNodes[c.AssetID] {
+			continue
+		}
+		g.Edges = append(g.Edges, surfaceEdge{
+			From: c.LastIntentID, To: "asset:" + c.AssetID, Kind: edgeFoundOn,
+		})
+	}
+
+	// ---- vulnerability lane ----------------------------------------------
+	for _, f := range findings {
+		remText, remSource := remediation.ResolveFor(
+			f.Remediation, f.RemediationSource, f.Module, f.Title, "", f.URL)
+		node := surfaceNode{
+			ID:                "finding:" + f.ID,
+			Lane:              laneVulnerabilities,
+			Kind:              "finding",
+			Label:             firstNonEmptySurface(f.Title, "Finding"),
+			Detail:            f.Description,
+			Severity:          string(f.Severity),
+			Verdict:           string(f.Verdict),
+			Status:            string(f.Status),
+			Remediation:       remText,
+			RemediationSource: remSource,
+			Module:            f.Module,
+			Refs: &surfaceRefs{
+				FindingID: f.ID,
+				URL:       f.URL,
+				IntentID:  f.IntentID,
+			},
+		}
+		// found_on: the finding's URL resolves to a stored asset (host/app
+		// cascade, most specific wins).
+		if assetID := findingAsset[f.ID]; assetID != "" && shownAssetNodes[assetID] {
+			g.Edges = append(g.Edges, surfaceEdge{
+				From: node.ID, To: "asset:" + assetID, Kind: edgeFoundOn,
+			})
+			node.Refs.AssetID = assetID
+		}
+		g.Nodes = append(g.Nodes, node)
+		// yields: the intent that reported this finding (stored intent_id),
+		// only when that intent is a rendered node on this Surface.
+		if f.IntentID != "" && workIDs[f.IntentID] {
+			g.Edges = append(g.Edges, surfaceEdge{
+				From: f.IntentID, To: node.ID, Kind: edgeYields,
+			})
+		}
+		// evidenced_by: one proof node per bound evidence row with traffic,
+		// so the Surface links the exchange that proved the finding.
+		for _, ev := range evRows[f.ID] {
+			if ev.TrafficID == "" {
+				continue
+			}
+			proofID := "proof:" + ev.ID
+			g.Nodes = append(g.Nodes, surfaceNode{
+				ID: proofID, Lane: laneVulnerabilities, Kind: "proof",
+				Label: "proof " + clipID(ev.TrafficID),
+				Refs:  &surfaceRefs{FindingID: f.ID, TrafficID: ev.TrafficID, EvidenceID: ev.ID},
+			})
+			g.Edges = append(g.Edges, surfaceEdge{
+				From: node.ID, To: proofID, Kind: edgeEvidencedBy,
+			})
+		}
+	}
+
+	g.Counts = map[string]int{
+		"goals":         len(goalIDs),
+		"assets":        len(shownAssetNodes),
+		"findings":      len(findings),
+		"verified":      0,
+		"with_evidence": 0,
+	}
+	for _, f := range findings {
+		if f.Verdict == evidence.VerdictVerified {
+			g.Counts["verified"]++
+		}
+		if len(evRows[f.ID]) > 0 {
+			g.Counts["with_evidence"]++
+		}
+	}
+	return g
+}
+
+// matchAsset resolves a finding URL to the most specific stored asset:
+// endpoint → app → service → subdomain → root domain → IP.
+func matchAsset(assetByID map[string]core.GraphAsset, rawURL string) string {
+	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		return ""
+	}
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	norm := func(s string) string { return strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), "/") }
+	target := norm(u)
+	// Most specific first.
+	priority := map[core.AssetKind]int{
+		core.AssetEndpoint: 0, core.AssetApp: 1, core.AssetService: 2,
+		core.AssetSubdomain: 3, core.AssetIP: 3, core.AssetRootDomain: 4,
+	}
+	bestID, bestRank := "", 99
+	for _, a := range assetByID {
+		key := norm(a.Key)
+		if key == "" {
+			continue
+		}
+		if key != target && !strings.HasPrefix(target, key) {
+			continue
+		}
+		rank, ok := priority[a.Kind]
+		if !ok {
+			continue
+		}
+		if rank < bestRank || (rank == bestRank && len(key) > len(norm(assetByID[bestID].Key))) {
+			bestID, bestRank = a.ID, rank
+		}
+	}
+	return bestID
+}
+
+func firstNonEmptySurface(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
+
+// clipID shortens an id for a node label.
+func clipID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}

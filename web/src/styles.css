@@ -67,6 +67,22 @@
   --t-oob: #c39be0;
   --t-ses: #7baee0;
   --t-pend: #e5a455;
+  /* ---- workflow / diagram accents (theme-aware, readable in both themes) ---- */
+  --edge-spawns: #8b949e;
+  --edge-yields: #d29922;
+  --edge-found-on: #4c9aff;
+  --edge-evidenced-by: #3fb950;
+  /* ---- graph node colors: distinct per kind/state, theme-aware ---- */
+  --g-goal: #6cb6ff;
+  --g-intent: #e5a455;
+  --g-fact: #4ead83;
+  --g-finding: #e47474;
+  --g-hint: #c39be0;
+  --g-tested: #4ead83;
+  --g-untested: #e5a455;
+  --g-out: #9aa3ad;
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --card-ring: 0 0 0 2px rgba(76, 154, 255, 0.25);
   /* ---- governance surfaces: warn/accent aliases for the v2 screens ---- */
   --warn: #d29922;
   --acc: #d4d4d8;
@@ -114,6 +130,20 @@
   --t-oob: #6b4fa0;
   --t-ses: #33618f;
   --t-pend: #a35a1f;
+  --edge-spawns: #596574;
+  --edge-yields: #8a5a00;
+  --edge-found-on: #2563b8;
+  --edge-evidenced-by: #23734a;
+  --g-goal: #2563b8;
+  --g-intent: #8a5a00;
+  --g-fact: #23734a;
+  --g-finding: #b23a3a;
+  --g-hint: #6b4fa0;
+  --g-tested: #23734a;
+  --g-untested: #8a5a00;
+  --g-out: #596574;
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  --card-ring: 0 0 0 2px rgba(37, 99, 184, 0.25);
   --warn: #7a610f;
   --acc: #3f3f46;
   --line: #d8d8d4;
@@ -621,10 +651,20 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .panel {
   background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
   border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 14px 16px;
 }
 /* panels whose content is NOT a full-bleed table (launch forms, note
-   stacks): a consistent inner gutter so text never touches the border */
+   stacks): explicit inner gutter, kept as a semantic alias */
 .panel-pad { padding: 14px 16px; }
+/* readable paragraph rhythm inside padded panels (inline margins still win) */
+.panel > p { line-height: 1.55; }
+.panel > p + p { margin-top: 8px; }
+.panel > h2:first-child, .panel > h3:first-child { margin-bottom: 10px; }
+.set-card > h3:first-child { margin-bottom: 14px; }
+/* panels that own their internal gutters must stay flush to the border */
+.panel.casefile, .panel.chat-transcript-panel, .panel.modal, .panel.overlay,
+.panel.palette, .panel:has(> .panel-head-bar), .panel:has(> .pill-row) { padding: 0; }
+.panel:has(> .intel-row) { padding: 0; overflow: hidden; }
 /* shared layout grid: screens set gridTemplateColumns inline, but the class
    never declared display:grid - forms stacked as blocks and dropdowns
    stretched full width. */
@@ -1984,7 +2024,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 }
 .rep-toolbar {
   display: flex; align-items: center; gap: 8px; padding: 7px 10px; flex: none;
-  border-bottom: 1px solid var(--glass-border); background: rgba(23, 23, 23, 0.35);
+  border-bottom: 1px solid var(--glass-border); background: var(--panel-2);
 }
 .rep-viewtab {
   font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted);
@@ -2007,7 +2047,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
   background: rgba(220, 98, 98, 0.05);
 }
 .rep-hist { flex: none; max-height: 200px; overflow-y: auto; border-top: 1px solid var(--glass-border); padding: 8px 10px; }
-.rep-hist-row { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid rgba(51, 51, 51, 0.5); }
+.rep-hist-row { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--hairline); }
 .rep-hist-row:last-child { border-bottom: none; }
 @media (max-width: 1080px) {
   .rep-page { height: calc(100vh - 96px); }
@@ -2174,7 +2214,7 @@ select option:checked {
 .scanbar input[type=text]::placeholder, .set-card label input::placeholder,
 .set-card-label input::placeholder, .set-card-label textarea::placeholder,
 .fbar input[type=text]::placeholder, .ws-edit input::placeholder, .ws-edit textarea::placeholder {
-  color: rgba(161, 161, 161, 0.5);
+  color: var(--muted);
 }
 .scanbar select:hover, .scanbar select:focus,
 .set-card label select:hover, .set-card label select:focus,
@@ -2362,7 +2402,7 @@ select option:checked {
 
 /* ---- Mission Control terminal (v3 C3) ---- */
 .term-wrap { border: 1px solid rgba(123,123,123,0.25); border-radius: 8px; overflow: hidden; background: var(--term-bg); }
-.term-bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid rgba(123,123,123,0.2); background: rgba(255,255,255,0.03); }
+.term-bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--hairline); background: var(--panel-2); }
 .term { height: 420px; overflow-y: auto; padding: 8px 10px; font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: 12.5px; line-height: 1.55; }
 .term-row { display: flex; gap: 8px; white-space: pre-wrap; word-break: break-word; padding: 1px 0; color: var(--text); }
 .term-t { color: var(--muted); opacity: 0.9; flex: none; }
@@ -2384,7 +2424,7 @@ select option:checked {
 .term-oob { color: var(--t-oob); }
 .term-ses { color: var(--t-ses); }
 .term-pend { color: var(--t-pend); }
-.term-find { color: #6fbf8f; font-weight: 700; }
+.term-find { color: var(--t-done); font-weight: 700; }
 
 /* ---- HAMMER workbench (v4.5): split form + live ffuf terminal ---- */
 .btn-go.compact { padding: 8px 16px; font-size: 12px; font-weight: 700; border-radius: var(--radius-sm); box-shadow: 0 3px 9px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.35); }
@@ -2435,8 +2475,8 @@ select option:checked {
 .seg button:hover { color: var(--text); }
 .seg button.on { background: rgba(123, 123, 123, 0.16); color: var(--text); }
 
-.wl-picker { max-height: 200px; overflow: auto; border: 1px solid var(--glass-border); border-radius: 8px; background: rgba(23, 23, 23, 0.35); }
-.wl-row { display: flex; align-items: center; gap: 10px; padding: 7px 11px; cursor: pointer; font-size: 12px; border-bottom: 1px solid rgba(51, 51, 51, 0.5); }
+.wl-picker { max-height: 200px; overflow: auto; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--input-bg); }
+.wl-row { display: flex; align-items: center; gap: 10px; padding: 7px 11px; cursor: pointer; font-size: 12px; border-bottom: 1px solid var(--hairline); }
 .wl-row:last-child { border-bottom: none; }
 .wl-row:hover { background: rgba(123, 123, 123, 0.07); }
 .wl-row.on { background: rgba(123, 123, 123, 0.12); }
@@ -2466,7 +2506,7 @@ select option:checked {
 .ln-meta { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .ln-url { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ln-2xx .ln-code { color: var(--ok); }
-.ln-3xx .ln-code { color: #7baee0; }
+.ln-3xx .ln-code { color: var(--t-probe); }
 .ln-4xx .ln-code { color: var(--muted); }
 .ln-5xx .ln-code { color: var(--high); }
 .ln-err .ln-code, .ln-err .ln-url { color: var(--crit); }
@@ -2610,6 +2650,7 @@ tr.row-hit td:first-child { box-shadow: inset 2px 0 0 var(--ok); }
   background: rgba(0, 0, 0, 0.62);
   backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
   border: none; box-shadow: none;
+  padding: 0;
 }
 :root[data-theme="light"] .overlay { background: rgba(20, 20, 20, 0.38); }
 /* the card is opaque: the advisory is read on its own surface, never
@@ -2631,7 +2672,7 @@ button.danger:disabled { opacity: .45; cursor: default; }
 button.btn-back.danger { color: var(--crit); background: var(--glass-soft); }
 
 /* The filled silver action: `.primary` is the alias used across the v2
-   screens (approvals, autonomous, browser) — it must look identical to
+   screens (approvals, autonomous, browser) - it must look identical to
    .btn-primary or those screens render unstyled browser buttons. */
 .primary {
   background: var(--primary); color: var(--on-primary); border: none; border-radius: var(--radius-sm);

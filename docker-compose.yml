@@ -1,6 +1,15 @@
 # Phase 0 stack: PostgreSQL is the system of record; the console is an
 # optional service. Run `docker compose up -d postgres` for local development
 # and start the binary on the host, or `docker compose up --build` for both.
+#
+# Sandbox note: the compose console has NO docker daemon of its own, so
+# command-tier tools (bash/exec in the worker container) are unavailable
+# there - HTTP tools keep working. To restore the command tier, start the
+# sandbox runner too (`docker compose --profile sandbox up -d`) with
+# ZERQON_RUNNER_TOKEN set, and point the console at it with
+# ZERQON_RUNNER_URL + ZERQON_RUNNER_TOKEN. The runner mounts the host
+# docker socket: it is the component that launches worker containers, so
+# never expose its port beyond localhost/the compose network.
 services:
   postgres:
     image: postgres:16-alpine
@@ -33,9 +42,38 @@ services:
       ZERQON_PG_PASSWORD: ${ZERQON_PG_PASSWORD:-zerqon}
       ZERQON_PG_DBNAME: ${ZERQON_PG_DBNAME:-zerqon}
       ZERQON_PG_SSLMODE: disable
+      # Sandbox runner (optional profile): when set, command-tier tools ride
+      # the zerqon-runner service instead of a local daemon.
+      ZERQON_RUNNER_URL: ${ZERQON_RUNNER_URL:-}
+      ZERQON_RUNNER_TOKEN: ${ZERQON_RUNNER_TOKEN:-}
     ports:
       - "${ZERQON_WEB_PORT:-8787}:8787"
     command: ["web", "--addr", "0.0.0.0:8787"]
+
+  # The sandbox runner (compose sandbox): a bearer-token exec API over the
+  # host's docker daemon. Opt-in via the `sandbox` profile - it is only
+  # useful once ZERQON_RUNNER_TOKEN is set, and the token is REQUIRED (the
+  # runner refuses to start without one).
+  zerqon-runner:
+    profiles: ["sandbox"]
+    build: .
+    restart: unless-stopped
+    # root by necessity: the docker socket it drives is root-owned. The
+    # runner's whole job is launching containers, so it holds exactly the
+    # socket's trust - nothing more.
+    user: root
+    environment:
+      ZERQON_RUNNER_TOKEN: ${ZERQON_RUNNER_TOKEN:?set ZERQON_RUNNER_TOKEN (a long random string)}
+      ZERQON_WORKER_IMAGE: ${ZERQON_WORKER_IMAGE:-zerqon-worker:dev}
+    volumes:
+      # The runner's Backend shells out to the docker CLI: this socket IS
+      # its daemon access. Scope it to the compose network + loopback only.
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      # loopback-only: the token is the only other gate.
+      - "127.0.0.1:${ZERQON_RUNNER_PORT:-8792}:8792"
+    entrypoint: ["zerqon-runner"]
+    command: ["--addr", "0.0.0.0:8792"]
 
 volumes:
   zerqon-pgdata:

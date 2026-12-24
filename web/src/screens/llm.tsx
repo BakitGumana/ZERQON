@@ -1,22 +1,43 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type LLMHealth, type LLMProfile, type LLMUsageRow } from "../api";
+import { api, type LLMHealth, type LLMProbeResult, type LLMProfile, type LLMUsageRow } from "../api";
 
-// LLM profiles (gap-closure G2.1): the provider chain the v2 engine calls.
-// The starred card is active; priority orders the failover chain; keys are
-// sealed server-side and shown only as hints. v1's advisory single-config
-// stays in Settings - this is the engine's registry.
+// LLM profiles (gap-closure G2.1): the providers the v2 engine calls.
+// The starred card is the active model (exclusive); priority orders the
+// fallback chain only when no profile is starred. Keys are
+// sealed server-side and shown only as hints. Provider presets (OpenAI,
+// Claude, DeepSeek, NVIDIA NIM, ...) prefill the wire format and endpoint;
+// "Custom" keeps any OpenAI- or Anthropic-compatible relay.
 
-const FORMATS: Array<{ f: LLMProfile["format"]; label: string; hosted: boolean }> = [
-  { f: "anthropic", label: "anthropic", hosted: true },
-  { f: "openai", label: "openai", hosted: true },
-  { f: "openai-responses", label: "openai-responses", hosted: true },
-  { f: "ollama", label: "ollama (keyless)", hosted: false },
+type Format = LLMProfile["format"];
+
+type Preset = {
+  key: string;
+  label: string;
+  format: Format;
+  base_url: string;
+  model_hint?: string;
+  note?: string;
+};
+
+const PRESETS: Preset[] = [
+  { key: "nim", label: "NVIDIA NIM", format: "openai", base_url: "https://integrate.api.nvidia.com/v1", model_hint: "z-ai/glm-5.3-flash", note: "OpenAI-compatible; key starts with nvapi-. Fetch models to pick the exact slug." },
+  { key: "openai", label: "OpenAI", format: "openai", base_url: "https://api.openai.com/v1" },
+  { key: "claude", label: "Claude (Anthropic)", format: "anthropic", base_url: "https://api.anthropic.com" },
+  { key: "deepseek", label: "DeepSeek", format: "openai", base_url: "https://api.deepseek.com", model_hint: "deepseek-chat" },
+  { key: "openrouter", label: "OpenRouter", format: "openai", base_url: "https://openrouter.ai/api/v1" },
+  { key: "groq", label: "Groq", format: "openai", base_url: "https://api.groq.com/openai/v1" },
+  { key: "mistral", label: "Mistral", format: "openai", base_url: "https://api.mistral.ai/v1" },
+  { key: "xai", label: "xAI (Grok)", format: "openai", base_url: "https://api.x.ai/v1" },
+  { key: "gemini", label: "Google Gemini", format: "openai", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", note: "Gemini's OpenAI-compatible endpoint." },
+  { key: "ollama", label: "Ollama (local)", format: "ollama", base_url: "http://127.0.0.1:11434", note: "Keyless." },
+  { key: "custom-openai", label: "Custom OpenAI-compatible", format: "openai", base_url: "" },
+  { key: "custom-anthropic", label: "Custom Anthropic-compatible", format: "anthropic", base_url: "" },
 ];
 
 type Draft = {
   id?: string;
   name: string;
-  format: LLMProfile["format"];
+  format: Format;
   base_url: string;
   model: string;
   api_key: string;
@@ -33,17 +54,14 @@ export function LLMScreen() {
   const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [showKey, setShowKey] = useState(false);
+  // Draft probe result (Test before save) and its model list.
+  const [draftProbe, setDraftProbe] = useState<LLMProbeResult | null>(null);
+  const [draftProbing, setDraftProbing] = useState(false);
+  // Per-row probe results and fetched model lists.
+  const [rowProbe, setRowProbe] = useState<Record<string, LLMProbeResult | "loading">>({});
+  const [rowModels, setRowModels] = useState<Record<string, string[]>>({});
   const [probing, setProbing] = useState(false);
-  // Tags Ollama reports (GET /api/llm/models); [] when the endpoint is down.
-  const [models, setModels] = useState<string[]>([]);
-
-  useEffect(() => {
-    let alive = true;
-    api.llmModels()
-      .then((r) => { if (alive) setModels(r.models ?? []); })
-      .catch(() => { /* endpoint offline: free-text model still works */ });
-    return () => { alive = false; };
-  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -57,7 +75,7 @@ export function LLMScreen() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const probe = async () => {
+  const probeAll = async () => {
     setProbing(true);
     try {
       setHealth(await api.llmHealth());
@@ -65,6 +83,40 @@ export function LLMScreen() {
       setError(String(e));
     } finally {
       setProbing(false);
+    }
+  };
+
+  const probeRow = async (id: string) => {
+    setRowProbe((m) => ({ ...m, [id]: "loading" }));
+    try {
+      const r = await api.probeLLMProfile(id);
+      setRowProbe((m) => ({ ...m, [id]: r }));
+    } catch (e) {
+      setRowProbe((m) => ({ ...m, [id]: { ok: false, error: String(e), native_tools: false } }));
+    }
+  };
+
+  const fetchRowModels = async (id: string) => {
+    try {
+      const r = await api.llmProfileModels(id);
+      setRowModels((m) => ({ ...m, [id]: r.models ?? [] }));
+    } catch (e) {
+      setRowProbe((m) => ({ ...m, [id]: { ok: false, error: String(e), native_tools: false } }));
+    }
+  };
+
+  const testDraft = async () => {
+    if (!draft) return;
+    setDraftProbing(true);
+    setDraftProbe(null);
+    try {
+      setDraftProbe(await api.testLLMProfileDraft({
+        format: draft.format, base_url: draft.base_url.trim(), model: draft.model.trim(), api_key: draft.api_key || undefined,
+      }));
+    } catch (e) {
+      setDraftProbe({ ok: false, error: String(e).replace(/^\d+: /, ""), native_tools: false });
+    } finally {
+      setDraftProbing(false);
     }
   };
 
@@ -79,6 +131,7 @@ export function LLMScreen() {
         await api.createLLMProfile({ ...base, api_key: draft.api_key || undefined });
       }
       setDraft(null);
+      setDraftProbe(null);
       await load();
     } catch (e) {
       setError(String(e).replace(/^\d+: /, ""));
@@ -103,15 +156,15 @@ export function LLMScreen() {
     }
   };
 
-  // One click from an installed tag to a prefilled ollama profile for the
-  // model installed on the operator's own endpoint.
-  const startFrom = (tag: string) => {
-    const base = tag.includes("/") ? tag.slice(tag.lastIndexOf("/") + 1) : tag;
-    const taken = new Set((profiles ?? []).map((p) => p.name));
-    let name = base;
-    for (let i = 2; taken.has(name); i++) name = `${base} (${i})`;
-    const nextPriority = (profiles ?? []).reduce((max, p) => Math.max(max, p.priority), 0) + 1;
-    setDraft({ name, format: "ollama", base_url: "http://127.0.0.1:11434", model: tag, api_key: "", priority: nextPriority, rate_rpm: 0 });
+  // Preset → prefilled draft. The name stays editable; defaults to the
+  // preset label so two profiles of one provider stay distinguishable.
+  const startFromPreset = (p: Preset) => {
+    const taken = new Set((profiles ?? []).map((x) => x.name));
+    let name = p.label;
+    for (let i = 2; taken.has(name); i++) name = `${p.label} (${i})`;
+    const nextPriority = (profiles ?? []).reduce((max, x) => Math.max(max, x.priority), 0) + 1;
+    setDraft({ ...emptyDraft, name, format: p.format, base_url: p.base_url, priority: nextPriority });
+    setDraftProbe(null);
     setError("");
   };
 
@@ -125,9 +178,6 @@ export function LLMScreen() {
   }
 
   const healthFor = (name: string): LLMHealth | undefined => health.find((h) => h.profile === name);
-  // Completion tags only: an embedding model in the provider chain would
-  // answer every chat call with a vector and fail the run.
-  const localModels = models.filter((m) => !/embed/i.test(m));
 
   return (
     <>
@@ -135,14 +185,16 @@ export function LLMScreen() {
         <div>
           <h2>LLM profiles</h2>
           <p className="muted small">
-            The provider chain every engine agent calls. Lower priority runs first; on failure the next
-            profile takes over (A/B rotation spreads workers). Keys are sealed at rest - only a hint is shown.
-            ZERQON ships with no profiles, providers, models or API keys; add your own below.
+            The providers your engine agents and chat can call. The starred profile is the only
+            model used - nothing else is dialed while it is active (transient errors are retried on
+            the same model). Without a star, lower priority runs first and the next profile takes
+            over on failure. Keys are sealed at rest - only a hint is shown. ZERQON ships with no
+            profiles, providers, models or API keys; add your own below.
           </p>
         </div>
         <div className="row-actions">
-          <button className="btn-back" onClick={() => void probe()} disabled={probing}>{probing ? "probing…" : "Probe all"}</button>
-          <button className="btn-primary small" onClick={() => setDraft({ ...emptyDraft })}>+ Add profile</button>
+          <button className="btn-back" onClick={() => void probeAll()} disabled={probing}>{probing ? "probing…" : "Probe all"}</button>
+          <button className="btn-primary small" onClick={() => { setDraft({ ...emptyDraft }); setDraftProbe(null); }}>+ Add profile</button>
         </div>
       </header>
 
@@ -151,23 +203,42 @@ export function LLMScreen() {
       {draft && (
         <div className="panel panel-pad">
           <h3>{draft.id ? "Edit profile" : "New profile"}</h3>
+          {!draft.id && (
+            <div style={{ marginBottom: 10 }}>
+              <p className="muted small" style={{ margin: "0 0 6px" }}>Pick a provider to prefill the wire format and endpoint:</p>
+              <div className="pchips">
+                {PRESETS.map((p) => (
+                  <button key={p.key} type="button" className={`pchip${draft.format === p.format && draft.base_url === p.base_url ? " on" : ""}`}
+                    onClick={() => startFromPreset(p)}>
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="grid" style={{ gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8 }}>
             <label className="muted small">name
               <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} style={{ width: "100%" }} />
             </label>
-            <label className="muted small">format
-              <select value={draft.format} onChange={(e) => setDraft({ ...draft, format: e.target.value as LLMProfile["format"] })} style={{ width: "100%" }}>
-                {FORMATS.map((x) => <option key={x.f} value={x.f}>{x.label}</option>)}
+            <label className="muted small">wire format
+              <select value={draft.format} onChange={(e) => setDraft({ ...draft, format: e.target.value as Format })} style={{ width: "100%" }}>
+                <option value="openai">OpenAI-compatible (chat completions)</option>
+                <option value="anthropic">Anthropic (Claude)</option>
+                <option value="openai-responses">OpenAI Responses API</option>
+                <option value="ollama">Ollama (keyless)</option>
               </select>
             </label>
             <label className="muted small">base url
-              <input className="mono" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder="https://your-provider.example/v1" style={{ width: "100%" }} />
+              <input className="mono" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder="https://api.openai.com/v1" style={{ width: "100%" }} />
             </label>
             <label className="muted small">model
               <input className="mono" list="zerqon-profile-models" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} style={{ width: "100%" }} />
             </label>
             <label className="muted small">api key {draft.id && <span className="mono">({profiles?.find((p) => p.id === draft.id)?.key_hint || "none"})</span>}
-              <input className="mono" type="password" value={draft.api_key} onChange={(e) => setDraft({ ...draft, api_key: e.target.value })} placeholder={draft.id ? "leave empty to keep" : "sk-…"} style={{ width: "100%" }} />
+              <span style={{ display: "flex", gap: 4 }}>
+                <input className="mono" type={showKey ? "text" : "password"} value={draft.api_key} onChange={(e) => setDraft({ ...draft, api_key: e.target.value })} placeholder={draft.id ? "leave empty to keep" : "sk-… / nvapi-…"} style={{ width: "100%" }} />
+                <button type="button" className="btn-back" onClick={() => setShowKey(!showKey)}>{showKey ? "hide" : "show"}</button>
+              </span>
             </label>
             <label className="muted small">priority
               <input type="number" min={0} value={draft.priority} onChange={(e) => setDraft({ ...draft, priority: Number(e.target.value) })} style={{ width: "100%" }} />
@@ -177,12 +248,29 @@ export function LLMScreen() {
             </label>
             <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
               <button className="primary" disabled={!draft.name.trim() || !draft.model.trim()} onClick={() => void save()}>Save</button>
-              <button className="btn-back" onClick={() => setDraft(null)}>Cancel</button>
+              <button className="btn-back" onClick={() => { setDraft(null); setDraftProbe(null); }}>Cancel</button>
             </div>
           </div>
-          <p className="muted small">Hosted providers require an api key; ollama is keyless.</p>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", margin: "8px 0 4px" }}>
+            <button className="btn-back" disabled={draftProbing || !draft.model.trim()} onClick={() => void testDraft()}>
+              {draftProbing ? "testing…" : "Test this profile"}
+            </button>
+            <span className="muted small">
+              {draft.format === "ollama" ? "Ollama is keyless; hosted providers need an api key." : "Test checks the endpoint, lists models, and whether the model accepts tool calling."}
+            </span>
+          </div>
+          {draftProbe && (
+            <div className={`auth-result ${draftProbe.ok ? "ok" : "err"}`}>
+              <b>{draftProbe.ok ? "✓ reachable" : "✗ not reachable"}</b>
+              <p className="muted small">
+                {draftProbe.ok
+                  ? `${draftProbe.models?.length ?? 0} model(s) listed · ${draftProbe.native_tools ? "native tool calling: yes" : "native tool calling: no (chat falls back to the JSON contract; autonomous runs use the tool envelope)"}`
+                  : draftProbe.error}
+              </p>
+            </div>
+          )}
           <datalist id="zerqon-profile-models">
-            {localModels.map((m) => <option key={m} value={m} />)}
+            {(draftProbe?.models ?? []).map((m) => <option key={m} value={m} />)}
           </datalist>
         </div>
       )}
@@ -191,9 +279,9 @@ export function LLMScreen() {
       {profiles !== null && profiles.length === 0 && (
         <div className="panel">
           <p className="muted small">
-            No profiles yet - add your own provider above. ZERQON ships with no LLM provider,
-            model or API key configured. The v1 advisory AI (Settings → Local AI) is
-            independent and also requires your own endpoint and model.
+            No profiles yet - pick a provider above (OpenAI, Claude, DeepSeek, NVIDIA NIM, ...) and add
+            your own API key. ZERQON ships with no LLM provider, model or API key configured. The v1
+            advisory AI (Settings → Local AI) is independent and also requires your own endpoint and model.
           </p>
         </div>
       )}
@@ -209,6 +297,8 @@ export function LLMScreen() {
               <tbody>
                 {profiles.map((p) => {
                   const h = healthFor(p.name);
+                  const rp = rowProbe[p.id];
+                  const models = rowModels[p.id];
                   return (
                     <tr key={p.id}>
                       <td>
@@ -231,34 +321,38 @@ export function LLMScreen() {
                           : h.ok
                             ? <span className="chip ok">healthy</span>
                             : <span className="chip err" title={h.error}>tripped</span>}
+                        {rp === "loading" && <div className="muted small">probing…</div>}
+                        {rp && rp !== "loading" && (
+                          <div className="muted small" title={rp.error}>
+                            {rp.ok ? <span className="chip ok">test ok</span> : <span className="chip err" title={rp.error}>test failed</span>}
+                            {" "}{rp.native_tools ? "tools: yes" : rp.ok ? "tools: no" : ""}
+                          </div>
+                        )}
                       </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                        <button className="btn-back small" onClick={() => setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: p.model, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0 })}>edit</button>{" "}
+                        <button className="btn-back small" onClick={() => void probeRow(p.id)}>test</button>{" "}
+                        <button className="btn-back small" title="list the provider's models"
+                          onClick={() => void fetchRowModels(p.id)}>
+                          models{models ? ` (${models.length})` : ""}
+                        </button>{" "}
+                        <button className="btn-back small" onClick={() => { setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: p.model, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0 }); setDraftProbe(null); }}>edit</button>{" "}
                         <button className="btn-back small danger" onClick={() => void remove(p.id)}>delete</button>
+                        {models && models.length > 0 && (
+                          <div className="pchips" style={{ justifyContent: "flex-end", marginTop: 4 }}>
+                            {models.slice(0, 8).map((m) => (
+                              <button key={m} type="button" className="pchip"
+                                onClick={() => setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: m, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0 })}>
+                                {m}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          </div>
-        </div>
-      )}
-
-      {localModels.length > 0 && (
-        <div className="panel panel-pad">
-          <h3>Installed on this endpoint</h3>
-          <p className="muted small" style={{ marginTop: -6, marginBottom: 10 }}>
-            Keyless local tags Ollama reports. Click one to prefill a profile - it joins the chain
-            last, so the current provider still runs first.
-          </p>
-          <div className="pchips">
-            {localModels.map((m) => (
-              <button key={m} type="button" className="pchip" title={`prefill a profile for ${m}`}
-                onClick={() => startFrom(m)}>
-                {m.includes("/") ? m.slice(m.lastIndexOf("/") + 1) : m}
-              </button>
-            ))}
           </div>
         </div>
       )}

@@ -22,7 +22,14 @@ func main() {
 	deny := flag.String("deny", "", "comma-separated deny rules (host, *.suffix, IP, CIDR); beat the allowlist")
 	never := flag.String("never", "", "comma-separated never CIDRs (docker subnets/gateways)")
 	audit := flag.String("audit", "", "JSONL audit file (one line per decision); empty = no file")
+	version := flag.Bool("version", false, "print the container wire version and exit")
 	flag.Parse()
+	if *version {
+		// The manager's stale-image probe: a mismatch here rebuilds the
+		// image before a campaign can fail on a missing flag.
+		fmt.Println(egress.WireVersion)
+		return
+	}
 
 	var allowlist []string
 	if strings.TrimSpace(*allow) != "" {
@@ -49,7 +56,7 @@ func main() {
 		proxy.AddDenied(c)
 	}
 	// The never-seed from the manager: docker subnets and gateways join the
-	// built-in never-list. A malformed entry fails the boundary — the
+	// built-in never-list. A malformed entry fails the boundary - the
 	// never-list must never silently drop a range somebody asked to deny.
 	neverSpec := os.Getenv("ZERQON_NEVER_CIDRS")
 	if strings.TrimSpace(neverSpec) == "" {

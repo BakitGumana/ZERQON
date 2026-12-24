@@ -8,6 +8,9 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -100,4 +103,51 @@ func (b *BudgetGate) Remaining(taskID string) int64 {
 		r = 0
 	}
 	return r
+}
+
+// BudgetGateFromEnv builds one task's budget gate from the operator's
+// environment config: ZERQON_TASK_BUDGET (tokens), ZERQON_TASK_TURNS and
+// ZERQON_TASK_WRAPUP (reserve; default 2.5% of the token budget, the shape
+// the v2 runtime's defaults carry). When neither budget nor turns is set
+// the gate is nil and unlimited=true: a task with no budget runs unbounded
+// on operator attention, which is a legitimate choice - but the caller must
+// warn loudly so it is a CHOICE. A malformed value is an error (also
+// reported as unlimited), never a silently ignored limit.
+func BudgetGateFromEnv(taskID string) (b *BudgetGate, unlimited bool, err error) {
+	tokStr := strings.TrimSpace(os.Getenv("ZERQON_TASK_BUDGET"))
+	turnStr := strings.TrimSpace(os.Getenv("ZERQON_TASK_TURNS"))
+	if tokStr == "" && turnStr == "" {
+		return nil, true, nil
+	}
+	var tokens, turns int64
+	if tokStr != "" {
+		v, perr := strconv.ParseInt(tokStr, 10, 64)
+		if perr != nil || v < 0 {
+			return nil, true, fmt.Errorf("ZERQON_TASK_BUDGET=%q is not a token count", tokStr)
+		}
+		tokens = v
+	}
+	if turnStr != "" {
+		v, perr := strconv.ParseInt(turnStr, 10, 64)
+		if perr != nil || v < 0 {
+			return nil, true, fmt.Errorf("ZERQON_TASK_TURNS=%q is not a turn count", turnStr)
+		}
+		turns = v
+	}
+	var wrap int64
+	if wrapStr := strings.TrimSpace(os.Getenv("ZERQON_TASK_WRAPUP")); wrapStr != "" {
+		v, perr := strconv.ParseInt(wrapStr, 10, 64)
+		if perr != nil || v < 0 {
+			return nil, true, fmt.Errorf("ZERQON_TASK_WRAPUP=%q is not a token count", wrapStr)
+		}
+		wrap = v
+	} else if tokens > 0 {
+		wrap = tokens / 40
+		if wrap == 0 {
+			wrap = 1
+		}
+	}
+	g := NewBudgetGate()
+	g.Set(taskID, tokens, turns, wrap)
+	return g, false, nil
 }

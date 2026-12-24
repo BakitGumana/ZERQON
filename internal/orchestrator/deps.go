@@ -5,7 +5,7 @@ package orchestrator
 // (CLI) and the console's v2 run endpoint, so both drive the exact same
 // stack and neither can quietly build a different one.
 //
-// Identity contract: the task ID equals the scan id in the findings store —
+// Identity contract: the task ID equals the scan id in the findings store -
 // one id for task/scan, so exploiter findings, `zerqon report`, and the v2
 // overview all line up without a join table.
 
@@ -50,7 +50,7 @@ type RuntimeConfig struct {
 	Planner     Planner             // optional: default HeuristicPlanner
 	PlannerMode string              // optional: heuristic|llm|auto (auto = llm; BuildRuntime has already checked the model exists)
 	// Graph and Findings override the engine's graph service and finding
-	// sink — the console passes its Postgres-backed ones so campaigns are
+	// sink - the console passes its Postgres-backed ones so campaigns are
 	// observable in the v2 endpoints and findings land in the evidence
 	// store (verified). Nil = in-memory graph, no sink.
 	Graph    *graph.Service
@@ -61,7 +61,7 @@ type RuntimeConfig struct {
 	EvidenceStore evidence.Store
 	TaskID        string        // optional: reuse an existing scan id
 	Budget        int64         // optional: task token budget (0 = default)
-	Lease         time.Duration // optional: intent lease (0 = 2h — a full pass outlives the 2m default)
+	Lease         time.Duration // optional: intent lease (0 = 2h - a full pass outlives the 2m default)
 	NoSpawn       bool          // optional: refuse child agents in passes
 	Role          string        // optional: mission flavor for passes
 
@@ -83,7 +83,7 @@ type RuntimeConfig struct {
 	// posture, exactly as the operator chose it.
 	Scope *policy.ScopeGate
 	// SharedBrowser (governance C): when wired, the workers' browser tool
-	// rides the console's shared tab under the agent/operator lease — the
+	// rides the console's shared tab under the agent/operator lease - the
 	// console's take-over acts on the SAME tab the agent works in. Nil =
 	// per-call headless tabs (classic behavior).
 	SharedBrowser *browserfetch.SharedBrowser
@@ -170,7 +170,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// v2 budget defaults sized for LOCAL model accounting: Ollama counts
 	// the re-sent transcript as prompt tokens on every turn, so one
 	// exploitation pass legitimately reports hundreds of thousands of
-	// "tokens" — the v1-derived 500k default truncated campaigns mid-pass
+	// "tokens" - the v1-derived 500k default truncated campaigns mid-pass
 	// (budget_exhausted with zero findings).
 	cfg.TaskBudget = 2_000_000
 	cfg.IntentBudget = 600_000
@@ -214,7 +214,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 
 	// Governance (A1): rules, approvals, budget gate and the decision trace
 	// sink. Before this wiring the pipeline ran with an empty rule set, no
-	// budget and no audit — sandbox + frame were the only gates left.
+	// budget and no audit - sandbox + frame were the only gates left.
 	rules := rc.Rules
 	if rules == nil {
 		loaded, rerr := RulesFromIntercept(ctx, rc.Intercept)
@@ -239,7 +239,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	}
 
 	runner := &sandbox.PolicyRunner{
-		Backend:  sandbox.NewDocker(),
+		Backend:  sandbox.NewDefaultBackend(),
 		TaskRoot: "data/sandbox/tasks",
 		Image:    sandbox.WorkerImageFromEnv(),
 		Net:      sandbox.WorkerNetFromEnv(),
@@ -314,6 +314,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		OutputDir: taskDir,
 		Skills:    skillNames,
 		MaxSteps:  rc.MaxSteps,
+		Findings:  rc.Findings,
 	}
 	// Dispatch by intent kind (stage 2): recon intents run the passive v1
 	// module ladder; exploit/audit intents delegate to the exploiter pass.
@@ -332,7 +333,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	}, fallback: exploitWorker}
 	// Async enrichment (roadmap v2): every host the recon ladder discovers
 	// gets a DNS + light-HTTP fact harvest off the critical path. The
-	// campaign context ends the drain — nothing writes after teardown.
+	// campaign context ends the drain - nothing writes after teardown.
 	enricher := enrich.New(campaignGraph, taskID)
 	go enricher.Run(ctx)
 	moduleWorker.Enrich = enricher
@@ -374,7 +375,7 @@ func orDefault(s, def string) string {
 }
 
 // dispatchWorker routes one intent to its kind's worker. The engine's
-// round-robin is per-turn, not per-intent — this is the per-intent
+// round-robin is per-turn, not per-intent - this is the per-intent
 // selection point.
 type dispatchWorker struct {
 	byKind   map[string]Worker

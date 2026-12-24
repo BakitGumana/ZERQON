@@ -26,6 +26,10 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
   const [dumpBusy, setDumpBusy] = useState(false);
   const [dumpNote, setDumpNote] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // A turn is running server-side for this session (possibly started before
+  // a navigation): navigating away never stops it - the transcript here
+  // refreshes until it lands.
+  const [turnRunning, setTurnRunning] = useState(false);
   const [draft, setDraft] = useState("");
   const [stream, setStream] = useState<StreamState>({ phase: "idle" });
   const [liveEvents, setLiveEvents] = useState<Array<{ kind: string; text: string }>>([]);
@@ -59,10 +63,13 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
   const loadMessages = useCallback(async (id: string) => {
     if (!id) {
       setMessages([]);
+      setTurnRunning(false);
       return;
     }
     try {
-      setMessages(await api.chatMessages(id));
+      const r = await api.chatMessages(id);
+      setMessages(r.messages ?? []);
+      setTurnRunning(r.running);
     } catch (e) {
       setError(String(e));
     }
@@ -76,6 +83,14 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
     setLiveEvents([]);
     setPending([]);
   }, [activeId, loadMessages]);
+
+  // While a turn runs server-side (this one or one started before a
+  // navigation), refresh the transcript until the answer lands.
+  useEffect(() => {
+    if (!turnRunning || !activeId) return;
+    const t = setInterval(() => void loadMessages(activeId), 3000);
+    return () => clearInterval(t);
+  }, [turnRunning, activeId, loadMessages]);
 
   // "Ask AI" handoff from a finding: create the scoped session, then send
   // the opening question automatically. The ref guards against double-run.
@@ -383,6 +398,12 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
                 </div>
               </div>
             ))}
+            {turnRunning && stream.phase === "idle" && (
+              <div className="chat-chip">
+                ⟳ the agent is still working on the previous message - leaving this section doesn't stop
+                it; the answer lands here when it finishes
+              </div>
+            )}
           </div>
           <div className="chat-composer">
             <textarea

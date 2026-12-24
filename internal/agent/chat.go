@@ -2,12 +2,12 @@ package agent
 
 // The HITL chat agent (gap-closure G4.2): one conversation turn loop over
 // the llmpool provider chain, with the P5 toolset behind the single policy
-// pipeline (invariant 6 — chat can trigger approvals exactly like a worker).
+// pipeline (invariant 6 - chat can trigger approvals exactly like a worker).
 //
 // Protocol: llmpool speaks plain completions, so tool calling rides a JSON
-// contract — the model replies with exactly one object, either
-//   {"answer": "..."}                        — final text for the operator
-//   {"tool": name, "args": {...}, "why": "..."} — one tool call to run
+// contract - the model replies with exactly one object, either
+//   {"answer": "..."}                        - final text for the operator
+//   {"tool": name, "args": {...}, "why": "..."} - one tool call to run
 // Anything unparseable is treated as the answer (resilient to model drift).
 //
 // Invariant 1 applies verbatim: chat never writes the exploration graph. It
@@ -197,10 +197,10 @@ HEAVY TIER (only when registered - the operator selected the heavy worker image;
 func chatSystemPrompt(toolCatalog string) string {
 	prompt := `You are the ZERQON chat agent: the operator's verification partner.
 Two jobs: answer questions from what the engine found (findings, graph,
-traces), and VERIFY findings hands-on — send probe requests through the http
+traces), and VERIFY findings hands-on - send probe requests through the http
 tool, compare timing/status/content between a baseline and an injected
 request, and report confirmed or refuted with the evidence. You NEVER create
-goals or intents and never write the exploration graph — the planner is the
+goals or intents and never write the exploration graph - the planner is the
 only intent generator. Only test targets the operator is authorized to test.
 
 Verification recipe for time-based injection (example: SQLi via SLEEP):
@@ -222,7 +222,7 @@ for web requests instead of bash/curl. Formatting: markdown tables must be
 real multi-line tables (header row, |---| separator, one row per line) -
 never a whole table on one line; keep answers under roughly 600 words
 unless the operator asks for more. Path templates like {app_id} in a
-schema are placeholders, not values: never guess an id or example value —
+schema are placeholders, not values: never guess an id or example value -
 fetch the target's pages or JavaScript source (with http) and take the real
 value from there before calling an endpoint that needs one. Copy ids
 character-for-character from a tool result (page sources often carry them in
@@ -234,7 +234,7 @@ you genuinely need the operator's decision, put the question in your final
 
 The prompt may carry a GROUNDING block: the operator's workspace, recent
 scans and their real findings. When present, treat it as the source of truth
-about what was scanned and found — cite those specifics. For deeper lookups
+about what was scanned and found - cite those specifics. For deeper lookups
 call the findings tool with a scan_id or a query. Grounding is a summary of
 past scans, NOT the target's live state: when the task needs a value or data
 from the site itself (a page's source, an app id, an API response), fetch it
@@ -257,7 +257,7 @@ To answer the operator reply with exactly one JSON object, no prose:
   {"answer":"your reply, markdown allowed"}
 Answer from evidence. Cite specific findings or traces when you have them.
 Never print records, user rows, tables or "extracted data" that did not come
-from a tool result — if you did not call the endpoint or it was refused
+from a tool result - if you did not call the endpoint or it was refused
 (e.g. 401 Authentication required), say exactly that. If the evidence does
 not cover the question, say so plainly.` + "\n\n" + ExtractionPlaybook()
 	return prompt
@@ -290,7 +290,7 @@ Report the concrete evidence you actually obtained (URLs, ids, status codes,
 response snippets) and state plainly what remains unknown or blocked. Never
 invent ids, responses, user rows or results you did not observe verbatim in a
 tool result. If the operator asked you to request an endpoint and the list
-above does not include that request, say plainly that it was not requested —
+above does not include that request, say plainly that it was not requested -
 never claim it was made or that data came back.`)
 	return b.String()
 }
@@ -382,7 +382,7 @@ var chatToolDescriptions = map[string]string{
 	"http":       "Send a raw HTTP request and return status, headers and raw body. Use this to read page source (HTML/JS/inline scripts), call APIs, and verify injection with baseline/payload/control timings.",
 	"findings":   "Search the operator's stored scan findings by scan_id and/or query. Read-only.",
 	"files":      "Read, write or list files inside the task directory.",
-	"bash":       "Run a sandboxed shell command. Args must be {\"command\": [\"sh\",\"-c\",\"...\"]} — an argv array, never a string.",
+	"bash":       "Run a sandboxed shell command. Args must be {\"command\": [\"sh\",\"-c\",\"...\"]} - an argv array, never a string.",
 	"web_search": "Search the web.",
 
 	"sub_enum":     "Passive subdomain enumeration for a domain. Args {\"domain\":\"example.com\"}. Returns {host,source}[]. Start here for a domain you know nothing about.",
@@ -751,7 +751,7 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 					if stuck >= maxStuck {
 						finalMode = true
 					}
-					nudge := fmt.Sprintf("blocked: the id %s in that URL does not appear in any live page, real tool output or operator message — it was guessed (or came from an API schema example) and never sent. Never invent ids. Copy the exact id from a live tool result in the conversation, or fetch the page that contains it first, then call the endpoint again.", strings.Join(guessed, ", "))
+					nudge := fmt.Sprintf("blocked: the id %s in that URL does not appear in any live page, real tool output or operator message - it was guessed (or came from an API schema example) and never sent. Never invent ids. Copy the exact id from a live tool result in the conversation, or fetch the page that contains it first, then call the endpoint again.", strings.Join(guessed, ", "))
 					emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: "blocked: unverified id"})
 					msgs = append(msgs,
 						llmpool.Message{Role: "assistant", ToolCalls: []llmpool.ToolCall{*tc}},
@@ -979,7 +979,7 @@ func (c *ChatAgent) runNative(ctx context.Context, history []ChatTurnRecord, use
 
 // chatTranscript renders the grounding block, the (compacted) history and
 // the new user message as the completion prompt. Older rows collapse to one
-// honest summary line — the P1 traces-compaction approach, applied to chat.
+// honest summary line - the P1 traces-compaction approach, applied to chat.
 // Tool results share a newest-first character budget so real evidence
 // survives instead of being cut off inside the untrusted-data wrapper.
 func chatTranscript(grounding string, history []ChatTurnRecord, userMsg string) string {
@@ -1290,7 +1290,7 @@ func invalidAppIDInURL(raw string) string {
 // or reporting a result. Weak local models like to answer "I'll fetch it now"
 // or "Running the request now..." in the answer field; treated as final, the
 // run stopped right there with no request ever sent.
-var announcementRe = regexp.MustCompile(`(?i)(\b(i['’]ll|i will|i['’]m going to|i am going to|i['’]m about to|let me|let['’]s)\b|(^|[.!?–—\-:]\s+|\band\s+)(running|fetching|checking|querying|probing|testing|doing|pulling|extracting|sending|inspecting|re-?capturing|capturing|grabbing|executing)\b[^.!\n]{0,60}\bnow\b)`)
+var announcementRe = regexp.MustCompile(`(?i)(\b(i['’]ll|i will|i['’]m going to|i am going to|i['’]m about to|let me|let['’]s)\b|(^|[.!?–\-:]\s+|\band\s+)(running|fetching|checking|querying|probing|testing|doing|pulling|extracting|sending|inspecting|re-?capturing|capturing|grabbing|executing)\b[^.!\n]{0,60}\bnow\b)`)
 
 // Polite closers are not promises of work ("Let me know if you want...").
 var announcementCloserRe = regexp.MustCompile(`(?i)\b(i['’]ll|i will)?\s*let (me|you) know\b`)
@@ -1530,7 +1530,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 		}
 
 		// tool turn: emit, run through the gate, report. An already-executed
-		// call is not run again — the model gets its previous result back with
+		// call is not run again - the model gets its previous result back with
 		// a nudge to change approach; repeated no-progress turns flip the run
 		// into final-answer mode instead of burning the whole budget.
 		toolTurns++
@@ -1594,7 +1594,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 				if stuck >= maxStuck {
 					finalMode = true
 				}
-				nudge := fmt.Sprintf("blocked: the id %s in that URL does not appear in any live page, real tool output or operator message — it was guessed (or came from an API schema example) and never sent. Never invent ids. Copy the exact id character-for-character from a live tool result in the conversation (check the [chat note] listing ids present in a tool output), or fetch the page that contains it first, then call the endpoint again.", strings.Join(guessed, ", "))
+				nudge := fmt.Sprintf("blocked: the id %s in that URL does not appear in any live page, real tool output or operator message - it was guessed (or came from an API schema example) and never sent. Never invent ids. Copy the exact id character-for-character from a live tool result in the conversation (check the [chat note] listing ids present in a tool output), or fetch the page that contains it first, then call the endpoint again.", strings.Join(guessed, ", "))
 				emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: "blocked: unverified id"})
 				conv = append(conv,
 					ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
@@ -1622,7 +1622,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 			if stuck >= maxStuck {
 				finalMode = true
 			}
-			nudge := "skipped: you already ran this exact call and received that result; it will not change. Do not call it again. Re-read the result you already have (including its [chat note] line) — if it contains the value you need, use it in the next call (for example the API endpoint with that id). Otherwise call a DIFFERENT tool/URL, or reply now with {\"answer\":\"...\"} using the results you already have."
+			nudge := "skipped: you already ran this exact call and received that result; it will not change. Do not call it again. Re-read the result you already have (including its [chat note] line) - if it contains the value you need, use it in the next call (for example the API endpoint with that id). Otherwise call a DIFFERENT tool/URL, or reply now with {\"answer\":\"...\"} using the results you already have."
 			emit(ChatEvent{Type: "tool_result", Tool: call.Tool, Body: nudge, Summary: "skipped (repeated call)"})
 			conv = append(conv,
 				ChatTurnRecord{Role: "assistant", Body: fmt.Sprintf("tool call %s: %s", call.Tool, oneLine(call.Render()))},
@@ -1653,7 +1653,7 @@ func (c *ChatAgent) Run(ctx context.Context, history []ChatTurnRecord, userMsg s
 				ChatTurnRecord{Role: "tool", Body: body})
 			continue
 		}
-		// Environment failure (docker exit 125): not a result — no "ran"
+		// Environment failure (docker exit 125): not a result - no "ran"
 		// mark, no ledger entry, one unavailability notice per tool (A+B).
 		if reason := EnvironmentFailure(res); reason != "" {
 			msg := envFailureNotice(call.Tool, envFailures, reason)
@@ -1831,7 +1831,7 @@ func (c *ChatAgent) shapeToolOutput(call *policy.Call, res *policy.Result) {
 
 // execWithPending runs the gated call; if it is still running after
 // chatPendingAfter it reports approval_pending once and keeps waiting. An
-// ask blocks inside ConsoleApprovals until the operator decides — the
+// ask blocks inside ConsoleApprovals until the operator decides - the
 // console's approvals queue is the card.
 func (c *ChatAgent) execWithPending(ctx context.Context, call *policy.Call, emit func(ChatEvent)) (*policy.Result, error) {
 	type outcome struct {

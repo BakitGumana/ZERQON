@@ -1,27 +1,31 @@
 package llmpool
 
-// The active profile always runs first: the operator's model choice must
-// not be overridden by a stale priority number (the live bug - the 4b had
-// priority 1 and the active 9b priority 4, so the 4b served every request).
+// The starred profile is the ONLY model in the chain: the operator's model
+// choice must not be overridden by a stale priority number (the live bug -
+// the 4b had priority 1 and the active 9b priority 4, so the 4b served every
+// request), and v2 must never quietly call another profile when one is
+// starred (observed live: GLM starred, nemotron/Qwen still answering).
 
 import (
 	"testing"
 )
 
-func TestActiveProfileRunsFirst(t *testing.T) {
+func TestActiveProfileIsExclusive(t *testing.T) {
 	chain := []Profile{
 		{Name: "old-4b", Priority: 1},
 		{Name: "old-9b", Priority: 2},
 		{Name: "new-9b", Priority: 4, Active: true},
 	}
-	p := New(chain)
-	got := p.Profiles()
-	if got[0].Name != "new-9b" {
-		t.Fatalf("chain[0] = %s, want the ACTIVE profile first", got[0].Name)
+	got := New(chain).Profiles()
+	if len(got) != 1 || got[0].Name != "new-9b" {
+		t.Fatalf("chain = %+v, want ONLY the ACTIVE profile", got)
 	}
-	// The rest keep priority order as failback options.
-	if got[1].Name != "old-4b" || got[2].Name != "old-9b" {
-		t.Fatalf("failback order: %s, %s, %s", got[0].Name, got[1].Name, got[2].Name)
+	// Rotating workers must not push the starred model out of first place.
+	p := New(chain)
+	p.Rotate()
+	p.Rotate()
+	if again := p.Profiles(); len(again) != 1 || again[0].Name != "new-9b" {
+		t.Fatalf("rotation changed the active-only chain: %+v", again)
 	}
 }
 
@@ -31,7 +35,7 @@ func TestNoActiveKeepsPriorityOrder(t *testing.T) {
 		{Name: "a", Priority: 1},
 	}
 	got := New(chain).Profiles()
-	if got[0].Name != "a" || got[1].Name != "b" {
-		t.Fatalf("priority order broken without active: %s, %s", got[0].Name, got[1].Name)
+	if len(got) != 2 || got[0].Name != "a" || got[1].Name != "b" {
+		t.Fatalf("priority order broken without active: %+v", got)
 	}
 }

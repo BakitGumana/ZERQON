@@ -19,12 +19,17 @@ COPY --from=web /src/web/dist ./web/dist
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/zerqon ./cmd/zerqon
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/zerqon ./cmd/zerqon \
+ && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/zerqon-runner ./cmd/zerqon-runner
 
 FROM alpine:3.21
-RUN adduser -D -u 10001 zerqon && apk add --no-cache ca-certificates
+# docker-cli: the sandbox runner service launches worker containers through
+# the host daemon's socket (compose profile "sandbox"). The console itself
+# never invokes it.
+RUN adduser -D -u 10001 zerqon && apk add --no-cache ca-certificates docker-cli
 WORKDIR /app
 COPY --from=build /out/zerqon /usr/local/bin/zerqon
+COPY --from=build /out/zerqon-runner /usr/local/bin/zerqon-runner
 USER zerqon
 EXPOSE 8787
 ENTRYPOINT ["zerqon"]

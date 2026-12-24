@@ -168,6 +168,18 @@ func (m *MemoryStore) AddNode(ctx context.Context, node *core.ExplorationNode) e
 	return nil
 }
 
+func (m *MemoryStore) UpdateNodeStatus(ctx context.Context, taskID, nodeID, status string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, n := range m.nodes[taskID] {
+		if n.ID == nodeID {
+			n.Status = status
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
 func (m *MemoryStore) AddEdge(ctx context.Context, edge *core.ExplorationEdge) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/remediation"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
 
@@ -153,18 +154,23 @@ func (v *Verifier) Retest(ctx context.Context, findingID string, check func(ctx 
 
 // ReportSpec is an agent's finding candidate: a claim plus proof pointers.
 // The verifier owns everything the program computes (fingerprint, verdict).
+// Remediation is the author's fix text (tool module or agent); when empty,
+// the server resolves a catalog/generic recommendation so every finding
+// carries a non-empty, labeled fix.
 type ReportSpec struct {
-	TaskID    string
-	IntentID  string
-	CompanyID string
-	Module    string
-	Title     string
-	Severity  Severity
-	Detail    string
-	URL       string
-	TrafficID string
-	Quote     string
-	POE       POE
+	TaskID            string
+	IntentID          string
+	CompanyID         string
+	Module            string
+	Title             string
+	Severity          Severity
+	Detail            string
+	Remediation       string
+	RemediationSource string
+	URL               string
+	TrafficID         string
+	Quote             string
+	POE               POE
 }
 
 // Report is the agents' single entry point: it dedups by program-computed
@@ -178,16 +184,28 @@ func (v *Verifier) Report(ctx context.Context, spec *ReportSpec) (*Finding, bool
 	if severity == "" {
 		severity = SevMedium
 	}
+	remediationText, remediationSource := spec.Remediation, spec.RemediationSource
+	if strings.TrimSpace(remediationText) == "" {
+		remediationText, remediationSource = remediation.Resolve(spec.Module, spec.Title, "", spec.URL)
+	} else if strings.TrimSpace(remediationSource) == "" {
+		if remediation.IsAgentModule(spec.Module) {
+			remediationSource = remediation.SourceAI
+		} else {
+			remediationSource = remediation.SourceTool
+		}
+	}
 	f := &Finding{
-		TaskID:      spec.TaskID,
-		IntentID:    spec.IntentID,
-		Title:       spec.Title,
-		Severity:    severity,
-		Verdict:     VerdictSuspected, // agents never grant verified
-		Description: spec.Detail,
-		Module:      spec.Module,
-		URL:         spec.URL,
-		Fingerprint: Fingerprint(spec.Module, spec.URL, spec.Title),
+		TaskID:            spec.TaskID,
+		IntentID:          spec.IntentID,
+		Title:             spec.Title,
+		Severity:          severity,
+		Verdict:           VerdictSuspected, // agents never grant verified
+		Description:       spec.Detail,
+		Remediation:       remediationText,
+		RemediationSource: remediationSource,
+		Module:            spec.Module,
+		URL:               spec.URL,
+		Fingerprint:       Fingerprint(spec.Module, spec.URL, spec.Title),
 	}
 	id, _, err := v.store.AddFinding(ctx, f)
 	if err != nil {

@@ -76,12 +76,16 @@ type Finding struct {
 	Confidence  float64   `json:"confidence"`
 	Description string    `json:"description,omitempty"`
 	Remediation string    `json:"remediation,omitempty"`
-	Module      string    `json:"module,omitempty"`
-	URL         string    `json:"url,omitempty"`
-	Fingerprint string    `json:"fingerprint"`
-	Status      Status    `json:"status"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	// RemediationSource labels where the fix came from: remediation.SourceTool,
+	// SourceAI, SourceCatalog or SourceGeneric. Empty on rows written before
+	// the label existed (the projection derives it from the module).
+	RemediationSource string    `json:"remediation_source,omitempty"`
+	Module            string    `json:"module,omitempty"`
+	URL               string    `json:"url,omitempty"`
+	Fingerprint       string    `json:"fingerprint"`
+	Status            Status    `json:"status"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 // Evidence binds one proof to a finding. A bound TrafficID plus a Quote that
@@ -127,7 +131,7 @@ type Store interface {
 	ListEvidence(ctx context.Context, findingID string) ([]Evidence, error)
 	SetEvidenceStatus(ctx context.Context, id string, status VerifyStatus, note string) error
 	// BoundTrafficIDs returns every traffic id an evidence row references
-	// — the retention sweeper's protection set (bound evidence never
+	// - the retention sweeper's protection set (bound evidence never
 	// loses its exchange).
 	BoundTrafficIDs(ctx context.Context) (map[string]bool, error)
 }

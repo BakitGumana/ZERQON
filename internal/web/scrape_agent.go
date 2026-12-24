@@ -70,17 +70,17 @@ func (s *Server) launchCrawl(scrapeID string, maxSteps int, cookie, bearer strin
 	if err != nil {
 		return nil, &analysisError{http.StatusInternalServerError, err.Error()}
 	}
-	if !cfg.Enabled {
-		return nil, &analysisError{http.StatusConflict, "local AI is disabled — enable it in Settings → Local AI first"}
-	}
-	if !cfg.Features.Agent {
-		return nil, &analysisError{http.StatusConflict, "the AI agent is off — enable it under Settings → Local AI → What it may do"}
-	}
-	cfg.Normalize()
-	client, err := llm.New(cfg)
+	client, chain, err := s.advisoryClient(cfg)
 	if err != nil {
 		return nil, &analysisError{http.StatusBadRequest, err.Error()}
 	}
+	if client == nil {
+		return nil, &analysisError{http.StatusConflict, noAIConfigured}
+	}
+	if !chain && !cfg.Features.Agent {
+		return nil, &analysisError{http.StatusConflict, "the AI agent is off - enable it under Settings → Local AI → What it may do"}
+	}
+	cfg.Normalize()
 	if maxSteps <= 0 {
 		maxSteps = agent.DefaultMaxSteps
 	}
@@ -166,7 +166,7 @@ func (s *Server) postScrapeAgentStop(w http.ResponseWriter, r *http.Request) {
 }
 
 // deleteScrapeAgent handles DELETE /api/scrapes/{id}/agent: clears the
-// transcript + summary. Fetched pages stay — they are normal scrape results.
+// transcript + summary. Fetched pages stay - they are normal scrape results.
 func (s *Server) deleteScrapeAgent(w http.ResponseWriter, r *http.Request) {
 	scrapeID := r.PathValue("id")
 	if _, err := s.Store.GetScrape(scrapeID); err != nil {

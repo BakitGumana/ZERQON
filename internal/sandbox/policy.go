@@ -26,6 +26,19 @@ import (
 // pretending the policy changed.
 var ErrNoEgress = errors.New("sandbox: no egress boundary is enforced for this task")
 
+// NewDefaultBackend resolves the exec backend for the tiers that always
+// want one (exploiter, v2 runtime): the remote runner when
+// ZERQON_RUNNER_URL is set (the compose sandbox - the console container has
+// no daemon of its own), the local docker daemon otherwise. The
+// ZERQON_SANDBOX=off escape hatch does NOT apply here: those tiers fail
+// closed on their own when no backend answers.
+func NewDefaultBackend() Backend {
+	if url := strings.TrimSpace(os.Getenv("ZERQON_RUNNER_URL")); url != "" {
+		return NewRunnerClient(url, os.Getenv("ZERQON_RUNNER_TOKEN"))
+	}
+	return NewDocker()
+}
+
 // PolicyRunner adapts a Backend to the pipeline.
 type PolicyRunner struct {
 	Backend   Backend
@@ -249,7 +262,7 @@ func copyPath(src, dst string) error {
 // and the internal network on every spec.
 //
 // It FAILS CLOSED: when the boundary cannot be built, the run errors out.
-// The previous default downgraded to the open bridge with a warning —
+// The previous default downgraded to the open bridge with a warning -
 // which silently handed LLM-chosen commands full network access exactly
 // when the machine was least healthy. The downgrade still exists, but the
 // operator has to name it: ZERQON_EGRESS_ENFORCE=open. "strict" is the
@@ -268,7 +281,7 @@ func (r *PolicyRunner) EnforceEgress(ctx context.Context, taskID string, allowli
 	t, err := m.Start(ctx, taskID, allowlist)
 	if err != nil {
 		if strings.EqualFold(strings.TrimSpace(os.Getenv("ZERQON_EGRESS_ENFORCE")), "open") {
-			r.warn("EGRESS ENFORCEMENT UNAVAILABLE — WORKERS RUN ON THE OPEN BRIDGE FOR THIS TASK: " + err.Error() +
+			r.warn("EGRESS ENFORCEMENT UNAVAILABLE - WORKERS RUN ON THE OPEN BRIDGE FOR THIS TASK: " + err.Error() +
 				" (downgrade explicitly allowed by ZERQON_EGRESS_ENFORCE=open; build the sidecar image to restore enforcement)")
 			r.Net = NetOpen
 			return nil
@@ -357,6 +370,17 @@ func (r *PolicyRunner) Allowlist() []string {
 	return r.egress.Allowlist()
 }
 
+// AllowEgress widens the LIVE boundary's allowlist by one entry (the grant
+// side of live control: an operator approval covering a host the seed
+// allowlist did not name). ErrNoEgress when no boundary is enforced - an
+// open posture needs no grant, and a none posture has nothing to grant.
+func (r *PolicyRunner) AllowEgress(entry string) error {
+	if r == nil || r.egress == nil {
+		return ErrNoEgress
+	}
+	return r.egress.AddAllowed(entry)
+}
+
 func (r *PolicyRunner) warn(msg string) {
 	if r.Warn != nil {
 		r.Warn(msg)
@@ -369,7 +393,7 @@ func (r *PolicyRunner) warn(msg string) {
 // ZERQON_SANDBOX: "required" (default) wires the Docker backend, "off" is
 // the loud dev escape hatch (every Exec fails with ErrDisabled, deny
 // closed). The worker image comes from ZERQON_WORKER_IMAGE (default
-// zerqon-worker:dev — the offensive tool tier's image, see
+// zerqon-worker:dev - the offensive tool tier's image, see
 // containers/worker/Dockerfile). The docker default keeps chat/engine tools
 // honest on a machine with the daemon up and failing loudly where it is not.
 func PolicyRunnerFromEnv() *PolicyRunner {
@@ -386,7 +410,7 @@ func PolicyRunnerFromEnv() *PolicyRunner {
 
 // WorkerMemoryFromEnv resolves the worker's memory limit from
 // ZERQON_WORKER_MEMORY (docker units: "512m", "2g", ...). The default is
-// 2g — the resource twin of the pids limit: an LLM-chosen command must not
+// 2g - the resource twin of the pids limit: an LLM-chosen command must not
 // be able to starve the machine it runs on. Values are clamped to
 // [512m, 32g]; junk logs a warning and keeps the default.
 func WorkerMemoryFromEnv() string {
@@ -397,15 +421,15 @@ func WorkerMemoryFromEnv() string {
 	}
 	bytes, ok := parseDockerMemory(raw)
 	if !ok {
-		warnEnv("invalid ZERQON_WORKER_MEMORY %q — keeping %s", raw, def)
+		warnEnv("invalid ZERQON_WORKER_MEMORY %q - keeping %s", raw, def)
 		return def
 	}
 	if bytes < 512<<20 {
-		warnEnv("ZERQON_WORKER_MEMORY %s is below the 512m floor — clamping", raw)
+		warnEnv("ZERQON_WORKER_MEMORY %s is below the 512m floor - clamping", raw)
 		return "512m"
 	}
 	if bytes > 32<<30 {
-		warnEnv("ZERQON_WORKER_MEMORY %s is above the 32g ceiling — clamping", raw)
+		warnEnv("ZERQON_WORKER_MEMORY %s is above the 32g ceiling - clamping", raw)
 		return "32g"
 	}
 	return raw
@@ -421,11 +445,11 @@ func WorkerCPUsFromEnv() string {
 	}
 	v, err := strconv.ParseFloat(raw, 64)
 	if err != nil || v <= 0 {
-		warnEnv("invalid ZERQON_WORKER_CPUS %q — keeping %s", raw, def)
+		warnEnv("invalid ZERQON_WORKER_CPUS %q - keeping %s", raw, def)
 		return def
 	}
 	if v > 64 {
-		warnEnv("ZERQON_WORKER_CPUS %s is above the 64 ceiling — clamping", raw)
+		warnEnv("ZERQON_WORKER_CPUS %s is above the 64 ceiling - clamping", raw)
 		return "64"
 	}
 	return raw

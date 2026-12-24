@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -35,7 +36,7 @@ func TestV2LLMProfileLifecycle(t *testing.T) {
 	if id == "" {
 		t.Fatalf("no id: %v", out)
 	}
-	// masked hint only — the key never comes back
+	// masked hint only - the key never comes back
 	if hint, _ := out["key_hint"].(string); !strings.HasSuffix(hint, "0001") || strings.Contains(hint, "sealed-key-0001") {
 		t.Fatalf("key hint leaks: %q", hint)
 	}
@@ -125,7 +126,7 @@ func TestV2LLMHealthRoute(t *testing.T) {
 	if len(health) != 0 {
 		t.Fatalf("health = %v", health)
 	}
-	// with a profile the route probes the real endpoint — an unreachable
+	// with a profile the route probes the real endpoint - an unreachable
 	// base_url yields ok=false entries, still HTTP 200
 	_ = st.Create(context.Background(), &storage.LLMProfile{Name: "dead", Format: "openai", BaseURL: "http://127.0.0.1:1", Model: "x"}, "sk-test")
 	if code := v2List(t, srv, "/api/v2/llm/health", &health); code != http.StatusOK {
@@ -149,4 +150,134 @@ func out2ID(t *testing.T, srv *Server, name string) string {
 	}
 	t.Fatalf("profile %q not found", name)
 	return ""
+}
+
+// scriptedLLMProvider serves the endpoints the probe and model listing hit:
+// GET /v1/models lists ids, POST /v1/chat/completions answers (with or
+// without native tools).
+func scriptedLLMProvider(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models"):
+			_, _ = w.Write([]byte(`{"data":[{"id":"test-model"},{"id":"test-model-mini"}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"pong"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+		}
+	}))
+}
+
+func TestV2LLMProfileTestDraftAndModels(t *testing.T) {
+	srv, st := newLLMServer(t)
+	prov := scriptedLLMProvider(t)
+	defer prov.Close()
+
+	// draft test: fields not saved, the key is used in memory only
+	res, out := v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles/test",
+		map[string]any{"format": "openai", "base_url": prov.URL, "model": "test-model", "api_key": "sk-draft"})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("draft test = %d (%v)", res.StatusCode, out)
+	}
+	if out["ok"] != true {
+		t.Fatalf("draft probe not ok: %v", out)
+	}
+	if models, ok := out["models"].([]any); !ok || len(models) != 2 {
+		t.Fatalf("draft models = %v", out["models"])
+	}
+	if out["native_tools"] != true {
+		t.Fatalf("native_tools = %v, want true (stub accepts tools)", out["native_tools"])
+	}
+	var profiles []storage.LLMProfile
+	if code := v2List(t, srv, "/api/v2/llm/profiles", &profiles); code != http.StatusOK || len(profiles) != 0 {
+		t.Fatalf("draft test stored something: %d profiles (%d)", len(profiles), code)
+	}
+
+	// validation
+	res, _ = v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles/test",
+		map[string]any{"format": "openai", "base_url": prov.URL})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("draft without model accepted (%d)", res.StatusCode)
+	}
+	res, _ = v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles/test",
+		map[string]any{"format": "bedrock", "model": "m"})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("draft with unknown format accepted (%d)", res.StatusCode)
+	}
+	res, _ = v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles/test",
+		map[string]any{"format": "openai", "model": "m"})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("hosted draft without base_url accepted (%d)", res.StatusCode)
+	}
+
+	// stored profile: per-profile models and probe
+	res, out = v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles",
+		map[string]any{"name": "stub", "format": "openai", "base_url": prov.URL, "model": "test-model", "api_key": "sk-stored"})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create = %d (%v)", res.StatusCode, out)
+	}
+	id, _ := out["id"].(string)
+
+	var modelsOut struct {
+		Models []string `json:"models"`
+	}
+	if code := v2List(t, srv, "/api/v2/llm/profiles/"+id+"/models", &modelsOut); code != http.StatusOK {
+		t.Fatalf("models = %d", code)
+	}
+	if len(modelsOut.Models) != 2 || modelsOut.Models[0] != "test-model" {
+		t.Fatalf("models = %v", modelsOut.Models)
+	}
+
+	res, out = v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles/"+id+"/probe", map[string]bool{})
+	if res.StatusCode != http.StatusOK || out["ok"] != true {
+		t.Fatalf("probe = %d (%v)", res.StatusCode, out)
+	}
+
+	// unknown profile ids 404
+	if code := v2List(t, srv, "/api/v2/llm/profiles/nope/models", &modelsOut); code != http.StatusNotFound {
+		t.Errorf("models for unknown profile = %d, want 404", code)
+	}
+	res, _ = v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles/nope/probe", map[string]bool{})
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("probe for unknown profile = %d, want 404", res.StatusCode)
+	}
+	_ = st
+}
+
+// The first profile a fresh install adds becomes the active star: adding one
+// provider should make it run without hunting for the star toggle.
+func TestV2LLMFirstProfileAutoActivates(t *testing.T) {
+	srv, _ := newLLMServer(t)
+	res, _ := v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles",
+		map[string]any{"name": "nim", "format": "openai", "base_url": "https://integrate.api.nvidia.com/v1", "model": "z-ai/glm-5.3-flash", "api_key": "nvapi-test"})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create = %d", res.StatusCode)
+	}
+	var profiles []storage.LLMProfile
+	if code := v2List(t, srv, "/api/v2/llm/profiles", &profiles); code != http.StatusOK {
+		t.Fatalf("list = %d", code)
+	}
+	if len(profiles) != 1 || !profiles[0].Active {
+		t.Fatalf("first profile not active: %+v", profiles)
+	}
+	// a second profile does not steal the star
+	res, _ = v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles",
+		map[string]any{"name": "two", "format": "openai", "base_url": "https://api.openai.com/v1", "model": "gpt", "api_key": "sk", "priority": 2})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("second create = %d", res.StatusCode)
+	}
+	if code := v2List(t, srv, "/api/v2/llm/profiles", &profiles); code != http.StatusOK {
+		t.Fatalf("list = %d", code)
+	}
+	active := 0
+	for _, p := range profiles {
+		if p.Active {
+			active++
+			if p.Name != "nim" {
+				t.Errorf("wrong star: %s", p.Name)
+			}
+		}
+	}
+	if active != 1 {
+		t.Fatalf("active count = %d, want 1", active)
+	}
 }

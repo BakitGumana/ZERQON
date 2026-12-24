@@ -70,17 +70,17 @@ func (s *Server) launchScrapeAnnotation(scrapeID string, force bool) (*annotateJ
 	if err != nil {
 		return nil, &analysisError{http.StatusInternalServerError, err.Error()}
 	}
-	if !cfg.Enabled {
-		return nil, &analysisError{http.StatusConflict, "local AI is disabled — enable it in Settings → Local AI first"}
-	}
-	if !cfg.Features.Scraper {
-		return nil, &analysisError{http.StatusConflict, "scraper annotations are off — enable them under Settings → Local AI → What it may do"}
-	}
-	cfg.Normalize()
-	client, err := llm.New(cfg)
+	client, chain, err := s.advisoryClient(cfg)
 	if err != nil {
 		return nil, &analysisError{http.StatusBadRequest, err.Error()}
 	}
+	if client == nil {
+		return nil, &analysisError{http.StatusConflict, noAIConfigured}
+	}
+	if !chain && !cfg.Features.Scraper {
+		return nil, &analysisError{http.StatusConflict, "scraper annotations are off - enable them under Settings → Local AI → What it may do"}
+	}
+	cfg.Normalize()
 
 	jobs, sem := s.scrapeState()
 	s.analysisMu.Lock()
@@ -234,7 +234,9 @@ func (s *Server) getScrapeSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !cfg.Enabled || !cfg.Features.Embeddings {
-		writeErr(w, http.StatusConflict, "the semantic index is off — enable it under Settings → Local AI")
+		// The semantic index needs embeddings, which only the Local AI
+		// config serves (the profile chain carries a chat model).
+		writeErr(w, http.StatusConflict, "the semantic index is off - enable it under Settings → Local AI")
 		return
 	}
 	k, _ := strconv.Atoi(r.URL.Query().Get("k"))

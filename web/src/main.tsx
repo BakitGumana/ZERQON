@@ -11,10 +11,10 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { err: Error | nu
   render() {
     if (this.state.err) {
       return (
-        <div style={{ padding: 40, color: '#a1a1a1', fontFamily: 'monospace', whiteSpace: 'pre-wrap' }}>
+        <div style={{ padding: 40, color: 'var(--muted)', fontFamily: 'monospace', whiteSpace: 'pre-wrap' }}>
           <h2>console error</h2>
           <p>{String(this.state.err.message || this.state.err)}</p>
-          <p style={{ color: '#999999' }}>reload the page to recover; details in the browser console (F12).</p>
+          <p style={{ color: 'var(--muted)' }}>reload the page to recover; details in the browser console (F12).</p>
         </div>
       );
     }

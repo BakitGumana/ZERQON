@@ -46,7 +46,7 @@ type V2Deps struct {
 	LLM storage.LLMProfileStore
 	// Chat holds the HITL chat sessions (G4.1). The run loop builds its
 	// pipeline per turn so rule edits apply immediately, but it always
-	// shares Approvals — one operator decision wakes every blocked caller.
+	// shares Approvals - one operator decision wakes every blocked caller.
 	Chat storage.ChatStore
 }
 
@@ -62,6 +62,7 @@ func (s *Server) registerV2(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/tasks/{id}/overview", s.v2Overview)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/traces", s.v2Traces)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/findings", s.v2Findings)
+	mux.HandleFunc("GET /api/v2/tasks/{id}/surface", s.v2Surface)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/traffic", s.v2Traffic)
 	mux.HandleFunc("POST /api/v2/traffic/prune", s.v2TrafficPrune)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/events", s.v2Events)
@@ -152,7 +153,7 @@ func (s *Server) v2ListTasks(w http.ResponseWriter, r *http.Request) {
 
 // v2DeleteTask clears one task: the engine task row (everything engine-scoped
 // cascades in Postgres) plus the run-job entry, and the relational scan row
-// that shares the task id. An active campaign must be stopped first — a
+// that shares the task id. An active campaign must be stopped first - a
 // running worker would keep writing into deleted rows.
 func (s *Server) v2DeleteTask(w http.ResponseWriter, r *http.Request) {
 	deps := s.v2()

@@ -37,7 +37,7 @@ func (s *Server) registerChat(mux *http.ServeMux) {
 }
 
 // v2ChatDiscovered returns the session's discovered entities, app id and
-// origin — enough to pre-fill a dump request from the chat screen.
+// origin - enough to pre-fill a dump request from the chat screen.
 func (s *Server) v2ChatDiscovered(w http.ResponseWriter, r *http.Request) {
 	out := s.chatDiscovered(r.PathValue("id"))
 	if out == nil {
@@ -155,7 +155,11 @@ func (s *Server) v2ChatMessages(w http.ResponseWriter, r *http.Request) {
 	if msgs == nil {
 		msgs = []storage.ChatMessage{}
 	}
-	writeJSON(w, http.StatusOK, msgs)
+	// `running` tells the UI a turn is in flight for this session even when
+	// its own stream dropped (navigation): the transcript keeps updating and
+	// the answer lands when the turn finishes.
+	_, running := chatCancels.Load(r.PathValue("id"))
+	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "running": running})
 }
 
 func (s *Server) chatErr(w http.ResponseWriter, err error) {
@@ -214,12 +218,18 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// the just-persisted user message is passed to the agent separately as
-	// userMsg — drop it from the history so the prompt does not repeat it
+	// userMsg - drop it from the history so the prompt does not repeat it
 	if n := len(history); n > 0 && history[n-1].ID == user.ID {
 		history = history[:n-1]
 	}
 
-	runCtx, cancel := context.WithCancel(r.Context())
+	// The turn runs on its OWN context, not the request's: navigating to
+	// another section (or any drop of the SSE stream) must not kill an
+	// in-flight agentic turn. Tool results persist as they land and the
+	// answer persists at the end, so returning to this section reattaches
+	// to the transcript (GET messages carries `running` while it works).
+	// Only the explicit cancel endpoint stops it.
+	runCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if prev, ok := chatCancels.LoadOrStore(sessionID, cancel); ok {
 		// one run per session: cancel the previous before starting a new one
@@ -252,10 +262,11 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	answer, runErr := s.runChatTurn(runCtx, deps, session, history, b.Body, emit)
+	persistCtx := context.WithoutCancel(runCtx)
 	if runErr != nil && runCtx.Err() == nil {
-		// persist the failure so the transcript shows WHY nothing answered —
+		// persist the failure so the transcript shows WHY nothing answered -
 		// a silent empty reply is the worst outcome for an operator
-		_ = st.AppendMessage(context.WithoutCancel(r.Context()), &storage.ChatMessage{
+		_ = st.AppendMessage(persistCtx, &storage.ChatMessage{
 			SessionID: sessionID, Role: storage.ChatRoleSystem, Body: "error: " + runErr.Error(),
 		})
 		ev, _ := json.Marshal(agent.ChatEvent{Type: "error", Body: runErr.Error()})
@@ -264,11 +275,11 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 	}
 	// persist the assistant turn unless the operator cancelled mid-run
 	if answer != "" && runCtx.Err() == nil {
-		_ = st.AppendMessage(context.WithoutCancel(r.Context()), &storage.ChatMessage{
+		_ = st.AppendMessage(persistCtx, &storage.ChatMessage{
 			SessionID: sessionID, Role: storage.ChatRoleAssistant, Body: answer,
 		})
 	} else if runCtx.Err() != nil {
-		_ = st.AppendMessage(context.WithoutCancel(r.Context()), &storage.ChatMessage{
+		_ = st.AppendMessage(persistCtx, &storage.ChatMessage{
 			SessionID: sessionID, Role: storage.ChatRoleSystem, Body: "(cancelled)",
 		})
 	}
@@ -361,6 +372,9 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 	var usageMu sync.Mutex
 	var usageRows []*storage.LLMUsageRow
 	pool.OnAttempt = func(attempt llmpool.Attempt) {
+		if !attempt.OK {
+			return // the ledger records which model actually served
+		}
 		usageMu.Lock()
 		defer usageMu.Unlock()
 		usageRows = append(usageRows, &storage.LLMUsageRow{
@@ -406,7 +420,7 @@ func (s *Server) chatCorpus(sessionID string) *agent.Corpus {
 }
 
 // chatDiscovered returns what the session's corpus discovered: the entity
-// vocabulary, the app id and the origin — enough to pre-fill a dump request.
+// vocabulary, the app id and the origin - enough to pre-fill a dump request.
 func (s *Server) chatDiscovered(sessionID string) map[string]any {
 	c := s.chatCorpus(sessionID)
 	if c == nil {
@@ -430,7 +444,7 @@ func (s *Server) chatGrounding(session *storage.ChatSession) string {
 		}
 	}
 
-	// recent scans: the workspace's when bound, else the newest overall —
+	// recent scans: the workspace's when bound, else the newest overall -
 	// stated honestly either way
 	scans, err := s.Store.ListWorkspaceScans(session.WorkspaceID, 5)
 	if err != nil || len(scans) == 0 {
@@ -443,7 +457,7 @@ func (s *Server) chatGrounding(session *storage.ChatSession) string {
 	if wsName != "" {
 		scope = fmt.Sprintf("workspace: %s", wsName)
 	} else {
-		scope = "no workspace bound — grounded in the most recent scan"
+		scope = "no workspace bound - grounded in the most recent scan"
 	}
 	fmt.Fprintf(&b, "GROUNDING (%s)\nrecent scans:", scope)
 	for _, sc := range scans {
@@ -472,7 +486,7 @@ func (s *Server) chatGrounding(session *storage.ChatSession) string {
 			fmt.Fprintf(&b, "\n… and %d more (call the findings tool to list)", len(findings)-n)
 			break
 		}
-		fmt.Fprintf(&b, "\n- [%s][%s] %s — %s", f.Severity, f.Verdict, f.Title, f.Asset)
+		fmt.Fprintf(&b, "\n- [%s][%s] %s - %s", f.Severity, f.Verdict, f.Title, f.Asset)
 		n++
 	}
 	if n == 0 {
@@ -483,7 +497,7 @@ func (s *Server) chatGrounding(session *storage.ChatSession) string {
 
 // findingsTool is the chat agent's read-only window into scan history
 // (G4.2 grounding, deep-lookup half): list or filter findings by scan and
-// title/asset substring. Reads only — it can never write the graph.
+// title/asset substring. Reads only - it can never write the graph.
 type findingsTool struct {
 	st          *storage.Store
 	workspaceID string

@@ -1,7 +1,7 @@
 package web
 
 // Advisory analysis endpoints (phase 1). POST starts one background pass per
-// scan (single worker across the server — the GPU is shared), GET reports
+// scan (single worker across the server - the GPU is shared), GET reports
 // status + stored rows, DELETE cancels and clears the AI annotations. All
 // routes sit behind the console's Origin + token middleware.
 
@@ -101,19 +101,25 @@ func (s *Server) launchAnalysis(scanID string, body analyzeBody) (*analysisJob, 
 	if err != nil {
 		return nil, &analysisError{http.StatusInternalServerError, err.Error()}
 	}
-	if !cfg.Enabled {
-		return nil, &analysisError{http.StatusConflict, "local AI is disabled — enable it in Settings → Local AI first"}
-	}
-	features := resolveFeatures(cfg, body.Features)
-
-	cfg.Normalize()
-	if body.Deep && cfg.DeepModel != "" {
-		cfg.Model = cfg.DeepModel
-	}
-	client, err := llm.New(cfg)
+	// The profile chain wins when usable; the Local AI config (with the
+	// deep-review model for deep passes) is the fallback.
+	client, chain, err := s.advisoryClient(cfg)
 	if err != nil {
 		return nil, &analysisError{http.StatusBadRequest, err.Error()}
 	}
+	if client == nil {
+		return nil, &analysisError{http.StatusConflict, noAIConfigured}
+	}
+	if !chain && body.Deep && cfg.DeepModel != "" {
+		cfg.Model = cfg.DeepModel
+		cfg.Normalize()
+		if client, err = llm.New(cfg); err != nil {
+			return nil, &analysisError{http.StatusBadRequest, err.Error()}
+		}
+	}
+	features := resolveFeatures(cfg, body.Features, chain)
+
+	cfg.Normalize()
 
 	jobs, sem := s.analysisState()
 	s.analysisMu.Lock()
@@ -158,10 +164,14 @@ func (s *Server) launchAnalysis(scanID string, body analyzeBody) (*analysisJob, 
 }
 
 // startAnalysisAsync is the post-scan hook: fire-and-forget, silently off
-// when local AI is disabled. It never blocks or fails a scan.
+// when no AI is configured (neither a profile chain nor the Local AI
+// config). It never blocks or fails a scan.
 func (s *Server) startAnalysisAsync(scanID string, features []string) {
 	cfg, err := llm.Resolve()
-	if err != nil || !cfg.Enabled {
+	if err != nil {
+		return
+	}
+	if client, _, err := s.advisoryClient(cfg); err != nil || client == nil {
 		return
 	}
 	_, _ = s.launchAnalysis(scanID, analyzeBody{Features: features})
@@ -185,7 +195,7 @@ func (s *Server) getScanAnalysis(w http.ResponseWriter, r *http.Request) {
 }
 
 // postScanAnalysisStop handles POST /api/scans/{id}/analysis/stop: cancels a
-// queued/running pass WITHOUT deleting anything — rows already stored stay.
+// queued/running pass WITHOUT deleting anything - rows already stored stay.
 func (s *Server) postScanAnalysisStop(w http.ResponseWriter, r *http.Request) {
 	scanID := r.PathValue("id")
 	jobs, _ := s.analysisState()
@@ -242,8 +252,25 @@ func (s *Server) deleteScanAnalysis(w http.ResponseWriter, r *http.Request) {
 
 // resolveFeatures intersects the requested feature names with the config's
 // enabled features. An empty request means "whatever the config enables".
-func resolveFeatures(cfg llm.Config, requested []string) []string {
+func resolveFeatures(cfg llm.Config, requested []string, chainServed bool) []string {
 	names := []string{"triage", "scraper", "report", "plan"}
+	if chainServed {
+		// The profile chain serves: llm.json's Enabled flag no longer gates,
+		// an explicit request list still narrows the pass.
+		if len(requested) == 0 {
+			return append([]string(nil), names...)
+		}
+		var out []string
+		for _, name := range requested {
+			if name = strings.ToLower(strings.TrimSpace(name)); name != "" {
+				out = append(out, name)
+			}
+		}
+		if len(out) == 0 {
+			return []string{"triage"}
+		}
+		return out
+	}
 	if len(requested) == 0 {
 		var out []string
 		for _, name := range names {

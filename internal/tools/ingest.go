@@ -1,7 +1,7 @@
 package tools
 
 // ingest_scan_output (B3): the worker ran nuclei/httpx/nmap in the sandbox
-// and now brings the RESULTS into the campaign — hosts and URLs become
+// and now brings the RESULTS into the campaign - hosts and URLs become
 // assets, hits become facts and candidate findings through the same
 // program-owned path as everything else (fingerprint, verdict, dedup are
 // never the model's to set).
@@ -26,13 +26,16 @@ type FindingSubmitter interface {
 }
 
 // FindingCandidate is one tool-proposed finding. The sink decides severity
-// floors, fingerprints, verdicts and dedup — the tool only proposes.
+// floors, fingerprints, verdicts and dedup - the tool only proposes.
+// Remediation is the tool's own fix text when it has one; the sink labels
+// the source and falls back to the catalog otherwise.
 type FindingCandidate struct {
-	Module   string
-	Title    string
-	Severity string
-	Detail   string
-	URL      string
+	Module      string
+	Title       string
+	Severity    string
+	Detail      string
+	Remediation string
+	URL         string
 }
 
 type IngestScanOutput struct{}
@@ -140,8 +143,16 @@ type nucleiRecord struct {
 		Name        string   `json:"name"`
 		Severity    string   `json:"severity"`
 		Description string   `json:"description"`
+		Remediation string   `json:"remediation"`
 		Tags        []string `json:"tags"`
 	} `json:"info"`
+	Classification *struct {
+		CVEID   []string `json:"cve-id"`
+		CWEID   []string `json:"cwe-id"`
+		CVSSMetrics *struct {
+			CVSSScore any `json:"base-score"`
+		} `json:"cvss-metrics"`
+	} `json:"classification"`
 }
 
 func ingestNuclei(ctx context.Context, env *Env, r *bufio.Reader) (int, []string) {
@@ -181,11 +192,12 @@ func ingestNuclei(ctx context.Context, env *Env, r *bufio.Reader) (int, []string
 		}
 		if env.Findings != nil {
 			if _, err := env.Findings.SubmitFinding(ctx, FindingCandidate{
-				Module:   "nuclei",
-				Title:    title,
-				Severity: severity,
-				Detail:   detail,
-				URL:      firstNonEmpty(rec.MatchedAt, rec.Host),
+				Module:      "nuclei",
+				Title:       title,
+				Severity:    severity,
+				Detail:      detail,
+				Remediation: strings.TrimSpace(rec.Info.Remediation),
+				URL:         firstNonEmpty(rec.MatchedAt, rec.Host),
 			}); err != nil {
 				errs = append(errs, "finding "+title+": "+truncate(err.Error(), 100))
 				continue

@@ -51,6 +51,10 @@ type Store interface {
 	AddEdge(ctx context.Context, edge *core.ExplorationEdge) error
 	ListNodes(ctx context.Context, taskID string) ([]core.ExplorationNode, error)
 	ListEdges(ctx context.Context, taskID string) ([]core.ExplorationEdge, error)
+	// UpdateNodeStatus keeps an exploration node's status honest (the
+	// Surface's Work lane reads it): intent nodes spawn "pending" and are
+	// updated to the queue's terminal state.
+	UpdateNodeStatus(ctx context.Context, taskID, nodeID, status string) error
 
 	UpsertAsset(ctx context.Context, candidate AssetCandidate) (*core.GraphAsset, bool, error)
 	// AssetByDedup is the dry-run half of the corpus import: existence by
@@ -299,8 +303,20 @@ func (s *Service) RecordFact(ctx context.Context, taskID, intentID, title, body,
 		}
 	}
 	// A fact derived from an intent is linked to the intent's node when the
-	// caller passes an intent id that is also a node id. Best-effort: older
-	// callers may use a plain UUID.
+	// caller passes an intent id that is also a node id. Task-level facts
+	// with no intent origin (the async enrichment pass on legacy callers)
+	// attach to the task's root goal node instead, so they never float
+	// without a connection. Best-effort: older callers may use a plain UUID.
+	if intentID == "" {
+		if ns, err := s.store.ListNodes(ctx, taskID); err == nil {
+			for _, n := range ns {
+				if n.Kind == core.NodeGoal && n.CreatedBy == "engine" {
+					intentID = n.ID
+					break
+				}
+			}
+		}
+	}
 	if intentID != "" {
 		_ = s.store.AddEdge(ctx, &core.ExplorationEdge{TaskID: taskID, Src: intentID, Dst: n.ID, Edge: core.EdgeYields})
 	}
@@ -328,6 +344,12 @@ func (s *Service) RecordHint(ctx context.Context, taskID, title, body, createdBy
 // Nodes and Edges return the task-local exploration graph.
 func (s *Service) Nodes(ctx context.Context, taskID string) ([]core.ExplorationNode, error) {
 	return s.store.ListNodes(ctx, taskID)
+}
+
+// UpdateNodeStatus updates one exploration node's status (no planner wake:
+// a status change is bookkeeping, not a write the planner plans on).
+func (s *Service) UpdateNodeStatus(ctx context.Context, taskID, nodeID, status string) error {
+	return s.store.UpdateNodeStatus(ctx, taskID, nodeID, status)
 }
 
 func (s *Service) Edges(ctx context.Context, taskID string) ([]core.ExplorationEdge, error) {

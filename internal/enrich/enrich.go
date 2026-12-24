@@ -2,7 +2,7 @@
 // stage: off the critical path): hosts the recon ladder discovered get a
 // DNS answer sheet and a light HTTP probe recorded as graph FACTS, so the
 // planner and the operator see what a host actually resolves to and serves
-// — without any of it blocking an intent.
+// - without any of it blocking an intent.
 //
 // Submit is cheap and never blocks the worker; Run drains the queue with
 // bounded concurrency and a per-host timeout. A host is enriched once per
@@ -60,7 +60,7 @@ type ProbeResult struct {
 }
 
 // Prober is the HTTP seam (tests fake it; production caps the body and the
-// time — this is a fact harvest, not a crawl).
+// time - this is a fact harvest, not a crawl).
 type Prober interface {
 	Probe(ctx context.Context, url string) (*ProbeResult, error)
 }
@@ -102,7 +102,7 @@ func (p *defaultProber) Probe(ctx context.Context, url string) (*ProbeResult, er
 	return res, nil
 }
 
-// extractTitle pulls <title> out of the first chunk of HTML — the cheap
+// extractTitle pulls <title> out of the first chunk of HTML - the cheap
 // grep, not a parser: a malformed page yields a truncated title, which is
 // still more fact than none.
 func extractTitle(body []byte) string {
@@ -142,11 +142,19 @@ type Service struct {
 	InFlight int
 
 	mu      sync.Mutex
-	seen    map[string]bool // enriched or queued — never twice per campaign
-	queue   []string
+	seen    map[string]bool // enriched or queued - never twice per campaign
+	queue   []enrichJob
 	wake    chan struct{}
 	once    sync.Once
 	stopped chan struct{}
+}
+
+// enrichJob is one queued host plus the intent that discovered it. The
+// intent id threads provenance onto every fact the harvest writes, so the
+// exploration graph can wire the fact back to the worker that caused it.
+type enrichJob struct {
+	host     string
+	intentID string
 }
 
 // New builds the service with production seams. Run must be called once
@@ -160,10 +168,16 @@ func New(graph *graph.Service, taskID string) *Service {
 	}
 }
 
-// Submit queues one host. Cheap, non-blocking, idempotent: the second
-// submit of a host is a no-op, because the first answer is already on the
-// graph and a repeated lookup is the noise this pass exists to remove.
+// Submit queues one host without a known originating intent.
 func (s *Service) Submit(host string) {
+	s.SubmitFor("", host)
+}
+
+// SubmitFor queues one host on behalf of the intent that discovered it.
+// Cheap, non-blocking, idempotent: the second submit of a host is a no-op,
+// because the first answer is already on the graph and a repeated lookup is
+// the noise this pass exists to remove.
+func (s *Service) SubmitFor(intentID, host string) {
 	if s == nil {
 		return
 	}
@@ -177,7 +191,7 @@ func (s *Service) Submit(host string) {
 		return
 	}
 	s.seen[host] = true
-	s.queue = append(s.queue, host)
+	s.queue = append(s.queue, enrichJob{host: host, intentID: intentID})
 	s.mu.Unlock()
 	select {
 	case s.wake <- struct{}{}:
@@ -203,7 +217,7 @@ func (s *Service) Run(ctx context.Context) {
 				continue
 			}
 		}
-		host := s.queue[0]
+		job := s.queue[0]
 		s.queue = s.queue[1:]
 		s.mu.Unlock()
 
@@ -214,21 +228,21 @@ func (s *Service) Run(ctx context.Context) {
 		case sem <- struct{}{}:
 		}
 		wg.Add(1)
-		go func(host string) {
+		go func(job enrichJob) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			s.enrichOne(ctx, host)
-		}(host)
+			s.enrichOne(ctx, job.host, job.intentID)
+		}(job)
 	}
 }
 
 // enrichOne resolves and probes one host, recording the answers as facts.
 // Facts are additive and honest: a failed lookup is recorded as exactly
 // that, a host resolving into private space is NAMED as such (valuable
-// intel), and the probe skips private answers — the campaign's egress
+// intel), and the probe skips private answers - the campaign's egress
 // policy would refuse them anyway, and pretending to probe would be worse
 // than saying why not.
-func (s *Service) enrichOne(ctx context.Context, host string) {
+func (s *Service) enrichOne(ctx context.Context, host, intentID string) {
 	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
 	defer cancel()
 
@@ -270,12 +284,12 @@ func (s *Service) enrichOne(ctx context.Context, host string) {
 	if txts, err := s.Resolver.LookupTXT(ctx, host); err == nil && len(txts) > 0 {
 		fmt.Fprintf(&b, " TXT=%d record(s)", len(txts))
 	}
-	_, _ = s.Graph.RecordFact(ctx, s.TaskID, "", "dns: "+host, b.String(), "tool:enrich")
+	_, _ = s.Graph.RecordFact(ctx, s.TaskID, intentID, "dns: "+host, b.String(), "tool:enrich")
 
-	// The probe: public answers only, https first with an http fallback —
+	// The probe: public answers only, https first with an http fallback -
 	// the honest observation is what the host actually serves.
 	if private {
-		_, _ = s.Graph.RecordFact(ctx, s.TaskID, "", "http: "+host,
+		_, _ = s.Graph.RecordFact(ctx, s.TaskID, intentID, "http: "+host,
 			"probe skipped: the host resolves into private space (the egress boundary would refuse it; the DNS fact above is the intel)",
 			"tool:enrich")
 		return
@@ -294,10 +308,10 @@ func (s *Service) enrichOne(ctx context.Context, host string) {
 			fmt.Fprintf(&pb, " server=%s", res.Server)
 		}
 		fmt.Fprintf(&pb, " (%d bytes)", res.Bytes)
-		_, _ = s.Graph.RecordFact(ctx, s.TaskID, "", "http: "+host, pb.String(), "tool:enrich")
+		_, _ = s.Graph.RecordFact(ctx, s.TaskID, intentID, "http: "+host, pb.String(), "tool:enrich")
 		return
 	}
-	_, _ = s.Graph.RecordFact(ctx, s.TaskID, "", "http: "+host,
+	_, _ = s.Graph.RecordFact(ctx, s.TaskID, intentID, "http: "+host,
 		"probe failed on https and http (the DNS fact above is the intel)", "tool:enrich")
 }
 

@@ -3,10 +3,12 @@ package evidence
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/remediation"
 )
 
 // MemoryStore is the in-memory evidence store for tests and the offline
@@ -39,7 +41,12 @@ func (m *MemoryStore) AddFinding(ctx context.Context, f *Finding) (string, bool,
 		existing := m.findings[id]
 		existing.Title = f.Title
 		existing.Description = f.Description
-		existing.Remediation = f.Remediation
+		// A later report without a fix must not erase a good one, and a
+		// catalog/generic fallback must not overwrite authored text.
+		if remediationMerge(f.Remediation, f.RemediationSource, existing.Remediation, existing.RemediationSource) {
+			existing.Remediation = f.Remediation
+			existing.RemediationSource = f.RemediationSource
+		}
 		existing.Severity = f.Severity
 		existing.UpdatedAt = time.Now().UTC()
 		return id, false, nil
@@ -198,6 +205,24 @@ func (m *MemoryStore) SetEvidenceStatus(ctx context.Context, id string, status V
 		e.Note = note
 	}
 	return nil
+}
+
+// remediationMerge decides whether an incoming (text, source) pair replaces
+// the stored one on dedup. Authored fixes (tool/ai) outrank resolver
+// fallbacks (catalog/generic); an empty incoming text never wins.
+func remediationMerge(inText, inSource, oldText, oldSource string) bool {
+	if strings.TrimSpace(inText) == "" {
+		return false
+	}
+	if strings.TrimSpace(oldText) == "" {
+		return true
+	}
+	inAuthored := inSource == remediation.SourceTool || inSource == remediation.SourceAI
+	oldAuthored := oldSource == remediation.SourceTool || oldSource == remediation.SourceAI
+	if oldAuthored && !inAuthored {
+		return false
+	}
+	return true
 }
 
 func sevRank(s Severity) int {

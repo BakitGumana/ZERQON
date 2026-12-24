@@ -23,7 +23,7 @@ type PostgresStore struct {
 // must already exist.
 func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db} }
 
-// BoundTrafficIDs returns every traffic id an evidence row references —
+// BoundTrafficIDs returns every traffic id an evidence row references -
 // the retention sweeper's protection set (bound evidence never loses its
 // exchange).
 func (p *PostgresStore) BoundTrafficIDs(ctx context.Context) (map[string]bool, error) {
@@ -50,18 +50,34 @@ func (p *PostgresStore) AddFinding(ctx context.Context, f *Finding) (string, boo
 	}
 	// Dedup: same (task, fingerprint) updates the existing row. The unique
 	// index (migration 0003) makes the race safe; a concurrent insert lands
-	// on the DO UPDATE.
+	// on the DO UPDATE. A later report without a fix must not erase a good
+	// one, a resolver fallback must not overwrite an authored fix, and a
+	// re-report without url/intent must not blank the stored provenance.
 	qry := `
-INSERT INTO engine.findings (id, task_id, title, severity, verdict, confidence, description, remediation, module, fingerprint)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+INSERT INTO engine.findings (id, task_id, title, severity, verdict, confidence, description, remediation, remediation_source, module, fingerprint, url, intent_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULLIF($13,'')::uuid)
 ON CONFLICT (task_id, fingerprint) DO UPDATE SET
 	title = EXCLUDED.title, description = EXCLUDED.description,
-	remediation = EXCLUDED.remediation, severity = EXCLUDED.severity, updated_at = now()
+	remediation = CASE
+		WHEN engine.findings.remediation_source IN ('tool','ai')
+			AND EXCLUDED.remediation_source IN ('catalog','generic')
+		THEN engine.findings.remediation
+		ELSE COALESCE(NULLIF(EXCLUDED.remediation,''), engine.findings.remediation)
+	END,
+	remediation_source = CASE
+		WHEN engine.findings.remediation_source IN ('tool','ai')
+			AND EXCLUDED.remediation_source IN ('catalog','generic')
+		THEN engine.findings.remediation_source
+		ELSE COALESCE(NULLIF(EXCLUDED.remediation_source,''), engine.findings.remediation_source)
+	END,
+	url = COALESCE(NULLIF(EXCLUDED.url,''), engine.findings.url),
+	intent_id = COALESCE(EXCLUDED.intent_id, engine.findings.intent_id),
+	severity = EXCLUDED.severity, updated_at = now()
 RETURNING id, (xmax = 0) AS inserted`
 	row := p.db.QueryRowContext(ctx, qry,
 		f.ID, f.TaskID, f.Title, string(f.Severity), string(orDefault(f.Verdict, VerdictSuspected)),
-		f.Confidence, textOrNull(f.Description), textOrNull(f.Remediation),
-		textOrNull(f.Module), f.Fingerprint)
+		f.Confidence, textOrNull(f.Description), textOrNull(f.Remediation), textOrNull(f.RemediationSource),
+		textOrNull(f.Module), f.Fingerprint, textOrNull(f.URL), textOrNull(f.IntentID))
 	var id string
 	var inserted bool
 	if err := row.Scan(&id, &inserted); err != nil {
@@ -86,13 +102,13 @@ func (p *PostgresStore) findByFingerprint(ctx context.Context, f *Finding) (stri
 
 func (p *PostgresStore) GetFinding(ctx context.Context, id string) (*Finding, error) {
 	const qry = `
-SELECT id, task_id, title, severity, verdict, confidence, description, remediation, module, fingerprint, status
+SELECT id, task_id, title, severity, verdict, confidence, description, remediation, remediation_source, module, fingerprint, status, url, COALESCE(intent_id::text,'')
 FROM engine.findings WHERE id = $1`
 	f := &Finding{}
-	var severity, verdict, description, remediation, module, status sql.NullString
+	var severity, verdict, description, remediation, remediationSource, module, status, url, intentID sql.NullString
 	if err := p.db.QueryRowContext(ctx, qry, id).Scan(
 		&f.ID, &f.TaskID, &f.Title, &severity, &verdict, &f.Confidence,
-		&description, &remediation, &module, &f.Fingerprint, &status); err != nil {
+		&description, &remediation, &remediationSource, &module, &f.Fingerprint, &status, &url, &intentID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -100,14 +116,15 @@ FROM engine.findings WHERE id = $1`
 	}
 	f.Severity = Severity(severity.String)
 	f.Verdict = Verdict(verdict.String)
-	f.Description, f.Remediation, f.Module, f.Status =
-		description.String, remediation.String, module.String, Status(status.String)
+	f.Description, f.Remediation, f.RemediationSource, f.Module, f.Status =
+		description.String, remediation.String, remediationSource.String, module.String, Status(status.String)
+	f.URL, f.IntentID = url.String, intentID.String
 	return f, nil
 }
 
 func (p *PostgresStore) ListFindings(ctx context.Context, taskID string, limit int) ([]Finding, error) {
 	qry := `
-SELECT id, task_id, title, severity, verdict, confidence, description, remediation, module, fingerprint, status
+SELECT id, task_id, title, severity, verdict, confidence, description, remediation, remediation_source, module, fingerprint, status, url, COALESCE(intent_id::text,'')
 FROM engine.findings WHERE task_id = $1
 ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
 	created_at DESC`
@@ -122,15 +139,16 @@ ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' T
 	var out []Finding
 	for rows.Next() {
 		var f Finding
-		var severity, verdict, description, remediation, module, status sql.NullString
+		var severity, verdict, description, remediation, remediationSource, module, status, url, intentID sql.NullString
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.Title, &severity, &verdict, &f.Confidence,
-			&description, &remediation, &module, &f.Fingerprint, &status); err != nil {
+			&description, &remediation, &remediationSource, &module, &f.Fingerprint, &status, &url, &intentID); err != nil {
 			return nil, err
 		}
 		f.Severity = Severity(severity.String)
 		f.Verdict = Verdict(verdict.String)
-		f.Description, f.Remediation, f.Module, f.Status =
-			description.String, remediation.String, module.String, Status(status.String)
+		f.Description, f.Remediation, f.RemediationSource, f.Module, f.Status =
+			description.String, remediation.String, remediationSource.String, module.String, Status(status.String)
+		f.URL, f.IntentID = url.String, intentID.String
 		out = append(out, f)
 	}
 	return out, rows.Err()

@@ -1,7 +1,7 @@
 package orchestrator
 
 // The module worker (roadmap v2-runtime stage 2): deterministic v1 modules
-// as recon intents. The bridge that makes "v2 drives v1" real — a recon
+// as recon intents. The bridge that makes "v2 drives v1" real - a recon
 // intent runs the passive module ladder (DNS, subdomains, CT, crawl, tech,
 // ports, secrets) through the SAME engine the CLI uses, writing findings
 // and assets into the same store. It then runs the standalone reconn chain
@@ -10,7 +10,7 @@ package orchestrator
 // exposure the manual scraper finds. The heuristic planner then seeds the
 // exploitation intent with what the modules found.
 //
-// Mode discipline: recon intents run with ModePassive — read-only, cheap,
+// Mode discipline: recon intents run with ModePassive - read-only, cheap,
 // and exactly what the planner's "map the attack surface" objective means.
 // Heavier modes stay the operator's CLI choice (`zerqon scan --mode ...`).
 
@@ -24,6 +24,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/detection"
 	"github.com/IloveSinigang666/zerqon/internal/engine"
 	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/IloveSinigang666/zerqon/internal/remediation"
 	"github.com/IloveSinigang666/zerqon/internal/scraper"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
@@ -45,7 +46,7 @@ type ModuleWorker struct {
 	// Findings is the engine's evidence sink (the console wires the v2
 	// verifier here). When set, the reconn chain's exposure findings are
 	// ALSO reported through it, so they appear on the Autonomous screen's
-	// findings panel — not only in the relational scan the CLI reads.
+	// findings panel - not only in the relational scan the CLI reads.
 	// Nil (CLI runs) leaves them in the relational store only.
 	Findings FindingSink
 	// Enrich is the async DNS/HTTP enrichment pass (nil = off): every
@@ -57,9 +58,10 @@ type ModuleWorker struct {
 // storeAssetSink persists module assets (the cli package's equivalent is
 // unexported there; this one is orchestrator-owned).
 type storeAssetSink struct {
-	store  *storage.Store
-	scanID string
-	enrich interface{ Submit(host string) }
+	store    *storage.Store
+	scanID   string
+	intentID string
+	enrich   interface{ Submit(host string) }
 }
 
 func (s *storeAssetSink) AddAsset(ctx context.Context, mc *core.ModuleContext, a core.Asset) error {
@@ -68,8 +70,14 @@ func (s *storeAssetSink) AddAsset(ctx context.Context, mc *core.ModuleContext, a
 	}
 	// Async enrichment (nil-safe, never blocking the ladder): the host the
 	// module just proved exists gets its DNS/probe fact harvest queued.
+	// Prefer the origin-aware submitter so facts carry the discovering
+	// intent into the exploration graph.
 	if s.enrich != nil {
-		s.enrich.Submit(a.Value)
+		if ef, ok := s.enrich.(interface{ SubmitFor(intentID, host string) }); ok {
+			ef.SubmitFor(s.intentID, a.Value)
+		} else {
+			s.enrich.Submit(a.Value)
+		}
 	}
 	return s.store.AddAsset(s.scanID, a)
 }
@@ -127,7 +135,7 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 			ScanID: scanID,
 			Bus:    bus,
 		},
-		Assets: &storeAssetSink{store: w.Store, scanID: scanID, enrich: w.Enrich},
+		Assets: &storeAssetSink{store: w.Store, scanID: scanID, intentID: work.Intent.ID, enrich: w.Enrich},
 	}
 	eng.ScanID = scanID
 
@@ -176,10 +184,12 @@ func (w *ModuleWorker) bridgeExposureFindings(ctx context.Context, intent *core.
 			continue
 		}
 		_, _, err := w.Findings.Report(ctx, intent, &FindingReport{
-			Title:    f.Title,
-			Severity: string(f.Severity),
-			Detail:   f.Description,
-			URL:      f.Asset,
+			Title:             f.Title,
+			Severity:          string(f.Severity),
+			Detail:            f.Description,
+			Remediation:       f.Remediation,
+			RemediationSource: remediation.SourceTool,
+			URL:               f.Asset,
 		})
 		if err == nil {
 			reported++
@@ -206,7 +216,7 @@ func (r browserRenderer) RenderPage(ctx context.Context, rawURL string) (int, st
 
 // warmBrowserSession renders the target once and returns a Cookie header
 // scoped to its host. Empty when no browser is wired, the render failed, or
-// the browser set nothing — the ladder then runs anonymously as before.
+// the browser set nothing - the ladder then runs anonymously as before.
 func (w *ModuleWorker) warmBrowserSession(ctx context.Context, target string) string {
 	if w.Browser == nil {
 		return ""
@@ -251,7 +261,7 @@ func (w *ModuleWorker) runReconn(ctx context.Context, target, scanID string) str
 		return "reconn scraper error: " + err.Error()
 	}
 	if st.Status == "blocked" || st.Blocked != "" {
-		return fmt.Sprintf("reconn: BLOCKED=bot-mitigation(%s) pages=%d bundles=%d — campaign is blind; supply a session cookie or a browser",
+		return fmt.Sprintf("reconn: BLOCKED=bot-mitigation(%s) pages=%d bundles=%d - campaign is blind; supply a session cookie or a browser",
 			st.Blocked, st.PagesDone, st.BundlesDone)
 	}
 	exposures := 0

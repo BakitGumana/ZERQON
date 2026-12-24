@@ -224,14 +224,19 @@ type ToolRunner interface {
 
 // FindingReport is an agent's finding candidate plus proof pointers. The
 // FindingSink decides what it is worth; the agent never sets a verdict.
+// Remediation is the fix suggestion; the sink labels the source ("ai" for
+// agent reports, "tool" for bridged tool findings) and falls back to the
+// catalog when empty, so every finding carries a non-empty, labeled fix.
 type FindingReport struct {
-	Title     string
-	Severity  string // critical|high|medium|low|info
-	Detail    string
-	URL       string
-	TrafficID string
-	Quote     string
-	POE       string
+	Title             string
+	Severity          string // critical|high|medium|low|info
+	Detail            string
+	Remediation       string
+	RemediationSource string
+	URL               string
+	TrafficID         string
+	Quote             string
+	POE               string
 }
 
 // FindingSink reports candidates and returns the program's verdict.
@@ -265,10 +270,13 @@ type Deps struct {
 // EgressControl is what the console needs to change a running campaign's
 // egress policy. The panel owns the truth: a change rebuilds the proxy
 // sidecar with the new policy, so the worker never reaches a management
-// surface of its own.
+// surface of its own. AllowEgress is the grant side (an operator approval
+// covering a host the seed allowlist did not name); a host on the deny list
+// stays denied regardless.
 type EgressControl interface {
 	RevokeAllowed(entry string) error
 	AddDenied(entry string) error
+	AllowEgress(entry string) error
 	Allowlist() []string
 }
 
@@ -305,7 +313,7 @@ type Engine struct {
 	// pendingWake makes the wake LEVEL-triggered: a wake that lands while
 	// the planner is mid-decision sets the flag instead of relying on the
 	// cap-1 channel (whose token a burst of writes can overwrite). The
-	// planner never sleeps with an unconsumed wake — without this, the
+	// planner never sleeps with an unconsumed wake - without this, the
 	// final state change of a burst (e.g. Queue.Complete) could be dropped
 	// and the planner would sleep forever with no work claimable.
 	pendingWake bool
@@ -316,7 +324,7 @@ type Engine struct {
 	// drainReason carries the planner's finish reason through a drain: a
 	// DecisionFinish with intents still queued/running must let the
 	// workers finish (discarding queued intents would silently drop the
-	// planner's own plan), then close with THAT reason — not
+	// planner's own plan), then close with THAT reason - not
 	// operator_stopped.
 	drainReason core.TerminalReason
 	// planTraces buffers planner decisions for the graph (see planTrace).
@@ -655,6 +663,7 @@ func (e *Engine) SkipLoopIntent(ctx context.Context) bool {
 		return false
 	}
 	_ = e.deps.Queue.Complete(ctx, intentID, core.IntentDone, "skipped by operator after a loop pause")
+	_ = e.deps.Graph.UpdateNodeStatus(ctx, taskID, intentID, string(core.IntentDone))
 	pending, claimed, _ := e.deps.Queue.Counts(ctx, taskID)
 	if pending == 0 && claimed == 0 {
 		e.finish(core.ReasonOperator, core.TaskDone)
@@ -809,7 +818,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 
 		// Trace every planner decision: the traces panel is the only
 		// window into WHY the campaign did what it did (added an intent,
-		// noop'd, finished) — without this a failing planner is invisible.
+		// noop'd, finished) - without this a failing planner is invisible.
 		decisionPayload := map[string]any{
 			"action":      string(decision.Kind),
 			"stagnant":    e.stagnant,
@@ -893,7 +902,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 				reason = core.ReasonGoalProved
 			}
 			// Work still queued or running: drain it first. Finishing now
-			// would silently discard the very intents the planner queued —
+			// would silently discard the very intents the planner queued -
 			// the workers complete them and the task then closes with the
 			// planner's reason (drainReason, carried through the draining
 			// branch of this loop).
@@ -921,11 +930,11 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 
 		// Stale-view liveness (v2-runtime fix): a Noop decided on a STALE
 		// snapshot (an intent completed while the planner was mid-decision
-		// — its wake lands inside the decision and the state moves under
+		// - its wake lands inside the decision and the state moves under
 		// the view) must not put the engine to sleep: re-Decide on fresh
 		// state when the queue's intent signature differs from the view
 		// the Noop was based on. When the signature matches, the state is
-		// genuinely static and the engine sleeps — external graph writes
+		// genuinely static and the engine sleeps - external graph writes
 		// (console facts, pins) wake it, which is the event-driven
 		// contract. Without the signature check the engine starves:
 		// planner asleep, worker blocked in Claim, nothing pending.
@@ -941,7 +950,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 }
 
 // intentSignature is a comparable summary of the intent set's kinds and
-// states — the staleness test for the planner's Noop liveness check.
+// states - the staleness test for the planner's Noop liveness check.
 func intentSignature(intents []core.Intent) string {
 	parts := make([]string, 0, len(intents))
 	for _, in := range intents {
@@ -1054,6 +1063,9 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		}
 		state, summary := e.runIntent(ctx, owner, in)
 		_ = e.deps.Queue.Complete(ctx, in.ID, state, summary)
+		// The exploration node's status is the Surface's Work lane: a stale
+		// "pending" on a finished intent reads as work in progress forever.
+		_ = e.deps.Graph.UpdateNodeStatus(ctx, e.task.ID, in.ID, string(state))
 		if state == core.IntentDone {
 			_ = e.deps.Graph.SetStatus(ctx, e.task.ID, core.TaskRunning, "")
 		}
@@ -1214,7 +1226,7 @@ func (e *Engine) applyWrite(ctx context.Context, in *core.Intent, w *Write) erro
 
 // reportFinding hands a candidate to the finding sink and traces the
 // program's verdict. Fail closed: without a sink the candidate is not
-// recorded at all — no unverified claim enters the graph (invariant 5).
+// recorded at all - no unverified claim enters the graph (invariant 5).
 func (e *Engine) reportFinding(ctx context.Context, in *core.Intent, owner string, step int, w *Write) {
 	if e.deps.Findings == nil || w.Finding == nil {
 		_ = e.appendTrace(ctx, in, step, owner, "finding_denied", "", map[string]any{
@@ -1246,11 +1258,11 @@ func (e *Engine) appendTrace(ctx context.Context, in *core.Intent, step int, own
 
 // planTrace buffers one planner decision for the graph. BUFFERED, not
 // written inline: a planner-loop graph write fires the graph's wake
-// callback, which re-wakes the planner mid-decision-cycle — each decision
+// callback, which re-wakes the planner mid-decision-cycle - each decision
 // then re-Decides on an unchanged view, Noops, traces again… a self-wake
 // spiral that burns the stagnation budget in milliseconds (a 4B model's
 // noop ladder killed a 15-second recon ladder this exact way). The buffer
-// flushes on worker completions and at finish — the console sees every
+// flushes on worker completions and at finish - the console sees every
 // decision, just one worker-event behind.
 func (e *Engine) planTrace(kind string, payload map[string]any) {
 	raw, _ := json.Marshal(payload)

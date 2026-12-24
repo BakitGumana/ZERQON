@@ -2,7 +2,8 @@ package llmpool
 
 // The chain model tests: the autonomous engine's model contract (ChatJSON
 // for the planner, tool-calling Chat for the exploiter) served by the
-// profile registry's chain - the ACTIVE profile first, failover behind it.
+// profile registry's chain - the starred profile is exclusive; without a
+// star the priority chain fails over.
 
 import (
 	"context"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 )
@@ -26,10 +28,15 @@ func jsonQuote(s string) string {
 	return string(b)
 }
 
-// TestChainModelActiveFirstAndFailover: the starred profile is the model the
-// engine reports and the first one tried; when it is down the fallback
-// serves instead of failing the run.
-func TestChainModelActiveFirstAndFailover(t *testing.T) {
+// TestChainModelActiveOnlyNeverCallsOthers: a starred profile is the only
+// model used. When it is down the call fails honestly; the unstarred
+// fallback is NEVER dialed (the live bug - GLM starred, other models still
+// answering the engine's calls).
+func TestChainModelActiveOnlyNeverCallsOthers(t *testing.T) {
+	oldBackoff := llmRetryBackoff
+	llmRetryBackoff = time.Millisecond
+	defer func() { llmRetryBackoff = oldBackoff }()
+
 	var aHits, bHits int32
 	var aBody string
 	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,8 +49,9 @@ func TestChainModelActiveFirstAndFailover(t *testing.T) {
 	}))
 	defer a.Close()
 	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body := make([]byte, 64)
-		_, _ = r.Body.Read(body)
+		body := make([]byte, 4096)
+		n, _ := r.Body.Read(body)
+		aBody = string(body[:n])
 		atomic.AddInt32(&bHits, 1)
 		http.Error(w, "down", http.StatusInternalServerError)
 	}))
@@ -61,24 +69,52 @@ func TestChainModelActiveFirstAndFailover(t *testing.T) {
 	var out struct {
 		Action string `json:"action"`
 	}
-	usage, err := m.ChatJSON(context.Background(), "system prompt", "user prompt", &out)
-	if err != nil {
-		t.Fatalf("ChatJSON: %v", err)
+	if _, err := m.ChatJSON(context.Background(), "system prompt", "user prompt", &out); err == nil {
+		t.Fatal("ChatJSON succeeded although the ONLY starred profile was down")
 	}
-	if out.Action != "noop" {
-		t.Fatalf("decoded action = %q, want noop", out.Action)
+	// The starred profile was retried on its own (initial + 3 backend
+	// failures); the unstarred fallback was never dialed.
+	if atomic.LoadInt32(&aHits) != 0 {
+		t.Fatalf("unstarred fallback was dialed %d time(s); a star must mean ONLY that model", aHits)
 	}
-	if usage.PromptTokens != 7 || usage.CompletionTokens != 3 {
-		t.Fatalf("usage = %+v, want the serving profile's token counts", usage)
-	}
-	// Failover happened: the active profile was tried (and failed), the
-	// fallback answered.
-	if atomic.LoadInt32(&bHits) != 1 || atomic.LoadInt32(&aHits) != 1 {
-		t.Fatalf("hits: active=%d fallback=%d, want 1/1", bHits, aHits)
+	if got := atomic.LoadInt32(&bHits); got != 4 {
+		t.Fatalf("active profile attempts = %d, want 4 (initial + 3 retries)", got)
 	}
 	// The planner path asks for the provider's strict-JSON mode.
 	if len(aBody) > 0 && !contains(aBody, `"format":"json"`) {
 		t.Fatalf("planner request did not ask for strict JSON: %s", aBody)
+	}
+}
+
+// TestActiveProfileRetriesTransientThenSucceeds: a 429/5xx hiccup on the
+// starred profile is retried on the same model instead of failing over.
+func TestActiveProfileRetriesTransientThenSucceeds(t *testing.T) {
+	oldBackoff := llmRetryBackoff
+	llmRetryBackoff = time.Millisecond
+	defer func() { llmRetryBackoff = oldBackoff }()
+
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&hits, 1) < 3 {
+			http.Error(w, `{"error":"rate limited"}`, http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":2,"completion_tokens":1}}`))
+	}))
+	defer srv.Close()
+	pool := New([]Profile{
+		{Name: "old", Format: FormatOpenAI, BaseURL: "http://127.0.0.1:1", Model: "old", Priority: 1},
+		{Name: "starred", Format: FormatOpenAI, BaseURL: srv.URL, Model: "glm", Active: true},
+	})
+	resp, err := pool.Complete(context.Background(), &Request{Prompt: "hi"})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if resp.Text != "ok" || resp.Profile != "starred" {
+		t.Fatalf("resp = %+v", resp)
+	}
+	if got := atomic.LoadInt32(&hits); got != 3 {
+		t.Fatalf("hits = %d, want 3 (two 429s then success)", got)
 	}
 }
 

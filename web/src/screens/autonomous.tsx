@@ -553,7 +553,7 @@ export function AutonomousScreen() {
   };
 
   // Grow the OPT-IN scope of a run started with the gate enabled. The
-  // server refuses (409) when this run was not started with scope_gate —
+  // server refuses (409) when this run was not started with scope_gate -
   // that refusal surfaces here instead of pretending.
   const addScope = async (id: string) => {
     const entry = scopeEntry.trim();
@@ -869,7 +869,7 @@ export function AutonomousScreen() {
                 className={run.turbo_on ? "btn-back danger" : "btn-back"}
                 title={
                   run.turbo_on
-                    ? "Turbo is on: asks are auto-accepted (every decision is attributed and traced; deny rules — yours and the built-in denylist — still refuse). Click to turn it off."
+                    ? "Turbo is on: asks are auto-accepted (every decision is attributed and traced; deny rules - yours and the built-in denylist - still refuse). Click to turn it off."
                     : "Turbo is off: ask rules wait for your approval. Click to auto-accept asks. Deny rules refuse either way."
                 }
                 onClick={() => void toggleTurbo(selected, !run.turbo_on)}
@@ -1181,7 +1181,7 @@ export function AutonomousScreen() {
                   <div style={{ marginBottom: 8 }}>
                     <b className="small">Coverage:</b>{" "}
                     <span className="muted small">
-                      {coverage.open} open / {coverage.total} — a failed pass closes its cell
+                      {coverage.open} open / {coverage.total}. A failed pass closes its cell
                       with the failure; waive a stuck one by name
                     </span>
                     <div style={{ marginTop: 4 }}>
@@ -1210,7 +1210,7 @@ export function AutonomousScreen() {
                     <span className="muted small">
                       {scope
                         ? `${scope.length} approved entr${scope.length === 1 ? "y" : "ies"} (out-of-scope targets ask first)`
-                        : "this run was not started with the scope gate — add one by restarting with the checkbox"}
+                        : "this run was not started with the scope gate - add one by restarting with the checkbox"}
                     </span>
                     <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
                       <input
@@ -1232,11 +1232,11 @@ export function AutonomousScreen() {
                     <span className="muted small">
                       {egressAllowlist
                         ? `${egressAllowlist.length} allowlist entr${egressAllowlist.length === 1 ? "y" : "ies"} live`
-                        : "revoke an approval or wall off one host — the sidecar is rebuilt with the new policy"}
+                        : "revoke an approval or wall off one host - the sidecar is rebuilt with the new policy"}
                     </span>
                     {egressAllowlist && (
                       <div className="muted small mono" style={{ marginTop: 2 }}>
-                        {egressAllowlist.join(", ") || "(empty — nothing is dialable)"}
+                        {egressAllowlist.join(", ") || "(empty - nothing is dialable)"}
                       </div>
                     )}
                     <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>

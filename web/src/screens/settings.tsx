@@ -774,7 +774,7 @@ function LocalAITab() {
           <span
             style={{
               display: "inline-block", width: 8, height: 8, borderRadius: "50%", marginRight: 7,
-              background: dot === "ok" ? "var(--ok, #3fb950)" : dot === "off" ? "#6b7280" : "var(--warn, #d29922)",
+              background: dot === "ok" ? "var(--ok, #3fb950)" : dot === "off" ? "var(--muted)" : "var(--warn, #d29922)",
             }}
           />
           {dotLabel}
@@ -844,6 +844,11 @@ function LocalAITab() {
               : installed === null
                 ? (dirty ? "Save to list the models installed on this endpoint." : "Reading the models installed on this endpoint…")
                 : `${installed.length} model${installed.length === 1 ? "" : "s"} installed on ${cfg.base_url}. Click one to use it, or type any tag.`}
+        </p>
+        <p className="muted small">
+          Hosted providers with an API key (OpenAI, Claude, DeepSeek, NVIDIA NIM, ...) live on the{" "}
+          <b>LLM</b> screen: pick a provider, paste your key, Test, and star the profile. That chain also
+          serves these advisory passes and the chat screen.
         </p>
         <p className="muted small">
           Use tags installed on your own endpoint. Smaller models are faster for triage; a larger

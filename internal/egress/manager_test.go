@@ -33,6 +33,7 @@ type fakeDocker struct {
 	buildOK     bool              // image build succeeds
 	execN       int               // exec attempts so far
 	execOK      bool              // exec succeeds
+	staleImage  bool              // the -version probe answers with a stale wire version
 	netList     []string          // networks returned by `network ls`
 	netAttached map[string]string // name -> attached-container count
 }
@@ -50,6 +51,15 @@ func (f *fakeDocker) Output(_ context.Context, args ...string) ([]byte, error) {
 	case "build":
 		if !f.buildOK {
 			return nil, errors.New("build failed")
+		}
+	case "run":
+		// The stale-image probe: a current binary prints the wire version;
+		// a stale one answers with an old version (or errors - same effect).
+		if len(args) > 0 && args[len(args)-1] == "-version" {
+			if f.staleImage {
+				return []byte("1"), nil
+			}
+			return []byte(WireVersion), nil
 		}
 	case "network":
 		if len(args) > 1 && args[1] == "ls" {
@@ -203,7 +213,16 @@ func TestTaskLiveControlRebuildsSidecar(t *testing.T) {
 	runs := func() int {
 		n := 0
 		for _, c := range f.calls {
-			if c[0] == "run" {
+			if c[0] != "run" {
+				continue
+			}
+			probe := false // the stale-image version probe is not a sidecar run
+			for _, a := range c {
+				if a == "-version" {
+					probe = true
+				}
+			}
+			if !probe {
 				n++
 			}
 		}
@@ -252,6 +271,101 @@ func TestTaskLiveControlRebuildsSidecar(t *testing.T) {
 	}
 	if runs() != 3 {
 		t.Fatalf("failed revoke rebuilt the sidecar (runs=%d)", runs())
+	}
+}
+
+// TestTaskLiveGrantWidensAllowlist: the grant side of live control - an
+// operator approval covering a host the seed did not name widens the
+// allowlist and rebuilds the sidecar; a duplicate grant is a no-op.
+func TestTaskLiveGrantWidensAllowlist(t *testing.T) {
+	f := &fakeDocker{imageOK: true, netOK: true, buildOK: true, execOK: true}
+	m := &Manager{Image: "img", Runner: f, AuditFn: func(string) (string, error) {
+		return filepath.Join(t.TempDir(), "egress.jsonl"), nil
+	}}
+	task, err := m.Start(context.Background(), "task-grant", []string{"a.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close("task-grant")
+	runs := func() int {
+		n := 0
+		for _, c := range f.calls {
+			if c[0] == "run" {
+				probe := false
+				for _, a := range c {
+					if a == "-version" {
+						probe = true
+					}
+				}
+				if !probe {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if runs() != 1 {
+		t.Fatalf("initial sidecar runs = %d, want 1", runs())
+	}
+
+	if err := task.AddAllowed("c.test"); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	if runs() != 2 {
+		t.Fatalf("grant did not rebuild the sidecar (runs=%d)", runs())
+	}
+	got := task.Allowlist()
+	if len(got) != 2 || got[0] != "a.test" || got[1] != "c.test" {
+		t.Fatalf("allowlist after grant = %v", got)
+	}
+	var allowEnv string
+	for _, c := range f.calls {
+		if c[0] == "run" {
+			for _, a := range c {
+				if strings.HasPrefix(a, "ZERQON_EGRESS_ALLOW=") {
+					allowEnv = a
+				}
+			}
+		}
+	}
+	if !strings.Contains(allowEnv, "c.test") {
+		t.Fatalf("rebuilt sidecar allowlist env = %q", allowEnv)
+	}
+
+	// A duplicate grant changes nothing and rebuilds nothing.
+	if err := task.AddAllowed("c.test"); err != nil {
+		t.Fatalf("duplicate grant: %v", err)
+	}
+	if runs() != 2 {
+		t.Fatalf("duplicate grant rebuilt the sidecar (runs=%d)", runs())
+	}
+	if err := task.AddAllowed(""); err == nil {
+		t.Fatal("empty grant must fail")
+	}
+}
+
+// TestAllowlistCovers matches the proxy's own semantics: exact hosts,
+// dot-bounded wildcards (bare domain included), IP normalization - and
+// nothing else.
+func TestAllowlistCovers(t *testing.T) {
+	entries := []string{"a.test", "*.b.test", "10.0.0.5"}
+	cases := []struct {
+		host string
+		want bool
+	}{
+		{"a.test", true},
+		{"A.TEST.", true},
+		{"sub.a.test", false}, // exact entries do not cover subdomains
+		{"b.test", true},      // wildcard covers the bare domain
+		{"x.b.test", true},
+		{"xb.test", false},
+		{"10.0.0.5", true},
+		{"c.test", false},
+	}
+	for _, tc := range cases {
+		if got := AllowlistCovers(entries, tc.host); got != tc.want {
+			t.Errorf("AllowlistCovers(%q) = %v, want %v", tc.host, got, tc.want)
+		}
 	}
 }
 
@@ -305,7 +419,7 @@ func TestManagerStartBringsUpBoundary(t *testing.T) {
 		t.Fatal("allowlist not passed to the sidecar")
 	}
 	// Dual-attach: the sidecar's own DNS/dials ride the bridge (an
-	// internal-only network has no upstream DNS — observed live).
+	// internal-only network has no upstream DNS - observed live).
 	if !fd.did("network", "connect") || !fd.did("network", "bridge") {
 		t.Fatal("sidecar not dual-attached to the bridge")
 	}
@@ -338,6 +452,39 @@ func TestManagerImageMissingFailsWithBuildHint(t *testing.T) {
 	m := newTestManager(t, fd)
 	if _, err := m.Start(context.Background(), "task-y", nil); !errors.Is(err, ErrNoImage) {
 		t.Fatalf("err = %v, want ErrNoImage", err)
+	}
+}
+
+// A stale sidecar image (built before a flags/behavior change) must be
+// rebuilt at Start, not discovered as an opaque readiness failure mid-run:
+// observed live, an 11-day-old image without -socks killed every campaign
+// with "sidecar never became ready".
+func TestStaleSidecarImageRebuildsBeforeStart(t *testing.T) {
+	fd := &fakeDocker{imageOK: true, netOK: true, buildOK: true, execOK: true, staleImage: true}
+	m := &Manager{Image: "img", Runner: fd, AuditFn: func(string) (string, error) {
+		return filepath.Join(t.TempDir(), "egress.jsonl"), nil
+	}}
+	if _, err := m.Start(context.Background(), "task-stale", []string{"a.test"}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer m.Close("task-stale")
+	if !fd.did("build", "img") {
+		t.Fatal("stale image was not rebuilt")
+	}
+}
+
+// A current image is used as-is: no rebuild on the hot path.
+func TestCurrentSidecarImageSkipsRebuild(t *testing.T) {
+	fd := &fakeDocker{imageOK: true, netOK: true, buildOK: true, execOK: true}
+	m := &Manager{Image: "img", Runner: fd, AuditFn: func(string) (string, error) {
+		return filepath.Join(t.TempDir(), "egress.jsonl"), nil
+	}}
+	if _, err := m.Start(context.Background(), "task-fresh", []string{"a.test"}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer m.Close("task-fresh")
+	if fd.did("build", "img") {
+		t.Fatal("current image was rebuilt")
 	}
 }
 

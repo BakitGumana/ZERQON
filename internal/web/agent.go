@@ -2,7 +2,7 @@ package web
 
 // AI agent endpoints (phase 6a). One run per scan; the run shares the
 // single-worker semaphore with every other AI job. The agent sends real
-// GET requests to the target — that is its purpose — so starting one
+// GET requests to the target - that is its purpose - so starting one
 // requires the feature flag. Every probe lands in agent_log; the
 // transcript is the audit trail.
 
@@ -89,7 +89,7 @@ type agentStartBody struct {
 	NotifyKind    string  `json:"notify_kind"`    // generic | discord | slack
 
 	// session (C8): the operator's own credentials, memory-only for the
-	// run — never stored, never in a prompt, redacted out of transcripts
+	// run - never stored, never in a prompt, redacted out of transcripts
 	SessionCookie  string            `json:"session_cookie"`
 	SessionCookieB string            `json:"session_cookie_b"`
 	Bearer         string            `json:"bearer"`
@@ -126,17 +126,17 @@ func (s *Server) launchAgent(scanID string, body agentStartBody) (*agentRunJob, 
 	if err != nil {
 		return nil, &analysisError{http.StatusInternalServerError, err.Error()}
 	}
-	if !cfg.Enabled {
-		return nil, &analysisError{http.StatusConflict, "local AI is disabled — enable it in Settings → Local AI first"}
-	}
-	if !cfg.Features.Agent {
-		return nil, &analysisError{http.StatusConflict, "the AI agent is off — enable it under Settings → Local AI → What it may do"}
-	}
-	cfg.Normalize()
-	client, err := llm.New(cfg)
+	client, chain, err := s.advisoryClient(cfg)
 	if err != nil {
 		return nil, &analysisError{http.StatusBadRequest, err.Error()}
 	}
+	if client == nil {
+		return nil, &analysisError{http.StatusConflict, noAIConfigured}
+	}
+	if !chain && !cfg.Features.Agent {
+		return nil, &analysisError{http.StatusConflict, "the AI agent is off - enable it under Settings → Local AI → What it may do"}
+	}
+	cfg.Normalize()
 	if maxSteps <= 0 {
 		maxSteps = agent.DefaultMaxSteps
 	}
@@ -376,7 +376,7 @@ func (s *Server) postScanAgentStop(w http.ResponseWriter, r *http.Request) {
 
 // deleteScanAgent handles DELETE /api/scans/{id}/agent: stops any run, then
 // clears transcript + summary. Discoveries stored as findings stay (they are
-// normal suspected findings — remove those like any other finding).
+// normal suspected findings - remove those like any other finding).
 func (s *Server) deleteScanAgent(w http.ResponseWriter, r *http.Request) {
 	scanID := r.PathValue("id")
 	scan, err := s.Store.GetScan(scanID)
