@@ -45,7 +45,8 @@ const MaxPlannerIntents = 3
 type plannerIntent struct {
 	Kind      string     `json:"kind"`
 	Objective string     `json:"objective"`
-	Goal      flexString `json:"goal"` // goal index or title; empty = unassigned
+	Goal      flexString `json:"goal"`     // goal index or title; empty = unassigned
+	Priority  int        `json:"priority"` // 0-10, higher runs first; 0 = planner default
 }
 
 type plannerGoal struct {
@@ -93,8 +94,8 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 const plannerSystemPrompt = `You are the planner of ZERQON v2, an authorized-scanning tool.
 You direct ONE campaign against ONE target the operator owns. You see the
 task goal, the durable todolist (goals with their status and dependencies),
-the live/finished intents with their summaries, the recorded FINDINGS, and
-the token budget. Decide the next step.
+the live/finished intents with their summaries, the recorded FINDINGS, the
+JOURNAL of what already finished, and the token budget. Decide the next step.
 
 Rules:
 - action "add_goals": add ONE goal that decomposes the task goal. title is a
@@ -102,15 +103,17 @@ Rules:
   states the evidence that would prove it. after lists the goals this one
   waits for, by index or exact title; a goal whose dependencies are not
   proved cannot start, so order multi-step chains this way.
-- action "add_intents": queue up to 3 next steps. kind is "recon"
-  (deterministic mapping: DNS/subdomains/crawl/tech/secrets AND the reconn
-  chain that finds app ids, exposed APIs and dumps sample data - cheap, no
-  model needed) or "exploit" (an agent pass that probes and proves impact)
-  or "audit" (an agent pass sweeping for completeness). Give each a
+- action "add_intents": queue up to 3 next steps in ONE reply. kind is
+  "recon" (deterministic mapping: DNS/subdomains/crawl/tech/secrets AND the
+  reconn chain that finds app ids, exposed APIs and dumps sample data -
+  cheap, no model needed) or "exploit" (an agent pass that probes and proves
+  impact) or "audit" (an agent pass sweeping for completeness). Give each a
   specific, self-contained objective: the worker will not see this
   conversation. goal names the todolist item the intent works on (index or
-  exact title). Intents whose goal's dependencies are unfinished wait in
-  the queue; that is correct, queue the chain.
+  exact title). priority (0-10, optional) orders the queue: higher runs
+  first - use it when one step clearly matters more. Intents whose goal's
+  dependencies are unfinished wait in the queue; that is correct, queue the
+  chain.
 - action "prove_goal": mark one todolist goal proved. Use it as soon as the
   goal's intents finished and the recorded facts or the FINDINGS section
   satisfy the goal's body - the findings ARE the evidence, read them.
@@ -122,6 +125,14 @@ Rules:
   proven goal open spends the operator's budget for nothing.
 - action "noop": wait for in-flight work.
 - Never repeat an intent that already exists (same kind + same objective).
+- Read the JOURNAL before re-planning: a finished intent's summary tells you
+  what it learned and what failed. Queue similar work ONLY with a changed
+  approach, and say the change in the objective.
+- If the task goal is out of reach - the same approach keeps failing with no
+  new findings, or the GOAL ATTEMPTS line shows the campaign nearing its
+  stop - finish honestly with reason "unreachable". Stopping without the
+  goal is a correct answer; burning the operator's budget to dodge saying
+  so is not.
 - Prefer ONE well-aimed intent over three vague ones.`
 
 // Decide implements Planner. Unparseable replies and model failures fall
@@ -200,21 +211,27 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		return Decision{Kind: DecisionProveGoal, GoalID: id}, nil
 
 	case "add_intents":
-		// One intent per wake (Decision carries one). The planner is
-		// stateless: the engine re-presents the refreshed view on the next
-		// wake, dedupe skips what now exists, and the model's next choice
-		// (or its remaining listed intents) comes back then.
+		// Up to MaxPlannerIntents intents per wake: the model plans a small
+		// ordered batch, the queue's priority ordering runs it, and one
+		// planner call buys three queue entries (a real saving when every
+		// planner turn re-sends the whole case file - the Ollama shape).
 		existing := map[string]bool{}
 		for _, in := range view.Intents {
 			existing[plannerKey(kindOf(in), objectiveText(in))] = true
 		}
+		batch := make([]*core.Intent, 0, MaxPlannerIntents)
+		seen := map[string]bool{}
 		for _, pi := range d.Intents {
+			if len(batch) >= MaxPlannerIntents {
+				break
+			}
 			kind := normalizePlannerKind(pi.Kind)
 			objective := strings.TrimSpace(pi.Objective)
 			if objective == "" {
 				continue
 			}
-			if existing[plannerKey(kind, objective)] {
+			key := plannerKey(kind, objective)
+			if existing[key] || seen[key] {
 				continue
 			}
 			goalID := ""
@@ -227,13 +244,18 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 					continue
 				}
 			}
-			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
+			seen[key] = true
+			batch = append(batch, &core.Intent{
 				Objective: IntentObjective(kind, objective),
 				GoalID:    goalID,
 				MaxTurns:  1,
-			}}, nil
+				Priority:  clampPriority(pi.Priority),
+			})
 		}
-		return p.heuristicFallback(ctx, view, "the model listed no usable intents: "+intentsSnippet(d.Intents))
+		if len(batch) == 0 {
+			return p.heuristicFallback(ctx, view, "the model listed no usable intents: "+intentsSnippet(d.Intents))
+		}
+		return Decision{Kind: DecisionAddIntent, Intents: batch, Intent: batch[0]}, nil
 
 	default:
 		return p.heuristicFallback(ctx, view, fmt.Sprintf("unknown action %q", d.Action))
@@ -291,6 +313,19 @@ func goalTitleExists(goals []core.Goal, title string) bool {
 		}
 	}
 	return false
+}
+
+// clampPriority bounds the model's priority onto the queue's 0-10 scale.
+// A junk value degrades to "planner default" (0) instead of hijacking the
+// ordering.
+func clampPriority(n int) int {
+	if n < 0 {
+		return 0
+	}
+	if n > 10 {
+		return 10
+	}
+	return n
 }
 
 // heuristicFallback defers to the deterministic ladder, carrying the
@@ -456,10 +491,65 @@ func plannerCaseFile(view *PlanView) string {
 		}
 		b.WriteString(line + "\n")
 	}
+	// HINTS: operator steering and the planner's own recorded lessons. An
+	// injected hint must reach the very next decision - without this
+	// section a mid-run hint changes nothing (the graph holds it, the
+	// planner never sees it).
+	if view.Overview != nil {
+		var hints []string
+		for _, n := range view.Overview.Nodes {
+			if n.Kind == core.NodeHint && strings.TrimSpace(n.Body) != "" {
+				hints = append(hints, n.Body)
+			}
+		}
+		if len(hints) > 0 {
+			if len(hints) > 5 {
+				hints = hints[len(hints)-5:] // the newest steer loudest
+			}
+			b.WriteString("HINTS (operator + planner notes - honor them):\n")
+			for _, h := range hints {
+				b.WriteString("  - " + truncateStr(h, 160) + "\n")
+			}
+		}
+	}
+	// GOAL ATTEMPTS: how close the campaign is to its code-level stop. An
+	// unreachable goal ("gain admin access") must end the campaign honestly
+	// - the model that sees the countdown can finish on its own terms
+	// instead of being cut off mid-plan.
+	if view.GoalAttempts > 0 {
+		fmt.Fprintf(&b, "GOAL ATTEMPTS: %d unproductive goal-directed pass(es) in a row (no new findings); the campaign stops at %d (reason: goal_blocked).\n",
+			view.GoalAttempts, view.GoalAttempts+view.GoalAttemptsLeft)
+	}
+	// JOURNAL: what already finished and what it reported. A planner that
+	// cannot see its failures re-asks them - the journal is the memory the
+	// stateless wake-by-wake planner otherwise lacks.
+	if len(view.Recent) > 0 {
+		b.WriteString("JOURNAL (finished intents, newest first):\n")
+		var failed []string
+		for _, in := range view.Recent {
+			detail := in.ResultSummary
+			if detail == "" {
+				detail = "(no summary)"
+			}
+			fmt.Fprintf(&b, "  [%s] %s -> %s: %s\n", kindOf(in),
+				truncateStr(objectiveText(in), 90), in.State, truncateStr(detail, 140))
+			if in.State == core.IntentFailed {
+				failed = append(failed, objectiveText(in))
+			}
+		}
+		// The failed-objective warning: a proposed objective resembling one
+		// of these needs a DIFFERENT approach, not the same one again.
+		if len(failed) > 0 {
+			b.WriteString("WARNING - these recently FAILED; only queue similar work if you changed the approach and say so in the objective:\n")
+			for _, f := range failed {
+				b.WriteString("  - " + truncateStr(f, 90) + "\n")
+			}
+		}
+	}
 	b.WriteString("\nReply with exactly one JSON object: " +
 		`{"action":"add_goals|prove_goal|add_intents|finish|noop",` +
 		`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
-		`"intents":[{"kind":"recon|exploit|audit","objective":"...","goal":"..."}],` +
+		`"intents":[{"kind":"recon|exploit|audit","objective":"...","goal":"...","priority":0}],` +
 		`"reason":"..."}`)
 	return b.String()
 }

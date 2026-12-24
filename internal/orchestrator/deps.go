@@ -65,6 +65,11 @@ type RuntimeConfig struct {
 	Lease         time.Duration // optional: intent lease (0 = 2h - a full pass outlives the 2m default)
 	NoSpawn       bool          // optional: refuse child agents in passes
 	Role          string        // optional: mission flavor for passes
+	// GoalAttempts caps consecutive unproductive goal-directed passes before
+	// the campaign closes with goal_blocked (0 = runtime default 5, negative
+	// = unlimited). An unreachable goal must end the campaign, not ride it
+	// to the token floor.
+	GoalAttempts int
 
 	// Governance (gap-closure A1). Rules come from the console's
 	// interception store when Intercept is wired; Approvals overrides the
@@ -91,6 +96,10 @@ type RuntimeConfig struct {
 	// Rewrites (governance D3/D4): the operator's replay rewrite rules.
 	// Nil = the workers' replays stay verbatim.
 	Rewrites storage.RewriteStore
+	// OnEvent is the campaign's notification hook (loop pauses, terminal
+	// states) - the console bridges it to the operator's webhook. Nil = no
+	// notifications.
+	OnEvent func(core.TaskEvent)
 }
 
 // V2LeaseDefault covers a full exploitation pass: the 2m phase-1 default
@@ -156,6 +165,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	if abs, aerr := filepath.Abs(taskDir); aerr == nil {
 		taskDir = filepath.ToSlash(abs)
 	}
+	var moduleBrowser scraper.BrowserFetcher
 	env := &tools.Env{
 		TaskID: taskID, TaskDir: taskDir, Traffic: trafficStore,
 		Session:       rc.Session,
@@ -178,6 +188,12 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	cfg.WrapUpReserve = 50_000
 	if rc.Budget > 0 {
 		cfg.TaskBudget = rc.Budget
+	}
+	switch {
+	case rc.GoalAttempts > 0:
+		cfg.GoalAttempts = rc.GoalAttempts
+	case rc.GoalAttempts < 0:
+		cfg.GoalAttempts = 0 // operator asked for unlimited
 	}
 	campaignGraph := rc.Graph
 	if campaignGraph == nil {
@@ -326,6 +342,25 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// the campaign still runs HTTP-only and reports the wall honestly.
 	if bf, berr := browserfetch.New(); berr == nil {
 		moduleWorker.Browser = bf
+		// The module trigger shares the ladder's browser handle.
+		moduleBrowser = bf
+	}
+	// run_module: the exploiter's bridge to the deterministic v1 modules.
+	// The tool is already registered (unwired) in the offensive set; the
+	// campaign's runner is assigned here, where the mode ceiling, the
+	// per-campaign cap and the finding sinks live.
+	moduleTrigger := &campaignModuleRunner{
+		store:   rc.Store,
+		taskID:  taskID,
+		target:  rc.Target,
+		mode:    rc.Mode,
+		session: rc.Session,
+		browser: moduleBrowser,
+	}
+	if entry, ok := reg.Get("run_module"); ok {
+		if t, tok := entry.Tool.(*tools.RunModuleTool); tok {
+			t.Runner = moduleTrigger
+		}
 	}
 	worker := &dispatchWorker{byKind: map[string]Worker{
 		IntentKindRecon:   moduleWorker,
@@ -377,6 +412,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// The coverage ledger: intents register cells, completion closes
 		// them, the operator waives stuck ones.
 		Coverage: NewCoverage(),
+		// Campaign notifications: loop pauses and terminal states ride out
+		// to the operator's webhook (wired by the console/CLI caller).
+		OnEvent: rc.OnEvent,
 	})
 	if err != nil {
 		return nil, nil, err

@@ -43,6 +43,14 @@ type SignalingQueue interface {
 	Signal()
 }
 
+// RecentQueue is implemented by queues that can look back at terminal work.
+// The planner's journal renders the newest completed intents so the model
+// can learn from what already failed instead of re-asking it. Optional: a
+// queue without history renders no journal.
+type RecentQueue interface {
+	Recent(ctx context.Context, taskID string, n int) ([]core.Intent, error)
+}
+
 type memQueue struct {
 	mu      sync.Mutex
 	byTask  map[string][]*core.Intent
@@ -283,6 +291,32 @@ func stateRank(s core.IntentState) int {
 	default:
 		return 2
 	}
+}
+
+// Recent returns up to n terminal intents (done/failed/dead) for a task,
+// newest first. This is the planner's journal: what already ran, what it
+// reported, and what failed - so the case file can warn against re-asking a
+// dead end.
+func (q *memQueue) Recent(ctx context.Context, taskID string, n int) ([]core.Intent, error) {
+	if n <= 0 {
+		return nil, nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	out := make([]core.Intent, 0, n)
+	for _, in := range q.byTask[taskID] {
+		switch in.State {
+		case core.IntentDone, core.IntentFailed, core.IntentDead:
+			out = append(out, *in)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].FinishedAt.After(out[j].FinishedAt)
+	})
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out, nil
 }
 
 func (q *memQueue) Counts(ctx context.Context, taskID string) (pending, claimed int, err error) {

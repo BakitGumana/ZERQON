@@ -37,24 +37,26 @@ func TestRulesFromIntercept(t *testing.T) {
 	if m := rules.Match(&policy.Call{Tool: "bash", Command: []string{"heavy-scan", "--deep"}}); m == nil || m.Action != policy.ActionAsk {
 		t.Fatalf("console ask rule missing: %+v", m)
 	}
-	// Disabled row is excluded (the denylist's own rm entry may exist, but
-	// the store's row must not decide the outcome).
+	// Disabled row is excluded: the store's row must not decide the outcome.
 	if m := rules.Match(&policy.Call{Tool: "bash", Command: []string{"rm", "-rf", "/tmp/x"}}); m != nil && m.RuleID == disabled.ID {
 		t.Fatalf("disabled rule leaked into the evaluator: %+v", m)
 	}
-	// The code-owned denylist always rides along.
-	if m := rules.Match(&policy.Call{Tool: "bash", Command: []string{"curl", "-X", "DELETE", "https://x.example/a"}}); m == nil || !strings.HasPrefix(m.RuleID, "deny-") {
-		t.Fatalf("default denylist missing from store-sourced rules: %+v", m)
+	// The code-owned denylist is retired (operator decision): a call the
+	// store has no rule for matches NOTHING - the asklist and the
+	// operator's own rules are the walls, nothing is refused unconditionally.
+	if m := rules.Match(&policy.Call{Tool: "bash", Command: []string{"curl", "-X", "DELETE", "https://x.example/a"}}); m != nil && strings.HasPrefix(m.RuleID, "deny-") {
+		t.Fatalf("retired denylist still rides along: %+v", m)
 	}
 }
 
-func TestRulesFromInterceptNilStoreKeepsDenylist(t *testing.T) {
+func TestRulesFromInterceptNilStore(t *testing.T) {
 	rules, err := RulesFromIntercept(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := rules.Match(&policy.Call{Tool: "bash", Command: []string{"dd", "if=/dev/zero", "of=/dev/sda"}}); m == nil || m.Action != policy.ActionDeny {
-		t.Fatalf("nil store lost the denylist: %+v", m)
+	// No store, no built-ins: nothing is invented and nothing is denied.
+	if m := rules.Match(&policy.Call{Tool: "bash", Command: []string{"dd", "if=/dev/zero", "of=/dev/sda"}}); m != nil {
+		t.Fatalf("nil store invented rules: %+v", m)
 	}
 	if m := rules.Match(&policy.Call{Tool: "bash", Command: []string{"curl", "-s", "https://example.com"}}); m != nil {
 		t.Fatalf("nil store invented rules: %+v", m)

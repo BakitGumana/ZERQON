@@ -30,14 +30,16 @@ func init() {
 	scanCmd.Flags().StringVar(&v2Opts.planner, "planner", "auto", "v2 engine planner: heuristic|llm|auto (auto = llm; falls back to heuristic only via --planner heuristic)")
 	scanCmd.Flags().Int64Var(&v2Opts.budget, "v2-budget", 0, "v2 task token budget (0 = 2M default; local models re-count prompts per turn, so raise this for long campaigns)")
 	scanCmd.Flags().BoolVar(&v2Opts.turbo, "turbo", false, "v2: auto-accept interaction ask-rules (recorded as decided_by=turbo; deny rules still deny)")
+	scanCmd.Flags().IntVar(&v2Opts.goalAttempts, "v2-goal-attempts", 0, "v2: stop after N consecutive goal-directed passes with no new findings (0 = default 5, -1 = unlimited)")
 }
 
 // v2Opts holds the v2-runtime flags (separate from scanOptions so the v1
 // flag set stays untouched).
 var v2Opts struct {
-	planner string
-	budget  int64
-	turbo   bool
+	planner      string
+	budget       int64
+	turbo        bool
+	goalAttempts int
 }
 
 // runEngineV2 runs one autonomous campaign through the orchestrator.
@@ -78,15 +80,16 @@ func runEngineV2(target string, opts *scanOptions) error {
 	}
 
 	eng, task, err := orchestrator.BuildRuntime(ctx, orchestrator.RuntimeConfig{
-		Target:      target,
-		Goal:        "assess " + target,
-		Mode:        opts.mode,
-		Store:       st,
-		Model:       model,
-		Session:     session,
-		PlannerMode: strings.TrimSpace(v2Opts.planner),
-		Budget:      v2Opts.budget,
-		Turbo:       v2Opts.turbo,
+		Target:       target,
+		Goal:         "assess " + target,
+		Mode:         opts.mode,
+		Store:        st,
+		Model:        model,
+		Session:      session,
+		PlannerMode:  strings.TrimSpace(v2Opts.planner),
+		Budget:       v2Opts.budget,
+		Turbo:        v2Opts.turbo,
+		GoalAttempts: v2Opts.goalAttempts,
 	})
 	if err != nil {
 		return err

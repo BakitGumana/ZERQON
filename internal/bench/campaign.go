@@ -1,0 +1,224 @@
+package bench
+
+// The v2 campaign bench: the same ground truth (a labeled case), the same
+// per-class recall/precision question - but the SUBJECT is the autonomous
+// engine, not the module pipeline. `zerqon bench --engine v2` drives a full
+// campaign (planner -> workers -> findings) against the case's live target
+// and scores what the campaign actually recorded.
+//
+// Why it exists: every planner prompt change is a behavior change with no
+// compiler to catch regressions. The "ran to the 2M-token budget without
+// proving the goal" incident class is only visible here - recall per class,
+// tokens spent, decisions taken, and whether the run ENDED for the right
+// reason. A planner change that cannot show its bench numbers does not
+// merge.
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
+)
+
+// tempDir is the bench's scratch space for the campaign store.
+func tempDir() (string, error) {
+	return os.MkdirTemp("", "zerqon-bench-v2")
+}
+
+// CampaignOptions is one v2 bench run's configuration.
+type CampaignOptions struct {
+	Planner string        // heuristic|llm|auto ("" = auto)
+	Budget  int64         // task token budget (0 = the runtime default 2M)
+	Goal    string        // campaign goal ("" = "assess <target>")
+	Timeout time.Duration // 0 = 15 minutes
+}
+
+// CampaignReport scores one campaign against its case's labels.
+type CampaignReport struct {
+	Case         string              `json:"case"`
+	Target       string              `json:"target"`
+	Goal         string              `json:"goal"`
+	Planner      string              `json:"planner"`
+	Terminal     string              `json:"terminal"`
+	DurationSec  float64             `json:"duration_seconds"`
+	Tokens       int64               `json:"tokens"`
+	Turns        int                 `json:"turns"`
+	Intents      int                 `json:"intents"`
+	PlannerCalls int                 `json:"planner_decisions"`
+	Findings     int                 `json:"findings"`
+	Recall       float64             `json:"recall"`
+	Precision    float64             `json:"precision"`
+	Classes      []ClassScore        `json:"classes"`
+	FN           []Planted           `json:"fn_work_order"`
+	FPFindings   []map[string]string `json:"fp_findings"`
+}
+
+// RunCampaignCase drives ONE v2 campaign against the case's target and
+// scores the recorded findings. The model comes from the caller (the CLI
+// resolves the operator's Local AI config; tests inject a fake).
+func RunCampaignCase(ctx context.Context, c Case, opts CampaignOptions, model llm.ChatClient) (*CampaignReport, error) {
+	if model == nil {
+		return nil, fmt.Errorf("bench: the v2 campaign bench needs a model (enable one under Local AI, or point ZERQON_LLM_CONFIG at a test server)")
+	}
+	dir, err := tempDir()
+	if err != nil {
+		return nil, err
+	}
+	st, err := storage.OpenFile(filepath.Join(dir, "bench-v2.db"))
+	if err != nil {
+		return nil, fmt.Errorf("bench: store: %w", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	gs := graph.New(graph.NewMemoryStore())
+	goal := strings.TrimSpace(opts.Goal)
+	if goal == "" {
+		goal = "assess " + c.Target
+	}
+	eng, task, err := orchestrator.BuildRuntime(ctx, orchestrator.RuntimeConfig{
+		Target:      c.Target,
+		Goal:        goal,
+		Mode:        orMode(c.Mode),
+		Store:       st,
+		Model:       model,
+		PlannerMode: opts.Planner,
+		Budget:      opts.Budget,
+		Graph:       gs,
+		TaskID:      "bench-v2-" + c.Name,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("bench: campaign runtime: %w", err)
+	}
+
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 15 * time.Minute
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	start := time.Now()
+	runErr := eng.Run(runCtx, task)
+	duration := time.Since(start)
+	if runErr != nil {
+		return nil, fmt.Errorf("bench: campaign run: %w", runErr)
+	}
+
+	// Score the RELATIONAL findings: the module ladder, the reconn chain
+	// and the exploiter all record there, and the planner's brief reads the
+	// same store - the campaign's detections and the case's labels speak
+	// the same language.
+	finds, ferr := st.ListFindings(task.ID)
+	if ferr != nil {
+		return nil, fmt.Errorf("bench: list findings: %w", ferr)
+	}
+	coreFinds := make([]core.Finding, 0, len(finds))
+	for _, f := range finds {
+		coreFinds = append(coreFinds, f.Finding)
+	}
+
+	rep := &CampaignReport{
+		Case:        c.Name,
+		Target:      c.Target,
+		Goal:        goal,
+		Planner:     strings.TrimSpace(opts.Planner),
+		Terminal:    string(eng.TerminalReason()),
+		DurationSec: duration.Seconds(),
+		Tokens:      task.TokensUsed,
+		Turns:       task.TurnsUsed,
+		Findings:    len(coreFinds),
+	}
+	rep.Intents = countIntents(gs, task.ID)
+	rep.PlannerCalls = countPlannerTraces(gs, task.ID)
+	scoreFindings(rep, c, coreFinds)
+	return rep, nil
+}
+
+// scoreFindings is the shared scoring core (per-class recall, FN work
+// order, FP list) both benches render from.
+func scoreFindings(rep *CampaignReport, c Case, findings []core.Finding) {
+	byClass := map[string]*ClassScore{}
+	for _, p := range c.Planted {
+		if p.Negative {
+			continue
+		}
+		cls := p.Class
+		if cls == "" {
+			cls = "(any)"
+		}
+		sc := byClass[cls]
+		if sc == nil {
+			sc = &ClassScore{Class: cls}
+			byClass[cls] = sc
+		}
+		sc.Positive++
+		if matchPlanted(findings, p) {
+			sc.Recalled++
+		} else {
+			sc.Missed = append(sc.Missed, p)
+			rep.FN = append(rep.FN, p)
+		}
+	}
+	var positives, recalled int
+	for _, sc := range byClass {
+		positives += sc.Positive
+		recalled += sc.Recalled
+		rep.Classes = append(rep.Classes, *sc)
+	}
+	if positives > 0 {
+		rep.Recall = float64(recalled) / float64(positives)
+	}
+	for _, f := range findings {
+		if !matchesAnyPositive(findings, c.Planted, f) {
+			rep.FPFindings = append(rep.FPFindings, map[string]string{
+				"module": f.Module, "kind": kindOf(f), "asset": f.Asset, "title": f.Title,
+			})
+		}
+	}
+	if len(findings) > 0 {
+		rep.Precision = float64(len(findings)-len(rep.FPFindings)) / float64(len(findings))
+	}
+}
+
+func countIntents(gs *graph.Service, taskID string) int {
+	ov, err := gs.Overview(context.Background(), taskID)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, node := range ov.Nodes {
+		if node.Kind == core.NodeIntent {
+			n++
+		}
+	}
+	return n
+}
+
+func countPlannerTraces(gs *graph.Service, taskID string) int {
+	traces, err := gs.Traces(context.Background(), taskID, 500)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, t := range traces {
+		if t.Role == "planner" {
+			n++
+		}
+	}
+	return n
+}
+
+func orMode(m string) string {
+	if strings.TrimSpace(m) == "" {
+		return "safe"
+	}
+	return m
+}

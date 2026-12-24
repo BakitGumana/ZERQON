@@ -257,6 +257,23 @@ FROM engine.intents i WHERE i.task_id = $1`
 	return pending, claimed, err
 }
 
+// Recent returns up to n terminal intents (done/failed/dead), newest first:
+// the planner's journal over durable queue rows.
+func (q *PostgresQueue) Recent(ctx context.Context, taskID string, n int) ([]core.Intent, error) {
+	if n <= 0 {
+		return nil, nil
+	}
+	qry := `SELECT ` + intentCols + `
+FROM engine.intents i WHERE i.task_id = $1 AND i.state IN ('done','failed','dead')
+ORDER BY i.finished_at DESC NULLS LAST, i.created_at DESC
+LIMIT $2`
+	rows, err := q.db.QueryContext(ctx, qry, taskID, n)
+	if err != nil {
+		return nil, err
+	}
+	return scanIntents(rows, false)
+}
+
 // Close is a no-op: the queue borrows the caller's pool.
 func (q *PostgresQueue) Close() {}
 

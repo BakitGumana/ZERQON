@@ -109,5 +109,12 @@ func Offensive() (*Registry, error) {
 			return nil, err
 		}
 	}
+	// run_module: the bridge to the deterministic v1 modules. Registered
+	// UNWIRED (nil runner): the campaign's runtime assigns its runner after
+	// assembly, so the tool's discipline lives with the ladder's own
+	// settings, not in a static registry.
+	if err := r.Register(&RunModuleTool{}, true); err != nil {
+		return nil, err
+	}
 	return r, nil
 }

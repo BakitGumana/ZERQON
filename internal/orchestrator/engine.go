@@ -40,6 +40,18 @@ type Config struct {
 	Lease           time.Duration // intent lease; 0 = 2m
 	TaskDeadline    time.Duration // wall clock; 0 = no deadline
 	StagnationLimit int           // consecutive no-progress planner decisions
+	// GoalAttempts closes the campaign (reason goal_blocked) after this
+	// many CONSECUTIVE goal-directed passes (exploit/audit) complete without
+	// a single new finding. 0 = unlimited. Progress (a new finding, a proved
+	// goal) resets the count, so a productive campaign never trips it.
+	GoalAttempts int
+	// FailureRetries re-queues an environment-failed intent (docker daemon,
+	// sandbox, egress) up to this many times per objective before giving up.
+	FailureRetries int
+	// EnvFailLimit ends the campaign (reason environment_failed) after this
+	// many consecutive environment-class failures - the execution layer is
+	// down and no retry inside the run can fix it.
+	EnvFailLimit int
 }
 
 // DefaultConfig returns conservative Phase 1 defaults.
@@ -54,6 +66,9 @@ func DefaultConfig() Config {
 		MaxConcurrency:  2,
 		Lease:           2 * time.Minute,
 		StagnationLimit: 3,
+		GoalAttempts:    5,
+		FailureRetries:  2,
+		EnvFailLimit:    3,
 	}
 }
 
@@ -69,14 +84,20 @@ const (
 	DecisionRequestHint DecisionKind = "request_hint"
 )
 
-// Decision is one planner turn. Workers never construct one.
+// Decision is one planner turn. Workers never construct one. A batched
+// decision (Intents) queues several intents in one wake - the queue applies
+// its priority ordering to them; Intent carries a single intent for planners
+// and callers that decide one at a time. When both are set, Intents is
+// authoritative and Intent mirrors its first entry (single-intent readers
+// keep working).
 type Decision struct {
-	Kind   DecisionKind
-	Goal   *core.Goal
-	Intent *core.Intent
-	GoalID string
-	Hint   string
-	Reason core.TerminalReason
+	Kind    DecisionKind
+	Goal    *core.Goal
+	Intent  *core.Intent
+	Intents []*core.Intent
+	GoalID  string
+	Hint    string
+	Reason  core.TerminalReason
 }
 
 // Planner is the sole intent generator. It receives a read model and returns
@@ -133,6 +154,16 @@ type PlanView struct {
 	TurnsLeft     int
 	StagnantTurns int
 	Findings      []FindingBrief
+	// Recent holds the newest terminal intents (done/failed), newest
+	// first - the campaign journal the case file renders. Nil when the
+	// queue cannot look back.
+	Recent []core.Intent
+	// GoalAttempts / GoalAttemptsLeft expose the unproductive-attempt
+	// ledger: how many goal-directed passes in a row have completed without
+	// new findings, and how many more the campaign allows before it closes
+	// with goal_blocked.
+	GoalAttempts     int
+	GoalAttemptsLeft int
 }
 
 // ActionKind is what a worker does with one turn.
@@ -303,6 +334,10 @@ type Deps struct {
 	// register cells, completion closes them, the operator waives stuck
 	// ones. The console reads it through the engine handle.
 	Coverage *Coverage
+	// OnEvent is the runtime's notification hook: the engine delivers
+	// operator-relevant campaign events (a loop pause waiting on a human, a
+	// terminal state) as they land. Async and best-effort - see fireOnEvent.
+	OnEvent func(core.TaskEvent)
 }
 
 // EgressControl is what the console needs to change a running campaign's
@@ -375,6 +410,31 @@ type Engine struct {
 	// pendingPause is the guard verdict that lands after the worker's
 	// Complete (never before: the hold must not race the queue state).
 	pendingPause *pendingLoopPause
+
+	// ---- goal-attempt ledger (goal_blocked stop) ----
+	// lastOutcome is the worker loop's most recent completed intent, consumed
+	// exactly once by the planner loop's accounting (the planner is the only
+	// observer that already runs after every completion).
+	lastOutcome completedOutcome
+	// lastFindingsN is the findings-brief watermark the attempt accounting
+	// compares against: a completion is productive when the brief grew.
+	lastFindingsN int
+	// attempts counts consecutive unproductive goal-directed passes.
+	attempts int
+
+	// ---- environment-failure ledger ----
+	// envStreak counts consecutive environment-class intent failures
+	// campaign-wide; any non-environment completion resets it.
+	envStreak int
+	// envRetries counts retries per base objective (kind + objective).
+	envRetries map[string]int
+}
+
+// completedOutcome is the worker loop's report of one finished intent, read
+// by the planner loop's goal-attempt accounting.
+type completedOutcome struct {
+	kind  string
+	state core.IntentState
 }
 
 // New validates the config and returns an engine without dependencies. It is
@@ -409,6 +469,13 @@ func normalizeConfig(cfg Config) Config {
 	if cfg.StagnationLimit <= 0 {
 		cfg.StagnationLimit = 3
 	}
+	if cfg.FailureRetries <= 0 {
+		cfg.FailureRetries = 2
+	}
+	if cfg.EnvFailLimit <= 0 {
+		cfg.EnvFailLimit = 3
+	}
+	// GoalAttempts stays as configured: 0 is a legitimate "unlimited".
 	return cfg
 }
 
@@ -524,9 +591,19 @@ func (e *Engine) wakePlanner() {
 // takeWake consumes one pending wake, preferring the channel token and
 // falling back to the flag. false = nothing pending (the planner may
 // sleep).
+//
+// Consuming the token ALSO clears the flag: both are set by one wakePlanner
+// call, and the flag is only the token's lost-write fallback (a burst that
+// overflows the cap-1 channel). Leaving it set made every wake decide TWICE -
+// the second Decide on an identical view: a wasted full LLM call per wake,
+// and with a finish-minded reply a premature drain (both observed in the
+// steering test before this fix).
 func (e *Engine) takeWake() bool {
 	select {
 	case <-e.wake:
+		e.mu.Lock()
+		e.pendingWake = false
+		e.mu.Unlock()
 		return true
 	default:
 	}
@@ -667,6 +744,60 @@ func (e *Engine) Drain() {
 	e.wakePlanner()
 }
 
+// Hint injects an operator hint into the RUNNING campaign: it lands in the
+// graph as a hint node (the planner's case file renders hints) and wakes the
+// planner, so the next decision plans with it. This is the steering wheel
+// the mid-run campaign otherwise lacks.
+func (e *Engine) Hint(ctx context.Context, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errors.New("orchestrator: empty hint")
+	}
+	if e.task == nil {
+		return errors.New("orchestrator: no task running")
+	}
+	if _, err := e.deps.Graph.RecordHint(ctx, e.task.ID, "Operator hint", text, "operator"); err != nil {
+		return err
+	}
+	e.wakePlanner()
+	return nil
+}
+
+// EditGoal rewrites the live campaign's goal. The task row, the graph event
+// feed and the planner's view all move together; the next planner decision
+// plans toward the new goal.
+func (e *Engine) EditGoal(ctx context.Context, goal string) error {
+	goal = strings.TrimSpace(goal)
+	if goal == "" {
+		return errors.New("orchestrator: empty goal")
+	}
+	if e.task == nil {
+		return errors.New("orchestrator: no task running")
+	}
+	if err := e.deps.Graph.SetGoal(ctx, e.task.ID, goal); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.task.Goal = goal
+	e.mu.Unlock()
+	e.wakePlanner()
+	return nil
+}
+
+// fireOnEvent delivers a campaign event to the runtime's notification hook
+// (the console's webhook bridge). Async and best-effort: a slow webhook must
+// never park a worker or the planner, and a panicking callback must not kill
+// the loop that called it.
+func (e *Engine) fireOnEvent(ev *core.TaskEvent) {
+	if e.deps.OnEvent == nil || ev == nil {
+		return
+	}
+	go func() {
+		defer func() { _ = recover() }()
+		e.deps.OnEvent(*ev)
+	}()
+}
+
 // Resume wakes paused workers and the planner. After a loop pause the skipped
 // call stays refused: the resumed pass has to try something else.
 func (e *Engine) Resume() {
@@ -762,7 +893,7 @@ func (e *Engine) flushLoopPause(ctx context.Context) {
 		return
 	}
 	_ = e.deps.Graph.SetStatus(ctx, taskID, core.TaskPaused, "")
-	_ = e.deps.Graph.Store().AddEvent(ctx, &core.TaskEvent{
+	ev := &core.TaskEvent{
 		TaskID: taskID,
 		Kind:   "loop_pause",
 		Payload: map[string]any{
@@ -774,7 +905,11 @@ func (e *Engine) flushLoopPause(ctx context.Context) {
 			"count":       p.Count,
 			"reason":      p.Reason,
 		},
-	})
+	}
+	_ = e.deps.Graph.Store().AddEvent(ctx, ev)
+	// A paused campaign waits on a human: the notification hook exists
+	// exactly for this moment.
+	e.fireOnEvent(ev)
 	e.wakePlanner()
 }
 
@@ -858,6 +993,21 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			e.finish(core.ReasonGoalProved, core.TaskDone)
 			return
 		}
+		// Goal-attempt stop (the budget-guard twin for unreachable goals):
+		// when the goal-directed passes keep completing without a single new
+		// finding - "gain admin access" the target will never grant - the
+		// campaign closes at the attempt limit instead of riding to the
+		// token floor. Checked BEFORE Decide so a planner that never says
+		// finish cannot queue past it. Progress of any kind resets the
+		// count, so this never stops a campaign that is still learning.
+		if e.goalAttemptsExhausted(view) {
+			e.planTrace("plan", map[string]any{
+				"action": "finish", "reason": "goal blocked",
+				"attempts": e.attempts, "limit": e.cfg.GoalAttempts,
+			})
+			e.finish(core.ReasonGoalBlocked, core.TaskDone)
+			return
+		}
 		decision, err := e.deps.Planner.Decide(ctx, view)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -881,6 +1031,15 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 		if decision.Intent != nil {
 			decisionPayload["objective"] = decision.Intent.Objective
 		}
+		if len(decision.Intents) > 0 {
+			objectives := make([]string, 0, len(decision.Intents))
+			for _, cand := range decision.Intents {
+				if cand != nil {
+					objectives = append(objectives, cand.Objective)
+				}
+			}
+			decisionPayload["objectives"] = objectives
+		}
 		if decision.Hint != "" {
 			decisionPayload["hint"] = decision.Hint
 		}
@@ -892,7 +1051,14 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 		switch decision.Kind {
 		case DecisionAddGoal:
 			if decision.Goal == nil || strings.TrimSpace(decision.Goal.Title) == "" {
+				// A REJECTED decision: the planner proposed something
+				// invalid. Unlike a noop (a legitimate wait - the
+				// event-driven contract sleeps until a write), a rejection
+				// is planner malfunction: re-ask immediately so consecutive
+				// rejections reach the stagnation limit instead of parking
+				// the campaign with no wake coming.
 				e.noteStagnation()
+				e.wakePlanner()
 				continue
 			}
 			decision.Goal.TaskID = view.Task.ID
@@ -903,35 +1069,64 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			e.stagnant = 0
 
 		case DecisionAddIntent:
-			if decision.Intent == nil || strings.TrimSpace(decision.Intent.Objective) == "" {
+			// Batched decisions queue several intents per wake; a single
+			// Intent (heuristic ladder, one-at-a-time callers) is a batch of
+			// one. Each candidate passes the guardrails alone - one bad
+			// reference must not sink its batch.
+			batch := decision.Intents
+			if len(batch) == 0 && decision.Intent != nil {
+				batch = []*core.Intent{decision.Intent}
+			}
+			added := 0
+			malformed := 0
+			for _, cand := range batch {
+				if cand == nil || strings.TrimSpace(cand.Objective) == "" {
+					malformed++
+					continue
+				}
+				// Todolist integrity: the planner may reference only goals
+				// that exist. An intent hung off an unknown (or invented)
+				// goal id would sit unclaimable forever with no visible
+				// cause, so the candidate is rejected and traced instead.
+				if bad := badGoalRef(view.Goals, cand.GoalID, cand.Requires); bad != "" {
+					e.planTrace("plan", map[string]any{
+						"action": "reject_intent", "reason": "unknown goal",
+						"goal_id": bad, "objective": cand.Objective,
+					})
+					malformed++
+					continue
+				}
+				if !e.gate.allow(view.Task.ID, cand.Objective) {
+					// A duplicate objective is NOT a malfunction: the intent
+					// exists (pending, claimed, or finished) and the planner
+					// should wait for progress, not be re-asked in a spin.
+					continue
+				}
+				if err := e.addIntent(ctx, view, cand); err != nil {
+					e.finish(core.ReasonError, core.TaskFailed)
+					return
+				}
+				added++
+			}
+			if added > 0 {
+				e.stagnant = 0
+			} else if malformed > 0 {
+				// Malformed candidates (empty objectives, invented goals):
+				// planner malfunction, not a wait. Re-ask immediately (see
+				// DecisionAddGoal) so consecutive malformations reach the
+				// stagnation limit instead of parking the run.
 				e.noteStagnation()
-				continue
-			}
-			// Todolist integrity: the planner may reference only goals that
-			// exist. An intent hung off an unknown (or invented) goal id
-			// would sit unclaimable forever with no visible cause, so the
-			// decision is rejected and traced instead.
-			if bad := badGoalRef(view.Goals, decision.Intent.GoalID, decision.Intent.Requires); bad != "" {
-				e.planTrace("plan", map[string]any{
-					"action": "reject_intent", "reason": "unknown goal",
-					"goal_id": bad, "objective": decision.Intent.Objective,
-				})
+				e.wakePlanner()
+			} else {
 				e.noteStagnation()
-				continue
 			}
-			if !e.gate.allow(view.Task.ID, decision.Intent.Objective) {
-				e.noteStagnation()
-				continue
-			}
-			if err := e.addIntent(ctx, view, decision.Intent); err != nil {
-				e.finish(core.ReasonError, core.TaskFailed)
-				return
-			}
-			e.stagnant = 0
 
 		case DecisionProveGoal:
 			if decision.GoalID == "" {
+				// A rejected decision: re-ask immediately (see
+				// DecisionAddGoal).
 				e.noteStagnation()
+				e.wakePlanner()
 				continue
 			}
 			if err := e.deps.Graph.ProveGoal(ctx, view.Task.ID, decision.GoalID); err != nil {
@@ -941,6 +1136,11 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			// Dependents of this goal just became claimable; wake the
 			// workers waiting on the gate.
 			e.signalQueue()
+			// A proved goal is progress by definition: the attempt ledger
+			// starts over.
+			e.mu.Lock()
+			e.attempts = 0
+			e.mu.Unlock()
 			e.stagnant = 0
 
 		case DecisionRequestHint:
@@ -1131,6 +1331,14 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 			return
 		}
 		state, summary := e.runIntent(ctx, owner, in)
+		// Classify BEFORE the summary lands in the queue: the class rides
+		// the summary ("[environment] exploiter error: ...") into the queue,
+		// the traces, the case file and the journal, so a docker outage and
+		// a 403 never read the same again.
+		class := classifyFailure(state, summary)
+		if class != "" {
+			summary = stampClass(class, summary)
+		}
 		_ = e.deps.Queue.Complete(ctx, in.ID, state, summary)
 		// The exploration node's status is the Surface's Work lane: a stale
 		// "pending" on a finished intent reads as work in progress forever.
@@ -1138,10 +1346,136 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		if state == core.IntentDone {
 			_ = e.deps.Graph.SetStatus(ctx, e.task.ID, core.TaskRunning, "")
 		}
+		// The planner loop's goal-attempt accounting consumes this on its
+		// next wake (it is the only observer that already runs after every
+		// completion).
+		e.mu.Lock()
+		e.lastOutcome = completedOutcome{kind: kindOf(*in), state: state}
+		e.mu.Unlock()
+		// Environment failures retry (bounded) and count toward the campaign
+		// circuit breaker; every other completion resets the streak. Both
+		// run before the wake so the planner sees the retry queued.
+		if class == ErrClassEnvironment {
+			e.handleEnvFailure(ctx, in, summary)
+		} else if class != "" {
+			e.mu.Lock()
+			e.envStreak = 0
+			e.mu.Unlock()
+		}
 		e.flushLoopPause(ctx)  // the hold lands after the queue state, never before it
 		e.flushPlanTraces(ctx) // planner decisions ride worker completions
 		e.wakePlanner()
 	}
+}
+
+// handleEnvFailure reacts to an environment-class intent failure: re-queue a
+// bounded retry of the same objective, and count the streak toward the
+// campaign circuit breaker. An execution-layer failure is not the campaign's
+// fault - but an unbounded retry ladder against a dead docker daemon burns
+// exactly the tokens the goal-attempt stop exists to save, so both the
+// per-objective retries and the campaign streak are capped.
+func (e *Engine) handleEnvFailure(ctx context.Context, in *core.Intent, summary string) {
+	e.mu.Lock()
+	if e.envRetries == nil {
+		e.envRetries = map[string]int{}
+	}
+	key := kindOf(*in) + "|" + retryBaseObjective(objectiveText(*in))
+	e.envRetries[key]++
+	e.envStreak++
+	retries := e.envRetries[key]
+	streak := e.envStreak
+	e.mu.Unlock()
+
+	if streak >= e.cfg.EnvFailLimit {
+		log.Printf("orchestrator: environment-failure circuit breaker tripped (%d consecutive): %s", streak, truncateStr(summary, 200))
+		e.planTrace("plan", map[string]any{
+			"action": "finish", "reason": "environment failures", "streak": streak,
+		})
+		e.finish(core.ReasonEnvironment, core.TaskFailed)
+		return
+	}
+	if retries > e.cfg.FailureRetries {
+		_ = e.appendTrace(ctx, in, 0, "engine", "retry_gave_up", "", map[string]any{
+			"retries": retries - 1, "summary": truncateStr(summary, 200),
+		})
+		return
+	}
+	// Retry the same objective: the clone keeps the kind (dispatch routes it
+	// to the same worker) and its goal wiring, gets fresh spend, and is
+	// discoverable in the queue by its annotated objective.
+	clone := *in
+	clone.ID = ""
+	clone.State = core.IntentPending
+	clone.LeaseOwner = ""
+	clone.LeaseUntil = time.Time{}
+	clone.StartedAt = time.Time{}
+	clone.FinishedAt = time.Time{}
+	clone.TokensUsed = 0
+	clone.TurnsUsed = 0
+	clone.ResultSummary = ""
+	clone.CreatedAt = time.Time{}
+	clone.Objective = IntentObjective(kindOf(*in), fmt.Sprintf("%s (retry %d/%d)",
+		retryBaseObjective(objectiveText(*in)), retries, e.cfg.FailureRetries))
+	// The queue needs a task view only for the task id; addIntent mirrors the
+	// clone into the exploration graph and the coverage ledger like any
+	// planner-added intent, so the console sees the retry too.
+	view := &PlanView{Overview: &graph.Overview{Task: &core.Task{ID: in.TaskID}}}
+	if err := e.addIntent(ctx, view, &clone); err != nil {
+		// The retry is best-effort: the original failure is already recorded
+		// and the next planner wake re-plans regardless.
+		return
+	}
+	_ = e.appendTrace(ctx, in, 0, "engine", "intent_retry", "", map[string]any{
+		"clone_objective": clone.Objective,
+		"retry":           retries,
+		"limit":           e.cfg.FailureRetries,
+		"summary":         truncateStr(summary, 200),
+	})
+}
+
+// goalAttemptsExhausted consumes the worker loop's last completed outcome and
+// updates the unproductive-attempt ledger. true = the campaign has hit its
+// attempt limit and must close (reason goal_blocked).
+//
+// Progress is measured by the findings brief (evidence + relational stores,
+// merged): a completion is productive when the brief grew. When no findings
+// source is wired the engine cannot tell progress from churn, and - like
+// every other guard here - it fails open: no accounting, no stop.
+func (e *Engine) goalAttemptsExhausted(view *PlanView) bool {
+	if e.cfg.GoalAttempts <= 0 || e.deps.FindingsForPlanner == nil {
+		return false
+	}
+	e.mu.Lock()
+	out := e.lastOutcome
+	e.lastOutcome = completedOutcome{}
+	e.mu.Unlock()
+
+	if out.kind != "" && (out.state == core.IntentDone || out.state == core.IntentFailed) {
+		now := len(view.Findings)
+		grew := now > e.lastFindingsN
+		e.lastFindingsN = now
+		// Only goal-directed passes count: a recon pass that found nothing
+		// is cheap by construction, and it never resets the streak either -
+		// only productivity does.
+		if out.kind == IntentKindExploit || out.kind == IntentKindAudit {
+			e.mu.Lock()
+			if grew {
+				e.attempts = 0
+			} else {
+				e.attempts++
+			}
+			e.mu.Unlock()
+		}
+	}
+
+	e.mu.Lock()
+	attempts := e.attempts
+	e.mu.Unlock()
+	if attempts < e.cfg.GoalAttempts {
+		return false
+	}
+	log.Printf("orchestrator: goal blocked after %d unproductive goal-directed passes", attempts)
+	return true
 }
 
 func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (core.IntentState, string) {
@@ -1408,8 +1742,31 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	if e.deps.FindingsForPlanner != nil {
 		view.Findings = e.deps.FindingsForPlanner(ctx, e.task.ID)
 	}
+	// The campaign journal: the newest terminal intents, for the case file's
+	// JOURNAL section. Optional - a queue that cannot look back renders no
+	// journal rather than a wrong one.
+	if rq, ok := e.deps.Queue.(RecentQueue); ok {
+		if rec, rerr := rq.Recent(ctx, e.task.ID, journalDepth); rerr == nil {
+			view.Recent = rec
+		}
+	}
+	// The attempt ledger, so the model can see how close the campaign is to
+	// its goal_blocked stop and finish honestly before the code does it.
+	if e.cfg.GoalAttempts > 0 {
+		e.mu.Lock()
+		attempts := e.attempts
+		e.mu.Unlock()
+		view.GoalAttempts = attempts
+		view.GoalAttemptsLeft = e.cfg.GoalAttempts - attempts
+		if view.GoalAttemptsLeft < 0 {
+			view.GoalAttemptsLeft = 0
+		}
+	}
 	return view, nil
 }
+
+// journalDepth is how many terminal intents the case file's journal renders.
+const journalDepth = 8
 
 // ---- lifecycle helpers ---------------------------------------------------
 
@@ -1482,6 +1839,17 @@ func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
 		e.flushPlanTraces(context.Background())
 		if taskID != "" {
 			_ = e.deps.Graph.SetStatus(context.Background(), taskID, status, reason)
+			// Terminal states are notification-worthy whatever the path:
+			// goal proved, budget floor, goal blocked, environment breaker.
+			e.fireOnEvent(&core.TaskEvent{
+				TaskID: taskID,
+				Kind:   "task_finished",
+				Payload: map[string]any{
+					"status": string(status),
+					"reason": string(reason),
+				},
+				CreatedAt: time.Now().UTC(),
+			})
 		}
 		if cancel != nil {
 			cancel()

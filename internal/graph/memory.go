@@ -78,6 +78,17 @@ func (m *MemoryStore) ListTasks(ctx context.Context, limit int) ([]core.Task, er
 	return out, nil
 }
 
+func (m *MemoryStore) SetTaskGoal(ctx context.Context, id string, goal string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tasks[id]
+	if !ok {
+		return ErrNotFound
+	}
+	t.Goal = strings.TrimSpace(goal)
+	return nil
+}
+
 func (m *MemoryStore) SetTaskStatus(ctx context.Context, id string, status core.TaskStatus, reason core.TerminalReason) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

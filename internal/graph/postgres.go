@@ -102,6 +102,24 @@ FROM engine.tasks ORDER BY created_at DESC`
 	return out, rows.Err()
 }
 
+// SetTaskGoal rewrites the task's goal (mid-run steering). The column is
+// NOT NULL and the service layer already refuses an empty goal.
+func (p *PostgresStore) SetTaskGoal(ctx context.Context, id string, goal string) error {
+	q := `UPDATE engine.tasks SET goal = $2 WHERE id = $1`
+	res, err := p.db.ExecContext(ctx, q, id, goal)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (p *PostgresStore) SetTaskStatus(ctx context.Context, id string, status core.TaskStatus, reason core.TerminalReason) error {
 	var startedSet, finishedSet string
 	switch status {

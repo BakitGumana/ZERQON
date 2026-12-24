@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/IloveSinigang666/zerqon/internal/bench"
+	"github.com/IloveSinigang666/zerqon/internal/llm"
 )
 
 var benchOpts struct {
@@ -21,6 +22,10 @@ var benchOpts struct {
 	timeout  int
 	caseName string
 	fixture  bool
+	engine   string // v1 (module pipeline, default) | v2 (autonomous campaign)
+	planner  string // v2: heuristic|llm|auto
+	budget   int64  // v2: task token budget (0 = default)
+	goal     string // v2: campaign goal ("" = "assess <target>")
 }
 
 var benchCmd = &cobra.Command{
@@ -57,6 +62,14 @@ var benchCmd = &cobra.Command{
 			}
 			fmt.Printf("bench: fixture up at %s\n", fixture.URL)
 		}
+		// --engine v2: the subject is the AUTONOMOUS ENGINE. Same labels,
+		// same per-class recall/precision - but the campaign plans, runs
+		// workers and records what it found. The gate every planner prompt
+		// change passes.
+		if benchOpts.engine == "v2" {
+			return runBenchV2(cmd, cases)
+		}
+
 		var reports []bench.Report
 		for _, c := range cases {
 			// a case file may pin its own target; --target overrides
@@ -121,6 +134,64 @@ func init() {
 	benchCmd.Flags().StringVar(&benchOpts.caseName, "case", "", "run a single named case from the corpus")
 	benchCmd.Flags().BoolVar(&benchOpts.fixture, "fixture", false, "run against the built-in vulnerable fixture (deterministic lab)")
 	benchCmd.Flags().String("target", "", "override the target URL from the case files")
+	benchCmd.Flags().StringVar(&benchOpts.engine, "engine", "v1", "what to score: v1 (module pipeline) | v2 (autonomous campaign)")
+	benchCmd.Flags().StringVar(&benchOpts.planner, "planner", "auto", "v2 engine planner: heuristic|llm|auto")
+	benchCmd.Flags().Int64Var(&benchOpts.budget, "v2-budget", 0, "v2 task token budget (0 = default)")
+	benchCmd.Flags().StringVar(&benchOpts.goal, "v2-goal", "", "v2 campaign goal (default: assess <target>)")
 	_ = benchCmd.MarkFlagRequired("corpus")
 	rootCmd.AddCommand(benchCmd)
+}
+
+// runBenchV2 drives the autonomous engine against each case and prints the
+// same per-class verdicts the v1 bench does, plus the campaign's own
+// economics: tokens, turns, planner decisions, terminal reason.
+func runBenchV2(cmd *cobra.Command, cases []bench.Case) error {
+	cfg, err := llm.Resolve()
+	if err != nil {
+		return err
+	}
+	cfg.Normalize()
+	if !cfg.Enabled {
+		return fmt.Errorf("bench --engine v2 needs a model - enable one under Local AI or set ZERQON_LLM_ENABLED=1")
+	}
+	model, err := llm.New(cfg)
+	if err != nil {
+		return fmt.Errorf("bench: llm: %w", err)
+	}
+	if err := model.Health(cmd.Context()); err != nil {
+		return fmt.Errorf("bench: llm health: %w", err)
+	}
+
+	for _, c := range cases {
+		if targetFlag := cmd.Flags().Lookup("target"); targetFlag != nil && targetFlag.Changed && !benchOpts.fixture {
+			t, _ := cmd.Flags().GetString("target")
+			c.Target = t
+		}
+		fmt.Printf("bench v2: running campaign %q against %s (planner %s)...\n", c.Name, c.Target, benchOpts.planner)
+		rep, rerr := bench.RunCampaignCase(cmd.Context(), c, bench.CampaignOptions{
+			Planner: benchOpts.planner,
+			Budget:  benchOpts.budget,
+			Goal:    benchOpts.goal,
+			Timeout: time.Duration(benchOpts.timeout) * time.Second,
+		}, model)
+		if rerr != nil {
+			return rerr
+		}
+		fmt.Printf("  recall %.0f%%  precision %.0f%%  findings %d  tokens %d  turns %d  intents %d  planner calls %d  (%.1fs)  ended: %s\n",
+			rep.Recall*100, rep.Precision*100, rep.Findings, rep.Tokens, rep.Turns, rep.Intents, rep.PlannerCalls, rep.DurationSec, rep.Terminal)
+		for _, cls := range rep.Classes {
+			status := "ok"
+			if len(cls.Missed) > 0 {
+				status = fmt.Sprintf("MISSED %d", len(cls.Missed))
+			}
+			fmt.Printf("    %-22s %d/%d recalled [%s]\n", cls.Class, cls.Recalled, cls.Positive, status)
+		}
+		for _, fn := range rep.FN {
+			fmt.Printf("    FN: class=%q path=%q note=%s\n", fn.Class, fn.Path, fn.Note)
+		}
+		for _, fp := range rep.FPFindings {
+			fmt.Printf("    FP: module=%s kind=%s asset=%s (%s)\n", fp["module"], fp["kind"], fp["asset"], fp["title"])
+		}
+	}
+	return nil
 }

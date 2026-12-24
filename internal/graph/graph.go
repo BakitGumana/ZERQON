@@ -41,6 +41,9 @@ type Store interface {
 	GetTask(ctx context.Context, id string) (*core.Task, error)
 	ListTasks(ctx context.Context, limit int) ([]core.Task, error)
 	SetTaskStatus(ctx context.Context, id string, status core.TaskStatus, reason core.TerminalReason) error
+	// SetTaskGoal rewrites the task's goal (mid-run steering: the operator
+	// sharpens or repoints a live campaign).
+	SetTaskGoal(ctx context.Context, id string, goal string) error
 	DeleteTask(ctx context.Context, id string) error
 
 	AddGoal(ctx context.Context, goal *core.Goal) error
@@ -141,6 +144,29 @@ func (s *Service) SetStatus(ctx context.Context, taskID string, status core.Task
 		Payload: map[string]any{
 			"status": string(status),
 			"reason": string(reason),
+		},
+		CreatedAt: time.Now().UTC(),
+	})
+	s.notify(taskID)
+	return nil
+}
+
+// SetGoal rewrites the task's goal (mid-run steering): the operator sharpens
+// or repoints a live campaign. A successful write wakes the planner, so the
+// next decision plans toward the new goal.
+func (s *Service) SetGoal(ctx context.Context, taskID, goal string) error {
+	goal = strings.TrimSpace(goal)
+	if goal == "" {
+		return errors.New("graph: empty goal")
+	}
+	if err := s.store.SetTaskGoal(ctx, taskID, goal); err != nil {
+		return err
+	}
+	_ = s.store.AddEvent(ctx, &core.TaskEvent{
+		TaskID: taskID,
+		Kind:   "task_goal",
+		Payload: map[string]any{
+			"goal": goal,
 		},
 		CreatedAt: time.Now().UTC(),
 	})

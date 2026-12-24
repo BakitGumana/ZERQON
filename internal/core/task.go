@@ -31,6 +31,17 @@ const (
 	ReasonNoIntents    TerminalReason = "no_intents"
 	ReasonInterception TerminalReason = "interception_denied"
 	ReasonModelFinish  TerminalReason = "model_finish"
+	// ReasonGoalBlocked closes a campaign whose goal-directed passes stopped
+	// producing progress: GoalAttempts consecutive exploit/audit intents
+	// completed without a single new finding. An unreachable goal ("gain
+	// admin access") must end the campaign honestly at the attempt limit,
+	// not ride it to the token budget floor.
+	ReasonGoalBlocked TerminalReason = "goal_blocked"
+	// ReasonEnvironment closes a campaign whose execution layer is broken:
+	// EnvFailLimit consecutive environment-class failures (docker daemon,
+	// sandbox, egress boundary). The campaign did not fail; the machine
+	// hosting it did, and no number of retries within the run can fix that.
+	ReasonEnvironment TerminalReason = "environment_failed"
 )
 
 // Task is one autonomous engagement against one target.

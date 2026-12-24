@@ -262,6 +262,14 @@ export function AutonomousScreen() {
   const [scopeGate, setScopeGate] = useState(false);
   const [scopeEntry, setScopeEntry] = useState("");
   const [scope, setScope] = useState<string[] | null>(null);
+  // Campaign notifications: a loop pause or a terminal state fires the
+  // operator's webhook (same fire pattern as the agent tier).
+  const [notifyWebhook, setNotifyWebhook] = useState("");
+  const [notifyKind, setNotifyKind] = useState("generic");
+  // Mid-run steering: a hint lands in the planner's case file; the goal
+  // edit repoints the live campaign.
+  const [steerHint, setSteerHint] = useState("");
+  const [steerGoal, setSteerGoal] = useState("");
   // Live egress control: the operator's revoke/deny inputs and the
   // allowlist the boundary is currently serving.
   const [egressEntry, setEgressEntry] = useState("");
@@ -452,6 +460,7 @@ export function AutonomousScreen() {
         budget: budgetNum,
         turbo,
         scope_gate: scopeGate,
+        ...(notifyWebhook.trim() ? { notify_webhook: notifyWebhook.trim(), notify_kind: notifyKind } : {}),
         ...sessionBody(),
       });
       setScope(null);
@@ -503,6 +512,43 @@ export function AutonomousScreen() {
       await refresh();
     } catch (e) {
       setError(String(e));
+    }
+  };
+
+  // Mid-run steering: a hint reaches the planner's next case file, a goal
+  // edit repoints the campaign, and pause/drain shape the lifecycle without
+  // killing in-flight work.
+  const sendHint = async (id: string) => {
+    if (!steerHint.trim()) return;
+    setError("");
+    try {
+      await v2Post<{ status: string }>(`tasks/${id}/hint`, { text: steerHint.trim() });
+      setSteerHint("");
+      await refresh();
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
+    }
+  };
+
+  const editGoal = async (id: string) => {
+    if (!steerGoal.trim()) return;
+    setError("");
+    try {
+      await v2Post<{ status: string }>(`tasks/${id}/goal`, { goal: steerGoal.trim() });
+      setSteerGoal("");
+      await refresh();
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
+    }
+  };
+
+  const lifecycle = async (id: string, action: "pause" | "drain" | "resume") => {
+    setError("");
+    try {
+      await v2Post<{ status: string }>(`tasks/${id}/${action}`);
+      await refresh();
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
     }
   };
 
@@ -851,6 +897,33 @@ export function AutonomousScreen() {
             <button className="btn-back" onClick={() => void stopRun(selected)} disabled={!runActive}>
               Stop
             </button>
+            {runActive && (
+              <button
+                className="btn-back"
+                title="Pause after the current pass: the planner and workers wait for Resume."
+                onClick={() => void lifecycle(selected, "pause")}
+              >
+                Pause
+              </button>
+            )}
+            {runActive && (
+              <button
+                className="btn-back"
+                title="Stop queueing NEW intents: the workers finish what is already queued and the campaign closes cleanly."
+                onClick={() => void lifecycle(selected, "drain")}
+              >
+                Drain
+              </button>
+            )}
+            {run.paused && (
+              <button
+                className="btn-primary"
+                title="Resume the paused campaign (after a loop pause or a Pause click)."
+                onClick={() => void lifecycle(selected, "resume")}
+              >
+                Resume
+              </button>
+            )}
             <label
               className="muted small"
               style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}
@@ -892,6 +965,39 @@ export function AutonomousScreen() {
               Dump data
             </button>
           </div>
+          {runActive && (
+            <div style={{ marginTop: 10, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+              <div className="form-2" style={{ alignItems: "end" }}>
+                <label className="set-card-label">
+                  Steer: hint for the planner
+                  <input
+                    value={steerHint}
+                    onChange={(e) => setSteerHint(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") void sendHint(selected); }}
+                    placeholder="e.g. the login is test:test123 - try the admin panel first"
+                  />
+                </label>
+                <label className="set-card-label">
+                  Edit the goal mid-run
+                  <input
+                    value={steerGoal}
+                    onChange={(e) => setSteerGoal(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") void editGoal(selected); }}
+                    placeholder="new goal for the planner's next decision"
+                  />
+                </label>
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
+                <button className="btn-back small" disabled={!steerHint.trim()} onClick={() => void sendHint(selected)}>
+                  Send hint
+                </button>
+                <button className="btn-back small" disabled={!steerGoal.trim()} onClick={() => void editGoal(selected)}>
+                  Apply goal
+                </button>
+                <span className="muted small">the planner reads hints at its very next decision</span>
+              </div>
+            </div>
+          )}
         </div>
       )}
       {dumpOpen && selected && (
@@ -928,6 +1034,22 @@ export function AutonomousScreen() {
                 />
                 Turbo <span className="muted">(no approval waits)</span>
               </span>
+            </label>
+            <label className="set-card-label">
+              <span>Notify webhook <span className="muted">(loop pauses + finish)</span></span>
+              <input
+                value={notifyWebhook}
+                onChange={(e) => setNotifyWebhook(e.target.value)}
+                placeholder="https://hooks.example/zerqon"
+              />
+            </label>
+            <label className="set-card-label">
+              <span>Payload</span>
+              <select value={notifyKind} onChange={(e) => setNotifyKind(e.target.value)}>
+                <option value="generic">generic</option>
+                <option value="discord">discord</option>
+                <option value="slack">slack</option>
+              </select>
             </label>
             <label className="set-card-label">
               <span>Template <span className="muted">(prefills goal)</span></span>

@@ -22,11 +22,13 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
+	"github.com/IloveSinigang666/zerqon/internal/notify"
 	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/remediation"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
+	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
 
 type v2RunJob struct {
@@ -72,6 +74,10 @@ type v2RunStartBody struct {
 	// SessionID loads a saved (encrypted-at-rest) session instead of pasting
 	// secrets through the form. Inline values above win when present.
 	SessionID string `json:"session_id,omitempty"`
+	// Campaign notifications: loop pauses and terminal states fire a note
+	// to this webhook (same fire pattern as the agent tier).
+	NotifyWebhook string `json:"notify_webhook,omitempty"`
+	NotifyKind    string `json:"notify_kind,omitempty"` // generic|discord|slack
 }
 
 func (s *Server) registerV2Run(mux *http.ServeMux) {
@@ -82,6 +88,12 @@ func (s *Server) registerV2Run(mux *http.ServeMux) {
 	// close the repeated intent and let the planner route around it.
 	mux.HandleFunc("POST /api/v2/tasks/{id}/resume", s.postV2RunResume)
 	mux.HandleFunc("POST /api/v2/tasks/{id}/skip", s.postV2RunSkip)
+	// Mid-run steering: inject a hint, edit the goal, pause or drain the
+	// live campaign (the engine wakes on every one of these writes).
+	mux.HandleFunc("POST /api/v2/tasks/{id}/hint", s.postV2RunHint)
+	mux.HandleFunc("POST /api/v2/tasks/{id}/goal", s.postV2RunGoal)
+	mux.HandleFunc("POST /api/v2/tasks/{id}/pause", s.postV2RunPause)
+	mux.HandleFunc("POST /api/v2/tasks/{id}/drain", s.postV2RunDrain)
 	// Turbo is a live per-task switch: asks auto-accepted with an audit
 	// trail; operator deny rules refuse exactly as with turbo off.
 	mux.HandleFunc("POST /api/v2/tasks/{id}/turbo", s.postV2RunTurbo)
@@ -302,6 +314,11 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			TaskID: taskID, PlannerMode: planner, Budget: body.Budget,
 			Graph:    depsGraph(deps),
 			Findings: findings,
+			// The console's traffic store: the workers' tool calls land in
+			// the SAME store the Traffic screen reads (without this the
+			// campaign wrote into a throwaway in-memory store and every
+			// capture was invisible outside the run).
+			Traffic: depsTraffic(deps),
 			// Governance (A1): the console's rule rows, its pending-approval
 			// queue and the turbo switch reach the campaign's pipeline.
 			Intercept: depsIntercept(deps),
@@ -321,6 +338,9 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			// Governance (D3/D4): the operator's replay rewrite rules ride
 			// the workers' traffic_replay tool.
 			Rewrites: depsRewrites(deps),
+			// Campaign notifications: loop pauses and terminal states fire
+			// the operator's webhook (best-effort, never fatal).
+			OnEvent: s.v2NotifyBridge(taskID, body.NotifyWebhook, body.NotifyKind),
 		})
 		if rerr != nil {
 			s.finishV2Run(job, "error", rerr.Error())
@@ -513,6 +533,112 @@ func (s *Server) postV2RunStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": job.TaskID, "status": "stopping"})
 }
 
+// postV2RunHint injects an operator hint into the running campaign: the
+// planner's next decision reads it in the case file. Steering a live run
+// must not require stopping it.
+func (s *Server) postV2RunHint(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	if err := eng.Hint(r.Context(), body.Text); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": r.PathValue("id"), "status": "hint injected"})
+}
+
+// postV2RunGoal edits the running campaign's goal: the task row, the event
+// feed and the planner's next decision all move to the new goal.
+func (s *Server) postV2RunGoal(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Goal string `json:"goal"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	if err := eng.EditGoal(r.Context(), body.Goal); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": r.PathValue("id"), "status": "goal updated"})
+}
+
+// postV2RunPause parks the campaign after the current pass: the planner and
+// workers wait for Resume. Honest 409 when nothing is running.
+func (s *Server) postV2RunPause(w http.ResponseWriter, r *http.Request) {
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	if eng.Status() != core.TaskRunning {
+		writeErr(w, http.StatusConflict, "the run is not running (status: "+string(eng.Status())+")")
+		return
+	}
+	eng.Pause()
+	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": r.PathValue("id"), "status": "pausing"})
+}
+
+// postV2RunDrain stops NEW intents; the workers finish everything already
+// queued and the campaign closes cleanly.
+func (s *Server) postV2RunDrain(w http.ResponseWriter, r *http.Request) {
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	if eng.Status() != core.TaskRunning {
+		writeErr(w, http.StatusConflict, "the run is not running (status: "+string(eng.Status())+")")
+		return
+	}
+	eng.Drain()
+	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": r.PathValue("id"), "status": "draining"})
+}
+
+// v2NotifyBridge turns campaign events into operator webhook notes - the
+// same fire pattern as the agent tier. Best-effort by contract: a failed
+// webhook is logged, never fatal to the campaign. Empty webhook = off.
+func (s *Server) v2NotifyBridge(taskID, webhook, kind string) func(core.TaskEvent) {
+	return func(ev core.TaskEvent) {
+		if strings.TrimSpace(webhook) == "" {
+			return
+		}
+		var title, text string
+		switch ev.Kind {
+		case "loop_pause":
+			tool, _ := ev.Payload["tool"].(string)
+			reason, _ := ev.Payload["reason"].(string)
+			title = "ZERQON: campaign needs you"
+			text = fmt.Sprintf("task %s paused - the %s call stopped being work (%s). Resume or skip it on the Autonomous screen.", taskID[:8], tool, reason)
+		case "task_finished":
+			status, _ := ev.Payload["status"].(string)
+			reason, _ := ev.Payload["reason"].(string)
+			title = "ZERQON: campaign finished"
+			text = fmt.Sprintf("task %s finished: %s (%s)", taskID[:8], status, reason)
+		default:
+			return
+		}
+		if err := notify.FireNote(webhook, kind, title, text); err != nil {
+			log.Printf("v2 notification failed: %v", err)
+		}
+	}
+}
+
 // depsGraph narrows the v2 deps to the engine's graph service � the
 // campaign writes intents/traces into the SAME Postgres graph the
 // Autonomous screen reads. Nil deps = in-memory graph (unobservable).
@@ -549,6 +675,15 @@ func depsEvidenceStore(deps *V2Deps) evidence.Store {
 		return nil
 	}
 	return deps.Evidence
+}
+
+// depsTraffic exposes the console's traffic store: every campaign tool call
+// lands where the Traffic screen and the replay workbench read.
+func depsTraffic(deps *V2Deps) traffic.Store {
+	if deps == nil {
+		return nil
+	}
+	return deps.Traffic
 }
 
 // depsRewrites exposes the operator's rewrite-rule store to the campaign.
