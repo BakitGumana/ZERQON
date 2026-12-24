@@ -156,22 +156,6 @@ func TestV2ApprovalDecideFlow(t *testing.T) {
 	}
 }
 
-func TestV2DenylistRoute(t *testing.T) {
-	srv, _, _ := newApprovalsServer(t, time.Minute)
-	var got []policy.Rule
-	if code := v2List(t, srv, "/api/v2/intercept/denylist", &got); code != http.StatusOK {
-		t.Fatalf("denylist = %d", code)
-	}
-	if len(got) == 0 {
-		t.Fatal("denylist empty")
-	}
-	for _, r := range got {
-		if r.Action != policy.ActionDeny {
-			t.Fatalf("denylist carries %q: %+v", r.Action, r)
-		}
-	}
-}
-
 func TestV2ApprovalsUnavailableWithoutPostgres(t *testing.T) {
 	srv := New(nil, "") // no V2 wired
 	res, _ := v2Request(t, srv, http.MethodGet, "/api/v2/intercept/rules", nil)

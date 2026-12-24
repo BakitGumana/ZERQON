@@ -59,14 +59,15 @@ func (s GraphTraceSink) Append(ctx context.Context, taskID, intentID, kind, tool
 var _ policy.TraceSink = GraphTraceSink{}
 
 // RulesFromIntercept converts the console's enabled rule rows into the
-// pipeline evaluator. The code-owned denylist always rides along: an
-// operator's always-allow rule can never override it.
+// pipeline evaluator. The code-owned hard denylist is retired (operator
+// decision): nothing is refused unconditionally anymore - the asklist and
+// the operator's own rules are the remaining walls.
 //
 // A storage failure is returned, not swallowed - running a campaign without
 // the operator's deny rules would be a silent posture downgrade.
 func RulesFromIntercept(ctx context.Context, st storage.InterceptStore) (*policy.Rules, error) {
 	if st == nil {
-		return policy.NewRules(nil, policy.DefaultDenylist()), nil
+		return policy.NewRules(nil, nil), nil
 	}
 	rows, err := st.ListRules(ctx)
 	if err != nil {
@@ -84,7 +85,7 @@ func RulesFromIntercept(ctx context.Context, st storage.InterceptStore) (*policy
 			Action:  policy.RuleAction(r.Action),
 		})
 	}
-	return policy.NewRules(rules, policy.DefaultDenylist()), nil
+	return policy.NewRules(rules, nil), nil
 }
 
 // BudgetsFor seeds the pipeline's budget gate from the campaign config, so

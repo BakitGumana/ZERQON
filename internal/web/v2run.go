@@ -82,8 +82,8 @@ func (s *Server) registerV2Run(mux *http.ServeMux) {
 	// close the repeated intent and let the planner route around it.
 	mux.HandleFunc("POST /api/v2/tasks/{id}/resume", s.postV2RunResume)
 	mux.HandleFunc("POST /api/v2/tasks/{id}/skip", s.postV2RunSkip)
-	// Turbo is a live per-task switch: asks auto-accepted, operator deny
-	// rules overridden with an audit trail, code denylist still denies.
+	// Turbo is a live per-task switch: asks auto-accepted with an audit
+	// trail; operator deny rules refuse exactly as with turbo off.
 	mux.HandleFunc("POST /api/v2/tasks/{id}/turbo", s.postV2RunTurbo)
 	// OPT-IN target gate: grow the live scope of a run started with
 	// scope_gate enabled (out-of-scope targets ask first).
@@ -401,9 +401,9 @@ func (s *Server) activeV2Turbo(taskID string) *policy.TurboSwitch {
 	return job.turbo
 }
 
-// postV2RunTurbo flips the live turbo switch: asks auto-accepted and
-// operator deny rules overridden from this call onward, every overridden
-// decision attributed and traced. The code denylist is out of reach.
+// postV2RunTurbo flips the live turbo switch: asks auto-accepted from this
+// call onward, every decision attributed and traced. Operator deny rules
+// refuse exactly as with turbo off.
 func (s *Server) postV2RunTurbo(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled *bool `json:"enabled"`

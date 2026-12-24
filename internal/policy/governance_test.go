@@ -1,8 +1,13 @@
 package policy
 
-// Governance parity tests (gap-closure A1): the code-owned denylist, the
-// turbo approver's scope, and decision attribution on ALLOWED calls (denied
-// calls were already attributable via DeclinedBy).
+// Governance parity tests (gap-closure A1): turbo's scope and decision
+// attribution on ALLOWED calls (denied calls were already attributable via
+// DeclinedBy).
+//
+// The code-owned hard denylist is RETIRED (operator decision 2026-12):
+// nothing is refused unconditionally anymore - the asklist, the operator's
+// own rules, the sandbox boundary and the budget gate are the remaining
+// walls. TestNoCodeDenylist pins that posture.
 
 import (
 	"context"
@@ -10,48 +15,30 @@ import (
 	"testing"
 )
 
-func TestDefaultDenylistBlocksCatastrophicCalls(t *testing.T) {
-	rules := NewRules(nil, DefaultDenylist())
-	cases := []struct {
-		name string
-		argv []string
-	}{
-		{"curl delete", []string{"bash", "-c", "curl -X DELETE https://api.example.com/items/7"}},
-		{"wget delete", []string{"wget", "--method=DELETE", "https://api.example.com/x"}},
-		{"kill all", []string{"kill", "-9", "-1"}},
-		{"iptables flush", []string{"iptables", "--flush"}},
-		{"nft flush ruleset", []string{"nft", "flush", "ruleset"}},
-		{"disk overwrite", []string{"dd", "if=/dev/zero", "of=/dev/sda"}},
-		{"python delete tree", []string{"python3", "-c", "import shutil; shutil.rmtree('/data')"}},
-		{"node unlink", []string{"node", "-e", "fs.rmSync('/data', {recursive:true})"}},
-		{"fork bomb", []string{"bash", "-c", ":(){ :|:& };:"}},
+// TestNoCodeDenylist pins the retired denylist: a call that used to be
+// code-denied (curl -X DELETE on the target - a normal authorized-pentest
+// action) now matches no rule and proceeds, subject to the operator's own
+// rules, the asklist, the sandbox and the budget gate.
+func TestNoCodeDenylist(t *testing.T) {
+	rules := NewRules(nil, nil)
+	cases := [][]string{
+		{"bash", "-c", "curl -X DELETE https://api.example.com/items/7"},
+		{"wget", "--method=DELETE", "https://api.example.com/x"},
+		{"kill", "-9", "-1"},
+		{"iptables", "--flush"},
+		{"dd", "if=/dev/zero", "of=/dev/sda"},
 	}
-	for _, tc := range cases {
-		if m := rules.Match(&Call{Tool: "bash", Command: tc.argv}); m == nil || m.Action != ActionDeny {
-			t.Errorf("%s: not denied (match=%+v)", tc.name, m)
-		}
-	}
-	// Ordinary tool calls must never trip the denylist.
-	benign := [][]string{
-		{"curl", "-s", "https://example.com/"},
-		{"nmap", "-sT", "-Pn", "10.0.0.5"},
-		{"grep", "-r", "token", "/task"},
-		{"python3", "-c", "print('hello')"},
-	}
-	for _, argv := range benign {
+	for _, argv := range cases {
 		if m := rules.Match(&Call{Tool: "bash", Command: argv}); m != nil {
-			t.Errorf("benign call %v matched %s (%s)", argv, m.RuleID, m.Reason)
+			t.Errorf("call %v still matched %s (%s) - the denylist was supposed to be gone", argv, m.RuleID, m.Reason)
 		}
 	}
-}
-
-func TestDenylistBeatsAlwaysAllow(t *testing.T) {
-	rules := NewRules([]Rule{
-		{ID: "allow-all", Kind: RuleString, Pattern: "curl", Action: ActionAllow},
-	}, DefaultDenylist())
-	m := rules.Match(&Call{Tool: "bash", Command: []string{"curl", "-X", "DELETE", "https://x.example/a"}})
-	if m == nil || m.Action != ActionDeny {
-		t.Fatalf("allow rule overrode the denylist: %+v", m)
+	// The operator's own deny rule still refuses, exactly as before.
+	rules = NewRules([]Rule{
+		{ID: "deny-nuke", Kind: RuleString, Pattern: "nuke", Action: ActionDeny},
+	}, nil)
+	if m := rules.Match(&Call{Tool: "bash", Command: []string{"nuke", "--all"}}); m == nil || m.Action != ActionDeny {
+		t.Fatalf("operator deny rule must still refuse: %+v", m)
 	}
 }
 
@@ -94,14 +81,14 @@ func TestTurboApprovesAskAndDenyStillDenies(t *testing.T) {
 // The runtime turbo switch (revised operator decision 2026-12): ON it
 // auto-approves asks, but operator deny rules refuse exactly as they do
 // with turbo off - a convenience switch must never silently un-write an
-// operator's deny, and the code-owned denylist still refuses too.
+// operator's deny.
 func TestTurboSwitchNeverOverridesOperatorDeny(t *testing.T) {
 	ctx := context.Background()
 	sw := NewTurboSwitch(false)
 	p, sb, tr := newPipeline(t, func(o *Options) {
 		o.Rules = NewRules([]Rule{
 			{ID: "deny-nuke", Kind: RuleString, Pattern: "nuke", Action: ActionDeny},
-		}, DefaultDenylist())
+		}, nil)
 		o.Turbo = sw
 	})
 
@@ -125,13 +112,6 @@ func TestTurboSwitchNeverOverridesOperatorDeny(t *testing.T) {
 			t.Fatalf("override trace survived: %v", tr.kinds())
 		}
 	}
-
-	// The code denylist refuses under turbo as before.
-	res, err = p.Execute(ctx, &Request{TaskID: "task-t", Call: &Call{Tool: "bash",
-		Command: []string{"curl", "-X", "DELETE", "https://x.example/a"}}})
-	if err != nil || res.DeclinedBy != "rule:deny-http-delete" || sb.calls.Load() != 0 {
-		t.Fatalf("the code denylist must refuse under turbo: %+v %v", res, err)
-	}
 }
 
 // Turbo still does its real job: an ASK rule auto-approves while the switch
@@ -142,7 +122,7 @@ func TestTurboSwitchAutoApprovesAsks(t *testing.T) {
 	p, sb, _ := newPipeline(t, func(o *Options) {
 		o.Rules = NewRules([]Rule{
 			{ID: "ask-sqli", Kind: RuleArgv, Pattern: `["sqlmap"]`, Action: ActionAsk},
-		}, DefaultDenylist())
+		}, nil)
 		o.Turbo = sw
 		// no approvals wired: deny-closed without turbo
 	})

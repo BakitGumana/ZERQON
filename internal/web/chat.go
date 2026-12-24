@@ -351,11 +351,12 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		// never attributed to a task that does not exist.
 		Sandbox:   chatRunner,
 		InProcess: &tools.InProcessRunner{Reg: reg, Env: &tools.Env{Traffic: deps.Traffic, Operator: deps.Approvals}},
-		// Code-owned floor: the denylist always refuses, and the asklist
-		// makes state-changing tools (sqlmap, dalfox, heavy tier) wait for
-		// the operator's approval card. Operator rules stay first: an
-		// explicit operator decision outranks the code defaults.
-		Rules:     policy.NewRules(append(rules, policy.DefaultAsklist()...), policy.DefaultDenylist()),
+		// The asklist makes state-changing tools (sqlmap, dalfox, heavy
+		// tier) wait for the operator's approval card. The code-owned hard
+		// denylist is retired (operator decision): nothing is refused
+		// unconditionally. Operator rules stay first: an explicit operator
+		// decision outranks the code defaults.
+		Rules:     policy.NewRules(append(rules, policy.DefaultAsklist()...), nil),
 		Approvals: deps.Approvals,
 		Boundary:  framer,
 	})

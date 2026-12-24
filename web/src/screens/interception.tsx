@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type CodeOwnedRule, type InterceptRule, type PendingApproval } from "../api";
+import { api, type InterceptRule, type PendingApproval } from "../api";
 
 // Interception screens (gap-closure G1.1): the operator's side of the policy
 // pipeline. Rules decide allow/deny/ask per tool call (string / regex /
@@ -41,7 +41,6 @@ function RuleBadges({ rule }: { rule: InterceptRule }) {
 
 export function InterceptRulesScreen() {
   const [rules, setRules] = useState<InterceptRule[] | null>(null);
-  const [denylist, setDenylist] = useState<CodeOwnedRule[] | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState("");
   const [kind, setKind] = useState<InterceptRule["kind"]>("string");
@@ -50,12 +49,7 @@ export function InterceptRulesScreen() {
 
   const load = useCallback(async () => {
     try {
-      const [rs, dl] = await Promise.all([
-        api.interceptRules(),
-        api.denylist().catch(() => null as CodeOwnedRule[] | null),
-      ]);
-      setRules(rs);
-      setDenylist(dl);
+      setRules(await api.interceptRules());
       setError("");
     } catch (e) {
       if (String(e).includes("503")) setUnavailable(true);
@@ -107,7 +101,8 @@ export function InterceptRulesScreen() {
           <h2>Interception rules</h2>
           <p className="muted small">
             Every agent tool call passes one pipeline; a matching rule allows it, refuses it,
-            or holds it for your approval below. First match wins; denylist entries always refuse.
+            or holds it for your approval below. First match wins; a deny rule you write here
+            always refuses (turbo never overrides it).
           </p>
         </div>
       </header>
@@ -139,7 +134,7 @@ export function InterceptRulesScreen() {
         <h3>Rules {rules ? `(${rules.length})` : ""}</h3>
         {rules === null && <p className="muted small">loading…</p>}
         {rules !== null && rules.length === 0 && (
-          <p className="muted small">No operator rules yet - the pipeline still gates every call with the code-owned denylist below, the budget gate, the sandbox boundary, enforced egress and the untrusted frame.</p>
+          <p className="muted small">No operator rules yet - the pipeline still gates every call with the code-owned asklist (sqlmap, dalfox, the heavy tier), the budget gate, the sandbox boundary, enforced egress and the untrusted frame.</p>
         )}
         {rules !== null && rules.length > 0 && (
           <div style={{ overflowX: "auto" }}>
@@ -157,33 +152,6 @@ export function InterceptRulesScreen() {
                       <button className="btn-back small danger" onClick={() => remove(r.id)}>delete</button>
                     </td>
                     <td className="muted small" style={{ textAlign: "right" }}>{r.created_at ? new Date(r.created_at).toLocaleString() : ""}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <div className="panel panel-pad">
-        <h3>Code-owned denylist {denylist ? `(${denylist.length})` : ""}</h3>
-        <p className="muted small">
-          Always refuses - evaluated before any rule above is consulted, and an allow rule can never override it.
-          Enforced in code, not editable here by design: this is what stops an agent from damaging the machine
-          running it, whatever the operator rules say.
-        </p>
-        {denylist !== null && (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%" }}>
-              <thead>
-                <tr><th>id</th><th>kind</th><th>pattern</th></tr>
-              </thead>
-              <tbody>
-                {denylist.map((r) => (
-                  <tr key={r.id}>
-                    <td className="mono small">{r.id}</td>
-                    <td><span className="chip err">deny</span></td>
-                    <td className="mono small" style={{ wordBreak: "break-all" }}>{r.pattern}</td>
                   </tr>
                 ))}
               </tbody>

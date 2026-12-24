@@ -869,8 +869,8 @@ export function AutonomousScreen() {
                 className={run.turbo_on ? "btn-back danger" : "btn-back"}
                 title={
                   run.turbo_on
-                    ? "Turbo is on: asks are auto-accepted (every decision is attributed and traced; deny rules - yours and the built-in denylist - still refuse). Click to turn it off."
-                    : "Turbo is off: ask rules wait for your approval. Click to auto-accept asks. Deny rules refuse either way."
+                    ? "Turbo is on: asks are auto-accepted (every decision is attributed and traced; deny rules you wrote still refuse). Click to turn it off."
+                    : "Turbo is off: ask rules wait for your approval. Click to auto-accept asks. Deny rules you wrote refuse either way."
                 }
                 onClick={() => void toggleTurbo(selected, !run.turbo_on)}
               >

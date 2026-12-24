@@ -907,15 +907,6 @@ export type PendingApproval = {
   decided_at?: string | null;
 };
 
-// CodeOwnedRule is one denylist entry enforced in code (policy.DefaultDenylist):
-// always deny, never disable from the console.
-export type CodeOwnedRule = {
-  id: string;
-  kind: "string" | "regex" | "argv";
-  pattern: string;
-  action: "allow" | "deny" | "ask";
-};
-
 // ---- Governance D3/D4: replay rewrite rules ----
 
 export type RewriteRule = {
@@ -1576,7 +1567,6 @@ export const api = {
 
   // ---- interception rules + approval queue (v2, PostgreSQL required) ----
   interceptRules: () => req<InterceptRule[]>("/api/v2/intercept/rules"),
-  denylist: () => req<CodeOwnedRule[]>("/api/v2/intercept/denylist"),
   // Governance D3/D4: replay rewrite rules.
   rewrites: () => req<RewriteRule[]>("/api/v2/rewrites"),
   createRewrite: (r: Partial<RewriteRule>) => req<RewriteRule>("/api/v2/rewrites", { method: "POST", body: JSON.stringify(r) }),
