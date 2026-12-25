@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 )
 
@@ -92,6 +93,44 @@ func TestNarrativeFailClosed(t *testing.T) {
 	a = analyzerFor(t, st, fc, llm.DefaultConfig())
 	if _, err := a.Narrative(context.Background(), "scan-nope"); err == nil {
 		t.Fatal("unknown scan accepted")
+	}
+}
+
+func TestNarrativeCoversV2Evidence(t *testing.T) {
+	st := testStore(t)
+	scanID, _ := seedScan(t, st)
+	// The v2 campaign's verified finding lives in the evidence store; the
+	// classic table has none of it.
+	ev := evidence.NewMemoryStore()
+	ctx := context.Background()
+	vf := &evidence.Finding{
+		ID: "vf-1", TaskID: scanID, Title: "Unauthenticated entity API exposes student PII",
+		Severity: evidence.SevCritical, Verdict: evidence.VerdictVerified, Confidence: 0.9,
+		URL: "https://lab.local/api/entities/Student", Module: "v2-worker", Fingerprint: "fp-v2",
+	}
+	if _, _, err := ev.AddFinding(ctx, vf); err != nil {
+		t.Fatal(err)
+	}
+	fc := &fakeClient{model: "m", reply: narrativeReply()}
+	a := analyzerFor(t, st, fc, llm.DefaultConfig())
+	a.Evidence = ev
+	if _, err := a.Narrative(ctx, scanID); err != nil {
+		t.Fatalf("Narrative: %v", err)
+	}
+	// The case file the model saw includes the campaign's row.
+	if !strings.Contains(fc.lastUsr, "Unauthenticated entity API exposes student PII") ||
+		!strings.Contains(fc.lastUsr, "v2-worker") {
+		t.Fatalf("case file lost the v2 findings: %s", fc.lastUsr)
+	}
+	// Without the evidence store wired, the same scan's case file does not
+	// contain it (the pre-fix behavior, pinned so the gap stays visible).
+	fc2 := &fakeClient{model: "m", reply: narrativeReply()}
+	a2 := analyzerFor(t, st, fc2, llm.DefaultConfig())
+	if _, err := a2.Narrative(ctx, scanID); err != nil {
+		t.Fatalf("Narrative: %v", err)
+	}
+	if strings.Contains(fc2.lastUsr, "Unauthenticated entity API exposes student PII") {
+		t.Fatal("case file contains v2 findings without the evidence store wired - the test premise broke")
 	}
 }
 

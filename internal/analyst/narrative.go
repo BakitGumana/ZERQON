@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
@@ -75,6 +76,14 @@ func (a *Analyzer) Narrative(ctx context.Context, scanID string) (*core.AINarrat
 	findings, err := a.store.ListFindings(scanID)
 	if err != nil {
 		return nil, fmt.Errorf("analyst: list findings: %w", err)
+	}
+	// The case file covers BOTH sources: the classic table's rows (v1
+	// modules + chat drafts) and, when the v2 evidence store is wired, the
+	// campaign's verified findings for the same task id.
+	if a.Evidence != nil {
+		if merged, merr := evidence.MergeIntoFindings(ctx, findings, a.Evidence, scanID, 500); merr == nil {
+			findings = merged
+		}
 	}
 	counts, err := a.store.CountFindings(scanID)
 	if err != nil {

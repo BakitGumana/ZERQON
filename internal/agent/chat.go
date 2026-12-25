@@ -1799,6 +1799,12 @@ func (c *ChatAgent) fillCall(call *policy.Call, args json.RawMessage) error {
 				call.InProcess = false
 				return nil
 			}
+		} else {
+			// A hallucinated tool (the model invented "answer", "report",
+			// ...) must die HERE with the teaching message, not in the
+			// sandbox with "no command shape" - the model then writes its
+			// report as reply text, which is what it wanted all along.
+			return fmt.Errorf("no tool named %q exists in this session - never invent tools; write your report or answer directly as your reply text", call.Tool)
 		}
 	}
 	if len(args) == 0 {

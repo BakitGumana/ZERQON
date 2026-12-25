@@ -54,6 +54,12 @@ func (s *Server) postScanNarrative(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// The narrative covers BOTH sources: the classic findings table and
+	// the v2 campaign's evidence store (nil-safe - v1-only installs pass
+	// no evidence store and the narrative renders from the table).
+	if deps := s.v2(); deps != nil {
+		a.Evidence = deps.Evidence
+	}
 	narr, err := a.Narrative(r.Context(), scanID)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())

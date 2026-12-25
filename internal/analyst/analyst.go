@@ -13,6 +13,7 @@ import (
 	"fmt"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
@@ -58,6 +59,10 @@ type Analyzer struct {
 	store  *storage.Store
 	client llm.Client
 	cfg    llm.Config
+	// Evidence (optional) is the v2 campaign's evidence store: when set,
+	// the narrative's case file merges the campaign's verified findings
+	// with the classic table's rows - the report covers both sources.
+	Evidence evidence.Store
 }
 
 // New wires an analyzer to a client built from cfg.

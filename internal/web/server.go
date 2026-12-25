@@ -30,6 +30,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/detection"
 	"github.com/IloveSinigang666/zerqon/internal/engine"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/hammer"
 	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 	"github.com/IloveSinigang666/zerqon/internal/notify"
@@ -536,14 +537,26 @@ func (s *Server) authTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, client.Authenticate(ctx))
 }
 
-// downloadReport serves a rendered scan report (md|html|json|sarif) as a
-// downloadable file - the console's export buttons.
+// reportData assembles the full report view for one scan: the classic
+// findings table PLUS the v2 campaign's evidence-store findings (a v2 run
+// records there, not in the table - the merged view is what "what we
+// found" means). Nil-safe on the v2 deps and the evidence store.
+func (s *Server) reportData(scanID string) (*report.Data, error) {
+	var ev evidence.Store
+	if deps := s.v2(); deps != nil {
+		ev = deps.Evidence
+	}
+	return report.BuildWithEvidence(s.Store, ev, scanID)
+}
+
+// downloadReport serves a rendered scan report (md|html|json|sarif|docx)
+// as a downloadable file - the console's export buttons.
 func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
 	format := r.URL.Query().Get("format")
 	if format == "" {
 		format = "md"
 	}
-	data, err := report.Build(s.Store, r.PathValue("id"))
+	data, err := s.reportData(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return

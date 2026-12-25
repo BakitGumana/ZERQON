@@ -518,7 +518,7 @@ func (s *Server) rerunWorkspace(w http.ResponseWriter, r *http.Request) {
 // bountyExport renders the impact-first submission template as markdown.
 func (s *Server) bountyExport(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	d, err := report.Build(s.Store, id)
+	d, err := s.reportData(id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
@@ -550,7 +550,7 @@ func (s *Server) workspaceBounty(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		seen[sc.Target] = true
-		d, err := report.Build(s.Store, sc.ID)
+		d, err := s.reportData(sc.ID)
 		if err != nil {
 			continue // a corrupt scan must not sink the whole submission
 		}

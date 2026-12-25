@@ -108,6 +108,18 @@ func TestFillCallShapedTool(t *testing.T) {
 	if !call4.InProcess {
 		t.Fatal("http lost its in-process routing")
 	}
+
+	// A hallucinated tool (the model invented "answer" to emit its report)
+	// dies HERE with the teaching message - never in the sandbox with the
+	// misleading "no command shape" error that dead-ends the turn.
+	call5 := &policy.Call{Tool: "answer", Args: json.RawMessage(`{"body":"the report"}`)}
+	err5 := ca.fillCall(call5, call5.Args)
+	if err5 == nil {
+		t.Fatal("hallucinated tool accepted")
+	}
+	if !strings.Contains(err5.Error(), "no tool named") || !strings.Contains(err5.Error(), "reply text") {
+		t.Fatalf("error must teach the model what to do instead: %v", err5)
+	}
 }
 
 // The full loop: raw scanner lines go in, the model sees the parsed JSON
