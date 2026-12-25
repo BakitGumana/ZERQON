@@ -146,6 +146,213 @@ func (DNSLookup) ParseOutput(out []byte) ([]byte, error) {
 	return b, nil
 }
 
+// ---- dns_enum (dnsx) ------------------------------------------------------------
+
+// dnsxQTypes maps the tool's record names onto dnsx's single-letter query
+// flags. "recon" is dnsx's query-everything mode.
+var dnsxQTypes = map[string]string{
+	"A": "-a", "AAAA": "-aaaa", "CNAME": "-cname", "MX": "-mx",
+	"NS": "-ns", "TXT": "-txt", "SRV": "-srv", "SOA": "-soa",
+	"CAA": "-caa", "PTR": "-ptr", "recon": "-recon",
+}
+
+type DNSEnum struct{}
+
+func (DNSEnum) Name() string { return "dns_enum" }
+func (DNSEnum) Risk() Risk   { return RiskNetwork }
+func (DNSEnum) Summary() string {
+	return "DNS records / PTR sweep / subdomain brute via dnsx: {\"domain\":\"example.com\",\"record\":\"A\",\"cidr\":\"10.0.0.0/24\",\"wordlist\":\"/task/subs.txt\"} -> {host,records}[] (one mode per call: wordlist brute > cidr PTR sweep > record lookup)"
+}
+func (DNSEnum) Describe() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"domain":{"type":"string","description":"apex domain or hostname, no scheme"},"record":{"type":"string","enum":["A","AAAA","CNAME","MX","NS","TXT","SRV","SOA","CAA","PTR","recon"],"description":"record type (default A; recon = every record)"},"cidr":{"type":"string","description":"PTR sweep a network range instead of querying a name"},"wordlist":{"type":"string","description":"file in /task: brute-force subdomains of domain"}},"required":["domain"]}`)
+}
+func (DNSEnum) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	return nil, errSandboxOnly("dns_enum")
+}
+func (t DNSEnum) BuildCommand(args json.RawMessage) ([]string, error) {
+	var a struct {
+		Domain   string `json:"domain"`
+		Record   string `json:"record"`
+		CIDR     string `json:"cidr"`
+		Wordlist string `json:"wordlist"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, fmt.Errorf("args: %w", err)
+	}
+	a.Domain = strings.TrimSuffix(strings.TrimSpace(a.Domain), ".")
+	if a.Domain == "" {
+		return nil, fmt.Errorf("domain is required")
+	}
+	if err := ValidateArg("domain", a.Domain); err != nil {
+		return nil, err
+	}
+	record := strings.ToUpper(strings.TrimSpace(a.Record))
+	if record == "" || record == "RECON" {
+		if strings.TrimSpace(a.Record) == "recon" {
+			record = "recon"
+		} else {
+			record = "A"
+		}
+	}
+	flag, ok := dnsxQTypes[record]
+	if !ok {
+		return nil, fmt.Errorf("record %q is not in the allowlist", a.Record)
+	}
+	// One mode per call, precedence: brute > PTR sweep > record lookup.
+	switch {
+	case strings.TrimSpace(a.Wordlist) != "":
+		if err := validateTaskPath(a.Wordlist); err != nil {
+			return nil, err
+		}
+		return []string{"dnsx", "-silent", "-json", "-resp", "-omit-raw",
+			"-d", a.Domain, "-w", strings.TrimSpace(a.Wordlist), flag}, nil
+	case strings.TrimSpace(a.CIDR) != "":
+		if err := ValidateArg("cidr", a.CIDR); err != nil {
+			return nil, err
+		}
+		// A PTR sweep feeds the CIDR on stdin; a wrong record type would
+		// silently query A records for an IP, so force PTR here.
+		return []string{"sh", "-c", fmt.Sprintf("printf '%%s\\n' %s | dnsx -silent -json -resp -omit-raw -ptr",
+			shQuote(strings.TrimSpace(a.CIDR)))}, nil
+	default:
+		return []string{"sh", "-c", fmt.Sprintf("printf '%%s\\n' %s | dnsx -silent -json -resp -omit-raw %s",
+			shQuote(a.Domain), flag)}, nil
+	}
+}
+func (DNSEnum) ParseOutput(out []byte) ([]byte, error) {
+	return ClipShaped(CapJSONL(out, ShapedMaxLines)), nil
+}
+
+// ---- naabu_sweep -----------------------------------------------------------------
+
+type NaabuSweep struct{}
+
+func (NaabuSweep) Name() string { return "naabu_sweep" }
+func (NaabuSweep) Risk() Risk   { return RiskNetwork }
+func (NaabuSweep) Summary() string {
+	return "fast TCP-connect port sweep across many hosts (naabu): {\"hosts\":[\"10.0.0.0/24\"],\"profile\":\"fast|top1000|full\"} -> {host,ip,port}[] (connect scans only, cap 50 targets)"
+}
+func (NaabuSweep) Describe() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"hosts":{"type":"array","items":{"type":"string"},"maxItems":50,"description":"hosts, IPs or CIDR ranges"},"profile":{"type":"string","enum":["fast","top1000","full"],"description":"fast = top 100 (default); top1000; full = all 65535 (slow)"}},"required":["hosts"]}`)
+}
+func (NaabuSweep) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	return nil, errSandboxOnly("naabu_sweep")
+}
+func (t NaabuSweep) BuildCommand(args json.RawMessage) ([]string, error) {
+	var a struct {
+		Hosts   []string `json:"hosts"`
+		Profile string   `json:"profile"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil || len(a.Hosts) == 0 {
+		return nil, fmt.Errorf("hosts is required (at least one)")
+	}
+	if len(a.Hosts) > 50 {
+		return nil, fmt.Errorf("hosts exceeds the 50-target cap")
+	}
+	var clean []string
+	for _, h := range a.Hosts {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			continue
+		}
+		if err := ValidateArg("hosts", h); err != nil {
+			return nil, err
+		}
+		clean = append(clean, h)
+	}
+	if len(clean) == 0 {
+		return nil, fmt.Errorf("no valid hosts")
+	}
+	// Connect scans only (-s c): the worker has no raw-socket caps, and
+	// naabu's default scan type IS connect - pinned here so a future flag
+	// flip upstream cannot turn this into a failing SYN scan.
+	argv := []string{"naabu", "-silent", "-json", "-scan-type", "c"}
+	switch a.Profile {
+	case "top1000":
+		argv = append(argv, "-top-ports", "1000")
+	case "full":
+		argv = append(argv, "-p", "-")
+	default: // fast
+		argv = append(argv, "-top-ports", "100")
+	}
+	script := "printf '%s\\n' " + strings.Join(clean, " ") + " | " + strings.Join(argv, " ")
+	return []string{"sh", "-c", script}, nil
+}
+func (NaabuSweep) ParseOutput(out []byte) ([]byte, error) {
+	return ClipShaped(CapJSONL(out, ShapedMaxLines)), nil
+}
+
+// ---- nse_scan (nmap NSE, XML parsed) ----------------------------------------------
+
+// validateNSEList accepts a comma-separated nmap script/category list:
+// nmap script IDs are [a-zA-Z0-9_.-]; anything else is rejected before
+// argv. Categories ("safe", "discovery", "vuln") pass the same check.
+func validateNSEList(scripts string) error {
+	if len(scripts) > 200 {
+		return fmt.Errorf("scripts: list too long (200-char cap)")
+	}
+	for _, s := range strings.Split(scripts, ",") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		for _, r := range s {
+			ok := r == '_' || r == '.' || r == '-' ||
+				(r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+			if !ok {
+				return fmt.Errorf("scripts: %q is not a valid nmap script id", s)
+			}
+		}
+	}
+	return nil
+}
+
+type NSEScan struct{}
+
+func (NSEScan) Name() string { return "nse_scan" }
+func (NSEScan) Risk() Risk   { return RiskNetwork }
+func (NSEScan) Summary() string {
+	return "nmap NSE script scan: {\"host\":\"10.0.0.5\",\"scripts\":\"http-enum,ssl-cert\",\"ports\":\"80,443\"} -> {host,ports:[{port,service,product}]} (service + script output parsed from XML)"
+}
+func (NSEScan) Describe() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"host":{"type":"string"},"scripts":{"type":"string","description":"comma-separated nmap script ids or categories, e.g. http-enum,ssl-cert,safe (200-char cap)"},"ports":{"type":"string","description":"nmap port list overrides the default top-1000"}},"required":["host","scripts"]}`)
+}
+func (NSEScan) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	return nil, errSandboxOnly("nse_scan")
+}
+func (t NSEScan) BuildCommand(args json.RawMessage) ([]string, error) {
+	var a struct {
+		Host    string `json:"host"`
+		Scripts string `json:"scripts"`
+		Ports   string `json:"ports"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil || strings.TrimSpace(a.Host) == "" {
+		return nil, fmt.Errorf("host is required")
+	}
+	if strings.TrimSpace(a.Scripts) == "" {
+		return nil, fmt.Errorf("scripts is required")
+	}
+	if err := ValidateArg("host", a.Host); err != nil {
+		return nil, err
+	}
+	if err := validateNSEList(a.Scripts); err != nil {
+		return nil, err
+	}
+	argv := []string{"nmap", "-Pn", "-sV", "-T3", "--script", strings.Join(strings.FieldsFunc(a.Scripts, func(r rune) bool { return r == ',' || r == ' ' }), ",")}
+	if strings.TrimSpace(a.Ports) != "" {
+		if err := validatePortList(a.Ports); err != nil {
+			return nil, err
+		}
+		argv = append(argv, "-p", strings.TrimSpace(a.Ports))
+	} else {
+		argv = append(argv, "--top-ports", "1000")
+	}
+	return append(argv, "-oX", "-", strings.TrimSpace(a.Host)), nil
+}
+func (NSEScan) ParseOutput(out []byte) ([]byte, error) {
+	return (PortScan{}).ParseOutput(out)
+}
+
 // ---- port_scan (nmap, XML parsed) ---------------------------------------------
 
 type PortScan struct{}

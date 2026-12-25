@@ -59,7 +59,9 @@ func ChatKit() (*Registry, error) {
 		// tier 1 recon (shaped)
 		SubEnum{},
 		DNSLookup{},
+		DNSEnum{},
 		PortScan{},
+		NaabuSweep{},
 		HTTPProbe{},
 		WhatWebTool{},
 		KatanaCrawl{},

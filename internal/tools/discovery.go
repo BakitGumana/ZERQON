@@ -128,19 +128,42 @@ func (ParamProbe) Summary() string {
 	return "hidden HTTP parameter discovery (arjun): {\"url\":\"https://...\"} -> discovered parameters (feeds dir_fuzz and sqli)"
 }
 func (ParamProbe) Describe() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}`)
+	return json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"},"method":{"type":"string","enum":["GET","POST"],"description":"request method (default GET)"},"wordlist":{"type":"string","description":"custom parameter wordlist in /task"}},"required":["url"]}`)
 }
 func (ParamProbe) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
 	return nil, errSandboxOnly("param_probe")
 }
 func (t ParamProbe) BuildCommand(args json.RawMessage) ([]string, error) {
-	url, err := singleURL(args)
-	if err != nil {
+	var a struct {
+		URL      string `json:"url"`
+		Method   string `json:"method"`
+		Wordlist string `json:"wordlist"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil || strings.TrimSpace(a.URL) == "" {
+		return nil, fmt.Errorf("url is required")
+	}
+	if err := ValidateArg("url", a.URL); err != nil {
 		return nil, err
 	}
+	method := strings.ToUpper(strings.TrimSpace(a.Method))
+	if method == "" {
+		method = "GET"
+	}
+	if method != "GET" && method != "POST" {
+		return nil, fmt.Errorf("method must be GET or POST")
+	}
 	// arjun's JSON output is a file (-oJ); the wrapper captures it to tmpfs
-	// and cats it so the transcript gets JSON, not console art.
-	script := fmt.Sprintf("arjun -u %s --stable -oJ /tmp/arjun.json >/dev/null 2>&1; cat /tmp/arjun.json 2>/dev/null", url)
+	// and cats it so the transcript gets JSON, not console art. A custom
+	// wordlist must live in /task (validateTaskPath) - the operator's data,
+	// not an arbitrary container path.
+	argv := fmt.Sprintf("arjun -u %s -m %s --stable", shQuote(strings.TrimSpace(a.URL)), method)
+	if strings.TrimSpace(a.Wordlist) != "" {
+		if err := validateTaskPath(a.Wordlist); err != nil {
+			return nil, err
+		}
+		argv += fmt.Sprintf(" -w %s", shQuote(strings.TrimSpace(a.Wordlist)))
+	}
+	script := argv + " -oJ /tmp/arjun.json >/dev/null 2>&1; cat /tmp/arjun.json 2>/dev/null"
 	return []string{"sh", "-c", script}, nil
 }
 func (ParamProbe) ParseOutput(out []byte) ([]byte, error) {

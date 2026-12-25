@@ -77,6 +77,21 @@ func Offensive() (*Registry, error) {
 			return nil, err
 		}
 	}
+	// Shaped recon/discovery (same wrappers the chat tier uses): the raw
+	// passthroughs above cover the core catalog; these add the shaped
+	// contract for the binaries the passthrough list does not name, so the
+	// model's catalog reads the same across tiers (structured args in,
+	// bounded JSON out). Names never collide with the passthroughs above.
+	for _, t := range []Tool{
+		DNSEnum{}, NaabuSweep{}, NSEScan{},
+		DNSLookup{}, WhatWebTool{}, KatanaCrawl{}, WaybackTool{},
+		ParamProbe{}, XSSScan{}, JWTTool{}, NiktoTool{}, WPScanTool{},
+		SploitSearch{},
+	} {
+		if err := r.Register(t, false); err != nil { // command-shaped: always the sandbox
+			return nil, err
+		}
+	}
 	// In-process offensive tools: the browser (its own scheme check) and
 	// the proxy (task-scoped replays of captured exchanges).
 	if err := r.Register(&Browser{}, true); err != nil {

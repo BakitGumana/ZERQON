@@ -67,7 +67,7 @@ func TestSQLiBuild(t *testing.T) {
 
 func TestParamProbeAndLoudScanners(t *testing.T) {
 	argv := build(t, ParamProbe{}, `{"url":"https://t.example"}`)
-	if len(argv) != 3 || argv[0] != "sh" || !strings.Contains(argv[2], "arjun -u https://t.example --stable -oJ") {
+	if len(argv) != 3 || argv[0] != "sh" || !strings.Contains(argv[2], "arjun -u 'https://t.example' -m GET --stable -oJ") {
 		t.Fatalf("argv: %v", argv)
 	}
 	argv = build(t, NiktoTool{}, `{"url":"https://t.example"}`)
