@@ -54,8 +54,8 @@ func (b *Browser) Describe() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "action":   {"type": "string", "enum": ["navigate","content","eval","click","fill","screenshot"]},
-    "url":      {"type": "string", "description": "navigate/screenshot: the URL to open"},
+    "action":   {"type": "string", "enum": ["navigate","content","eval","click","fill","screenshot","storage","meta"]},
+    "url":      {"type": "string", "description": "navigate/screenshot/storage: the URL to open (storage dumps the origin it belongs to)"},
     "selector": {"type": "string", "description": "click/fill: CSS selector"},
     "text":     {"type": "string", "description": "fill: the text to type"},
     "js":       {"type": "string", "description": "eval: JavaScript expression"}
@@ -202,9 +202,128 @@ func (b *Browser) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Resu
 			return nil, fmt.Errorf("browser: write screenshot: %w", err)
 		}
 		return &Result{Summary: fmt.Sprintf("screenshot %s -> %s", a.URL, name), Output: []byte(path)}, nil
+	case "storage":
+		// Storage is origin-scoped: a URL is required so the dump has an
+		// honest origin, and the tab navigates there first.
+		if a.URL == "" {
+			return nil, fmt.Errorf("browser: storage needs url (the origin to dump)")
+		}
+		if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Navigate(a.URL)); err != nil {
+			return nil, fmt.Errorf("browser: navigate: %w", err)
+		}
+		out, err := browserStorageDump(tabCtx)
+		if err != nil {
+			return nil, err
+		}
+		return &Result{Summary: fmt.Sprintf("storage dump of %s", uHost(a.URL)), Output: out}, nil
+	case "meta":
+		// Where did we actually end up? Reports the POST-redirect truth:
+		// final URL, title, readyState - what a naked navigate's title
+		// alone cannot tell the model.
+		if a.URL != "" {
+			if _, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Navigate(a.URL)); err != nil {
+				return nil, fmt.Errorf("browser: navigate: %w", err)
+			}
+		}
+		href, err := chromedp.Run[string](tabCtx, chromedp.Evaluate[string]("location.href"))
+		if err != nil {
+			return nil, fmt.Errorf("browser: meta: %w", err)
+		}
+		title, _ := chromedp.Run[string](tabCtx, chromedp.Title())
+		ready, _ := chromedp.Run[string](tabCtx, chromedp.Evaluate[string]("document.readyState"))
+		body, _ := json.Marshal(map[string]string{"url": href, "title": title, "ready_state": ready})
+		return &Result{Summary: fmt.Sprintf("meta: %s (title %q, %s)", href, title, ready), Output: body}, nil
 	default:
 		return nil, fmt.Errorf("browser: unknown action %q", a.Action)
 	}
+}
+
+// browserStorageDump marshals the tab's current origin: cookies (with
+// values - the operator's authorized run; the http tool already sends
+// them), localStorage and sessionStorage, each bounded.
+func browserStorageDump(tabCtx context.Context) ([]byte, error) {
+	cookies, err := browserCookies(tabCtx)
+	if err != nil {
+		return nil, fmt.Errorf("browser: storage cookies: %w", err)
+	}
+	type cookieView struct {
+		Name     string `json:"name"`
+		Value    string `json:"value"`
+		Domain   string `json:"domain"`
+		Path     string `json:"path"`
+		HTTPOnly bool   `json:"http_only"`
+		Secure   bool   `json:"secure"`
+	}
+	views := make([]cookieView, 0, len(cookies))
+	for i, c := range cookies {
+		if i >= 100 {
+			break
+		}
+		views = append(views, cookieView{Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path, HTTPOnly: c.HTTPOnly, Secure: c.Secure})
+	}
+	const storeJS = `(function(s){var o={};for(var i=0;i<s.length;i++){var k=s.key(i);o[k]=s.getItem(k);}return JSON.stringify(o);})`
+	local, lerr := chromedp.Run[string](tabCtx, chromedp.Evaluate[string](storeJS+"(localStorage)"))
+	if lerr != nil {
+		return nil, fmt.Errorf("browser: storage local: %w", lerr)
+	}
+	session, serr := chromedp.Run[string](tabCtx, chromedp.Evaluate[string](storeJS+"(sessionStorage)"))
+	if serr != nil {
+		return nil, fmt.Errorf("browser: storage session: %w", serr)
+	}
+	out, err := json.Marshal(map[string]json.RawMessage{
+		"cookies":         mustMarshalJSON(views),
+		"local_storage":   rawJSONOrEmpty(local),
+		"session_storage": rawJSONOrEmpty(session),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > 256*1024 {
+		out = append(out[:256*1024], []byte("\n…(truncated at 256 KiB)")...)
+	}
+	return out, nil
+}
+
+// browserCookies fetches every cookie visible to the tab's current origin.
+func browserCookies(tabCtx context.Context) ([]*network.Cookie, error) {
+	var out []*network.Cookie
+	_, err := chromedp.Run[chromedp.Void](tabCtx, chromedp.Func(func(c context.Context, tt *chromedp.Target) error {
+		res, err := cdp.Call(c, tt, network.GetCookies, network.GetCookiesParams{})
+		if err != nil {
+			return err
+		}
+		out = res.Cookies
+		return nil
+	}))
+	return out, err
+}
+
+// mustMarshalJSON marshals v or yields the JSON null literal - the dump
+// never fails on an unmarshalable cookie field.
+func mustMarshalJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage("null")
+	}
+	return b
+}
+
+// rawJSONOrEmpty parses a JS JSON.stringify result; a non-JSON answer
+// becomes the honest string form instead of a broken document.
+func rawJSONOrEmpty(s string) json.RawMessage {
+	if s == "" || !json.Valid([]byte(s)) {
+		b, _ := json.Marshal(s)
+		return b
+	}
+	return json.RawMessage(s)
+}
+
+// uHost returns the host of a URL for summaries.
+func uHost(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Host
+	}
+	return raw
 }
 
 // runShared executes the action on the console's shared tab (governance C).
@@ -331,6 +450,43 @@ func (b *Browser) runShared(ctx context.Context, env *Env, a browserArgs) (*Resu
 			return nil, fmt.Errorf("browser: write screenshot: %w", err)
 		}
 		return &Result{Summary: fmt.Sprintf("screenshot -> %s", name), Output: []byte(path)}, nil
+	case "storage":
+		if a.URL == "" {
+			return nil, fmt.Errorf("browser: storage needs url (the origin to dump)")
+		}
+		if _, _, _, rerr := sb.RenderPage(ctx, a.URL); rerr != nil {
+			return fail(rerr, "browser: navigate: %w")
+		}
+		var out []byte
+		err := sb.WithTab(ctx, func(tabCtx context.Context) error {
+			dump, derr := browserStorageDump(tabCtx)
+			out = dump
+			return derr
+		})
+		if err != nil {
+			return fail(err, "browser: storage: %w")
+		}
+		return &Result{Summary: fmt.Sprintf("storage dump of %s", uHost(a.URL)), Output: out}, nil
+	case "meta":
+		if a.URL != "" {
+			if _, _, _, rerr := sb.RenderPage(ctx, a.URL); rerr != nil {
+				return fail(rerr, "browser: navigate: %w")
+			}
+		}
+		href, err := sharedTabRun(sb, ctx, chromedp.Evaluate[string]("location.href"))
+		if err != nil {
+			return fail(err, "browser: meta: %w")
+		}
+		title, terr := sharedTabRun(sb, ctx, chromedp.Title())
+		if terr != nil {
+			return fail(terr, "browser: meta: %w")
+		}
+		ready, rerr := sharedTabRun(sb, ctx, chromedp.Evaluate[string]("document.readyState"))
+		if rerr != nil {
+			return fail(rerr, "browser: meta: %w")
+		}
+		body, _ := json.Marshal(map[string]string{"url": href, "title": title, "ready_state": ready})
+		return &Result{Summary: fmt.Sprintf("meta: %s (title %q, %s)", href, title, ready), Output: body}, nil
 	default:
 		return nil, fmt.Errorf("browser: unknown action %q", a.Action)
 	}

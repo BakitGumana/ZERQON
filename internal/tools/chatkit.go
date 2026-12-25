@@ -37,6 +37,7 @@ var heavyTools = []Tool{
 	WinRMShell{},
 	HydraSpray{},
 	HashLookup{},
+	CrackHash{},
 	MitmFlow{},
 	PivotTool{},
 	ResponderTool{},

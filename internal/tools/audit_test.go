@@ -141,3 +141,43 @@ func TestADBloodHoundBuild(t *testing.T) {
 		t.Fatal("ad_bloodhound must be RiskWrite (mass AD reads)")
 	}
 }
+
+func TestCrackHashBuild(t *testing.T) {
+	argv := build(t, CrackHash{}, `{"hashes":["$6$abc...","$2y$10$..."],"wordlist":"/task/words.txt","format":"Raw-SHA256","rules":true}`)
+	joined := strings.Join(argv, " ")
+	// Wordlist (task-path validated), format, rules, then the show pass.
+	for _, want := range []string{
+		"john --wordlist='/task/words.txt'", "--format='Raw-SHA256'", "--rules",
+		"john --show /tmp/h.txt",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("argv missing %q: %s", want, joined)
+		}
+	}
+	// Defaults: no format, no rules.
+	argv = build(t, CrackHash{}, `{"hashes":["$6$a"],"wordlist":"/task/w.txt"}`)
+	joined = strings.Join(argv, " ")
+	if strings.Contains(joined, "--format") || strings.Contains(joined, "--rules") {
+		t.Fatalf("optional flags leaked into defaults: %s", joined)
+	}
+	// Guards.
+	if _, err := (CrackHash{}).BuildCommand([]byte(`{"hashes":["$6$a"],"wordlist":"/etc/passwd"}`)); err == nil {
+		t.Fatal("non-task wordlist accepted")
+	}
+	// validateHash rejects control characters (printable-ASCII rule); `$`
+	// and `;` inside a hash are fine by design - the value travels sh-quoted.
+	if _, err := (CrackHash{}).BuildCommand([]byte(`{"hashes":["$6$a\n;rm"],"wordlist":"/task/w.txt"}`)); err == nil {
+		t.Fatal("control character in hash accepted")
+	}
+	many := make([]string, 21)
+	raw, _ := json.Marshal(map[string]any{"hashes": many, "wordlist": "/task/w.txt"})
+	if _, err := (CrackHash{}).BuildCommand(raw); err == nil {
+		t.Fatal("21-hash batch accepted")
+	}
+	if _, err := (CrackHash{}).BuildCommand([]byte(`{"hashes":["$6$a"]}`)); err == nil {
+		t.Fatal("missing wordlist accepted (cracking without a wordlist is not this tool)")
+	}
+	if (CrackHash{}).Risk() != RiskRead {
+		t.Fatal("crack_hash is offline compute - RiskRead")
+	}
+}

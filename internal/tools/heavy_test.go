@@ -35,6 +35,8 @@ func sampleArgsFor(name string) []byte {
 		return []byte(`{"target":"h","service":"ssh","username":"u","pass_file":"/task/p.txt"}`)
 	case "hash_lookup":
 		return []byte(`{"hashes":["$6$a"]}`)
+	case "crack_hash":
+		return []byte(`{"hashes":["$6$a"],"wordlist":"/task/w.txt"}`)
 	case "mitm_flow":
 		return []byte(`{"flows_file":"/task/c.flows"}`)
 	case "pivot":

@@ -445,6 +445,62 @@ func (HashLookup) ParseOutput(out []byte) ([]byte, error) {
 	return ClipShaped(out), nil
 }
 
+// ---- crack_hash (john, CPU-only) ---------------------------------------------------------------
+
+type CrackHash struct{}
+
+func (CrackHash) Name() string { return "crack_hash" }
+func (CrackHash) Risk() Risk   { return RiskRead }
+func (CrackHash) Summary() string {
+	return "offline hash cracking (john + wordlist in /task): {\"hashes\":[\"...\"],\"wordlist\":\"/task/words.txt\",\"format\":\"Raw-SHA256\",\"rules\":true} -> cracked plaintexts; CPU-only and slow by design (the heavy image has no GPU passthrough; hash_lookup is the safe show-only path)"
+}
+func (CrackHash) Describe() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"hashes":{"type":"array","items":{"type":"string"},"maxItems":20},"wordlist":{"type":"string","description":"wordlist file in /task (required)"},"format":{"type":"string","description":"john format name, e.g. Raw-SHA256, bcrypt"},"rules":{"type":"boolean","description":"apply john's mangling rules (slower)"}},"required":["hashes","wordlist"]}`)
+}
+func (CrackHash) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	return nil, errSandboxOnly("crack_hash")
+}
+func (t CrackHash) BuildCommand(args json.RawMessage) ([]string, error) {
+	var a struct {
+		Hashes   []string `json:"hashes"`
+		Wordlist string   `json:"wordlist"`
+		Format   string   `json:"format"`
+		Rules    bool     `json:"rules"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil || len(a.Hashes) == 0 {
+		return nil, fmt.Errorf("hashes is required (at least one)")
+	}
+	if len(a.Hashes) > 20 {
+		return nil, fmt.Errorf("hashes exceeds the 20-hash cap")
+	}
+	if err := validateTaskPath(a.Wordlist); err != nil {
+		return nil, err
+	}
+	var clean []string
+	for _, h := range a.Hashes {
+		if err := validateHash(h); err != nil {
+			return nil, err
+		}
+		clean = append(clean, strings.TrimSpace(h))
+	}
+	argv := fmt.Sprintf("printf '%%s\\n' %s > /tmp/h.txt && john --wordlist=%s",
+		strings.Join(mapShQuote(clean), " "), shQuote(strings.TrimSpace(a.Wordlist)))
+	if f := strings.TrimSpace(a.Format); f != "" {
+		if err := ValidateArg("format", f); err != nil {
+			return nil, err
+		}
+		argv += fmt.Sprintf(" --format=%s", shQuote(f))
+	}
+	if a.Rules {
+		argv += " --rules"
+	}
+	script := argv + " /tmp/h.txt 2>/dev/null; john --show /tmp/h.txt 2>/dev/null; true"
+	return []string{"sh", "-c", script}, nil
+}
+func (CrackHash) ParseOutput(out []byte) ([]byte, error) {
+	return ClipShaped(out), nil
+}
+
 func mapShQuote(items []string) []string {
 	out := make([]string, 0, len(items))
 	for _, i := range items {

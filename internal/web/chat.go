@@ -11,12 +11,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 
 	"github.com/IloveSinigang666/zerqon/internal/agent"
@@ -341,6 +345,13 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		if err := reg.Register(&findingsTool{st: s.Store, workspaceID: session.WorkspaceID}, true); err != nil {
 			return "", fmt.Errorf("findings tool: %w", err)
 		}
+		// draft_finding (RiskWrite, so the asklist's write posture applies):
+		// the chat model can PROPOSE a finding into the store - verdict
+		// "suspected", module "chat" - never verified; only evidence-bound
+		// scan output earns a verdict.
+		if err := reg.Register(&draftFindingTool{st: s.Store, workspaceID: session.WorkspaceID}, true); err != nil {
+			return "", fmt.Errorf("draft_finding tool: %w", err)
+		}
 	}
 
 	// interception rules: loaded fresh per turn so the Rules screen applies
@@ -633,4 +644,115 @@ func (f *findingsTool) Run(ctx context.Context, env *tools.Env, args json.RawMes
 	}
 	body, _ := json.Marshal(map[string]any{"scan_id": scanID, "target": target, "count": len(out), "findings": out})
 	return &tools.Result{Summary: fmt.Sprintf("%d findings for %s", len(out), target), Output: body}, nil
+}
+
+// draftFindingTool is the chat model's WRITE path into scan history: it
+// PROPOSES a finding (verdict "suspected", module "chat") against a scan
+// the operator can then verify or discard. RiskWrite - the asklist gates
+// the call like every other state-changing tool, so a draft never lands
+// silently. It can never set a verified verdict and never carries bound
+// traffic proof: those belong to the evidence pipeline.
+type draftFindingTool struct {
+	st          *storage.Store
+	workspaceID string
+}
+
+func (d *draftFindingTool) Name() string     { return "draft_finding" }
+func (d *draftFindingTool) Risk() tools.Risk { return tools.RiskWrite }
+
+func (d *draftFindingTool) Summary() string {
+	return "draft a candidate finding into the store (verdict suspected, source chat): the operator reviews it - never a verified verdict"
+}
+
+func (d *draftFindingTool) Describe() json.RawMessage {
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "scan_id":     {"type": "string", "description": "scan the draft belongs to; omit for the newest scan in the session's workspace"},
+    "title":       {"type": "string"},
+    "severity":    {"type": "string", "enum": ["info","low","medium","high","critical"]},
+    "asset":       {"type": "string", "description": "the URL or host the draft is about"},
+    "description": {"type": "string", "description": "what you observed and why it may be a finding"}
+  },
+  "required": ["title", "severity", "description"]
+}`)
+}
+
+func (d *draftFindingTool) Run(ctx context.Context, env *tools.Env, args json.RawMessage) (*tools.Result, error) {
+	var a struct {
+		ScanID      string `json:"scan_id"`
+		Title       string `json:"title"`
+		Severity    string `json:"severity"`
+		Asset       string `json:"asset"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, fmt.Errorf("draft_finding: args: %w", err)
+	}
+	if strings.TrimSpace(a.Title) == "" || strings.TrimSpace(a.Description) == "" {
+		return nil, fmt.Errorf("draft_finding: title and description are required")
+	}
+	severity := core.Severity(strings.ToLower(strings.TrimSpace(a.Severity)))
+	switch severity {
+	case core.SevInfo, core.SevLow, core.SevMedium, core.SevHigh, core.SevCritical:
+	default:
+		return nil, fmt.Errorf("draft_finding: severity must be one of info|low|medium|high|critical")
+	}
+	scanID := a.ScanID
+	target := ""
+	if scanID == "" {
+		latest, err := d.st.LatestWorkspaceScan(d.workspaceID)
+		if err != nil || latest == nil {
+			scans, serr := d.st.ListScans(1)
+			if serr != nil || len(scans) == 0 {
+				return &tools.Result{Summary: "no scan to attach the draft to",
+					Output: []byte("no scans recorded - a draft needs a scan to belong to; run a scan first")}, nil
+			}
+			latest = &scans[0]
+		}
+		scanID = latest.ID
+		target = latest.Target
+	} else if row, err := d.st.GetScan(scanID); err != nil || row == nil {
+		return &tools.Result{Summary: "unknown scan " + scanID,
+			Output: []byte("scan " + scanID + " does not exist - call the findings tool to list scans")}, nil
+	} else {
+		target = row.Target
+	}
+	// Dedup key: the same draft twice (a model retry, a second session)
+	// collapses instead of spamming the operator's triage queue.
+	fp := chatDraftFingerprint(a.Title, a.Asset)
+	existing, err := d.st.ListFindings(scanID)
+	if err == nil {
+		for _, f := range existing {
+			if f.Fingerprint == fp {
+				return &tools.Result{Summary: "duplicate draft",
+					Output: []byte("an identical draft already exists for this scan (id " + f.ID + ") - do not repeat it")}, nil
+			}
+		}
+	}
+	f := &core.Finding{
+		ID:          uuid.NewString(),
+		ScanID:      scanID,
+		Title:       strings.TrimSpace(a.Title),
+		Severity:    severity,
+		Verdict:     core.VerdictSuspected,
+		Confidence:  0.4, // an unverified AI proposal, stated numerically
+		Asset:       strings.TrimSpace(a.Asset),
+		Module:      "chat",
+		Description: strings.TrimSpace(a.Description),
+		Fingerprint: fp,
+	}
+	if err := d.st.AddFinding(f); err != nil {
+		return nil, fmt.Errorf("draft_finding: %w", err)
+	}
+	body, _ := json.Marshal(map[string]any{"id": f.ID, "scan_id": scanID, "target": target, "verdict": string(f.Verdict)})
+	return &tools.Result{Summary: fmt.Sprintf("drafted %q [%s] against %s (suspected - operator review required)", f.Title, severity, target), Output: body}, nil
+}
+
+// chatDraftFingerprint is the draft's dedup key (same scheme as the
+// agent findings: fnv64 over a fixed domain prefix).
+func chatDraftFingerprint(title, asset string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("chat-draft|" + title + "|" + asset))
+	return fmt.Sprintf("chat-%016x", h.Sum64())
 }
