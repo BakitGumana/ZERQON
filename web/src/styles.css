@@ -437,6 +437,11 @@ body::before {
   position: relative; /* the floating expand button anchors here */
   min-height: 0;
 }
+.chat-layout > * {
+  min-width: 0; /* grid items can shrink below content size so the
+                   conversation column never cramps model answers into a
+                   sliver (e.g. "Status" wrapping one letter per line) */
+}
 .chat-layout.rail-collapsed { grid-template-columns: minmax(0, 1fr); }
 .chat-layout.rail-collapsed .chat-sessions { display: none; }
 .chat-rail-expand {
@@ -474,6 +479,8 @@ body::before {
 .chat-bubble.assistant {
   align-self: flex-start; background: var(--glass-soft); color: var(--text);
   border-bottom-left-radius: 4px; white-space: normal;
+  overflow-wrap: anywhere; /* long tokens/URLs never force the bubble wider
+                              than its column */
 }
 .chat-md p { margin: 0 0 14px; }
 .chat-md > :last-child { margin-bottom: 0; }
