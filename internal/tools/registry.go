@@ -174,12 +174,16 @@ func (r *Registry) Capabilities() []Capability {
 }
 
 // Standard assembles the shipped tool set: the in-process tools (http,
-// webfetch, files, ask_operator) plus sandboxed bash. The engine's runner
-// and the console's agent registry both build from here so the UI always
-// matches what a task can actually call.
+// webfetch, files, ask_operator, the intel tier) plus sandboxed bash. The
+// engine's runner and the console's agent registry both build from here so
+// the UI always matches what a task can actually call.
 func Standard() (*Registry, error) {
 	r := New()
-	for _, t := range []Tool{NewHTTP(), &WebFetch{}, &Files{}, &AskOperator{}, &WebSearch{}, &Bash{}} {
+	for _, t := range []Tool{NewHTTP(), &WebFetch{}, &Files{}, &AskOperator{}, &WebSearch{},
+		// Intel tier (phase C): same-origin aggregators + the OSINT pair.
+		// In-process like http - request execution, gated by the pipeline.
+		APISpec{}, JSHarvest{}, SecHeaders{}, CRTSh{}, CloudBuckets{},
+		&Bash{}} {
 		inProcess := true
 		if _, isBash := t.(*Bash); isBash {
 			inProcess = false // command-shaped: always the sandbox (invariant 8)
