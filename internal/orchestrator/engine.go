@@ -400,8 +400,6 @@ type Engine struct {
 	// planner's own plan), then close with THAT reason - not
 	// operator_stopped.
 	drainReason core.TerminalReason
-	// planTraces buffers planner decisions for the graph (see planTrace).
-	planTraces []core.Trace
 	// loopSkips is the operator's loop-pause memory: fingerprint -> the
 	// paused call. Every later pass on this task refuses those calls.
 	loopSkips map[string]*LoopPause
@@ -989,7 +987,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 		// todolist. A planner that wants to keep working adds the next goal
 		// before proving the last one.
 		if allGoalsProved(view) && view.Pending == 0 && view.Claimed == 0 {
-			e.planTrace("plan", map[string]any{"action": "finish", "reason": "todolist complete"})
+			e.planTrace(ctx, "plan", map[string]any{"action": "finish", "reason": "todolist complete"})
 			e.finish(core.ReasonGoalProved, core.TaskDone)
 			return
 		}
@@ -1001,7 +999,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 		// finish cannot queue past it. Progress of any kind resets the
 		// count, so this never stops a campaign that is still learning.
 		if e.goalAttemptsExhausted(view) {
-			e.planTrace("plan", map[string]any{
+			e.planTrace(ctx, "plan", map[string]any{
 				"action": "finish", "reason": "goal blocked",
 				"attempts": e.attempts, "limit": e.cfg.GoalAttempts,
 			})
@@ -1046,7 +1044,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 		if decision.Reason != "" {
 			decisionPayload["reason"] = string(decision.Reason)
 		}
-		e.planTrace("plan", decisionPayload)
+		e.planTrace(ctx, "plan", decisionPayload)
 
 		switch decision.Kind {
 		case DecisionAddGoal:
@@ -1089,7 +1087,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 				// goal id would sit unclaimable forever with no visible
 				// cause, so the candidate is rejected and traced instead.
 				if bad := badGoalRef(view.Goals, cand.GoalID, cand.Requires); bad != "" {
-					e.planTrace("plan", map[string]any{
+					e.planTrace(ctx, "plan", map[string]any{
 						"action": "reject_intent", "reason": "unknown goal",
 						"goal_id": bad, "objective": cand.Objective,
 					})
@@ -1362,8 +1360,7 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 			e.envStreak = 0
 			e.mu.Unlock()
 		}
-		e.flushLoopPause(ctx)  // the hold lands after the queue state, never before it
-		e.flushPlanTraces(ctx) // planner decisions ride worker completions
+		e.flushLoopPause(ctx) // the hold lands after the queue state, never before it
 		e.wakePlanner()
 	}
 }
@@ -1388,7 +1385,7 @@ func (e *Engine) handleEnvFailure(ctx context.Context, in *core.Intent, summary 
 
 	if streak >= e.cfg.EnvFailLimit {
 		log.Printf("orchestrator: environment-failure circuit breaker tripped (%d consecutive): %s", streak, truncateStr(summary, 200))
-		e.planTrace("plan", map[string]any{
+		e.planTrace(ctx, "plan", map[string]any{
 			"action": "finish", "reason": "environment failures", "streak": streak,
 		})
 		e.finish(core.ReasonEnvironment, core.TaskFailed)
@@ -1653,38 +1650,33 @@ func (e *Engine) reportFinding(ctx context.Context, in *core.Intent, owner strin
 
 func (e *Engine) appendTrace(ctx context.Context, in *core.Intent, step int, owner, kind, tool string, payload map[string]any) error {
 	raw, _ := json.Marshal(payload)
-	return e.deps.Graph.AddTrace(ctx, &core.Trace{
+	err := e.deps.Graph.AddTrace(ctx, &core.Trace{
 		TaskID: in.TaskID, IntentID: in.ID, Step: step,
 		Role: owner, Kind: kind, Tool: tool, Payload: raw,
 	})
+	if err != nil {
+		log.Printf("orchestrator: persist trace role=%s kind=%s task=%s intent=%s: %v",
+			owner, kind, in.TaskID, in.ID, err)
+	}
+	return err
 }
 
-// planTrace buffers one planner decision for the graph. BUFFERED, not
-// written inline: a planner-loop graph write fires the graph's wake
-// callback, which re-wakes the planner mid-decision-cycle - each decision
-// then re-Decides on an unchanged view, Noops, traces again… a self-wake
-// spiral that burns the stagnation budget in milliseconds (a 4B model's
-// noop ladder killed a 15-second recon ladder this exact way). The buffer
-// flushes on worker completions and at finish - the console sees every
-// decision, just one worker-event behind.
-func (e *Engine) planTrace(kind string, payload map[string]any) {
+// planTrace writes one planner decision immediately, stamped at decision
+// time. It is safe inline now that graph.Service.AddTrace never wakes the
+// planner: trace writes are observations, not plan inputs. Failures are
+// logged rather than dropped silently - the traces panel is the only window
+// into WHY the campaign did what it did (added an intent, noop'd, finished),
+// so a missing planner line must be diagnosable.
+func (e *Engine) planTrace(ctx context.Context, kind string, payload map[string]any) {
 	raw, _ := json.Marshal(payload)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.planTraces = append(e.planTraces, core.Trace{
-		TaskID: e.task.ID, Role: "planner", Kind: kind, Payload: raw,
-	})
-}
-
-// flushPlanTraces writes buffered planner decisions to the graph. Called
-// from the worker loop after completions and at finish.
-func (e *Engine) flushPlanTraces(ctx context.Context) {
-	e.mu.Lock()
-	buf := e.planTraces
-	e.planTraces = nil
-	e.mu.Unlock()
-	for i := range buf {
-		_ = e.deps.Graph.AddTrace(ctx, &buf[i])
+	taskID := ""
+	if e.task != nil {
+		taskID = e.task.ID
+	}
+	if err := e.deps.Graph.AddTrace(ctx, &core.Trace{
+		TaskID: taskID, Role: "planner", Kind: kind, Payload: raw,
+	}); err != nil {
+		log.Printf("orchestrator: persist planner trace kind=%s task=%s: %v", kind, taskID, err)
 	}
 }
 
@@ -1834,9 +1826,6 @@ func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
 		}
 		cancel := e.cancel
 		e.mu.Unlock()
-		// Flush buffered planner decisions: the final noops/finish are
-		// exactly what the operator needs to see in the traces panel.
-		e.flushPlanTraces(context.Background())
 		if taskID != "" {
 			_ = e.deps.Graph.SetStatus(context.Background(), taskID, status, reason)
 			// Terminal states are notification-worthy whatever the path:

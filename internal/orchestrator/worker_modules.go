@@ -18,7 +18,9 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 
@@ -27,6 +29,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/detection"
 	"github.com/IloveSinigang666/zerqon/internal/engine"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/httpclient"
 	"github.com/IloveSinigang666/zerqon/internal/remediation"
 	"github.com/IloveSinigang666/zerqon/internal/scraper"
@@ -57,6 +60,33 @@ type ModuleWorker struct {
 	// asset the ladder discovers is submitted for a fact-harvest that
 	// never blocks the intent.
 	Enrich interface{ Submit(host string) }
+	// Graph receives this worker's stage traces (browser warm-up, recon
+	// ladder, reconn chain, exposure bridge) scoped to the intent. Optional
+	// (nil = no tracing).
+	Graph *graph.Service
+}
+
+// trace writes one module-worker stage trace scoped to the claimed intent.
+// Failures are logged, never fatal: a trace write must not break a stage.
+func (w *ModuleWorker) trace(ctx context.Context, work *WorkContext, kind, tool string, payload map[string]any) {
+	if w == nil || w.Graph == nil || work == nil || work.Intent == nil {
+		return
+	}
+	taskID := work.Intent.TaskID
+	if taskID == "" && work.Task != nil {
+		taskID = work.Task.ID
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		raw = []byte(`{}`)
+	}
+	if err := w.Graph.AddTrace(ctx, &core.Trace{
+		TaskID: taskID, IntentID: work.Intent.ID, Step: work.Turn,
+		Role: "module", Kind: kind, Tool: tool, Payload: raw,
+	}); err != nil {
+		log.Printf("orchestrator: persist module trace kind=%s task=%s intent=%s: %v",
+			kind, taskID, work.Intent.ID, err)
+	}
 }
 
 // storeAssetSink persists module assets (the cli package's equivalent is
@@ -125,7 +155,19 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 	// serves its app to a real browser. One rendered load harvests the
 	// solved session, so the ladder (and the scrape below) see the app.
 	if w.Session.Empty() && w.Browser != nil {
-		if hdr := w.warmBrowserSession(ctx, target); hdr != "" {
+		hdr, berr := w.warmBrowserSession(ctx, target)
+		if berr != nil {
+			w.trace(ctx, work, "browser_session", "browser_fetch", map[string]any{
+				"ok": false, "error": berr.Error(),
+			})
+		} else {
+			// Never record the cookie itself: only whether a session was
+			// actually learned.
+			w.trace(ctx, work, "browser_session", "browser_fetch", map[string]any{
+				"ok": hdr != "", "cookie": hdr != "",
+			})
+		}
+		if hdr != "" {
 			settings.AuthCookie = hdr
 			w.Session = &tools.SessionCreds{CookieA: hdr}
 		}
@@ -133,6 +175,7 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 
 	httpClient, err := httpclient.New(&settings)
 	if err != nil {
+		w.trace(ctx, work, "ladder_error", "", map[string]any{"stage": "http_client", "error": err.Error()})
 		return Action{Kind: ActionFinish, Summary: "module worker: http client: " + err.Error()}, nil
 	}
 
@@ -153,11 +196,17 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 		Assets: &storeAssetSink{store: w.Store, scanID: scanID, intentID: work.Intent.ID, enrich: w.Enrich},
 	}
 	eng.ScanID = scanID
+	w.trace(ctx, work, "ladder_start", "", map[string]any{
+		"target": target, "mode": string(settings.Mode),
+	})
 
 	result, err := eng.Run(ctx, &settings)
 	if err != nil {
 		// The ladder failed (dead target, transport): complete the intent
 		// honestly so the campaign continues rather than dying.
+		w.trace(ctx, work, "ladder_error", "", map[string]any{
+			"stage": "run", "error": err.Error(),
+		})
 		_ = w.Store.FinishScan(scanID, "failed")
 		return Action{Kind: ActionFinish, Summary: "module ladder failed: " + err.Error()}, nil
 	}
@@ -165,18 +214,28 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 	if result.Requests == 0 {
 		summary = "modules ran with no requests recorded"
 	}
+	w.trace(ctx, work, "ladder_done", "", map[string]any{
+		"requests": result.Requests, "status": result.Status,
+	})
 	// Reconn chain: the deterministic scrapes that turn a login wall into
 	// evidence (app id → config oracle → entity walk → bounded dumps).
 	// Runs BEFORE FinishScan so the findings exist when the scan's
 	// finished_at is stamped (a report must not predate its own evidence).
-	if rs := w.runReconn(ctx, target, scanID); rs != "" {
-		summary += " · " + rs
+	if w.Scrape != nil {
+		rs := w.runReconn(ctx, target, scanID)
+		w.trace(ctx, work, "reconn_done", "scrape", map[string]any{"result": rs})
+		if rs != "" {
+			summary += " · " + rs
+		}
 	}
 	// Bridge the reconn chain's exposure findings into the engine's
 	// evidence sink, so the campaign's dashboard shows them (the relational
 	// copy stays for the v1 report/History view).
 	if n := w.bridgeExposureFindings(ctx, work.Intent, scanID); n > 0 {
 		summary += fmt.Sprintf(" · %d exposure finding(s) reported to evidence", n)
+		if w.Findings != nil {
+			w.trace(ctx, work, "exposure_bridge", "", map[string]any{"reported": n})
+		}
 	}
 	// The intent's result summary is the PLANNER'S only per-intent
 	// evidence: name what the ladder actually detected, not just a request
@@ -262,17 +321,21 @@ func (r browserRenderer) RenderPage(ctx context.Context, rawURL string) (int, st
 }
 
 // warmBrowserSession renders the target once and returns a Cookie header
-// scoped to its host. Empty when no browser is wired, the render failed, or
-// the browser set nothing - the ladder then runs anonymously as before.
-func (w *ModuleWorker) warmBrowserSession(ctx context.Context, target string) string {
+// scoped to its host. Empty without an error when no browser is wired or the
+// browser set nothing; an error means the render itself failed (the ladder
+// then runs anonymously as before).
+func (w *ModuleWorker) warmBrowserSession(ctx context.Context, target string) (string, error) {
 	if w.Browser == nil {
-		return ""
+		return "", nil
 	}
 	br, err := w.Browser.Fetch(ctx, target, nil)
-	if err != nil || br == nil {
-		return ""
+	if err != nil {
+		return "", err
 	}
-	return browserfetch.CookieHeader(br, target)
+	if br == nil {
+		return "", fmt.Errorf("browser returned no response")
+	}
+	return browserfetch.CookieHeader(br, target), nil
 }
 
 // runReconn executes one bounded scrape against the campaign target. Caps

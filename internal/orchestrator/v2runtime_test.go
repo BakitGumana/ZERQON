@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/remediation"
@@ -313,8 +314,11 @@ func TestModuleWorkerRunsReconnChain(t *testing.T) {
 	var called bool
 	var gotScan, gotTarget, gotWS, statusDuringReconn string
 	var gotOpts scraper.Options
+	gs := graph.New(graph.NewMemoryStore())
+	const intentID = "intent-reconn"
 	w := &ModuleWorker{
 		Store: st,
+		Graph: gs,
 		Scrape: func(ctx context.Context, s *storage.Store, tgt, ws, scanID string, opts scraper.Options, ss *scraper.ScrapeSettings) (scraper.Status, error) {
 			called = true
 			gotScan, gotTarget, gotWS, gotOpts = scanID, tgt, ws, opts
@@ -327,7 +331,7 @@ func TestModuleWorkerRunsReconnChain(t *testing.T) {
 	act, err := w.Act(context.Background(), &WorkContext{
 		Turn:   0,
 		Task:   &core.Task{ID: "scan-reconn", Target: target.URL},
-		Intent: &core.Intent{TaskID: "scan-reconn", Objective: IntentObjective(IntentKindRecon, "map")},
+		Intent: &core.Intent{ID: intentID, TaskID: "scan-reconn", Objective: IntentObjective(IntentKindRecon, "map")},
 	})
 	if err != nil {
 		t.Fatalf("act: %v", err)
@@ -358,6 +362,27 @@ func TestModuleWorkerRunsReconnChain(t *testing.T) {
 	for _, want := range []string{"reconn:", "rows=42", "api_paths=7"} {
 		if !strings.Contains(act.Summary, want) {
 			t.Fatalf("summary %q missing %q", act.Summary, want)
+		}
+	}
+	// The worker's stage traces are real, intent-scoped records of what it
+	// ran - not an empty or post-flush burst.
+	traces, err := gs.Traces(context.Background(), "scan-reconn", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, tr := range traces {
+		if tr.Role != "module" || tr.TaskID != "scan-reconn" || tr.IntentID != intentID {
+			t.Fatalf("module trace has wrong identity: %+v", tr)
+		}
+		if tr.CreatedAt.IsZero() {
+			t.Fatalf("module trace missing event time: %+v", tr)
+		}
+		seen[tr.Kind] = true
+	}
+	for _, want := range []string{"ladder_start", "ladder_done", "reconn_done"} {
+		if !seen[want] {
+			t.Fatalf("missing module stage trace %q among %+v", want, traces)
 		}
 	}
 }

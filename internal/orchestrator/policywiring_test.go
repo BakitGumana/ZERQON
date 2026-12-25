@@ -99,6 +99,9 @@ func TestGraphTraceSinkWritesPolicyDecisions(t *testing.T) {
 	if tr.IntentID != "intent-1" || tr.TaskID != "task-1" {
 		t.Fatalf("trace identity wrong: %+v", tr)
 	}
+	if tr.CreatedAt.IsZero() {
+		t.Fatalf("policy trace missing its event timestamp: %+v", tr)
+	}
 }
 
 func TestGraphTraceSinkNilGraphIsSafe(t *testing.T) {

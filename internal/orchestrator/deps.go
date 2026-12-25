@@ -199,6 +199,16 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	if campaignGraph == nil {
 		campaignGraph = graph.New(graph.NewMemoryStore())
 	}
+	// Pair the durable intent queue with the graph's database when the graph
+	// is PostgreSQL-backed. The old unconditional memory queue left
+	// engine.intents empty while traces carried random memory queue intent
+	// ids, so every worker/policy trace failed its FK and silently vanished;
+	// memory graphs keep the memory queue (no FK constraint, and unit tests
+	// drive graphs without a database).
+	var queue Queue = NewMemoryQueue()
+	if db := campaignGraph.PostgresDB(); db != nil {
+		queue = NewPostgresQueue(db)
+	}
 	// The worker's proof + trace tools (B1/B2) ride the same stores the
 	// console and the engine read.
 	env.Graph = campaignGraph
@@ -332,12 +342,13 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Skills:    skillNames,
 		MaxSteps:  rc.MaxSteps,
 		Findings:  rc.Findings,
+		Graph:     campaignGraph,
 	}
 	// Dispatch by intent kind (stage 2): recon intents run the passive v1
 	// module ladder; exploit/audit intents delegate to the exploiter pass.
 	// The engine round-robins workers WITHIN one intent, so a single
 	// dispatch worker is the honest selection point.
-	moduleWorker := &ModuleWorker{Store: rc.Store, Session: rc.Session, Scrape: scraper.RunOnce, Findings: rc.Findings}
+	moduleWorker := &ModuleWorker{Store: rc.Store, Session: rc.Session, Scrape: scraper.RunOnce, Findings: rc.Findings, Graph: campaignGraph}
 	// The browser fallback is best-effort: no installed Chrome/Edge means
 	// the campaign still runs HTTP-only and reports the wall honestly.
 	if bf, berr := browserfetch.New(); berr == nil {
@@ -398,7 +409,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 
 	eng, err := NewWithDeps(cfg, Deps{
 		Graph:    campaignGraph,
-		Queue:    NewMemoryQueue(),
+		Queue:    queue,
 		Planner:  planner,
 		Workers:  []Worker{worker},
 		Findings: rc.Findings,

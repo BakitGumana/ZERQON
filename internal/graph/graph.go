@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -83,11 +84,18 @@ type Store interface {
 	ListEvents(ctx context.Context, taskID string, limit int) ([]core.TaskEvent, error)
 }
 
-// Service is the write path for both graphs. Every successful write wakes
-// the planner (invariant 3). Reads are pass-through.
+// Service is the write path for both graphs. Every successful state write
+// wakes the planner (invariant 3); trace writes are observation records and
+// deliberately do NOT wake it (see AddTrace). Reads are pass-through.
 type Service struct {
 	store Store
 	wake  func(taskID string)
+	// traceMu guards lastTrace so AddTrace stamps strictly increasing
+	// microsecond timestamps in call order: trace order is the timeline the
+	// console renders, and equal timestamps let the random UUID tie-break
+	// scramble events.
+	traceMu   sync.Mutex
+	lastTrace time.Time
 }
 
 // New returns a graph service over store. Use SetWake to connect the
@@ -452,18 +460,44 @@ func (s *Service) Coverage(ctx context.Context, taskID string) ([]core.CoverageE
 
 // ---- traces + hypotheses -------------------------------------------------
 
+// AddTrace appends one worker/planner/policy transcript line. Traces are
+// observations, not plan inputs, so this write never wakes the planner: a
+// planner flushing its own decisions or a policy gate writing a tool trace
+// would otherwise re-wake the planner mid-decision (the self-wake spiral
+// that forced the old buffered plan-trace workaround).
+//
+// CreatedAt is stamped here when absent, and always normalized to a strictly
+// increasing microsecond timestamp in call order. PostgreSQL keeps trace
+// timestamps at microsecond precision, so enforcing uniqueness here makes
+// the memory and Postgres newest-first orderings agree even for rapid bursts.
 func (s *Service) AddTrace(ctx context.Context, trace *core.Trace) error {
 	if trace.ID == "" {
 		trace.ID = NewID()
 	}
-	if trace.CreatedAt.IsZero() {
-		trace.CreatedAt = time.Now().UTC()
-	}
+	s.stampTraceTime(trace)
 	if err := s.store.AddTrace(ctx, trace); err != nil {
 		return err
 	}
-	s.notify(trace.TaskID)
 	return nil
+}
+
+// stampTraceTime assigns CreatedAt if needed and guarantees this trace sorts
+// strictly after the previous one, no matter how close the two writes are.
+func (s *Service) stampTraceTime(trace *core.Trace) {
+	now := trace.CreatedAt
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	now = now.Truncate(time.Microsecond)
+	s.traceMu.Lock()
+	if !now.After(s.lastTrace) {
+		now = s.lastTrace.Add(time.Microsecond)
+	}
+	s.lastTrace = now
+	s.traceMu.Unlock()
+	trace.CreatedAt = now
 }
 
 func (s *Service) Traces(ctx context.Context, taskID string, limit int) ([]core.Trace, error) {
@@ -633,8 +667,16 @@ func NewID() string {
 }
 
 // sortRecent sorts traces newest-first without mutating the caller's slice.
+// Ties break by ID descending, matching the PostgreSQL query's
+// `ORDER BY created_at DESC, id DESC` (normal service writes are unique to
+// the microsecond anyway).
 func sortRecent(in []core.Trace) []core.Trace {
 	out := append([]core.Trace(nil), in...)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
 	return out
 }

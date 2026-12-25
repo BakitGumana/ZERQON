@@ -2,7 +2,9 @@ package graph
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 )
@@ -218,6 +220,71 @@ func TestGraphWritesWakePlanner(t *testing.T) {
 		if id != "t1" {
 			t.Fatalf("woke %q, want t1", id)
 		}
+	}
+}
+
+func TestAddTraceDoesNotWakePlanner(t *testing.T) {
+	ctx := context.Background()
+	svc := New(NewMemoryStore())
+	wakes := 0
+	svc.SetWake(func(string) { wakes++ })
+	for i := 0; i < 5; i++ {
+		if err := svc.AddTrace(ctx, &core.Trace{TaskID: "t1", Role: "worker", Kind: "tool"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if wakes != 0 {
+		t.Fatalf("AddTrace woke the planner %d times; traces are observations, not plan inputs", wakes)
+	}
+}
+
+func TestAddTraceStampsStrictlyIncreasingEventTimes(t *testing.T) {
+	ctx := context.Background()
+	svc := New(NewMemoryStore())
+	for i := 0; i < 25; i++ {
+		trace := &core.Trace{
+			TaskID: "t1", Role: "worker", Kind: "tool",
+			Payload: []byte(fmt.Sprintf("%d", i)),
+		}
+		if i == 7 {
+			// A stale explicit timestamp must not sort behind earlier writes.
+			trace.CreatedAt = time.Now().UTC().Add(-time.Hour)
+		}
+		if err := svc.AddTrace(ctx, trace); err != nil {
+			t.Fatal(err)
+		}
+		if trace.ID == "" || trace.CreatedAt.IsZero() {
+			t.Fatalf("trace %d not stamped: %+v", i, trace)
+		}
+		if trace.CreatedAt.Location() != time.UTC {
+			t.Fatalf("trace %d CreatedAt = %v, want UTC", i, trace.CreatedAt)
+		}
+	}
+	traces, err := svc.Traces(ctx, "t1", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(traces) != 25 {
+		t.Fatalf("traces = %d, want 25", len(traces))
+	}
+	for i := 1; i < len(traces); i++ {
+		if !traces[i-1].CreatedAt.After(traces[i].CreatedAt) {
+			t.Fatalf("traces not strictly newest-first at %d: %v then %v",
+				i, traces[i-1].CreatedAt, traces[i].CreatedAt)
+		}
+	}
+	// Strict event times mean rapid bursts still render in insertion order.
+	for i, tr := range traces {
+		want := fmt.Sprintf("%d", len(traces)-1-i)
+		if string(tr.Payload) != want {
+			t.Fatalf("trace[%d] payload = %q, want %q", i, tr.Payload, want)
+		}
+	}
+}
+
+func TestServicePostgresDBIsNilForMemoryStore(t *testing.T) {
+	if db := New(NewMemoryStore()).PostgresDB(); db != nil {
+		t.Fatalf("memory graph reported a Postgres handle: %v", db)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -40,8 +41,10 @@ type GraphTraceSink struct {
 	G TraceAppender
 }
 
-// Append implements policy.TraceSink. Trace failures are swallowed: an audit
-// write must never fail the tool call that produced it.
+// Append implements policy.TraceSink. Trace failures are logged, never
+// returned: an audit write must not fail the tool call that produced it,
+// but silently dropping it would make the trace panel lie about what the
+// worker did.
 func (s GraphTraceSink) Append(ctx context.Context, taskID, intentID, kind, tool string, payload map[string]any) {
 	if s.G == nil {
 		return
@@ -50,10 +53,13 @@ func (s GraphTraceSink) Append(ctx context.Context, taskID, intentID, kind, tool
 	if err != nil {
 		raw = []byte(`{}`)
 	}
-	_ = s.G.AddTrace(ctx, &core.Trace{
+	if err := s.G.AddTrace(ctx, &core.Trace{
 		TaskID: taskID, IntentID: intentID,
 		Role: "policy", Kind: kind, Tool: tool, Payload: raw,
-	})
+	}); err != nil {
+		log.Printf("orchestrator: persist policy trace kind=%s tool=%s task=%s intent=%s: %v",
+			kind, tool, taskID, intentID, err)
+	}
 }
 
 var _ policy.TraceSink = GraphTraceSink{}
@@ -112,9 +118,11 @@ func (w *campaignWarnings) warn(msg string) {
 	if err != nil {
 		payload = []byte(`{}`)
 	}
-	_ = w.graph.AddTrace(context.Background(), &core.Trace{
+	if err := w.graph.AddTrace(context.Background(), &core.Trace{
 		TaskID: w.taskID, Role: "system", Kind: "posture_warning", Payload: payload,
-	})
+	}); err != nil {
+		log.Printf("orchestrator: persist posture warning task=%s: %v", w.taskID, err)
+	}
 }
 
 // evidenceFindingSink adapts the evidence verifier to the tools'

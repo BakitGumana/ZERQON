@@ -25,6 +25,20 @@ type PostgresStore struct {
 // NewPostgresStore wires a graph store to an open PostgreSQL handle.
 func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db} }
 
+// PostgresDB returns the underlying PostgreSQL handle when the service is
+// backed by PostgresStore, nil otherwise. The orchestrator pairs a Postgres
+// graph with a Postgres intent queue on this SAME handle so traces written
+// with an intent_id satisfy the engine.intents foreign key.
+func (s *Service) PostgresDB() *sql.DB {
+	if s == nil {
+		return nil
+	}
+	if p, ok := s.store.(*PostgresStore); ok {
+		return p.db
+	}
+	return nil
+}
+
 // ---- tasks ---------------------------------------------------------------
 
 func (p *PostgresStore) CreateTask(ctx context.Context, task *core.Task) error {

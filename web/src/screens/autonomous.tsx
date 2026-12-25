@@ -156,7 +156,30 @@ type Overview = {
   goals?: Array<{ id: string; title: string; status: string }>;
 };
 
-type Trace = { id: string; role: string; kind: string; tool: string; payload?: unknown };
+type Trace = {
+  id: string;
+  role: string;
+  kind: string;
+  tool?: string;
+  step?: number;
+  intent_id?: string;
+  created_at?: string;
+  payload?: unknown;
+};
+
+// traceTime renders the trace's real event timestamp (UTC time from the
+// server) with milliseconds, so rapid worker activity is readable in order.
+function traceTime(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleTimeString([], { hour12: false }) + "." + String(d.getMilliseconds()).padStart(3, "0");
+}
+
+function shortID(id?: string): string {
+  if (!id) return "";
+  return id.length > 8 ? id.slice(0, 8) : id;
+}
 
 // payloadText renders a trace payload: the API embeds it as a JSON object
 // (RawMessage), so stringify objects instead of "[object Object]".
@@ -1223,10 +1246,26 @@ export function AutonomousScreen() {
                     <span className="mono small muted">{t.role}</span>
                     <span className="chip info">{t.kind}</span>
                     {t.tool && <span className="mono small">{t.tool}</span>}
+                    {typeof t.step === "number" && t.step > 0 && (
+                      <span className="mono small muted">step {t.step}</span>
+                    )}
+                    {t.intent_id && (
+                      <span className="mono small muted" title={t.intent_id}>
+                        intent {shortID(t.intent_id)}
+                      </span>
+                    )}
+                    {t.created_at && (
+                      <span className="mono small muted" style={{ marginLeft: "auto" }}>
+                        {traceTime(t.created_at)}
+                      </span>
+                    )}
                   </div>
                   {t.payload !== undefined && payloadText(t.payload) !== "" && (
-                    <div className="muted small mono" style={{ marginTop: 4, maxHeight: 96, overflow: "hidden", whiteSpace: "pre-wrap" }}>
-                      {payloadText(t.payload).slice(0, 400)}
+                    <div
+                      className="muted small mono"
+                      style={{ marginTop: 4, maxHeight: 180, overflowY: "auto", whiteSpace: "pre-wrap", wordBreak: "break-word" }}
+                    >
+                      {payloadText(t.payload)}
                     </div>
                   )}
                 </div>
