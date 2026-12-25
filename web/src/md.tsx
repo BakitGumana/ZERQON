@@ -94,7 +94,15 @@ export function Md({ text }: { text: string }) {
       return;
     }
     flush();
-    if (raw.trim() === "") return;
+    if (raw.trim() === "") {
+      // A blank line in the model's answer is a paragraph break - render it
+      // as real vertical space instead of swallowing it, otherwise long
+      // answers (reports, multi-point findings) cram into one block.
+      blocks.push(
+        <div key={`sp${li}`} style={{ height: 10 }} />,
+      );
+      return;
+    }
     blocks.push(<p key={`p${li}`}>{inline(raw, `p${li}`)}</p>);
   });
   flush();
