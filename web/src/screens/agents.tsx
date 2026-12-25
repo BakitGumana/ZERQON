@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type AgentEvent, type Scan, type ScrapeRow } from "../api";
+import { api, type AgentEvent, type AIResolve, type Scan, type ScrapeRow } from "../api";
 import { AgentTerminal } from "../components/terminal";
 import { showToast } from "../components/toast";
 
@@ -18,6 +18,19 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
   const wsRef = useRef<WebSocket | null>(null);
   // start-time metadata for ETA chips (runs started from this screen)
   const [meta, setMeta] = useState<Record<string, { rate: number; maxSteps: number }>>({});
+  // The model the loop will ACTUALLY ride: profile chain first (any
+  // provider - anthropic, openai, gemini, ollama, ...), legacy Local AI
+  // config second. Shown so the loop's model is a fact on screen, not an
+  // assumption from the Local AI screen's Ollama-shaped defaults.
+  const [resolved, setResolved] = useState<AIResolve | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api.aiResolve().then((r) => {
+      if (alive) setResolved(r);
+    }).catch(() => { /* the chip just stays out - nothing invented */ });
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     let closed = false;
@@ -85,6 +98,19 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
             <span className={`chip mono ${wsState === "live" ? "ok" : "warn"}`}>
               {wsState === "live" ? "● live" : wsState === "connecting" ? "○ connecting" : "○ reconnecting"}
             </span>
+            {resolved && (
+              resolved.source === "none" ? (
+                <span className="chip warn mono" title="The agents need a model: add a profile on the LLM screen (any provider - Anthropic, OpenAI, Gemini, Ollama, ...) or enable Settings → Local AI.">
+                  ○ no AI configured
+                </span>
+              ) : (
+                <span className="chip ok mono" title={resolved.source === "profiles"
+                  ? `Profile chain: ${resolved.profiles} profile(s); the active one serves first`
+                  : "Legacy Local AI config (Settings → Local AI)"}>
+                  ● model: {resolved.model}{resolved.provider ? ` (${resolved.provider})` : ""}
+                </span>
+              )
+            )}
             {eta !== null && <span className="chip info mono">ETA ~{eta}s</span>}
           </div>
           <p className="muted small">

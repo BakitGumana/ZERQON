@@ -882,6 +882,17 @@ export type LLMTestResult = {
   error?: string;
 };
 
+// AIResolve is what GET /api/ai/resolve reports: the model the AI passes
+// will ACTUALLY ride next - profile chain first (the LLM screen's
+// registry, any provider), the legacy Local AI config second, none when
+// nothing is configured. Screens show this instead of guessing.
+export type AIResolve = {
+  source: "profiles" | "local-config" | "none";
+  model?: string;
+  provider?: string; // wire format: anthropic | openai | openai-responses | ollama
+  profiles?: number; // chain length when source=profiles
+};
+
 // ---- Interception + approvals (G1.1) ----
 
 export type InterceptRule = {
@@ -1389,6 +1400,7 @@ export const api = {
 
   // local AI: configuration + endpoint probe only (phase 0)
   llmConfig: () => req<LLMConfigResponse>("/api/llm"),
+  aiResolve: () => req<AIResolve>("/api/ai/resolve"),
   saveLLM: (config: LLMConfig) =>
     req<LLMConfigResponse>("/api/llm", {
       method: "PUT",

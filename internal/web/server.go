@@ -264,6 +264,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/llm", s.putLLMConfig)
 	mux.HandleFunc("POST /api/llm/test", s.postLLMTest)
 	mux.HandleFunc("GET /api/llm/models", s.getLLMModels)
+	mux.HandleFunc("GET /api/ai/resolve", s.getAIResolve)
 
 	// repeater workbench: free-form manual replay (operator-authorized),
 	// persistent tabs + per-send history

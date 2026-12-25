@@ -20,6 +20,51 @@ type llmConfigResponse struct {
 	Path   string     `json:"path"`
 }
 
+// aiResolveResponse is what GET /api/ai/resolve returns: the model the AI
+// passes will ACTUALLY use for the next run. The LLM profile registry wins
+// over the legacy Local AI config - the exact resolution advisoryClient
+// applies - so a screen can show the truth instead of guessing from the
+// legacy config's Ollama-shaped defaults.
+type aiResolveResponse struct {
+	// Source is where the model comes from: "profiles" (the LLM screen's
+	// registry), "local-config" (llm.json / ZERQON_LLM_* env) or "none".
+	Source   string `json:"source"`
+	Model    string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"` // wire format: anthropic|openai|openai-responses|ollama
+	Profiles int    `json:"profiles,omitempty"` // chain length when source=profiles
+}
+
+// getAIResolve handles GET /api/ai/resolve.
+func (s *Server) getAIResolve(w http.ResponseWriter, r *http.Request) {
+	if st := s.llmProfiles(); st != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		pool, perr := poolFromProfiles(ctx, st)
+		cancel()
+		if perr == nil && len(pool.Profiles()) > 0 {
+			// The active profile is ALWAYS first in the chain (llmpool's
+			// ordering guarantee) - it is what the next call rides.
+			active := pool.Profiles()[0]
+			writeJSON(w, http.StatusOK, aiResolveResponse{
+				Source: "profiles", Model: active.Model,
+				Provider: string(active.Format), Profiles: len(pool.Profiles()),
+			})
+			return
+		}
+	}
+	cfg, err := llm.Resolve()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if cfg.Enabled && cfg.Model != "" {
+		writeJSON(w, http.StatusOK, aiResolveResponse{
+			Source: "local-config", Model: cfg.Model, Provider: cfg.Provider,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, aiResolveResponse{Source: "none"})
+}
+
 // llmTestResponse is the result of POST /api/llm/test. Failures are reported
 // in the body (ok=false) rather than as HTTP errors so the UI can show the
 // reason next to the Test button.
