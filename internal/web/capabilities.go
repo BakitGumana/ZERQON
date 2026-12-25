@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	"github.com/IloveSinigang666/zerqon/internal/agent"
+	"github.com/IloveSinigang666/zerqon/internal/skills"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
 )
 
@@ -28,6 +29,16 @@ func (s *Server) v2ChatCapabilities(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// load_skill rides a turn's registry when skill packs are installed -
+	// mirror that condition here so the panel cannot drift from what the
+	// model actually gets (the findings tool stays turn-only: it needs the
+	// session's workspace).
+	if skStore, serr := skills.Load(skills.DirFromEnv()); serr == nil && skStore.Count() > 0 {
+		if err := registry.Register(&tools.SkillTool{Store: skStore}, true); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	hidden := agent.ChatHiddenTools()
 	caps := registry.Capabilities()

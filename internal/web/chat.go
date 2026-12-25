@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -19,10 +20,13 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 
 	"github.com/IloveSinigang666/zerqon/internal/agent"
+	"github.com/IloveSinigang666/zerqon/internal/mcp"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/sandbox"
+	"github.com/IloveSinigang666/zerqon/internal/skills"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
+	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
 
 func (s *Server) registerChat(mux *http.ServeMux) {
@@ -309,6 +313,28 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		return "", fmt.Errorf("tool registry: %w", err)
 	}
 
+	// Skills (exploiter-tier parity): load packs + register load_skill.
+	// Embedding enrichment needs a single run model, which the pool does
+	// not expose - the tool degrades to keyword retrieval, same as a run
+	// without an embedding model.
+	skStore, serr := skills.Load(skills.DirFromEnv())
+	if serr != nil {
+		return "", fmt.Errorf("skills: %w", serr)
+	}
+	if skStore.Count() > 0 {
+		if err := reg.Register(&tools.SkillTool{Store: skStore}, true); err != nil {
+			return "", fmt.Errorf("load_skill tool: %w", err)
+		}
+	}
+
+	// MCP servers (exploiter-tier parity): remote tools ride the same
+	// registry and the same pipeline; failures degrade to the log.
+	if cfgs, lerr := mcp.LoadConfig(); lerr == nil && len(cfgs) > 0 {
+		if _, _, aerr := mcp.Attach(ctx, reg, cfgs); aerr != nil {
+			log.Printf("chat: mcp attach: %v", aerr)
+		}
+	}
+
 	// the findings tool: the agent's read-only window into the operator's
 	// scan history (needs the v1 store; nil in some tests = no tool)
 	if s.Store != nil {
@@ -350,7 +376,7 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		// stays empty too: chat traffic is recorded with a NULL task (0007),
 		// never attributed to a task that does not exist.
 		Sandbox:   chatRunner,
-		InProcess: &tools.InProcessRunner{Reg: reg, Env: &tools.Env{Traffic: deps.Traffic, Operator: deps.Approvals}},
+		InProcess: &tools.InProcessRunner{Reg: reg, Env: chatEnv(s, deps, session)},
 		// The asklist makes state-changing tools (sqlmap, dalfox, heavy
 		// tier) wait for the operator's approval card. The code-owned hard
 		// denylist is retired (operator decision): nothing is refused
@@ -401,6 +427,43 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		}
 	}
 	return answer, err
+}
+
+// chatEnv builds the chat tier's tool env: the same stores the engine
+// reads, plus the console's shared browser (the model and the operator
+// arbitrate it by lease, exactly like the exploiter tier) and the
+// operator's replay rewrite rules. TaskDir points at a chat-scoped
+// directory so browser screenshots have somewhere honest to land; there
+// is no sandbox mount for it - in-process tools only.
+func chatEnv(s *Server, deps *V2Deps, session *storage.ChatSession) *tools.Env {
+	env := &tools.Env{
+		TaskID:   "chat-" + taskIDFor(session.ID),
+		TaskDir:  taskDirFor("chat-" + session.ID),
+		Traffic:  deps.Traffic,
+		Operator: deps.Approvals,
+	}
+	if s != nil {
+		env.SharedBrowser = s.exposeSharedBrowser()
+	}
+	if deps.Rewrites != nil {
+		rw := deps.Rewrites
+		env.Rewrites = func(ctx context.Context) ([]traffic.RewriteRule, error) {
+			rules, err := rw.ListRewrites(ctx)
+			if err != nil {
+				return nil, err
+			}
+			// Only enabled rules reach the tool (same contract as the
+			// campaign runtime wires).
+			enabled := make([]traffic.RewriteRule, 0, len(rules))
+			for _, r := range rules {
+				if r.Enabled {
+					enabled = append(enabled, r)
+				}
+			}
+			return enabled, nil
+		}
+	}
+	return env
 }
 
 // chatCorpus returns the session's fact corpus, creating it on first use:

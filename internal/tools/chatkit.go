@@ -88,5 +88,23 @@ func ChatKit() (*Registry, error) {
 			}
 		}
 	}
+	// In-process additions (parity with the exploiter tier): the browser
+	// (the console's shared tab when wired, per-call tabs otherwise), the
+	// proxy (replays of captured exchanges) and the READ-ONLY traffic
+	// window. With no task ID the traffic tools see every recorded
+	// exchange - the chat tier has no fixed target, the operator is the
+	// boundary, and every store handles absence honestly (nil Traffic
+	// degrades to a plain "not wired" result).
+	if err := r.Register(&Browser{}, true); err != nil {
+		return nil, err
+	}
+	if err := r.Register(&Proxy{}, true); err != nil {
+		return nil, err
+	}
+	for _, t := range []Tool{TrafficSearch{}, TrafficGet{}, TrafficBlob{}, DiffIdentity{}} {
+		if err := r.Register(t, true); err != nil {
+			return nil, err
+		}
+	}
 	return r, nil
 }
