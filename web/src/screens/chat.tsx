@@ -316,7 +316,12 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
             {caps === null ? (
               <p className="muted small">loading...</p>
             ) : (
-              <CapabilitiesList tools={caps} />
+              // The chat page is a fixed-height layout (overflow hidden, the
+              // conversation scrolls, the page does not) - an unbounded tool
+              // list overflows out of reach. Bound it and scroll inside.
+              <div style={{ maxHeight: "45vh", overflowY: "auto", paddingRight: 4 }}>
+                <CapabilitiesList tools={caps} />
+              </div>
             )}
             <p className="muted small" style={{ marginTop: 8 }}>
               Write and destructive tools never run silently: they surface an approval card here and
