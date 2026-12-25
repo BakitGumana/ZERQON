@@ -76,7 +76,7 @@ ON CONFLICT (task_id, fingerprint) DO UPDATE SET
 RETURNING id, (xmax = 0) AS inserted`
 	row := p.db.QueryRowContext(ctx, qry,
 		f.ID, f.TaskID, f.Title, string(f.Severity), string(orDefault(f.Verdict, VerdictSuspected)),
-		f.Confidence, textOrNull(f.Description), textOrNull(f.Remediation), textOrNull(f.RemediationSource),
+		f.Confidence, textOrNull(f.Description), textOrNull(f.Remediation), f.RemediationSource,
 		textOrNull(f.Module), f.Fingerprint, textOrNull(f.URL), textOrNull(f.IntentID))
 	var id string
 	var inserted bool
