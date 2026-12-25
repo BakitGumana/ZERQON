@@ -81,6 +81,9 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]s
 		chromedp.Flag("disable-blink-features", "AutomationControlled"),
 		chromedp.WSURLReadTimeout(45*time.Second),
 	)
+	if vuln.NeedsNoSandbox() {
+		opts = append(opts, chromedp.Flag("no-sandbox", true))
+	}
 	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, opts...)
 	defer allocCancel()
 	bctx, cancel := chromedp.NewContext(allocCtx)
@@ -169,6 +172,9 @@ func (s *Session) ensureLocked() error {
 			chromedp.Flag("window-size", fmt.Sprintf("%d,%d", sessionViewportW, sessionViewportH)),
 			chromedp.WSURLReadTimeout(60*time.Second),
 		)
+		if vuln.NeedsNoSandbox() {
+			opts = append(opts, chromedp.Flag("no-sandbox", true))
+		}
 		// A shared profile persists cookies/logins across boots (the console's
 		// shared browser), so the operator does not re-solve logins and 2FA
 		// after a restart. chromedp removes only self-created temp dirs; a

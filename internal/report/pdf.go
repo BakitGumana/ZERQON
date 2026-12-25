@@ -31,14 +31,17 @@ func RenderPDF(html []byte) ([]byte, error) {
 	}
 
 	// same allocator posture as the browser modules (headroom for slow starts)
-	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(),
-		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.ExecPath(execPath),
-			chromedp.Flag("headless", true),
-			chromedp.Flag("disable-gpu", true),
-			chromedp.Flag("no-first-run", true),
-			chromedp.WSURLReadTimeout(45*time.Second),
-		)...)
+	opts := append(chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.ExecPath(execPath),
+		chromedp.Flag("headless", true),
+		chromedp.Flag("disable-gpu", true),
+		chromedp.Flag("no-first-run", true),
+		chromedp.WSURLReadTimeout(45*time.Second),
+	)
+	if vuln.NeedsNoSandbox() {
+		opts = append(opts, chromedp.Flag("no-sandbox", true))
+	}
+	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	defer allocCancel()
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()

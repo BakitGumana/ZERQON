@@ -98,7 +98,7 @@ func NewManager() *Manager { return &Manager{} }
 // AutomationControlled opt-out is belt and braces for launchers that re-add
 // the switch.
 func allocatorOptions(execPath string) []chromedp.ExecAllocatorOption {
-	return append(chromedp.DefaultExecAllocatorOptions[:],
+	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(execPath),
 		chromedp.VisibleWindow,
 		chromedp.Flag("disable-blink-features", "AutomationControlled"),
@@ -107,6 +107,10 @@ func allocatorOptions(execPath string) []chromedp.ExecAllocatorOption {
 		chromedp.UserDataDir(tempProfileDir()),
 		chromedp.WSURLReadTimeout(45*time.Second),
 	)
+	if vuln.NeedsNoSandbox() {
+		opts = append(opts, chromedp.Flag("no-sandbox", true))
+	}
+	return opts
 }
 
 // Start opens a visible browser window at the login page and begins

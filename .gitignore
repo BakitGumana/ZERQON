@@ -12,6 +12,7 @@
 !.gitignore
 !.gitattributes
 !LICENSE
+!NOTICE
 !README.md
 !DESIGN.md
 !run-sqlite.cmd

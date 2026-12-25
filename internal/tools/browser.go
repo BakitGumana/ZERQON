@@ -31,6 +31,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
+	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
 )
 
 // Browser is the in-process browser tool.
@@ -402,6 +403,9 @@ func newToolBrowser(parent context.Context, execPath string) (context.Context, c
 		chromedp.Flag("disable-extensions", true),
 		chromedp.WSURLReadTimeout(45*time.Second),
 	)
+	if vuln.NeedsNoSandbox() {
+		opts = append(opts, chromedp.Flag("no-sandbox", true))
+	}
 	allocCtx, allocCancel := chromedp.NewExecAllocator(parent, opts...)
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	return ctx, func() {

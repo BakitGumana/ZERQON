@@ -3,6 +3,7 @@ package vuln
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"runtime"
 	"sync"
@@ -11,6 +12,15 @@ import (
 
 	"github.com/chromedp/chromedp"
 )
+
+// NeedsNoSandbox reports whether browser launches should pass --no-sandbox.
+// GitHub's Ubuntu runners block Chromium's user-namespace sandbox through
+// AppArmor, so Chrome exits before loading a page in CI. Operator machines
+// keep the sandbox unless ZERQON_CHROME_NO_SANDBOX=1 (for containers or
+// other restricted hosts) is set explicitly.
+func NeedsNoSandbox() bool {
+	return os.Getenv("CI") != "" || os.Getenv("ZERQON_CHROME_NO_SANDBOX") == "1"
+}
 
 // headless browser plumbing shared by the browser and dom_xss modules.
 // The browser must already be installed (Edge on Windows, Chrome elsewhere);
@@ -64,6 +74,9 @@ func newAllocator(parent context.Context, execPath string, extra ...chromedp.Exe
 		chromedp.WSURLReadTimeout(45*time.Second),
 	)
 	opts = append(opts, extra...)
+	if NeedsNoSandbox() {
+		opts = append(opts, chromedp.Flag("no-sandbox", true))
+	}
 	allocCtx, allocCancel := chromedp.NewExecAllocator(parent, opts...)
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	return ctx, func() {

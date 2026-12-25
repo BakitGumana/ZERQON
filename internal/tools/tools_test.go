@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -102,8 +103,14 @@ func TestFilesConfinedToTaskDir(t *testing.T) {
 		t.Fatalf("read = %q", res.Output)
 	}
 
-	// Escape attempts fail, including sneaky ones.
-	for _, p := range []string{"../escape.txt", "sub/../../escape", "..\\.\\escape"} {
+	// Escape attempts fail, including sneaky ones. Backslash is a path
+	// separator only on Windows; on Unix it is an ordinary filename byte and
+	// the path stays inside the task dir.
+	escapePaths := []string{"../escape.txt", "sub/../../escape"}
+	if runtime.GOOS == "windows" {
+		escapePaths = append(escapePaths, "..\\.\\escape")
+	}
+	for _, p := range escapePaths {
 		if _, err := tool.Run(ctx, env, mustJSON(t, map[string]any{
 			"op": "write", "path": p, "content": "x",
 		})); err == nil {

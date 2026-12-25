@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -132,6 +133,9 @@ func TestPGAutorDockerMissing(t *testing.T) {
 }
 
 func TestPGAutorStartsDesktopAndStoppedContainer(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Docker Desktop auto-start is Windows-only")
+	}
 	// The fake counts calls itself (no goroutine, no shared bool): the first
 	// engine probe fails (daemon down), everything after the Desktop start
 	// succeeds - the same sequence the real flow produces.
@@ -284,6 +288,9 @@ func TestPGAutorReadinessTimeout(t *testing.T) {
 }
 
 func TestPGAutorEngineTimeout(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Docker Desktop auto-start is Windows-only")
+	}
 	// fake Desktop install so the flow reaches the engine poll
 	dir := t.TempDir()
 	t.Setenv("ProgramFiles", dir)
