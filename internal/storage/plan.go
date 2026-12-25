@@ -57,3 +57,48 @@ func (s *Store) GetScanPlan(scanID string) (*core.NextStepPlan, error) {
 func (s *Store) DeleteScanPlan(scanID string) error {
 	return s.UpdateScanMetadata(scanID, map[string]string{planKey: ""})
 }
+
+// narrativeKey is the metadata slot for the advisory AI report narrative.
+const narrativeKey = "ai_narrative"
+
+// PutScanNarrative upserts the narrative into the scan metadata.
+func (s *Store) PutScanNarrative(scanID string, n *core.AINarrative) error {
+	if n == nil {
+		return fmt.Errorf("storage: narrative: nil narrative")
+	}
+	b, err := json.Marshal(n)
+	if err != nil {
+		return fmt.Errorf("storage: narrative: encode: %w", err)
+	}
+	return s.UpdateScanMetadata(scanID, map[string]string{narrativeKey: string(b)})
+}
+
+// GetScanNarrative returns the stored narrative, or nil when there is none.
+func (s *Store) GetScanNarrative(scanID string) (*core.AINarrative, error) {
+	var raw string
+	err := s.db.QueryRow(`SELECT COALESCE(metadata, '{}') FROM scans WHERE id = ?`, scanID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	meta := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		return nil, nil // unreadable metadata must not break the console
+	}
+	v := meta[narrativeKey]
+	if v == "" {
+		return nil, nil
+	}
+	var n core.AINarrative
+	if err := json.Unmarshal([]byte(v), &n); err != nil {
+		return nil, nil // torn value: treated as "no narrative"
+	}
+	return &n, nil
+}
+
+// DeleteScanNarrative clears the narrative (metadata merge with empty).
+func (s *Store) DeleteScanNarrative(scanID string) error {
+	return s.UpdateScanMetadata(scanID, map[string]string{narrativeKey: ""})
+}

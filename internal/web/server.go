@@ -135,6 +135,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scans/{id}/suppressed", s.listSuppressed)
 	mux.HandleFunc("DELETE /api/suppressed/{id}", s.deleteSuppressed)
 	mux.HandleFunc("GET /api/scans/{id}/report", s.downloadReport)
+	mux.HandleFunc("POST /api/scans/{id}/report/narrative", s.postScanNarrative)
+	mux.HandleFunc("GET /api/scans/{id}/report/narrative", s.getScanNarrative)
+	mux.HandleFunc("DELETE /api/scans/{id}/report/narrative", s.deleteScanNarrative)
 	mux.HandleFunc("GET /api/scans/{id}/compare", s.compareScans)
 	mux.HandleFunc("GET /api/scans/{id}/events", s.scanEvents) // WebSocket
 	mux.HandleFunc("POST /api/scans/{id}/stop", s.stopScan)
@@ -560,7 +563,7 @@ func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	ext := map[string]string{"md": "md", "markdown": "md", "html": "html", "json": "json", "sarif": "sarif", "pdf": "pdf"}[strings.ToLower(format)]
+	ext := map[string]string{"md": "md", "markdown": "md", "html": "html", "json": "json", "sarif": "sarif", "pdf": "pdf", "docx": "docx"}[strings.ToLower(format)]
 	if ext == "" {
 		ext = "txt"
 	}

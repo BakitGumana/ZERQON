@@ -33,6 +33,12 @@ type Data struct {
 	// finding ID. Renderers must always label them as a second opinion;
 	// SARIF carries only a small property bag, never AI prose.
 	Analyses map[string]core.FindingAnalysis `json:"analyses,omitempty"`
+
+	// Narrative (AI report generator) is the model's connective prose over
+	// the whole case file - the executive summary, observations, actions
+	// and risk story. Labelled as AI-generated in every renderer; nil when
+	// never generated (reports render unchanged without it).
+	Narrative *core.AINarrative `json:"narrative,omitempty"`
 }
 
 // AnalysisFor returns the advisory annotation for one finding, or nil.
@@ -107,6 +113,7 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 		return nil, err
 	}
 	profile, _ := st.GetProfile(scanID)
+	narrative, _ := st.GetScanNarrative(scanID) // absence is normal: reports render unchanged without it
 	var ws *storage.Workspace
 	if scan.WorkspaceID != "" {
 		ws, _ = st.GetWorkspace(scan.WorkspaceID)
@@ -122,6 +129,7 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 		Workspace:    ws,
 		Notes:        notes,
 		Analyses:     analyses,
+		Narrative:    narrative,
 		Assets:       assets,
 		Now:          time.Now().Format("2006-01-02 15:04"),
 		Risk:         storage.RiskScore(counts),
@@ -148,7 +156,7 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 	return data, nil
 }
 
-// Render renders d in the given format: html|json|markdown|sarif.
+// Render renders d in the given format: html|json|markdown|sarif|docx.
 func Render(d *Data, format string) ([]byte, error) {
 	switch strings.ToLower(format) {
 	case "html":
@@ -159,8 +167,10 @@ func Render(d *Data, format string) ([]byte, error) {
 		return []byte(renderMarkdown(d)), nil
 	case "sarif":
 		return renderSARIF(d)
+	case "docx":
+		return RenderDOCX(d)
 	default:
-		return nil, fmt.Errorf("unknown format %q (html|json|markdown|sarif)", format)
+		return nil, fmt.Errorf("unknown format %q (html|json|markdown|sarif|docx)", format)
 	}
 }
 
@@ -214,6 +224,39 @@ func renderMarkdown(d *Data) string {
 	if len(d.Analyses) > 0 {
 		models := aiModelsSentence(d)
 		fmt.Fprintf(&b, "\n> ✦ Findings marked **AI-assisted analysis** carry an advisory annotation from a local model (%s). It is a second opinion with provenance - it never changed a verdict, severity or confidence in this report.\n", models)
+	}
+
+	// ---- AI narrative (report generator): labelled advisory prose over
+	// the whole case file. Renders only when the operator generated it;
+	// suspected stays suspected in the model's prose by prompt contract,
+	// and the label says so regardless.
+	if n := d.Narrative; n != nil {
+		fmt.Fprintf(&b, "\n## AI narrative (advisory second opinion)\n\n")
+		fmt.Fprintf(&b, "> Written by %s from this report's evidence. It never changed a verdict, severity or confidence; the findings table below is the engine's own.\n\n", modelLabel(n.Model))
+		if n.ExecutiveSummary != "" {
+			fmt.Fprintf(&b, "**What the scan found:** %s\n\n", n.ExecutiveSummary)
+		}
+		if len(n.KeyObservations) > 0 {
+			b.WriteString("Key observations:\n\n")
+			for _, o := range n.KeyObservations {
+				if o.Detail != "" {
+					fmt.Fprintf(&b, "- **%s** - %s\n", o.Title, o.Detail)
+				} else {
+					fmt.Fprintf(&b, "- **%s**\n", o.Title)
+				}
+			}
+			b.WriteString("\n")
+		}
+		if n.RiskStory != "" {
+			fmt.Fprintf(&b, "**Risk story:** %s\n\n", n.RiskStory)
+		}
+		if len(n.RecommendedActions) > 0 {
+			b.WriteString("Recommended actions:\n\n")
+			for i, a := range n.RecommendedActions {
+				fmt.Fprintf(&b, "%d. %s\n", i+1, a)
+			}
+			b.WriteString("\n")
+		}
 	}
 
 	// ---- kill chain (Session 3f): breach paths toward monetizable ends ----
@@ -795,6 +838,17 @@ const htmlTmpl = `<!DOCTYPE html>
   {{with .AssetContext}}<p class="ribbon">What this target holds: {{.}} - findings are ranked by what an attacker would actually monetize here.</p>{{end}}
   {{if .Analyses}}<p class="ribbon">✦ Findings marked <b class="tag">AI-assisted analysis</b> carry an advisory annotation from a local model ({{aiModels .}}). It is a second opinion with provenance - it never changed a verdict, severity or confidence in this report.</p>{{end}}
 </div>
+
+{{if .Narrative}}
+<h2>AI narrative (advisory second opinion)</h2>
+<div class="ai-box">
+  <b class="tag">AI-GENERATED</b> <span class="meta">by {{if .Narrative.Model}}{{.Narrative.Model}}{{else}}the configured AI model{{end}} from this report's evidence - it never changed a verdict, severity or confidence; the findings table is the engine's own.</span>
+  {{if .Narrative.ExecutiveSummary}}<p>{{.Narrative.ExecutiveSummary}}</p>{{end}}
+  {{if .Narrative.KeyObservations}}<p><b>Key observations</b></p><ul>{{range .Narrative.KeyObservations}}<li><b>{{.Title}}</b>{{if .Detail}} - {{.Detail}}{{end}}</li>{{end}}</ul>{{end}}
+  {{if .Narrative.RiskStory}}<p><b>Risk story:</b> {{.Narrative.RiskStory}}</p>{{end}}
+  {{if .Narrative.RecommendedActions}}<p><b>Recommended actions</b></p><ol>{{range .Narrative.RecommendedActions}}<li>{{.}}</li>{{end}}</ol>{{end}}
+</div>
+{{end}}
 
 {{if .Profile}}
 <h2>Target model</h2>

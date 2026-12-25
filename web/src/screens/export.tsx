@@ -187,13 +187,17 @@ export function ExportScreen(props: {
           {scans.length === 0 ? (
             <div className="panel soon"><p><b>No completed scans in this workspace.</b></p></div>
           ) : (
-            <div className="pill-row" style={{ flexWrap: "wrap", gap: 8 }}>
-              <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=md`)} download>Markdown</a>
-              <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=html`)} download>HTML</a>
-              <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=json`)} download>JSON</a>
-              <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=pdf`)} download>PDF (headless Chrome)</a>
-              <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/bounty`)} download>Bounty (per-scan)</a>
-            </div>
+            <>
+              <div className="pill-row" style={{ flexWrap: "wrap", gap: 8 }}>
+                <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=md`)} download>Markdown</a>
+                <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=html`)} download>HTML</a>
+                <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=json`)} download>JSON</a>
+                <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=pdf`)} download>PDF (headless Chrome)</a>
+                <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=docx`)} download>DOCX (Word)</a>
+                <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/bounty`)} download>Bounty (per-scan)</a>
+              </div>
+              <NarrativeCard scanId={scanId} />
+            </>
           )}
         </>
       )}
@@ -283,6 +287,88 @@ function WorkspaceNotes(props: { workspaceId: string | null }) {
             </div>
           </div>
         ))
+      )}
+    </div>
+  );
+}
+
+// NarrativeCard: the AI report generator's control. Generate runs one
+// model pass over the scan's case file (autonomous engine + chat drafts +
+// v1 modules - they all land in the same findings table) and stores the
+// result in the scan metadata, so every download above (md/html/pdf/docx)
+// renders it without regenerating. Advisory only, labelled AI-GENERATED
+// in every format; it never changes a verdict.
+function NarrativeCard({ scanId }: { scanId: string }) {
+  const [narrative, setNarrative] = useState<{ executive_summary: string; model?: string; recommended_actions?: string[] } | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    setChecked(false);
+    setNarrative(null);
+    setErr("");
+    fetch(authedURL(`/api/scans/${scanId}/report/narrative`))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        setChecked(true);
+        setNarrative(j?.narrative ?? null);
+      })
+      .catch(() => setChecked(true));
+  }, [scanId]);
+
+  const generate = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      const r = await fetch(authedURL(`/api/scans/${scanId}/report/narrative`), { method: "POST" });
+      if (!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
+      setNarrative(await r.json());
+    } catch (e) {
+      setErr(String((e as Error).message || e));
+    }
+    setBusy(false);
+  };
+
+  const clear = async () => {
+    setBusy(true);
+    try {
+      await fetch(authedURL(`/api/scans/${scanId}/report/narrative`), { method: "DELETE" });
+      setNarrative(null);
+    } catch (e) {
+      setErr(String((e as Error).message || e));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="panel panel-pad" style={{ marginTop: 12 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <b className="small">AI narrative</b>
+        <button className="btn-primary small" disabled={busy} onClick={() => void generate()}>
+          {busy ? "Generating..." : narrative ? "Regenerate" : "Generate AI report narrative"}
+        </button>
+        {narrative && (
+          <button className="btn-back small" disabled={busy} onClick={() => void clear()}>Clear</button>
+        )}
+        <span className="muted small">
+          One model pass over this scan's findings (autonomous engine, chat drafts and v1 modules) - the summary, observations and
+          actions ride inside every download above, labelled AI-GENERATED. It never changes a verdict.
+        </span>
+      </div>
+      {err && <p className="small" style={{ color: "var(--err, #e5534b)", marginTop: 8 }}>{err}</p>}
+      {checked && !narrative && !err && (
+        <p className="muted small" style={{ margin: "8px 0 0" }}>No narrative yet - generate one, or download the evidence-only report.</p>
+      )}
+      {narrative && (
+        <div style={{ marginTop: 10, whiteSpace: "pre-wrap" }} className="small">
+          <b>{narrative.executive_summary}</b>
+          {(narrative.recommended_actions ?? []).length > 0 && (
+            <ol style={{ margin: "8px 0 0", paddingLeft: 20 }}>
+              {(narrative.recommended_actions ?? []).map((a, i) => <li key={i}>{a}</li>)}
+            </ol>
+          )}
+        </div>
       )}
     </div>
   );

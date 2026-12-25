@@ -1,0 +1,123 @@
+package analyst
+
+// The AI report narrative: one model call over the case file, validated
+// and clamped fail-closed, stored in the scan metadata. The fake client
+// drives the same path the console endpoint drives.
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/llm"
+)
+
+func narrativeReply() string {
+	return `{
+  "executive_summary": "The target exposes a verified XSS and a suspected SQLi on the same login flow.",
+  "key_observations": [
+    {"title": "One flow, two injection classes", "detail": "The login form accepts both reflected script and SQL meta-characters."},
+    {"title": "", "detail": "empty titles are dropped"}
+  ],
+  "recommended_actions": ["Retest the login flow with a session cookie", "Add output encoding to the comment renderer", "  "],
+  "risk_story": "An attacker chaining both findings gets session theft and data access in one step."
+}`
+}
+
+func TestNarrativeGeneratesAndStores(t *testing.T) {
+	st := testStore(t)
+	scanID, _ := seedScan(t, st)
+	fc := &fakeClient{model: "test-model", reply: narrativeReply()}
+	a := analyzerFor(t, st, fc, llm.DefaultConfig())
+
+	narr, err := a.Narrative(context.Background(), scanID)
+	if err != nil {
+		t.Fatalf("Narrative: %v", err)
+	}
+	if !strings.Contains(narr.ExecutiveSummary, "verified XSS") {
+		t.Fatalf("summary lost: %q", narr.ExecutiveSummary)
+	}
+	if len(narr.KeyObservations) != 1 {
+		t.Fatalf("empty-title observation must be dropped: %+v", narr.KeyObservations)
+	}
+	if len(narr.RecommendedActions) != 2 {
+		t.Fatalf("blank action must be dropped: %+v", narr.RecommendedActions)
+	}
+	if narr.Model != "test-model" || narr.PromptVersion != core.NarrativePromptVersion {
+		t.Fatalf("provenance missing: %+v", narr)
+	}
+	// The model only ever saw the engine's own verdicts.
+	if !strings.Contains(fc.lastUsr, "[high][suspected]") || !strings.Contains(fc.lastUsr, "[high][vulnerable]") {
+		t.Fatalf("case file lost the verdicts: %s", fc.lastUsr)
+	}
+	// Stored: a fresh read returns the same narrative.
+	got, err := st.GetScanNarrative(scanID)
+	if err != nil || got == nil {
+		t.Fatalf("stored narrative: %v, %v", got, err)
+	}
+	if got.ExecutiveSummary != narr.ExecutiveSummary {
+		t.Fatalf("round-trip mismatch: %q vs %q", got.ExecutiveSummary, narr.ExecutiveSummary)
+	}
+	// Delete clears it.
+	if err := st.DeleteScanNarrative(scanID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if got, _ := st.GetScanNarrative(scanID); got != nil {
+		t.Fatalf("narrative survived delete: %+v", got)
+	}
+}
+
+func TestNarrativeFailClosed(t *testing.T) {
+	st := testStore(t)
+	scanID, _ := seedScan(t, st)
+
+	// An empty reply is refused, not stored.
+	fc := &fakeClient{model: "m", reply: `{"executive_summary":"","key_observations":[]}`}
+	a := analyzerFor(t, st, fc, llm.DefaultConfig())
+	if _, err := a.Narrative(context.Background(), scanID); err == nil {
+		t.Fatal("empty reply accepted")
+	}
+	// A model error propagates; nothing is stored.
+	fc = &fakeClient{model: "m", err: context.DeadlineExceeded}
+	a = analyzerFor(t, st, fc, llm.DefaultConfig())
+	if _, err := a.Narrative(context.Background(), scanID); err == nil {
+		t.Fatal("model error swallowed")
+	}
+	if got, _ := st.GetScanNarrative(scanID); got != nil {
+		t.Fatalf("failed run stored a narrative: %+v", got)
+	}
+	// Unknown scan id.
+	fc = &fakeClient{model: "m", reply: narrativeReply()}
+	a = analyzerFor(t, st, fc, llm.DefaultConfig())
+	if _, err := a.Narrative(context.Background(), "scan-nope"); err == nil {
+		t.Fatal("unknown scan accepted")
+	}
+}
+
+func TestNarrativeClampsRunawayProse(t *testing.T) {
+	st := testStore(t)
+	scanID, _ := seedScan(t, st)
+	huge := strings.Repeat("x", 5000)
+	fc := &fakeClient{model: "m", reply: `{
+		"executive_summary": "` + huge + `",
+		"key_observations": [{"title": "` + huge + `", "detail": "` + huge + `"}],
+		"recommended_actions": ["` + huge + `"],
+		"risk_story": "` + huge + `"
+	}`}
+	a := analyzerFor(t, st, fc, llm.DefaultConfig())
+	narr, err := a.Narrative(context.Background(), scanID)
+	if err != nil {
+		t.Fatalf("Narrative: %v", err)
+	}
+	for name, got := range map[string]string{
+		"summary": narr.ExecutiveSummary, "risk": narr.RiskStory,
+	} {
+		if len([]rune(got)) > 901 { // cap + ellipsis
+			t.Fatalf("%s not clamped: %d chars", name, len([]rune(got)))
+		}
+	}
+	if len([]rune(narr.KeyObservations[0].Title)) > 121 {
+		t.Fatalf("title not clamped")
+	}
+}

@@ -39,6 +39,32 @@ const ScrapePromptVersion = 1
 // PlanPromptVersion pins the next-step-planner prompt contract.
 const PlanPromptVersion = 1
 
+// NarrativePromptVersion pins the AI-report-narrative prompt contract.
+const NarrativePromptVersion = 1
+
+// AINarrative is the advisory report narrative: one model pass over a
+// scan's verified findings (autonomous engine, chat drafts and v1 modules
+// all land in the same table) that writes the connective prose the report
+// renders around them. It is a SECOND OPINION, like every analysis pass:
+// it never changes a verdict, a severity or a confidence, and renderers
+// must label it as AI-generated.
+type AINarrative struct {
+	ScanID             string           `json:"scan_id"`
+	ExecutiveSummary   string           `json:"executive_summary"`
+	KeyObservations    []NarrativePoint `json:"key_observations,omitempty"`
+	RecommendedActions []string         `json:"recommended_actions,omitempty"`
+	RiskStory          string           `json:"risk_story,omitempty"`
+	Model              string           `json:"model,omitempty"`
+	PromptVersion      int              `json:"prompt_version"`
+	CreatedAt          time.Time        `json:"created_at"`
+}
+
+// NarrativePoint is one observation: a title plus its supporting detail.
+type NarrativePoint struct {
+	Title  string `json:"title"`
+	Detail string `json:"detail,omitempty"`
+}
+
 // PayloadPromptVersion pins the payload-draft prompt contract. v2: the case
 // file marks the recorded request as already executed, drafts must state how
 // they differ (variation), and verbatim repeats must be justified.
