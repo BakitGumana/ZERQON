@@ -31,6 +31,14 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
   // refreshes until it lands.
   const [turnRunning, setTurnRunning] = useState(false);
   const [draft, setDraft] = useState("");
+  // Session credentials (C8, memory-only): the operator's authenticated
+  // view for this turn's request tools - the target's 401s are honest
+  // without them. React state ONLY, never localStorage, never the store;
+  // a reload clears them (the same discipline as the exploiter's drawer).
+  const [sessCookie, setSessCookie] = useState("");
+  const [sessCookieB, setSessCookieB] = useState("");
+  const [sessBearer, setSessBearer] = useState("");
+  const [sessOpen, setSessOpen] = useState(false);
   const [stream, setStream] = useState<StreamState>({ phase: "idle" });
   const [liveEvents, setLiveEvents] = useState<Array<{ kind: string; text: string }>>([]);
   const [pending, setPending] = useState<PendingApproval[]>([]);
@@ -199,7 +207,13 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
       const res = await fetch(api.chatSendURL(sessionId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body }),
+        body: JSON.stringify({
+          body,
+          // memory-only session credentials: sent per turn, never stored
+          session_cookie: sessCookie.trim() || undefined,
+          session_cookie_b: sessCookieB.trim() || undefined,
+          bearer: sessBearer.trim() || undefined,
+        }),
         signal: ac.signal,
       });
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -420,6 +434,20 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
             )}
           </div>
           <div className="chat-composer">
+            <details className="chat-chip" style={{ marginBottom: 6 }} open={sessOpen} onToggle={(e) => setSessOpen((e.target as HTMLDetailsElement).open)}>
+              <summary className="small" style={{ cursor: "pointer" }}>
+                Session credentials {sessCookie || sessCookieB || sessBearer ? "· set (memory-only)" : "(optional - for authed targets)"}
+              </summary>
+              <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
+                <input type="password" className="mono" placeholder="Cookie header, e.g. session=abc123; other=..."
+                  value={sessCookie} onChange={(e) => setSessCookie(e.target.value)} autoComplete="off" />
+                <input type="password" className="mono" placeholder="Second-role Cookie header (A/B checks)"
+                  value={sessCookieB} onChange={(e) => setSessCookieB(e.target.value)} autoComplete="off" />
+                <input type="password" className="mono" placeholder="Bearer token (Authorization header)"
+                  value={sessBearer} onChange={(e) => setSessBearer(e.target.value)} autoComplete="off" />
+                <span className="muted small">Rides every http/browser request this session makes. Memory-only: never persisted, cleared on reload.</span>
+              </div>
+            </details>
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
