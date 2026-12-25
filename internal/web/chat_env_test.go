@@ -10,15 +10,19 @@ import (
 	"testing"
 
 	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/IloveSinigang666/zerqon/internal/tools"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
 )
 
 func TestChatEnvWiring(t *testing.T) {
 	s := New(nil, "")
 	deps := &V2Deps{}
-	env := chatEnv(s, deps, &storage.ChatSession{ID: "sess 1/2"})
-	if env.TaskID != "chat-sess_1_2" {
-		t.Fatalf("task id = %q, want the session id sanitized", env.TaskID)
+	env := chatEnv(s, deps, &storage.ChatSession{ID: "sess 1/2"}, nil)
+	// TaskID stays EMPTY (invariant 0007): the traffic index's task_id is
+	// a tasks-table uuid, chat traffic records as NULL - a synthetic
+	// "chat-<id>" broke the uuid cast and killed every http capture.
+	if env.TaskID != "" {
+		t.Fatalf("task id = %q, want empty (chat traffic is taskless)", env.TaskID)
 	}
 	// Task dir: chat-scoped, under the sandbox root, sanitized the same
 	// way (POSIX separators - it is a container mount path, not a host one).
@@ -41,6 +45,23 @@ func TestChatEnvWiring(t *testing.T) {
 	}
 }
 
+func TestChatEnvSessionCreds(t *testing.T) {
+	// C8 parity with the exploiter: the operator's per-turn credentials
+	// ride the env's request tools (http, browser) - memory-only, never
+	// the store.
+	s := New(nil, "")
+	creds := &tools.SessionCreds{CookieA: "session=abc123", Bearer: "tok"}
+	env := chatEnv(s, &V2Deps{}, &storage.ChatSession{ID: "s1"}, creds)
+	if env.Session != creds || env.Session.CookieA != "session=abc123" {
+		t.Fatalf("session creds not wired: %+v", env.Session)
+	}
+	// nil creds stay nil (an unauthenticated turn is the honest default).
+	env = chatEnv(s, &V2Deps{}, &storage.ChatSession{ID: "s1"}, nil)
+	if env.Session != nil {
+		t.Fatalf("nil creds fabricated: %+v", env.Session)
+	}
+}
+
 func TestChatEnvRewritesEnabledOnly(t *testing.T) {
 	deps := &V2Deps{Rewrites: storage.NewRewriteMemoryStore()}
 	if _, err := deps.Rewrites.CreateRewrite(context.Background(), &traffic.RewriteRule{
@@ -53,7 +74,7 @@ func TestChatEnvRewritesEnabledOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	env := chatEnv(nil, deps, &storage.ChatSession{ID: "s1"})
+	env := chatEnv(nil, deps, &storage.ChatSession{ID: "s1"}, nil)
 	if env.Rewrites == nil {
 		t.Fatal("rewrites closure not wired")
 	}

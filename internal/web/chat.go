@@ -193,6 +193,14 @@ func (s *Server) v2ChatCancel(w http.ResponseWriter, r *http.Request) {
 
 type chatSendBody struct {
 	Body string `json:"body"`
+	// Session credentials (C8, memory-only - NEVER persisted): the
+	// operator's authenticated view for this turn's request tools. Same
+	// discipline as the exploiter's start body; the transcript never
+	// records them and neither does the store.
+	SessionCookie  string            `json:"session_cookie,omitempty"`
+	SessionCookieB string            `json:"session_cookie_b,omitempty"`
+	Bearer         string            `json:"bearer,omitempty"`
+	SessionHeaders map[string]string `json:"session_headers,omitempty"`
 }
 
 func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +277,12 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	answer, runErr := s.runChatTurn(runCtx, deps, session, history, b.Body, emit)
+	answer, runErr := s.runChatTurn(runCtx, deps, session, history, b.Body, emit, sessionFromBody(exploiterStartBody{
+		SessionCookie:  b.SessionCookie,
+		SessionCookieB: b.SessionCookieB,
+		Bearer:         b.Bearer,
+		SessionHeaders: b.SessionHeaders,
+	}))
 	persistCtx := context.WithoutCancel(runCtx)
 	if runErr != nil && runCtx.Err() == nil {
 		// persist the failure so the transcript shows WHY nothing answered -
@@ -301,7 +314,7 @@ func (s *Server) v2ChatSend(w http.ResponseWriter, r *http.Request) {
 // apply immediately; ConsoleApprovals is shared so an operator's decision
 // wakes the blocked tool call exactly like it does for the engine), and the
 // workspace grounding that ties "the site" to real scans and findings.
-func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage.ChatSession, history []storage.ChatMessage, userMsg string, emit func(agent.ChatEvent)) (string, error) {
+func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage.ChatSession, history []storage.ChatMessage, userMsg string, emit func(agent.ChatEvent), creds *tools.SessionCreds) (string, error) {
 	if deps.LLM == nil {
 		// Chat works but the profile store does not: the secrets key could
 		// not open the sealed rows (see the console log for the exact reason).
@@ -387,7 +400,7 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		// stays empty too: chat traffic is recorded with a NULL task (0007),
 		// never attributed to a task that does not exist.
 		Sandbox:   chatRunner,
-		InProcess: &tools.InProcessRunner{Reg: reg, Env: chatEnv(s, deps, session)},
+		InProcess: &tools.InProcessRunner{Reg: reg, Env: chatEnv(s, deps, session, creds)},
 		// The asklist makes state-changing tools (sqlmap, dalfox, heavy
 		// tier) wait for the operator's approval card. The code-owned hard
 		// denylist is retired (operator decision): nothing is refused
@@ -446,12 +459,20 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 // operator's replay rewrite rules. TaskDir points at a chat-scoped
 // directory so browser screenshots have somewhere honest to land; there
 // is no sandbox mount for it - in-process tools only.
-func chatEnv(s *Server, deps *V2Deps, session *storage.ChatSession) *tools.Env {
+//
+// TaskID stays EMPTY (invariant 0007): the traffic index's task_id is a
+// tasks-table UUID, and a chat session is not a task - chat traffic
+// records with a NULL task. A synthetic "chat-<id>" id breaks the
+// column's uuid cast and takes every http capture down with it; the
+// traffic tools read the empty id as "all exchanges", which is the chat
+// tier's documented posture (no fixed target, the operator is the
+// boundary).
+func chatEnv(s *Server, deps *V2Deps, session *storage.ChatSession, creds *tools.SessionCreds) *tools.Env {
 	env := &tools.Env{
-		TaskID:   "chat-" + taskIDFor(session.ID),
 		TaskDir:  taskDirFor("chat-" + session.ID),
 		Traffic:  deps.Traffic,
 		Operator: deps.Approvals,
+		Session:  creds, // memory-only (C8): this turn's authenticated view
 	}
 	if s != nil {
 		env.SharedBrowser = s.exposeSharedBrowser()
