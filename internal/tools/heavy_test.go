@@ -41,6 +41,10 @@ func sampleArgsFor(name string) []byte {
 		return []byte(`{"tool":"chisel","args":["client","h:1234"]}`)
 	case "responder":
 		return []byte(`{}`)
+	case "ad_certipy":
+		return []byte(`{"args":["find","-u","user@corp.local","-p","p"]}`)
+	case "ad_bloodhound":
+		return []byte(`{"domain":"corp.local","username":"u"}`)
 	}
 	return []byte(`{}`)
 }

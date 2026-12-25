@@ -39,6 +39,7 @@ func DefaultAsklist() []Rule {
 	for _, tool := range []string{
 		"msf_run", "msf_venom", "nxc_sweep", "impacket", "winrm_shell",
 		"hydra_spray", "mitm_flow", "pivot", "responder",
+		"ad_certipy", "ad_bloodhound",
 	} {
 		rules = append(rules, Rule{
 			ID:      "ask-heavy-" + tool,
@@ -54,6 +55,7 @@ func DefaultAsklist() []Rule {
 		"smbexec.py", "psexec.py", "atexec.py", "dcomexec.py",
 		"lookupsid.py", "reg.py", "samrdump.py", "smbclient.py",
 		"ticketer.py", "GetADUsers.py", "getST.py", "getTGT.py",
+		"certipy", "bloodhound-python",
 	} {
 		rules = append(rules, Rule{
 			ID:      "ask-heavy-bin-" + prefix,

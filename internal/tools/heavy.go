@@ -576,3 +576,99 @@ func (t ResponderTool) BuildCommand(args json.RawMessage) ([]string, error) {
 func (ResponderTool) ParseOutput(out []byte) ([]byte, error) {
 	return ClipShaped(out), nil
 }
+
+// ---- ad_certipy (heavy: certipy-ad) ----------------------------------------------------------
+
+type ADCertipy struct{}
+
+func (ADCertipy) Name() string { return "ad_certipy" }
+func (ADCertipy) Risk() Risk   { return RiskWrite }
+func (ADCertipy) Summary() string {
+	return "AD CS enumeration and attacks (certipy): {\"args\":[\"find\",\"-u\",\"user@corp.local\",\"-p\",\"pass\",\"-dc\",\"dc.corp.local\"]} -> output; find is read-only, every other subcommand CAN CHANGE AD STATE (ask-gated)"
+}
+func (ADCertipy) Describe() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"args":{"type":"array","items":{"type":"string"},"maxItems":16,"description":"certipy subcommand + flags, e.g. [\"find\",\"-u\",\"user@corp.local\",\"-p\",\"pass\"] or [\"req\",\"-u\",\"user@corp.local\",\"-p\",\"pass\",\"-template\",\"User\",\"-ca\",\"CORP-CA\"]"}},"required":["args"]}`)
+}
+func (ADCertipy) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	return nil, errSandboxOnly("ad_certipy")
+}
+func (t ADCertipy) BuildCommand(args json.RawMessage) ([]string, error) {
+	var a struct {
+		Args []string `json:"args"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil || len(a.Args) == 0 {
+		return nil, fmt.Errorf("args is required (certipy subcommand first)")
+	}
+	if len(a.Args) > 16 {
+		return nil, fmt.Errorf("args exceeds the 16-token cap")
+	}
+	argv := []string{"certipy"}
+	for _, x := range a.Args {
+		if err := ValidateArg("args", x); err != nil {
+			return nil, err
+		}
+		argv = append(argv, strings.TrimSpace(x))
+	}
+	return argv, nil
+}
+func (ADCertipy) ParseOutput(out []byte) ([]byte, error) {
+	return ClipShaped(out), nil
+}
+
+// ---- ad_bloodhound (heavy: bloodhound-python) --------------------------------------------------
+
+type ADBloodHound struct{}
+
+func (ADBloodHound) Name() string { return "ad_bloodhound" }
+func (ADBloodHound) Risk() Risk   { return RiskWrite }
+func (ADBloodHound) Summary() string {
+	return "Active Directory attack-path data collection (bloodhound-python): {\"domain\":\"corp.local\",\"username\":\"x\",\"password\":\"y\",\"collection\":\"All\"} -> JSON/zip graphs written to /task (ask-gated; reads lots of AD objects)"
+}
+func (ADBloodHound) Describe() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"domain":{"type":"string"},"username":{"type":"string"},"password":{"type":"string"},"dc":{"type":"string","description":"domain controller host"},"collection":{"type":"string","enum":["All","Default","DCOnly","Group","LocalAdmin","Session","Trusts","ACL","ObjectProps","Certified","Submitted"]}},"required":["domain","username"]}`)
+}
+func (ADBloodHound) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
+	return nil, errSandboxOnly("ad_bloodhound")
+}
+func (t ADBloodHound) BuildCommand(args json.RawMessage) ([]string, error) {
+	var a struct {
+		Domain     string `json:"domain"`
+		Username   string `json:"username"`
+		Password   string `json:"password"`
+		DC         string `json:"dc"`
+		Collection string `json:"collection"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil || strings.TrimSpace(a.Domain) == "" || strings.TrimSpace(a.Username) == "" {
+		return nil, fmt.Errorf("domain and username are required")
+	}
+	if len(a.Password) > 256 {
+		return nil, fmt.Errorf("password too long")
+	}
+	if err := ValidateArg("domain", a.Domain); err != nil {
+		return nil, err
+	}
+	if err := ValidateArg("username", a.Username); err != nil {
+		return nil, err
+	}
+	collection := strings.TrimSpace(a.Collection)
+	if collection == "" {
+		collection = "Default"
+	}
+	if err := ValidateArg("collection", collection); err != nil {
+		return nil, err
+	}
+	// Output lands in /task (cwd is the task dir in the sandbox) so the
+	// graph files persist with the run's other artifacts.
+	argv := []string{"bloodhound-python", "-c", collection, "-d", strings.TrimSpace(a.Domain),
+		"-u", strings.TrimSpace(a.Username), "-p", a.Password, "--zip"}
+	if strings.TrimSpace(a.DC) != "" {
+		if err := ValidateArg("dc", a.DC); err != nil {
+			return nil, err
+		}
+		argv = append(argv, "-dc", strings.TrimSpace(a.DC))
+	}
+	return argv, nil
+}
+func (ADBloodHound) ParseOutput(out []byte) ([]byte, error) {
+	return ClipShaped(out), nil
+}

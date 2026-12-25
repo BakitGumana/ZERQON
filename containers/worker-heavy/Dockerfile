@@ -31,6 +31,15 @@ RUN python3 -m venv /opt/impacket-venv \
  && for s in /opt/impacket-venv/bin/*.py; do ln -sf "$s" /usr/local/bin/; done \
  || echo "impacket venv failed - the impacket tool fails honestly"
 
+# AD tier (phase D): certipy (AD CS) + bloodhound-python (attack-path
+# data) in their own venv - pip resolves their shared dependencies
+# (impacket versions can clash inside one venv). Best-effort: a failed
+# install must not break the image build; the tools fail honestly.
+RUN python3 -m venv /opt/ad-venv \
+ && /opt/ad-venv/bin/pip install --no-cache-dir certipy-ad bloodhound-python \
+ && for s in /opt/ad-venv/bin/certipy /opt/ad-venv/bin/bloodhound-python; do ln -sf "$s" /usr/local/bin/; done \
+ || echo "AD tools unavailable - ad_certipy/ad_bloodhound fail honestly"
+
 ENV HOME=/tmp
 
 # Non-root by default too: exec-time --user is the enforcement; this makes
@@ -45,4 +54,7 @@ RUN set -eux; \
       command -v "$b" >/dev/null; \
     done; \
     command -v secretsdump.py >/dev/null || echo "WARNING: impacket scripts missing (the impacket tool fails honestly)"; \
+    for b in certipy bloodhound-python; do \
+      command -v "$b" >/dev/null || echo "WARNING: optional tool $b not installed (its tool fails honestly)"; \
+    done; \
     echo "zerqon-worker-heavy: all tier-3 binaries present"

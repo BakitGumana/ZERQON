@@ -15,11 +15,12 @@ func TestOffensiveRegistryShape(t *testing.T) {
 	}
 	// standard set (11, web_search + the 5-tool intel tier included) +
 	// 7 passthrough offensive + 13 shaped recon/discovery (dns_enum,
-	// naabu_sweep, nse_scan + the chat tier's shaped wrappers) + browser +
-	// proxy + 4 scratchpads + 10 traffic/evidence/trace/ingest tools +
-	// 7 ghidra sidecar tools + run_module
-	if reg.Count() != 55 {
-		t.Fatalf("registry has %d tools, want 55", reg.Count())
+	// naabu_sweep, nse_scan + the chat tier's shaped wrappers) + 3 audit
+	// (waf_detect, tls_audit, cewl_wordlist) + browser + proxy +
+	// 4 scratchpads + 10 traffic/evidence/trace/ingest tools + 7 ghidra
+	// sidecar tools + run_module
+	if reg.Count() != 58 {
+		t.Fatalf("registry has %d tools, want 58", reg.Count())
 	}
 	for _, name := range []string{"port_scan", "vuln_scan", "sub_enum", "http_probe", "dir_fuzz", "sqli", "sast"} {
 		entry, ok := reg.Get(name)

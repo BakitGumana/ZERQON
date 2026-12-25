@@ -40,6 +40,8 @@ var heavyTools = []Tool{
 	MitmFlow{},
 	PivotTool{},
 	ResponderTool{},
+	ADCertipy{},
+	ADBloodHound{},
 }
 
 // HeavyImageSelected reports whether the operator's worker-image env names
@@ -76,6 +78,11 @@ func ChatKit() (*Registry, error) {
 		WPScanTool{},
 		SploitSearch{},
 		JWTTool{},
+		// tier 2.5 audit (shaped): WAF fingerprint + TLS posture. Both
+		// binaries are best-effort installs - the wrappers fail honestly
+		// when absent.
+		WAFDetect{},
+		TLSAudit{},
 	} {
 		if err := r.Register(t, false); err != nil { // command-shaped: always the sandbox
 			return nil, err

@@ -87,6 +87,10 @@ func Offensive() (*Registry, error) {
 		DNSLookup{}, WhatWebTool{}, KatanaCrawl{}, WaybackTool{},
 		ParamProbe{}, XSSScan{}, JWTTool{}, NiktoTool{}, WPScanTool{},
 		SploitSearch{},
+		// Audit tier (waf_detect/tls_audit in both tiers; the wordlist
+		// generator is exploiter-only - it writes /task artifacts that
+		// only a task's own tools consume).
+		WAFDetect{}, TLSAudit{}, CEWLWordlist{},
 	} {
 		if err := r.Register(t, false); err != nil { // command-shaped: always the sandbox
 			return nil, err
