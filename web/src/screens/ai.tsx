@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type AgentLogRow, type AgentPendingProbe, type AgentRunJob, type AnalysisJob, type Finding, type NextStepPlan, type Scan } from "../api";
+import { api, type AgentLogRow, type AgentPendingProbe, type AgentRunJob, type AIResolve, type AnalysisJob, type Finding, type NextStepPlan, type Scan } from "../api";
 import { Select } from "../components/select";
 import { showToast } from "../components/toast";
 
@@ -22,7 +22,7 @@ const PASSES: Array<{ key: Pass; label: string; icon: string; blurb: string }> =
     key: "deep",
     label: "Deep review",
     icon: "✦✦",
-    blurb: "Re-reads the same findings with {deep} - better judgment, slower, partial RAM offload. Best as a batch when the laptop is idle.",
+    blurb: "Re-reads the same findings with {deep} - better judgment, slower. Best as a batch when you are not watching.",
   },
   {
     key: "plan",
@@ -73,28 +73,33 @@ export function AIScreen(props: {
   const [agentApproveEach, setAgentApproveEach] = useState(true);
   const [agentPending, setAgentPending] = useState<AgentPendingProbe | null>(null);
 
-  // Which models the passes actually run, so these blurbs cannot drift from
-  // Settings → Local AI. Empty until the operator configures their own model.
-  const [models, setModels] = useState<{ fast: string; deep: string } | null>(null);
+  // Which model the passes will ACTUALLY use. /api/ai/resolve is the
+  // authority - the profile chain first (any provider, starred profile
+  // active), the Local AI config second - so these labels can never drift
+  // from the LLM screen or claim a hardcoded size like "(4B)" again.
+  const [resolved, setResolved] = useState<AIResolve | null>(null);
+  // Deep-pass detail: the Local AI config may name a separate deep-review
+  // model; a profile chain serves both passes with the same chain.
+  const [deepModel, setDeepModel] = useState<string>("");
   useEffect(() => {
     let alive = true;
-    api.llmConfig()
-      .then((r) => {
-        if (!alive) return;
-        const fast = r.config.model.trim();
-        if (!fast) return;
-        setModels({ fast, deep: r.config.deep_review_model?.trim() || fast });
-      })
+    api.aiResolve()
+      .then((r) => { if (alive) setResolved(r); })
       .catch(() => { /* generic wording stands in */ });
+    api.llmConfig()
+      .then((r) => { if (alive) setDeepModel(r.config.deep_review_model?.trim() ?? ""); })
+      .catch(() => {});
     return () => { alive = false; };
   }, []);
 
   const deep = pass === "deep";
+  const fastModel = resolved?.model?.trim() ?? "";
+  const deepName = resolved?.source === "local-config" && deepModel ? deepModel : fastModel;
   const passes = PASSES.map((p) => ({
     ...p,
     blurb: p.blurb
-      .replace("{fast}", models?.fast ?? "the fast local model")
-      .replace("{deep}", models?.deep ?? "the deep-review model"),
+      .replace("{fast}", fastModel || "the configured model")
+      .replace("{deep}", deepName || "the deep-review model"),
   }));
   const activeScan = props.scans.find((s) => s.id === scanId);
 
@@ -444,19 +449,19 @@ export function AIScreen(props: {
                   <div className="pill-row" style={{ marginTop: 10 }}>
                     <button className="btn-primary" disabled={jobActive}
                       onClick={() => void start(false)}>
-                      {jobActive && !deep ? "working…" : "✦ Run triage (4B)"}
+                      {jobActive && !deep ? "working…" : `✦ Run triage${fastModel ? ` (${fastModel})` : ""}`}
                     </button>
                     <button className="btn-back" disabled={jobActive}
                       title="slower, better judgment - batch when idle"
                       onClick={() => void start(true)}>
-                      {jobActive && deep ? "working…" : "✦✦ Run deep review (9B)"}
+                      {jobActive && deep ? "working…" : `✦✦ Run deep review${deepName ? ` (${deepName})` : ""}`}
                     </button>
                     <button className="btn-back" onClick={() => props.onOpenFindings(scanId)}>Open findings</button>
                   </div>
                   {jobActive && (
                     <div className="pill-row" style={{ marginTop: 8 }}>
                       <span className="muted small" style={{ alignSelf: "center" }}>
-                        ✦ {job?.state} - one worker at a time (the GPU is shared). You can keep using the console.
+                        ✦ {job?.state} - one pass at a time (the analysis worker is shared). You can keep using the console.
                       </span>
                       <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }}
                         title="cancel the running pass - annotations already made are kept"
