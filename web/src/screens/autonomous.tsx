@@ -210,7 +210,6 @@ type V2RunJob = {
   task_id: string;
   target: string;
   state: string; // queued | running | done | error | cancelled
-  planner: string;
   workers?: number; // the fixed team size the campaign runs with (5)
   started_at?: string;
   finished_at?: string;
@@ -289,7 +288,6 @@ export function AutonomousScreen() {
   const [traffic, setTraffic] = useState<TrafficRow[]>([]);
   const [target, setTarget] = useState("");
   const [goal, setGoal] = useState("");
-  const [planner, setPlanner] = useState("auto");
   const [budget, setBudget] = useState("0");
   // Turbo auto-accepts ask-rules (deny rules still refuse, decisions
   // attributed "turbo"); off by default like every governed switch.
@@ -500,7 +498,6 @@ export function AutonomousScreen() {
       await v2Post<{ task_id: string }>(`tasks/${id}/run`, {
         target: t.target,
         goal: t.goal,
-        planner,
         budget: budgetNum,
         turbo,
         scope_gate: scopeGate,
@@ -722,7 +719,7 @@ export function AutonomousScreen() {
       const budgetNum = Number(budget) || 0;
       const ws = activeWorkspaceID();
       await v2Post<{ task_id: string }>(`tasks/${created.id}/run`, {
-        planner, budget: budgetNum,
+        budget: budgetNum,
         ...(ws ? { workspace_id: ws } : {}),
         ...sessionBody(),
       });
@@ -908,9 +905,10 @@ export function AutonomousScreen() {
         </p>
         <div className="queue-foot">
           <p className="muted small">
-            Queue the task, then hit Run: the planner decomposes the goal into intents
-            (recon → exploitation), leased workers execute inside the sandbox, and every
-            fact, trace and finding is written back to the graph.
+            Queue the task, then hit Run: the AI planner decomposes the goal into intents
+            (recon → exploitation) and plans each one's approach, the 5 leased workers
+            execute them in parallel inside the sandbox, and every fact, trace and finding
+            is written back to the graph.
           </p>
           <button className="btn-primary" onClick={() => void create()} disabled={!target.trim()}>
             Queue task
@@ -924,7 +922,6 @@ export function AutonomousScreen() {
             <h3>Campaign</h3>
             <div className="row-actions">
               <span className={`chip ${runStateTone(run.state)}`}>{run.state}</span>
-              <span className="chip info">{run.planner}</span>
               {run.workers ? <span className="chip info">{run.workers} {run.workers === 1 ? "worker" : "workers"}</span> : null}
               {run.terminal && <span className="chip low mono">{run.terminal}</span>}
             </div>
@@ -1071,14 +1068,6 @@ export function AutonomousScreen() {
       {!campaignShown && (
         <div className="panel panel-pad">
           <div style={{ display: "flex", gap: 8, alignItems: "end", flexWrap: "wrap" }}>
-            <label className="set-card-label">
-              Planner
-              <select value={planner} onChange={(e) => setPlanner(e.target.value)}>
-                <option value="auto">auto (LLM, falls back to heuristic)</option>
-                <option value="heuristic">heuristic (deterministic ladder, no model)</option>
-                <option value="llm">llm (model decides the intents)</option>
-              </select>
-            </label>
             <label className="set-card-label">
               <span>Token budget <span className="muted">(0 = default 2M)</span></span>
               <input

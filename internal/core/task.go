@@ -82,7 +82,14 @@ type Intent struct {
 	TaskID    string
 	GoalID    string
 	Objective string
-	AssetIDs  []string
+	// Approach is the planner's plan for HOW a worker should pursue the
+	// objective: which technique, parameter or path to try. The planner
+	// re-plans it when a pass proves the previous one a dead end, so the
+	// dedupe keys on objective+approach: the same objective with a NEW
+	// approach is a genuinely new attempt. Empty = the planner gave no
+	// plan (deterministic recon kinds, the heuristic ladder).
+	Approach string
+	AssetIDs []string
 	// Requires lists goal ids that must be proved before this intent may
 	// run, in addition to the intent's own goal dependencies.
 	Requires []string

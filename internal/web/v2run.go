@@ -32,10 +32,9 @@ import (
 )
 
 type v2RunJob struct {
-	TaskID  string `json:"task_id"`
-	Target  string `json:"target"`
-	State   string `json:"state"` // queued | running | done | error | cancelled
-	Planner string `json:"planner"`
+	TaskID string `json:"task_id"`
+	Target string `json:"target"`
+	State  string `json:"state"` // queued | running | done | error | cancelled
 	// Workers is the fixed team size the campaign runs with
 	// (orchestrator.CampaignWorkers). Informational: never a knob.
 	Workers   int       `json:"workers,omitempty"`
@@ -67,7 +66,6 @@ type v2RunStartBody struct {
 	Target         string            `json:"target,omitempty"`
 	Goal           string            `json:"goal,omitempty"`
 	Mode           string            `json:"mode,omitempty"`
-	Planner        string            `json:"planner,omitempty"`      // heuristic|llm|auto
 	Budget         int64             `json:"budget,omitempty"`       // task token budget; 0 = v2 default
 	WorkspaceID    string            `json:"workspace_id,omitempty"` // workspace the scan row belongs to (Export is per-workspace)
 	Turbo          bool              `json:"turbo,omitempty"`        // auto-accept ask-rules (deny rules still deny)
@@ -242,10 +240,6 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		return nil, &analysisError{http.StatusConflict, "a v2 run is already active for this task"}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	planner := strings.TrimSpace(body.Planner)
-	if planner == "" {
-		planner = "auto"
-	}
 	// The turbo switch outlives this request: the run job holds it so
 	// POST /api/v2/tasks/{id}/turbo flips it mid-campaign. The scope gate
 	// is the same pattern, OPT-IN: entries seeded with the target host,
@@ -256,7 +250,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		scopeGate = policy.NewScopeGate(true, scopeSeedFor(target))
 	}
 	job := &v2RunJob{
-		TaskID: taskID, Target: target, State: "queued", Planner: planner,
+		TaskID: taskID, Target: target, State: "queued",
 		Workers:   orchestrator.CampaignWorkers, // fixed team size, shown not chosen
 		StartedAt: time.Now(), cancel: cancel, turbo: turboSwitch, scope: scopeGate,
 	}
@@ -333,9 +327,15 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		eng, task, rerr := orchestrator.BuildRuntime(ctx, orchestrator.RuntimeConfig{
 			Target: target, Goal: goal, Mode: mode,
 			Store: s.Store, Model: model, Session: session,
-			TaskID: taskID, WorkspaceID: workspaceID, PlannerMode: planner, Budget: body.Budget,
-			Graph:    depsGraph(deps),
-			Findings: findings,
+			TaskID: taskID, WorkspaceID: workspaceID,
+			// Planner is not a choice: console campaigns are AI-planned
+			// (the run endpoint already refuses to start without a model).
+			// The LLM planner's own model-failure fallback stays as engine
+			// error handling - an operator never selects it.
+			PlannerMode: "llm",
+			Budget:      body.Budget,
+			Graph:       depsGraph(deps),
+			Findings:    findings,
 			// The console's traffic store: the workers' tool calls land in
 			// the SAME store the Traffic screen reads (without this the
 			// campaign wrote into a throwaway in-memory store and every

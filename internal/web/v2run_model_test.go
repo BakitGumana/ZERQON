@@ -106,7 +106,7 @@ func TestV2RunUsesActiveProfileNotLLMConfig(t *testing.T) {
 	}
 
 	resp, err := http.Post(api.URL+"/api/v2/tasks/task-model-chain/run", "application/json",
-		bytes.NewReader([]byte(`{"planner":"llm"}`)))
+		bytes.NewReader([]byte(`{}`)))
 	if err != nil {
 		t.Fatal(err)
 	}

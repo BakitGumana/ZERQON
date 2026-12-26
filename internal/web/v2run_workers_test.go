@@ -41,8 +41,9 @@ func TestV2RunWorkersFixedAtFive(t *testing.T) {
 	defer api.Close()
 	putLLMConfigV2(t, api.URL, model.URL)
 
-	// A body still carrying the retired field must not change the team: the
-	// field is ignored, not honored.
+	// A body still carrying the retired fields must not change anything: the
+	// planner is AI-only and the team is fixed; both are ignored, not
+	// honored.
 	body, _ := json.Marshal(map[string]any{"planner": "heuristic", "workers": 99})
 	resp, err := http.Post(api.URL+"/api/v2/tasks/task-workers/run", "application/json", bytes.NewReader(body))
 	if err != nil {
