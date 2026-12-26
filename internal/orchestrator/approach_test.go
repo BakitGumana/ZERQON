@@ -7,14 +7,348 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
+
+// approachPlannerModel is a scripted ChatJSON transport that records every
+// case file the planner was shown, so the test can assert what the planner
+// SAW, not just what it answered.
+type approachPlannerModel struct {
+	replies []string
+	users   []string
+	i       int
+}
+
+func (m *approachPlannerModel) ChatJSON(_ context.Context, _, user string, out any) (llm.Usage, error) {
+	m.users = append(m.users, user)
+	reply := `{"action":"noop"}`
+	if m.i < len(m.replies) {
+		reply = m.replies[m.i]
+		m.i++
+	}
+	if err := json.Unmarshal([]byte(reply), out); err != nil {
+		return llm.Usage{}, nil
+	}
+	return llm.Usage{PromptTokens: 5, CompletionTokens: 1}, nil
+}
+func (m *approachPlannerModel) Model() string                    { return "fake-planner" }
+func (m *approachPlannerModel) Health(ctx context.Context) error { return nil }
+func (m *approachPlannerModel) Tags(ctx context.Context) ([]string, error) {
+	return nil, nil
+}
+func (m *approachPlannerModel) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return make([][]float32, len(texts)), nil
+}
+func (m *approachPlannerModel) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatReply, llm.Usage, error) {
+	return &llm.ChatReply{Content: "(done)", FinishReason: llm.FinishStop}, llm.Usage{}, nil
+}
+
+// TestPlannerApproachEndToEnd walks the REAL chain with scripted
+// transports: the actual LLMPlanner (its prompt, parsing, dedupe) decides
+// from scripted model replies - add_goals to split the task, add_intents
+// with a concrete approach attached to that goal, finish - and the actual
+// ExploiterWorker runs the claimed intent. Pinned at every hop:
+//
+//  1. the case files the planner saw (the goal split in the TODOLIST, its
+//     own approach rendered back on the intent),
+//  2. the queue row (Approach + GoalID survived the claim),
+//  3. the exploration graph (goal node, spawns edge, intent body = the
+//     approach - the Surface's data),
+//  4. the worker's briefing (OBJECTIVE + PLANNER APPROACH verbatim - the
+//     instructions the worker actually follows),
+//  5. the plan traces (the Surface plan lane's source).
+func TestPlannerApproachEndToEnd(t *testing.T) {
+	const (
+		goalTitle = "prove exposure on the admin area"
+		approach  = "request /admin directly without a session cookie, then check for a redirect to login"
+	)
+	// The planner's three decisions: split the task into a goal, assign an
+	// approach-bearing intent to it, finish once it ran.
+	pm := &approachPlannerModel{replies: []string{
+		`{"action":"add_goals","goal":{"title":"` + goalTitle + `","body":"evidence of unauthenticated access"},"reason":"decompose the task"}`,
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove the admin panel is reachable","approach":"` + approach + `","goal":"1"}],"reason":"assign the first approach"}`,
+		`{"action":"finish","reason":"goal proved"}`,
+	}}
+	// The worker's model: no tool calls, the pass finishes on the first
+	// reply - but the REQUEST (the briefing) is recorded for the assertion.
+	wm := &fatFakeModel{}
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "approach-e2e.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w := &ExploiterWorker{
+		Model: wm, Exec: fakeExec{}, Registry: v2TestRegistry(),
+		Store: st, Target: "https://example.com",
+	}
+	env := newTestEnv(t, Config{StagnationLimit: 50, Lease: time.Minute}, &LLMPlanner{Model: pm}, w)
+	if err := st.CreateScan(&core.ScanResult{ID: env.task.ID, Target: "https://example.com", Mode: "v2", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	env.run(t)
+
+	// 0. The campaign closed with the planner's reason.
+	if got := env.engine.TerminalReason(); got != core.ReasonGoalProved {
+		t.Fatalf("terminal reason = %s, want goal_proved", got)
+	}
+
+	// 1. The case files the planner decided from.
+	if len(pm.users) < 3 {
+		t.Fatalf("planner decisions = %d, want >= 3 (split, assign, finish):%q", len(pm.users), pm.users)
+	}
+	if !strings.Contains(pm.users[1], "TODOLIST") || !strings.Contains(pm.users[1], goalTitle) {
+		t.Errorf("the assign decision's case file lacks the split goal:\n%s", pm.users[1])
+	}
+	joinCase := strings.Join(pm.users[2:], "\n")
+	if !strings.Contains(joinCase, "approach: "+approach) {
+		t.Errorf("no later case file rendered the planner's own approach back to it:\n%s", joinCase)
+	}
+
+	// 2. The queue row: the approach and the goal wiring survived the claim.
+	ctx := context.Background()
+	all, err := env.queue.Pending(ctx, env.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queued *core.Intent
+	for i := range all {
+		if strings.Contains(all[i].Objective, "admin panel") {
+			queued = &all[i]
+		}
+	}
+	if queued == nil {
+		t.Fatal("the assigned intent never reached the queue")
+	}
+	if queued.Approach != approach {
+		t.Fatalf("queued approach = %q, want %q", queued.Approach, approach)
+	}
+	if queued.GoalID == "" {
+		t.Fatal("the intent is not attached to the split goal")
+	}
+
+	// 3. The exploration graph: goal node, spawns edge, intent body carries
+	// the approach (what the Surface renders).
+	nodes, err := env.engine.deps.Graph.Nodes(ctx, env.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var goalNode, intentNode *core.ExplorationNode
+	for i := range nodes {
+		switch {
+		case nodes[i].Kind == core.NodeGoal && nodes[i].Title == goalTitle:
+			goalNode = &nodes[i]
+		case nodes[i].Kind == core.NodeIntent:
+			intentNode = &nodes[i]
+		}
+	}
+	if goalNode == nil {
+		t.Fatal("the split goal never landed in the graph")
+	}
+	if intentNode == nil || intentNode.Body != approach {
+		t.Fatalf("intent node body = %q, want the approach %q", intentNodeBody(intentNode), approach)
+	}
+	edges, err := env.engine.deps.Graph.Edges(ctx, env.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := false
+	for _, e := range edges {
+		if e.Src == goalNode.ID && e.Dst == intentNode.ID && e.Edge == core.EdgeSpawns {
+			linked = true
+		}
+	}
+	if !linked {
+		t.Fatalf("no spawns edge %s -> %s: %+v", goalNode.ID, intentNode.ID, edges)
+	}
+
+	// 4. The worker's briefing: the approach reached the pass verbatim and
+	// was labelled as the plan to follow.
+	if len(wm.requests) == 0 {
+		t.Fatal("the worker never ran a pass")
+	}
+	brief := wm.requests[0].Messages
+	var userMsg string
+	for _, m := range brief {
+		if m.Role == llm.RoleUser {
+			userMsg = m.Content
+		}
+	}
+	for _, want := range []string{"OBJECTIVE:", "prove the admin panel is reachable", "PLANNER APPROACH", approach} {
+		if !strings.Contains(userMsg, want) {
+			t.Errorf("worker briefing lacks %q:\n%s", want, userMsg)
+		}
+	}
+
+	// 5. The plan traces: the Surface plan lane reads these.
+	traces, err := env.engine.deps.Graph.Traces(ctx, env.task.ID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addIntents := false
+	for _, tr := range traces {
+		if tr.Role != "planner" || tr.Kind != "plan" {
+			continue
+		}
+		if strings.Contains(string(tr.Payload), `"action":"add_intent"`) {
+			addIntents = true
+		}
+	}
+	if !addIntents {
+		t.Fatal("no add_intents plan trace - the Surface plan lane would be empty")
+	}
+}
+
+func intentNodeBody(n *core.ExplorationNode) string {
+	if n == nil {
+		return "(no intent node)"
+	}
+	return n.Body
+}
+
+// TestWorkerFindingFeedsTheNextPlannerDecision pins the feedback loop the
+// operator described: a worker finds something, hands it back, and the
+// planner writes the NEXT job from it. The real LLMPlanner decides from
+// scripted replies and the real ExploiterWorker runs the passes; the
+// planner's case files are captured so the test asserts what the planner
+// was SHOWN:
+//
+//	decide#1  add_intents (A1)         - the first job
+//	decide#2  noop                     - waiting on the running pass
+//	(worker reports a finding, finishes; the engine wakes the planner)
+//	decide#3  add_intents (A2, FROM the finding) - the next job, written
+//	          because the case file now carries the finding + the journal
+//	decide#4  finish (drains pass 2)
+func TestWorkerFindingFeedsTheNextPlannerDecision(t *testing.T) {
+	const (
+		approachA1 = "request /admin without a session cookie"
+		approachA2 = "pivot through the open admin panel and list user data via its API"
+	)
+	pm := &approachPlannerModel{replies: []string{
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove the admin panel is reachable","approach":"` + approachA1 + `"}],"reason":"first look"}`,
+		`{"action":"noop"}`,
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"extract user data through the open admin panel","approach":"` + approachA2 + `"}],"reason":"the worker proved the panel is open - pivot through it"}`,
+		`{"action":"finish","reason":"goal proved"}`,
+	}}
+	// The worker's model: pass 1 reports the finding then finishes; pass 2
+	// (the pivot job) just finishes.
+	wm := &fatFakeModel{script: []llm.ChatReply{
+		{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "report_finding",
+			Args: json.RawMessage(`{"title":"Open admin panel","severity":"high","description":"/admin unauthenticated"}`)}}, FinishReason: llm.FinishToolCalls},
+		{ToolCalls: []llm.ToolCall{{ID: "c2", Name: "finish",
+			Args: json.RawMessage(`{"summary":"admin panel open"}`)}}, FinishReason: llm.FinishToolCalls},
+		{ToolCalls: []llm.ToolCall{{ID: "c3", Name: "finish",
+			Args: json.RawMessage(`{"summary":"user data listed"}`)}}, FinishReason: llm.FinishToolCalls},
+	}}
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "feedback.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w := &ExploiterWorker{
+		Model: wm, Exec: fakeExec{}, Registry: v2TestRegistry(),
+		Store: st, Target: "https://example.com",
+	}
+	// The engine is wired by hand (not newTestEnv) so the planner's finding
+	// feed can be attached - exactly what BuildRuntime wires for console
+	// campaigns: the worker's findings are the planner's next input.
+	gs := graph.New(graph.NewMemoryStore())
+	q := NewMemoryQueue()
+	eng, err := NewWithDeps(Config{StagnationLimit: 50, Lease: time.Minute}, Deps{
+		Graph: gs, Queue: q, Planner: &LLMPlanner{Model: pm}, Workers: []Worker{w},
+		FindingsForPlanner: func(ctx context.Context, taskID string) []FindingBrief {
+			sfs, ferr := st.ListFindings(taskID)
+			if ferr != nil {
+				return nil
+			}
+			return plannerFindingsFrom(nil, sfs)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &core.Task{ID: graph.NewID(), Target: "https://example.com", Goal: "prove the target", Mode: "safe"}
+	if err := st.CreateScan(&core.ScanResult{ID: task.ID, Target: "https://example.com", Mode: "v2", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() { _ = eng.Run(ctx, task) }()
+	select {
+	case <-eng.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("engine never finished")
+	}
+	if got := eng.TerminalReason(); got != core.ReasonGoalProved {
+		t.Fatalf("terminal reason = %s, want goal_proved", got)
+	}
+
+	// The feedback: the finding did not exist for decide#2 (the pass was
+	// still running), and reached the case file by decide#3 - the planner
+	// wrote the next job FROM it.
+	if len(pm.users) < 4 {
+		t.Fatalf("planner decisions = %d, want >= 4:%q", len(pm.users), pm.users)
+	}
+	if strings.Contains(pm.users[1], "Open admin panel") {
+		t.Errorf("decide#2 already saw the finding before the worker ran:\n%s", pm.users[1])
+	}
+	for _, want := range []string{
+		"Open admin panel", // the FINDINGS section: what the worker found
+		"admin panel open", // the JOURNAL: the finished pass's own summary
+	} {
+		if !strings.Contains(pm.users[2], want) {
+			t.Errorf("decide#3's case file lacks %q - the worker's report never reached the planner:\n%s", want, pm.users[2])
+		}
+	}
+
+	// The next job was written from the finding and reached the worker: the
+	// pivot intent carries A2 in the queue, and the second pass's briefing
+	// instructed the worker to follow it.
+	all, err := q.Pending(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pivot *core.Intent
+	for i := range all {
+		if strings.Contains(all[i].Objective, "extract user data") {
+			pivot = &all[i]
+		}
+	}
+	if pivot == nil {
+		t.Fatal("the pivot intent the planner wrote from the finding never queued")
+	}
+	if pivot.Approach != approachA2 {
+		t.Fatalf("pivot approach = %q, want %q", pivot.Approach, approachA2)
+	}
+	// Pass 1 made two model calls (report_finding, then finish), so the
+	// pivot pass's briefing is the LAST recorded request.
+	if len(wm.requests) < 3 {
+		t.Fatalf("worker model calls = %d, want 3 (2 for pass 1, 1 for the pivot)", len(wm.requests))
+	}
+	var brief2 string
+	for _, m := range wm.requests[len(wm.requests)-1].Messages {
+		if m.Role == llm.RoleUser {
+			brief2 = m.Content
+		}
+	}
+	for _, want := range []string{"extract user data through the open admin panel", "PLANNER APPROACH", approachA2} {
+		if !strings.Contains(brief2, want) {
+			t.Errorf("the pivot pass's briefing lacks %q:\n%s", want, brief2)
+		}
+	}
+}
 
 // approachPlanner plans one objective with approach A1. When A1 comes back
 // failed, it re-plans the SAME objective with approach A2 - the dead-end
