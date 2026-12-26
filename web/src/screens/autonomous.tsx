@@ -151,8 +151,6 @@ type V2Task = {
   mode: string;
   status: string;
   created_at: string;
-  tokens_used?: number;
-  turns_used?: number;
 };
 
 type Overview = {
@@ -216,6 +214,8 @@ type V2RunJob = {
   terminal?: string; // goal_proved | no_intents | budget_exhausted | …
   error?: string;
   paused?: boolean; // operator pause: waiting on resume
+  tokens_used?: number; // the campaign's own spend counter (live)
+  budget_tokens?: number; // the spend cap from the run form (default 2M)
   turbo_on?: boolean; // live switch: asks auto-accepted, operator denies overridden
 };
 
@@ -873,9 +873,22 @@ export function AutonomousScreen() {
             <div className="row-actions">
               <span className={`chip ${runStateTone(run.state)}`}>{run.state}</span>
               {run.workers ? <span className="chip info">{run.workers} {run.workers === 1 ? "worker" : "workers"}</span> : null}
+              {run.budget_tokens ? (
+                <span className="chip low mono" title="The campaign's own spend counter against the cap set on the run form - not the model's context window.">
+                  {Math.round(run.tokens_used ?? 0).toLocaleString()} / {run.budget_tokens.toLocaleString()} tokens
+                </span>
+              ) : null}
               {run.terminal && <span className="chip low mono">{run.terminal}</span>}
             </div>
           </div>
+          {run.terminal === "budget_exhausted" && (
+            <p className="muted small" style={{ margin: "6px 0 0" }}>
+              The campaign spent its <b>token budget</b> - the spend cap set on the run form
+              (default 2M), not the model's context window. Long-context models charge more per
+              turn (the transcript is re-sent every call), so the cap lands sooner. Raise{" "}
+              <b>Token budget</b> and run again to continue.
+            </p>
+          )}
           {run.error && <p className="err mono small">{run.error}</p>}
           <p className="muted small" style={{ marginTop: 6 }}>
             task <span className="mono">{run.task_id.slice(0, 8)}</span> →{" "}

@@ -47,6 +47,11 @@ type v2RunJob struct {
 	// Paused is the operator's pause: the campaign waits on Resume, not
 	// finished and not idle. The loop guard never pauses a campaign.
 	Paused bool `json:"paused,omitempty"`
+	// The campaign's token ledger (live while running): what the campaign
+	// charged against its spend cap - the run form's budget, never the
+	// model's context window. Filled from the engine on each run poll.
+	TokensUsed   int64 `json:"tokens_used,omitempty"`
+	BudgetTokens int64 `json:"budget_tokens,omitempty"`
 	// TurboOn is the live switch state (asks auto-accepted, operator deny
 	// rules overridden with an audit trail).
 	TurboOn bool               `json:"turbo_on,omitempty"`
@@ -464,6 +469,9 @@ func (s *Server) getV2Run(w http.ResponseWriter, r *http.Request) {
 	if out.eng != nil && out.eng.Status() == core.TaskPaused {
 		out.Paused = true
 	}
+	if out.eng != nil {
+		out.TokensUsed, out.BudgetTokens = out.eng.Spend()
+	}
 	if out.turbo != nil {
 		out.TurboOn = out.turbo.On()
 	}
@@ -679,6 +687,13 @@ func (s *Server) v2NotifyBridge(taskID, webhook, kind string) func(core.TaskEven
 			reason, _ := ev.Payload["reason"].(string)
 			title = "ZERQON: campaign finished"
 			text = fmt.Sprintf("task %s finished: %s (%s)", taskID[:8], status, reason)
+			// The spend rides the payload: a budget_exhausted close names
+			// its own cap instead of looking like the model ran out.
+			if used, ok := ev.Payload["tokens_used"].(int64); ok {
+				if budget, ok2 := ev.Payload["budget_tokens"].(int64); ok2 && budget > 0 {
+					text += fmt.Sprintf(" - spent %d of %d campaign tokens", used, budget)
+				}
+			}
 		default:
 			return
 		}

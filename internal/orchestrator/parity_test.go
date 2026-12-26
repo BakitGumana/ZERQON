@@ -467,6 +467,14 @@ func TestBudgetGatesLLMCall(t *testing.T) {
 		return Action{Kind: ActionFinish}, nil
 	})
 	env := newTestEnv(t, Config{TaskTurns: 3, StagnationLimit: 1000}, planner, worker)
+	// The terminal event carries the spend ledger: a budget_exhausted close
+	// names its own cap (the campaign's, never the model's context).
+	finished := make(chan core.TaskEvent, 4)
+	env.engine.deps.OnEvent = func(ev core.TaskEvent) {
+		if ev.Kind == "task_finished" {
+			finished <- ev
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -492,6 +500,21 @@ func TestBudgetGatesLLMCall(t *testing.T) {
 	}
 	if env.engine.TerminalReason() != core.ReasonBudget {
 		t.Fatalf("terminal reason = %s, want budget_exhausted", env.engine.TerminalReason())
+	}
+	select {
+	case ev := <-finished:
+		if ev.Payload["reason"] != string(core.ReasonBudget) {
+			t.Fatalf("event reason = %v, want budget_exhausted", ev.Payload["reason"])
+		}
+		budget, _ := ev.Payload["budget_tokens"].(int64)
+		if budget <= 0 {
+			t.Fatalf("event budget_tokens = %v, want the campaign's own cap", ev.Payload["budget_tokens"])
+		}
+		if _, ok := ev.Payload["tokens_used"].(int64); !ok {
+			t.Fatalf("event tokens_used missing: %+v", ev.Payload)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the terminal event never carried the spend ledger")
 	}
 }
 

@@ -922,6 +922,19 @@ func (e *Engine) Status() core.TaskStatus {
 	return e.status
 }
 
+// Spend snapshots the campaign's token ledger: how much the campaign has
+// charged and against what budget. This is the ENGINE's spend cap (the run
+// form's budget, default 2M) - never the model's context window; the console
+// surfaces both numbers so a budget_exhausted close reads as what it is.
+func (e *Engine) Spend() (used, budget int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.task == nil {
+		return 0, 0
+	}
+	return e.task.TokensUsed, e.task.BudgetTokens
+}
+
 // TerminalReason returns why the task stopped (empty while running).
 func (e *Engine) TerminalReason() core.TerminalReason {
 	e.mu.Lock()
@@ -1866,12 +1879,17 @@ func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
 			_ = e.deps.Graph.SetStatus(context.Background(), taskID, status, reason)
 			// Terminal states are notification-worthy whatever the path:
 			// goal proved, budget floor, goal blocked, environment breaker.
+			// The spend rides along so a budget_exhausted close reads as
+			// what it is: the campaign's own cap, with the numbers.
+			used, budget := e.Spend()
 			e.fireOnEvent(&core.TaskEvent{
 				TaskID: taskID,
 				Kind:   "task_finished",
 				Payload: map[string]any{
-					"status": string(status),
-					"reason": string(reason),
+					"status":        string(status),
+					"reason":        string(reason),
+					"tokens_used":   used,
+					"budget_tokens": budget,
 				},
 				CreatedAt: time.Now().UTC(),
 			})
