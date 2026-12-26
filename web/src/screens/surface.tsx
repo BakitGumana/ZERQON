@@ -597,15 +597,10 @@ export function SurfaceScreen() {
   }
 
   return (
-    <>
+    <div className="surface-host">
       <header className="page-head">
         <div>
           <h2>Surface</h2>
-          <p className="muted small">
-            The campaign as a workflow graph: what the AI did (left) and how it led to vulnerabilities.
-            Edges are provenance from the stores - nothing inferred. Drag nodes, zoom/pan or fit the
-            view; click a node for its details and fix recommendation.
-          </p>
         </div>
         <div className="row-actions">
           <button
@@ -856,7 +851,7 @@ export function SurfaceScreen() {
           </aside>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
