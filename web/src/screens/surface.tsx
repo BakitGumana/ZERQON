@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type SurfaceEdge, type SurfaceGraph, type SurfaceNode, type V2TaskLite } from "../api";
+import { ReportDrawer } from "../components/report";
 
 // Session Surface: a workflow chart of what the AI did on one task and how
 // it led to vulnerabilities. Nodes flow left to right: goals spawn intents,
@@ -152,6 +153,7 @@ export function SurfaceScreen() {
   const [unavailable, setUnavailable] = useState(false);
   const [live, setLive] = useState(true);
   const [view, setView] = useState<"chart" | "table">("chart");
+  const [reportOpen, setReportOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -272,6 +274,9 @@ export function SurfaceScreen() {
           </p>
         </div>
         <div className="row-actions">
+          <button className="btn-back" disabled={!taskId} onClick={() => setReportOpen(true)}>
+            Report
+          </button>
           <button className="btn-back" onClick={() => setView(view === "chart" ? "table" : "chart")}>
             {view === "chart" ? "Table view" : "Chart view"}
           </button>
@@ -420,6 +425,14 @@ export function SurfaceScreen() {
             </table>
           </div>
         </div>
+      )}
+
+      {reportOpen && taskId && (
+        <ReportDrawer
+          scanId={taskId}
+          title={`Surface report - ${graph?.task?.target ?? taskId.slice(0, 8)}`}
+          onClose={() => setReportOpen(false)}
+        />
       )}
 
       {selectedNode && (

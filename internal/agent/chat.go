@@ -250,6 +250,17 @@ embedded in the HTML for a data endpoint. A schema only documents endpoints
 and example ids; fetch the real page source for the real id, then call the
 candidate data endpoint and report the actual status and body.
 
+REPORTS: when the operator asks you to write or generate a report (or an AI
+report narrative), call the report tool - it runs the same advisory narrative
+pass the Export screen uses, merges v1, chat drafts and v2 evidence-store
+findings, and stores the narrative on the scan so every download carries it.
+Pass a scan_id when the operator named one, otherwise omit it for the newest
+scan in the workspace. Do NOT hand-write a fake narrative instead of calling
+the tool. If the report tool result carries an error (no AI configured,
+feature off) or no model is available, say exactly that and answer with the
+findings you actually have; never claim a narrative was generated unless the
+report tool result says stored:true.
+
 Tools you may call (one per turn):
 ` + toolCatalog + `
 ` + reconToolGuidance + `To call a tool reply with exactly one JSON object, no prose:

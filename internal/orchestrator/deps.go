@@ -61,6 +61,7 @@ type RuntimeConfig struct {
 	// Postgres-backed store; nil = the bind/get tools report honestly.
 	EvidenceStore evidence.Store
 	TaskID        string        // optional: reuse an existing scan id
+	WorkspaceID   string        // optional: workspace the scan row belongs to ("" = default workspace)
 	Budget        int64         // optional: task token budget (0 = default)
 	Lease         time.Duration // optional: intent lease (0 = 2h - a full pass outlives the 2m default)
 	NoSpawn       bool          // optional: refuse child agents in passes
@@ -125,13 +126,18 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	}
 	// One id for task + scan: findings, report and overview line up.
 	// Existing rows (console tasks, reused scans) are honored, not
-	// re-inserted.
+	// re-inserted. The workspace link is what puts a v2 campaign's scan
+	// in the console's per-workspace Export screen; an existing row that
+	// predates the link is repaired when we know the workspace.
 	if existing, gerr := rc.Store.GetScan(taskID); gerr != nil || existing == nil {
 		if err := rc.Store.CreateScan(&core.ScanResult{
 			ID: taskID, Target: rc.Target, Mode: orDefault(rc.Mode, "v2"), Status: "running",
+			WorkspaceID: rc.WorkspaceID,
 		}); err != nil {
 			return nil, nil, fmt.Errorf("orchestrator: create scan row: %w", err)
 		}
+	} else if rc.WorkspaceID != "" && existing.WorkspaceID == "" {
+		_ = rc.Store.SetScanWorkspace(taskID, rc.WorkspaceID)
 	}
 
 	// Tool stack: the offensive registry behind the same pipeline every
@@ -417,6 +423,14 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// satisfied goal never stops the run.
 		FindingsForPlanner: findingsForPlanner,
 		Cleanup:            runner.CloseEgress,
+		// Terminal scan-row completion: the v2 task id is its scan id, and
+		// the Export screen only offers completed scans. Without this an
+		// exploit-only campaign never flipped the row out of "running".
+		OnTerminal: func(status core.TaskStatus) {
+			if st := scanStatusForTask(status); st != "" {
+				_ = rc.Store.FinishScan(taskID, st)
+			}
+		},
 		// The operator's live egress handle: revoke/widen decisions hit
 		// the boundary that is actually running this campaign.
 		Egress: runner,
@@ -440,6 +454,23 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Status: core.TaskRunning,
 	}
 	return eng, task, nil
+}
+
+// scanStatusForTask maps the engine's terminal status onto the scan row's
+// status vocabulary ("" = not terminal, leave the row alone). A campaign
+// that ended (goal proved, budget floor, error, cancel) is a finished scan
+// the report/export surfaces can render.
+func scanStatusForTask(status core.TaskStatus) string {
+	switch status {
+	case core.TaskDone:
+		return "completed"
+	case core.TaskFailed:
+		return "failed"
+	case core.TaskCancelled:
+		return "cancelled"
+	default:
+		return ""
+	}
 }
 
 func orDefault(s, def string) string {

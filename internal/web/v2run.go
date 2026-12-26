@@ -64,11 +64,12 @@ type v2RunStartBody struct {
 	Target         string            `json:"target,omitempty"`
 	Goal           string            `json:"goal,omitempty"`
 	Mode           string            `json:"mode,omitempty"`
-	Planner        string            `json:"planner,omitempty"` // heuristic|llm|auto
-	Budget         int64             `json:"budget,omitempty"`  // task token budget; 0 = v2 default
-	Turbo          bool              `json:"turbo,omitempty"`   // auto-accept ask-rules (deny rules still deny)
-	ScopeGate      bool              `json:"scope_gate"`        // OPT-IN: out-of-scope targets ask first (default off)
-	SessionCookie  string            `json:"session_cookie"`    // memory-only
+	Planner        string            `json:"planner,omitempty"`      // heuristic|llm|auto
+	Budget         int64             `json:"budget,omitempty"`       // task token budget; 0 = v2 default
+	WorkspaceID    string            `json:"workspace_id,omitempty"` // workspace the scan row belongs to (Export is per-workspace)
+	Turbo          bool              `json:"turbo,omitempty"`        // auto-accept ask-rules (deny rules still deny)
+	ScopeGate      bool              `json:"scope_gate"`             // OPT-IN: out-of-scope targets ask first (default off)
+	SessionCookie  string            `json:"session_cookie"`         // memory-only
 	Bearer         string            `json:"bearer"`
 	SessionHeaders map[string]string `json:"session_headers"`
 	// SessionID loads a saved (encrypted-at-rest) session instead of pasting
@@ -217,6 +218,16 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	if target == "" {
 		return nil, &analysisError{http.StatusBadRequest, "no target: give body.target, an existing scan row, or a queued task"}
 	}
+	// Workspace link: the run body first (the console knows the active
+	// workspace), then the existing scan row's own link. Without this the
+	// scan row landed in the default workspace and a campaign started in
+	// another workspace never appeared in that workspace's Export screen.
+	workspaceID := strings.TrimSpace(body.WorkspaceID)
+	if workspaceID == "" && s.Store != nil {
+		if scan, gerr := s.Store.GetScan(taskID); gerr == nil && scan != nil {
+			workspaceID = scan.WorkspaceID
+		}
+	}
 
 	// Lock ordering: agentState() takes analysisMu itself, so it must run
 	// OUTSIDE this function's critical section (sync.Mutex is not
@@ -319,7 +330,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		eng, task, rerr := orchestrator.BuildRuntime(ctx, orchestrator.RuntimeConfig{
 			Target: target, Goal: goal, Mode: mode,
 			Store: s.Store, Model: model, Session: session,
-			TaskID: taskID, PlannerMode: planner, Budget: body.Budget,
+			TaskID: taskID, WorkspaceID: workspaceID, PlannerMode: planner, Budget: body.Budget,
 			Graph:    depsGraph(deps),
 			Findings: findings,
 			// The console's traffic store: the workers' tool calls land in
@@ -381,18 +392,36 @@ func (s *Server) v2GraphTask(ctx context.Context, id string) (*core.Task, error)
 
 func (s *Server) finishV2Run(job *v2RunJob, state, errMsg string, terminal ...core.TerminalReason) {
 	s.analysisMu.Lock()
-	defer s.analysisMu.Unlock()
 	now := time.Now()
 	job.FinishedAt = &now
+	finalState := state
 	if errMsg != "" {
 		job.State = "error"
 		job.Error = errMsg
-		return
+		finalState = "error"
+	} else {
+		if len(terminal) > 0 && terminal[0] != "" {
+			job.Terminal = string(terminal[0])
+		}
+		job.State = state
 	}
-	if len(terminal) > 0 && terminal[0] != "" {
-		job.Terminal = string(terminal[0])
+	taskID := job.TaskID
+	s.analysisMu.Unlock()
+	// Close the scan row even on paths where the engine never reached its
+	// own terminal hook (setup error, panic, cancel while queued): an
+	// orphaned "running" row would be invisible to Export and reports.
+	if s.Store != nil && taskID != "" {
+		switch finalState {
+		case "error":
+			_ = s.Store.FinishScan(taskID, "failed")
+		case "cancelled":
+			_ = s.Store.FinishScan(taskID, "cancelled")
+		case "done":
+			if row, err := s.Store.GetScan(taskID); err == nil && row != nil && row.Status == "running" {
+				_ = s.Store.FinishScan(taskID, "completed")
+			}
+		}
 	}
-	job.State = state
 }
 
 func (s *Server) getV2Run(w http.ResponseWriter, r *http.Request) {

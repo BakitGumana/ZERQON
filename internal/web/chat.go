@@ -24,6 +24,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 
 	"github.com/IloveSinigang666/zerqon/internal/agent"
+	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/mcp"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/sandbox"
@@ -353,9 +354,15 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 	}
 
 	// the findings tool: the agent's read-only window into the operator's
-	// scan history (needs the v1 store; nil in some tests = no tool)
+	// scan history (needs the v1 store; nil in some tests = no tool),
+	// merged with the v2 evidence store so a campaign's verified findings
+	// are visible to chat just like the classic table's rows.
 	if s.Store != nil {
-		if err := reg.Register(&findingsTool{st: s.Store, workspaceID: session.WorkspaceID}, true); err != nil {
+		var ev evidence.Store
+		if deps != nil {
+			ev = deps.Evidence
+		}
+		if err := reg.Register(&findingsTool{st: s.Store, workspaceID: session.WorkspaceID, ev: ev}, true); err != nil {
 			return "", fmt.Errorf("findings tool: %w", err)
 		}
 		// draft_finding (RiskWrite, so the asklist's write posture applies):
@@ -364,6 +371,12 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		// scan output earns a verdict.
 		if err := reg.Register(&draftFindingTool{st: s.Store, workspaceID: session.WorkspaceID}, true); err != nil {
 			return "", fmt.Errorf("draft_finding tool: %w", err)
+		}
+		// report: the chat agent can run the SAME advisory narrative pass
+		// the Export screen calls (evidence store merged) and store the
+		// result on the scan, so every download carries it. Advisory only.
+		if err := reg.Register(&reportTool{srv: s, workspaceID: session.WorkspaceID}, true); err != nil {
+			return "", fmt.Errorf("report tool: %w", err)
 		}
 	}
 
@@ -555,13 +568,30 @@ func (s *Server) chatGrounding(session *storage.ChatSession) string {
 	} else {
 		scope = "no workspace bound - grounded in the most recent scan"
 	}
+	// findings of the newest scan, MERGED across the classic findings table
+	// and the v2 evidence store (a v2 campaign records there; the merged
+	// view is what the scan actually found). Computed first so its counts
+	// can fill the newest scan's line even when the classic table has none.
+	latest := scans[0]
+	var latestFindings []storage.Finding
+	var latestCounts map[string]int
+	if data, derr := s.reportData(latest.ID); derr == nil && data != nil {
+		latestFindings = data.Findings
+		latestCounts = data.Counts
+	} else if list, lerr := s.Store.ListFindings(latest.ID); lerr == nil {
+		latestFindings = list
+	}
 	fmt.Fprintf(&b, "GROUNDING (%s)\nrecent scans:", scope)
 	for _, sc := range scans {
-		fmt.Fprintf(&b, "\n- %s [%s] id=%s", sc.Target, sc.Status, sc.ID)
-		if len(sc.Counts) > 0 {
+		counts := sc.Counts
+		if sc.ID == latest.ID && len(counts) == 0 {
+			counts = latestCounts
+		}
+		fmt.Fprintf(&b, "\n- %s [%s] mode=%s id=%s", sc.Target, sc.Status, sc.Mode, sc.ID)
+		if len(counts) > 0 {
 			fmt.Fprintf(&b, " findings:")
 			for _, sev := range []string{"critical", "high", "medium", "low", "info"} {
-				if n := sc.Counts[sev]; n > 0 {
+				if n := counts[sev]; n > 0 {
 					fmt.Fprintf(&b, " %s=%d", sev, n)
 				}
 			}
@@ -570,16 +600,11 @@ func (s *Server) chatGrounding(session *storage.ChatSession) string {
 
 	// findings of the newest scan, capped: the baseline the model cites
 	// without a tool round trip
-	latest := scans[0]
-	findings, err := s.Store.ListFindings(latest.ID)
-	if err != nil {
-		return b.String()
-	}
 	fmt.Fprintf(&b, "\nfindings in %s (newest scan):", latest.Target)
 	n := 0
-	for _, f := range findings {
+	for _, f := range latestFindings {
 		if n >= 15 {
-			fmt.Fprintf(&b, "\n… and %d more (call the findings tool to list)", len(findings)-n)
+			fmt.Fprintf(&b, "\n… and %d more (call the findings tool to list)", len(latestFindings)-n)
 			break
 		}
 		fmt.Fprintf(&b, "\n- [%s][%s] %s - %s", f.Severity, f.Verdict, f.Title, f.Asset)
@@ -597,6 +622,9 @@ func (s *Server) chatGrounding(session *storage.ChatSession) string {
 type findingsTool struct {
 	st          *storage.Store
 	workspaceID string
+	// ev merges the v2 campaigns' evidence findings for the requested scan
+	// (same task id as the scan). Nil = classic findings table only.
+	ev evidence.Store
 }
 
 func (f *findingsTool) Name() string     { return "findings" }
@@ -642,6 +670,11 @@ func (f *findingsTool) Run(ctx context.Context, env *tools.Env, args json.RawMes
 	if err != nil {
 		return nil, err
 	}
+	if f.ev != nil {
+		if merged, merr := evidence.MergeIntoFindings(ctx, findings, f.ev, scanID, 500); merr == nil {
+			findings = merged
+		}
+	}
 	limit := a.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 20
@@ -664,7 +697,14 @@ func (f *findingsTool) Run(ctx context.Context, env *tools.Env, args json.RawMes
 		}
 	}
 	body, _ := json.Marshal(map[string]any{"scan_id": scanID, "target": target, "count": len(out), "findings": out})
-	return &tools.Result{Summary: fmt.Sprintf("%d findings for %s", len(out), target), Output: body}, nil
+	return &tools.Result{Summary: fmt.Sprintf("%d findings for %s", len(out), firstOr(target, scanID)), Output: body}, nil
+}
+
+func firstOr(s, def string) string {
+	if strings.TrimSpace(s) != "" {
+		return s
+	}
+	return def
 }
 
 // draftFindingTool is the chat model's WRITE path into scan history: it

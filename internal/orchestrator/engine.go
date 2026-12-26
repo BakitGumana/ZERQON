@@ -325,6 +325,10 @@ type Deps struct {
 	// whatever the path (goal proved, budget, error, cancel). The runtime
 	// assembler uses it to tear down the task's egress boundary.
 	Cleanup func()
+	// OnTerminal reports the engine's terminal task status exactly once,
+	// before Cleanup. The runtime assembler uses it to close the task's
+	// scan row (completed/failed/cancelled) so exports see a finished scan.
+	OnTerminal func(core.TaskStatus)
 	// Egress is the operator's live handle on the running campaign's
 	// egress boundary (revoke an approval, wall off a host mid-task).
 	// Nil = no boundary is enforced (open/none posture): the control
@@ -1842,6 +1846,9 @@ func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
 		}
 		if cancel != nil {
 			cancel()
+		}
+		if e.deps.OnTerminal != nil {
+			e.deps.OnTerminal(status)
 		}
 		if e.deps.Cleanup != nil {
 			e.deps.Cleanup()

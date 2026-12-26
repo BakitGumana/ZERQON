@@ -85,9 +85,15 @@ func (a *Analyzer) Narrative(ctx context.Context, scanID string) (*core.AINarrat
 			findings = merged
 		}
 	}
-	counts, err := a.store.CountFindings(scanID)
-	if err != nil {
-		return nil, fmt.Errorf("analyst: count findings: %w", err)
+	// Counts and risk are recomputed from the MERGED rows: the store's
+	// CountFindings reads the classic table only, so a v2 campaign whose
+	// findings live in the evidence store would otherwise tell the model
+	// "0 findings" while the case file lists them. Same shape CountFindings
+	// returns (severity + verdict:*) so RiskScore splits full/half weight.
+	counts := map[string]int{}
+	for _, f := range findings {
+		counts[string(f.Severity)]++
+		counts["verdict:"+string(f.Verdict)]++
 	}
 
 	user := narrativeCaseFile(scan, findings, counts)

@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, authedURL, type Category, type CoverageLedger, type DumpPrefill, type DumpPrefillEntity, type EgressView, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
+import { ReportDrawer } from "../components/report";
+
+// activeWorkspaceID reads the console's active workspace (same key the App
+// sidebar writes). Campaigns send it with the run so their scan row lands
+// in the workspace's Export screen.
+function activeWorkspaceID(): string {
+  try {
+    return localStorage.getItem("zerqon.workspace") || "";
+  } catch {
+    return "";
+  }
+}
 
 // Entity dump: the download form for the exposed-endpoint data. Starts
 // FILLED from what the campaign's reconn scrape discovered (origin, app id,
@@ -261,6 +273,7 @@ function statusTone(status: string): string {
 
 export function AutonomousScreen() {
   const [dumpOpen, setDumpOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [tasks, setTasks] = useState<V2Task[]>([]);
   const [selected, setSelected] = useState<string>("");
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -476,6 +489,7 @@ export function AutonomousScreen() {
       if (categoryID || templateID) {
         await api.setTaskLabels(id, categoryID, templateID).catch(() => undefined);
       }
+      const ws = activeWorkspaceID();
       await v2Post<{ task_id: string }>(`tasks/${id}/run`, {
         target: t.target,
         goal: t.goal,
@@ -483,6 +497,7 @@ export function AutonomousScreen() {
         budget: budgetNum,
         turbo,
         scope_gate: scopeGate,
+        ...(ws ? { workspace_id: ws } : {}),
         ...(notifyWebhook.trim() ? { notify_webhook: notifyWebhook.trim(), notify_kind: notifyKind } : {}),
         ...sessionBody(),
       });
@@ -698,7 +713,12 @@ export function AutonomousScreen() {
       if (!created.id) throw new Error("task created without an id");
       setSelected(created.id);
       const budgetNum = Number(budget) || 0;
-      await v2Post<{ task_id: string }>(`tasks/${created.id}/run`, { planner, budget: budgetNum, ...sessionBody() });
+      const ws = activeWorkspaceID();
+      await v2Post<{ task_id: string }>(`tasks/${created.id}/run`, {
+        planner, budget: budgetNum,
+        ...(ws ? { workspace_id: ws } : {}),
+        ...sessionBody(),
+      });
       await refresh();
     } catch (e) {
       setError(String(e));
@@ -987,6 +1007,13 @@ export function AutonomousScreen() {
             >
               Dump data
             </button>
+            <button
+              className="btn-back"
+              title="Open the report for this campaign: merged findings (v1 + chat drafts + v2 evidence), download links and the AI narrative pass"
+              onClick={() => setReportOpen(true)}
+            >
+              Report
+            </button>
           </div>
           {runActive && (
             <div style={{ marginTop: 10, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
@@ -1025,6 +1052,13 @@ export function AutonomousScreen() {
       )}
       {dumpOpen && selected && (
         <DumpEntitiesDialog taskId={selected} onClose={() => setDumpOpen(false)} />
+      )}
+      {reportOpen && selected && (
+        <ReportDrawer
+          scanId={selected}
+          title={`Campaign report - ${selectedTask?.target ?? selected}`}
+          onClose={() => setReportOpen(false)}
+        />
       )}
       {!campaignShown && (
         <div className="panel panel-pad">

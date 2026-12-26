@@ -8,41 +8,41 @@ package web
 // text only: it never changes a verdict, a severity or a confidence.
 
 import (
+	"context"
+	"errors"
 	"net/http"
 
 	"github.com/IloveSinigang666/zerqon/internal/analyst"
+	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 )
 
-// postScanNarrative handles POST /api/scans/{id}/report/narrative.
-func (s *Server) postScanNarrative(w http.ResponseWriter, r *http.Request) {
-	scanID := r.PathValue("id")
+// generateScanNarrative runs the advisory report-narrative pass for one scan
+// and stores the result on the scan. Both the HTTP endpoint and the chat
+// report tool call this same helper, so the two paths cannot drift: the
+// evidence store is merged, the feature gate applies, and the narrative is
+// labelled advisory either way.
+func (s *Server) generateScanNarrative(ctx context.Context, scanID string) (*core.AINarrative, error) {
 	scan, err := s.Store.GetScan(scanID)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, err
 	}
 	if scan == nil {
-		writeErr(w, http.StatusNotFound, "scan not found")
-		return
+		return nil, &analysisError{http.StatusNotFound, "scan not found"}
 	}
 	cfg, err := llm.Resolve()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, &analysisError{http.StatusInternalServerError, err.Error()}
 	}
 	client, chain, err := s.advisoryClient(cfg)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, &analysisError{http.StatusBadRequest, err.Error()}
 	}
 	if client == nil {
-		writeErr(w, http.StatusConflict, noAIConfigured)
-		return
+		return nil, &analysisError{http.StatusConflict, noAIConfigured}
 	}
 	if !chain && !cfg.Features.Report {
-		writeErr(w, http.StatusConflict, "the report narrative pass is off - enable it under Settings → Local AI → What it may do")
-		return
+		return nil, &analysisError{http.StatusConflict, "the report narrative pass is off - enable it under Settings → Local AI → What it may do"}
 	}
 	var a *analyst.Analyzer
 	if chain {
@@ -51,8 +51,7 @@ func (s *Server) postScanNarrative(w http.ResponseWriter, r *http.Request) {
 		a, err = analyst.NewFromConfig(s.Store, cfg)
 	}
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, &analysisError{http.StatusBadRequest, err.Error()}
 	}
 	// The narrative covers BOTH sources: the classic findings table and
 	// the v2 campaign's evidence store (nil-safe - v1-only installs pass
@@ -60,8 +59,22 @@ func (s *Server) postScanNarrative(w http.ResponseWriter, r *http.Request) {
 	if deps := s.v2(); deps != nil {
 		a.Evidence = deps.Evidence
 	}
-	narr, err := a.Narrative(r.Context(), scanID)
+	narr, err := a.Narrative(ctx, scanID)
 	if err != nil {
+		return nil, &analysisError{http.StatusBadGateway, err.Error()}
+	}
+	return narr, nil
+}
+
+// postScanNarrative handles POST /api/scans/{id}/report/narrative.
+func (s *Server) postScanNarrative(w http.ResponseWriter, r *http.Request) {
+	narr, err := s.generateScanNarrative(r.Context(), r.PathValue("id"))
+	if err != nil {
+		var aerr *analysisError
+		if errors.As(err, &aerr) {
+			writeErr(w, aerr.status, aerr.msg)
+			return
+		}
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
