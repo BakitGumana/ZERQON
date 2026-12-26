@@ -23,7 +23,7 @@ var benchOpts struct {
 	caseName string
 	fixture  bool
 	engine   string // v1 (module pipeline, default) | v2 (autonomous campaign)
-	planner  string // v2: heuristic|llm|auto
+	planner  string // v2: llm|auto (the campaign is AI-planned; there is no deterministic mode)
 	budget   int64  // v2: task token budget (0 = default)
 	goal     string // v2: campaign goal ("" = "assess <target>")
 }
@@ -135,7 +135,7 @@ func init() {
 	benchCmd.Flags().BoolVar(&benchOpts.fixture, "fixture", false, "run against the built-in vulnerable fixture (deterministic lab)")
 	benchCmd.Flags().String("target", "", "override the target URL from the case files")
 	benchCmd.Flags().StringVar(&benchOpts.engine, "engine", "v1", "what to score: v1 (module pipeline) | v2 (autonomous campaign)")
-	benchCmd.Flags().StringVar(&benchOpts.planner, "planner", "auto", "v2 engine planner: heuristic|llm|auto")
+	benchCmd.Flags().StringVar(&benchOpts.planner, "planner", "auto", "v2 engine planner: llm|auto (the campaign is AI-planned)")
 	benchCmd.Flags().Int64Var(&benchOpts.budget, "v2-budget", 0, "v2 task token budget (0 = default)")
 	benchCmd.Flags().StringVar(&benchOpts.goal, "v2-goal", "", "v2 campaign goal (default: assess <target>)")
 	_ = benchCmd.MarkFlagRequired("corpus")

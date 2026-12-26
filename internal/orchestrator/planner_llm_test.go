@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -42,6 +43,24 @@ func (m *scriptedPlannerModel) Embed(ctx context.Context, texts []string) ([][]f
 }
 func (m *scriptedPlannerModel) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatReply, llm.Usage, error) {
 	return &llm.ChatReply{Content: "(unused)", FinishReason: llm.FinishStop}, llm.Usage{}, nil
+}
+
+// deadPlannerModel simulates a transport-level outage: every call errors.
+type deadPlannerModel struct{}
+
+func (deadPlannerModel) ChatJSON(_ context.Context, _, _ string, _ any) (llm.Usage, error) {
+	return llm.Usage{}, errors.New("connection refused")
+}
+func (deadPlannerModel) Model() string                    { return "dead-model" }
+func (deadPlannerModel) Health(ctx context.Context) error { return nil }
+func (deadPlannerModel) Tags(ctx context.Context) ([]string, error) {
+	return nil, nil
+}
+func (deadPlannerModel) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return make([][]float32, len(texts)), nil
+}
+func (deadPlannerModel) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatReply, llm.Usage, error) {
+	return nil, llm.Usage{}, errors.New("connection refused")
 }
 
 func TestLLMPlannerAddsIntent(t *testing.T) {
@@ -87,21 +106,28 @@ func TestLLMPlannerFinishAndNoopFallsBack(t *testing.T) {
 		t.Fatalf("model finish must be honest: %v %+v", err, d2)
 	}
 
-	// A model noop does NOT stall the campaign: the heuristic ladder
-	// decides instead (with an empty view, that means "start recon").
+	// AI-only contract: a noop with NOTHING to wait for is a model error,
+	// rejected with a correction. The model decides how to fix it on its
+	// next turn - engine code never substitutes a plan.
 	p3 := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
 		`{"action":"noop"}`,
 	}}}
 	d3, err := p3.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
-	if err != nil || d3.Kind != DecisionAddIntent || d3.Intent == nil {
-		t.Fatalf("noop falls back to the ladder: %v %+v", err, d3)
+	if err != nil || d3.Kind != DecisionNoop {
+		t.Fatalf("empty-queue noop must be rejected to the model: %v %+v", err, d3)
 	}
-	if !strings.Contains(d3.Hint, "heuristic ladder") {
-		t.Fatalf("fallback hint missing: %q", d3.Hint)
+	if !strings.Contains(d3.Hint, "nothing to wait for") {
+		t.Fatalf("rejection hint missing: %q", d3.Hint)
+	}
+	// The correction rides the next case file, once.
+	if !strings.Contains(p3.caseFile(&PlanView{TokensLeft: 100_000}), "CORRECTION") {
+		t.Fatal("the rejection never reached the next case file")
+	}
+	if strings.Contains(p3.caseFile(&PlanView{TokensLeft: 100_000}), "CORRECTION") {
+		t.Fatal("the correction must render once, not on every later case file")
 	}
 
-	// A noop with work in flight is the honest wait the prompt documents:
-	// no fallback, the engine's stagnation guard bounds the waiting.
+	// A noop with work in flight is the honest wait the prompt documents.
 	p4 := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
 		`{"action":"noop"}`,
 	}}}
@@ -112,15 +138,14 @@ func TestLLMPlannerFinishAndNoopFallsBack(t *testing.T) {
 	}
 
 	// Waiting on a BLOCKED intent is not waiting: the gate needs a planner
-	// decision (prove a dependency), so the ladder is consulted (it may
-	// still noop, but through its own read of the view, with a hint).
+	// decision, and the correction says so.
 	p5 := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
 		`{"action":"noop"}`,
 	}}}
 	d5, err := p5.Decide(context.Background(), &PlanView{TokensLeft: 100_000,
 		Intents: []core.Intent{{State: core.IntentPending, Blocked: true}}})
-	if err != nil || !strings.Contains(d5.Hint, "noop with an empty queue") {
-		t.Fatalf("noop on blocked work must consult the ladder: %v %+v", err, d5)
+	if err != nil || !strings.Contains(d5.Hint, "nothing to wait for") {
+		t.Fatalf("noop on blocked work must be rejected: %v %+v", err, d5)
 	}
 }
 
@@ -153,10 +178,11 @@ func TestLLMPlannerNormalizesModelKinds(t *testing.T) {
 	}
 }
 
-func TestLLMPlannerFailsOpenToLadder(t *testing.T) {
-	// Garbage output never kills the run and never half-parses an intent:
-	// the heuristic ladder decides instead (fail-OPEN to the deterministic
-	// campaign - the no_intents dead-run a 4B model produced).
+// AI-only contract: garbage output never half-parses an intent and never
+// triggers a hidden deterministic planner. The reply is REJECTED with a
+// correction the model sees next; a model that keeps producing garbage is
+// the stagnation guard's to end, not the engine's to replace.
+func TestLLMPlannerRejectsInvalidReplies(t *testing.T) {
 	for _, body := range []string{
 		`not json at all`,
 		`{"action":"add_intents","intents":[{"kind":"exploit","objective":""}]}`,
@@ -167,23 +193,45 @@ func TestLLMPlannerFailsOpenToLadder(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", body, err)
 		}
-		if d.Kind != DecisionAddIntent || d.Intent == nil {
-			t.Fatalf("%q: want the ladder's first intent, got %+v", body, d)
+		if d.Kind != DecisionNoop {
+			t.Fatalf("%q: want a rejected noop, got %+v", body, d)
 		}
-		if k := kindOf(*d.Intent); k != IntentKindRecon {
-			t.Fatalf("%q: fallback kind %q, want recon", body, k)
+		if d.Hint == "" {
+			t.Fatalf("%q: rejection must carry its reason", body)
 		}
-		if !strings.Contains(d.Hint, "llm planner bypassed") {
-			t.Fatalf("%q: bypass hint missing: %q", body, d.Hint)
+		if !strings.Contains(p.caseFile(&PlanView{TokensLeft: 100_000}), "CORRECTION") {
+			t.Fatalf("%q: the correction never reached the next case file", body)
 		}
 	}
 }
 
-func TestLLMPlannerDedupeFallsBackToLadder(t *testing.T) {
-	// The model re-lists an intent that already exists: the dedupe skips
-	// it and the HEURISTIC fallback decides - with recon done, the ladder
-	// adds the exploit intent (the campaign continues instead of noop-
-	// spiraling into stagnation).
+// A model that keeps failing at the transport level is DOWN: the campaign
+// fails honestly with an error instead of running a deterministic campaign
+// behind the AI's back.
+func TestLLMPlannerModelOutageFailsHonest(t *testing.T) {
+	m := &scriptedPlannerModel{replies: []string{}}
+	// scriptedPlannerModel never errors; use a dead model instead.
+	p := &LLMPlanner{Model: &deadPlannerModel{}}
+	for i := 0; i < plannerFailLimit-1; i++ {
+		d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+		if err != nil {
+			t.Fatalf("attempt %d: transient failure must be a retry noop: %v", i, err)
+		}
+		if d.Kind != DecisionNoop || !strings.Contains(d.Hint, "retrying next wake") {
+			t.Fatalf("attempt %d: want a retrying noop, got %+v", i, d)
+		}
+	}
+	if _, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000}); err == nil {
+		t.Fatal("the planner must fail the campaign once the model outage persists")
+	}
+	_ = m
+}
+
+// The model re-lists an intent that already exists: the dedupe drops it,
+// the batch is empty, and the AI-only contract kicks in - the reply is
+// rejected with a correction so the model re-plans its own campaign
+// (never a silent ladder step).
+func TestLLMPlannerDedupeRejectsToModel(t *testing.T) {
 	m := &scriptedPlannerModel{replies: []string{
 		`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface"}]}`,
 	}}
@@ -198,17 +246,14 @@ func TestLLMPlannerDedupeFallsBackToLadder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Kind != DecisionAddIntent || d.Intent == nil {
-		t.Fatalf("fallback ladder must continue the campaign: %+v", d)
+	if d.Kind != DecisionNoop {
+		t.Fatalf("a fully-duplicated batch must be rejected to the model: %+v", d)
 	}
-	if k := kindOf(*d.Intent); k != IntentKindExploit {
-		t.Fatalf("fallback kind: %q", k)
+	if !strings.Contains(d.Hint, "no usable intents") {
+		t.Fatalf("rejection reason missing: %q", d.Hint)
 	}
-	if !strings.Contains(d.Intent.Objective, "3 assets") {
-		t.Fatalf("fallback objective not seeded: %q", d.Intent.Objective)
-	}
-	if !strings.Contains(d.Hint, "heuristic ladder") {
-		t.Fatalf("fallback hint missing: %q", d.Hint)
+	if !strings.Contains(p.caseFile(&PlanView{TokensLeft: 100_000}), "CORRECTION") {
+		t.Fatal("the dedupe rejection never reached the next case file")
 	}
 }
 
@@ -345,8 +390,8 @@ func TestLLMPlannerRejectsUnknownGoalRefs(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", body, err)
 		}
-		if !strings.Contains(d.Hint, "llm planner bypassed") {
-			t.Fatalf("%s: want fallback, got %+v", body, d)
+		if d.Kind != DecisionNoop || d.Hint == "" {
+			t.Fatalf("%s: want a rejected noop carrying its reason, got %+v", body, d)
 		}
 	}
 }

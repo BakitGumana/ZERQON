@@ -1,19 +1,25 @@
 package orchestrator
 
 // The LLM planner (roadmap v2-runtime stage 3): one ChatJSON decision per
-// Decide, over a compact case file (task, intents + states, budget).
+// Decide, over a compact case file (task, todolist, intents + states,
+// findings, journal, budget).
 //
-// Fail-closed contract: every parse/validation failure degrades to Noop -
-// a bad model reply must never kill a run, only waste one planning cycle
-// (the engine's stagnation guard ends runs that never progress).
+// AI-only contract (the operator's requirement): the model is the ONLY
+// decision maker. A malformed or invalid reply is REJECTED with a
+// correction that rides the next case file - the model retries its own
+// decision with feedback, and the stagnation guard ends runs that never
+// self-correct. A model that keeps failing at the transport level fails
+// the campaign honestly with an error. Engine code never substitutes its
+// own plan: there is no heuristic fallback behind this planner.
 //
-// Guardrails mirrored from the heuristic planner (they are code, not
-// prompt): ≤ MaxPlannerIntents per Decide, no duplicate kind+objective
-// against existing intents, budget floor forces finish.
+// Guardrails are code, not prompt (integrity, not decisions): at most
+// MaxPlannerIntents per Decide, no duplicate kind+objective+approach, no
+// references to goals that do not exist, budget floor forces finish.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -26,12 +32,21 @@ import (
 type LLMPlanner struct {
 	Model       llm.Client // ChatJSON is all it needs
 	BudgetFloor int64      // 0 = 25_000
-	// fallback engages when the model's reply is unparseable or the call
-	// fails: the deterministic ladder decides instead, so a weak model
-	// degrades the campaign to its heuristic shape rather than killing it
-	// with noops (the no_intents dead run a 4B local model produced).
-	fallback HeuristicPlanner
+	// correction is the feedback for the model's LAST rejected reply. It
+	// renders once into the next case file so the model can fix its own
+	// decision - the AI-native retry loop. Engine code never substitutes
+	// its own plan for a bad one; the model retries with feedback instead.
+	correction string
+	// failStreak counts consecutive model transport failures. A model that
+	// fails plannerFailLimit times in a row is down: the campaign then ends
+	// honestly with an error instead of running a secret deterministic
+	// campaign (the operator asked for an AI-planned run).
+	failStreak int
 }
+
+// plannerFailLimit bounds how many consecutive model failures the campaign
+// rides out before declaring the planner unusable.
+const plannerFailLimit = 3
 
 // MaxPlannerIntents bounds one Decide's additions. It matches the fixed
 // worker team (CampaignWorkers): the planner's one call per wake should be
@@ -148,36 +163,56 @@ Rules:
   stop - finish honestly with reason "unreachable". Stopping without the
   goal is a correct answer; burning the operator's budget to dodge saying
   so is not.
-- Prefer ONE well-aimed intent over three vague ones.`
+- Prefer ONE well-aimed intent over three vague ones.
+- If the case file opens with CORRECTION, your previous reply was rejected
+  for the stated reason: fix it and do not repeat it. That is the only
+  feedback channel; there is no other planner behind you.`
 
-// Decide implements Planner. Unparseable replies and model failures fall
-// back to the heuristic ladder (fail-OPEN to the deterministic campaign,
-// never to noops that starve the run).
+// Decide implements Planner. The model is the ONLY decision maker: a
+// malformed reply is rejected with a CORRECTION the next case file carries
+// (the model retries its own decision with feedback), and a model that
+// keeps failing ends the campaign honestly with an error. Engine code
+// never substitutes its own plan - the operator asked for an AI campaign,
+// and a secret deterministic campaign is not one.
 func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, error) {
-	if p.Model == nil || view == nil {
-		return Decision{Kind: DecisionNoop}, nil
+	if p.Model == nil {
+		return Decision{}, errors.New("llm planner: no model wired")
+	}
+	if view == nil {
+		return Decision{}, errors.New("llm planner: nil view")
 	}
 	if view.TokensLeft < p.budgetFloor() {
 		return Decision{Kind: DecisionFinish, Reason: core.ReasonBudget}, nil
 	}
 
-	user := plannerCaseFile(view)
+	user := p.caseFile(view)
 	var d plannerDecision
 	if _, rawErr := p.Model.ChatJSON(ctx, plannerSystemPrompt, user, &d); rawErr != nil {
-		return p.heuristicFallback(ctx, view, "model call failed: "+snippetOf(rawErr))
+		// A transport failure is not a decision. Bounded retries: the next
+		// wake re-asks (in-flight work makes waiting correct), but a model
+		// that fails plannerFailLimit times in a row is down, and the
+		// honest outcome is a failed campaign the operator can see - not
+		// a deterministic campaign running behind the AI's back.
+		p.failStreak++
+		if p.failStreak >= plannerFailLimit {
+			return Decision{}, fmt.Errorf("planner model unavailable after %d attempts: %s",
+				p.failStreak, snippetOf(rawErr))
+		}
+		return Decision{Kind: DecisionNoop, Hint: "model call failed (retrying next wake): " + snippetOf(rawErr)}, nil
 	}
+	p.failStreak = 0
 
 	switch strings.ToLower(strings.TrimSpace(d.Action)) {
 	case "noop":
-		// The prompt's documented "wait for in-flight work". Honored only
-		// when there is something to wait for: on an empty queue the model
-		// has nothing to point at, and waiting there parks the engine
-		// forever (planner asleep, no claimable work), so the ladder
-		// decides instead.
-		if noopWorthWaitingFor(view) {
+		// The prompt's documented "wait for in-flight work". Honored when
+		// there is something to wait for; a wait with NOTHING to wait for
+		// (empty queue, or every intent blocked on a goal dependency) is a
+		// model error, and the correction says so. The model decides how
+		// to fix it - engine code never decides for it.
+		if worthWaitingFor(view) {
 			return Decision{Kind: DecisionNoop}, nil
 		}
-		return p.heuristicFallback(ctx, view, "noop with an empty queue")
+		return p.reject("noop with nothing to wait for: the queue is empty or every intent is blocked on goal dependencies - add intents, prove a dependency, or finish")
 
 	case "finish":
 		// Honest reasons only: the budget guard above runs FIRST, so if we
@@ -197,17 +232,17 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 
 	case "add_goals", "add_goal":
 		if d.Goal == nil || strings.TrimSpace(d.Goal.Title) == "" {
-			return p.heuristicFallback(ctx, view, "add_goals without a goal title")
+			return p.reject("add_goals without a goal title")
 		}
 		title := strings.TrimSpace(d.Goal.Title)
 		if goalTitleExists(planGoals(view), title) {
-			return p.heuristicFallback(ctx, view, "add_goals repeated an existing goal: "+truncateStr(title, 40))
+			return p.reject("add_goals repeated an existing goal: " + truncateStr(title, 40))
 		}
 		var deps []string
 		for _, ref := range d.Goal.After {
 			id := resolveGoalRef(planGoals(view), string(ref))
 			if id == "" {
-				return p.heuristicFallback(ctx, view, "add_goals referenced an unknown goal: "+truncateStr(string(ref), 40))
+				return p.reject("add_goals referenced an unknown goal: " + truncateStr(string(ref), 40))
 			}
 			deps = append(deps, id)
 		}
@@ -217,11 +252,11 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		}}, nil
 	case "prove_goal":
 		if strings.TrimSpace(string(d.GoalRef)) == "" {
-			return p.heuristicFallback(ctx, view, "prove_goal without a goal reference")
+			return p.reject("prove_goal without a goal reference")
 		}
 		id := resolveGoalRef(planGoals(view), string(d.GoalRef))
 		if id == "" {
-			return p.heuristicFallback(ctx, view, "prove_goal referenced an unknown goal: "+truncateStr(string(d.GoalRef), 40))
+			return p.reject("prove_goal referenced an unknown goal: " + truncateStr(string(d.GoalRef), 40))
 		}
 		return Decision{Kind: DecisionProveGoal, GoalID: id}, nil
 
@@ -270,20 +305,20 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			})
 		}
 		if len(batch) == 0 {
-			return p.heuristicFallback(ctx, view, "the model listed no usable intents: "+intentsSnippet(d.Intents))
+			return p.reject("the model listed no usable intents: " + intentsSnippet(d.Intents))
 		}
 		return Decision{Kind: DecisionAddIntent, Intents: batch, Intent: batch[0]}, nil
 
 	default:
-		return p.heuristicFallback(ctx, view, fmt.Sprintf("unknown action %q", d.Action))
+		return p.reject(fmt.Sprintf("unknown action %q", d.Action))
 	}
 }
 
-// noopWorthWaitingFor reports whether the queue view has work a model's
-// "wait" could reasonably wait on: a claimed intent, or pending work the
-// todolist gate actually releases. A blocked intent needs a planner
-// decision, not patience.
-func noopWorthWaitingFor(view *PlanView) bool {
+// worthWaitingFor reports whether the queue view has work a model's "wait"
+// could reasonably wait on: a claimed intent, or pending work the todolist
+// gate actually releases. A blocked intent needs a planner decision, not
+// patience.
+func worthWaitingFor(view *PlanView) bool {
 	for i := range view.Intents {
 		switch {
 		case view.Intents[i].State == core.IntentClaimed:
@@ -345,16 +380,26 @@ func clampPriority(n int) int {
 	return n
 }
 
-// heuristicFallback defers to the deterministic ladder, carrying the
-// reason the model was bypassed in the decision's Hint (traced by the
-// engine).
-func (p *LLMPlanner) heuristicFallback(ctx context.Context, view *PlanView, why string) (Decision, error) {
-	d, err := p.fallback.Decide(ctx, view)
-	if err != nil {
-		return Decision{Kind: DecisionNoop}, err
+// reject records why the model's reply was refused and returns a Noop the
+// engine can trace. The correction rides the NEXT case file, so the model
+// retries its own decision with feedback. The engine's stagnation guard is
+// the backstop for a model that never self-corrects - engine code never
+// decides instead of the model.
+func (p *LLMPlanner) reject(why string) (Decision, error) {
+	p.correction = why
+	return Decision{Kind: DecisionNoop, Hint: why}, nil
+}
+
+// caseFile renders the model's input, prepending any pending correction
+// from the previous rejected reply (rendered once).
+func (p *LLMPlanner) caseFile(view *PlanView) string {
+	s := plannerCaseFile(view)
+	if c := p.correction; c != "" {
+		p.correction = ""
+		s = "CORRECTION - your previous reply was REJECTED: " + c + "\n" +
+			"Reply with exactly one valid JSON object as instructed. Do not repeat the rejected reply.\n\n" + s
 	}
-	d.Hint = "llm planner bypassed - " + why + " - heuristic ladder decided"
-	return d, nil
+	return s
 }
 
 // snippetOf bounds an error's text for the decision hint.

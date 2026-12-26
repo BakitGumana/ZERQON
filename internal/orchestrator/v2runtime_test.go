@@ -87,11 +87,14 @@ func TestHeuristicPlannerBudgetGuard(t *testing.T) {
 }
 
 // fatFakeModel satisfies the full llm.ChatClient for BuildRuntime; the Chat
-// script drives the exploiter passes. Requests are recorded for assertions.
+// script drives the exploiter passes, the planner script (planJSON) drives
+// the AI planner's decisions. Requests are recorded for assertions.
 type fatFakeModel struct {
 	script   []llm.ChatReply
+	planJSON []string // ChatJSON replies: the planner's decisions, in order
 	requests []*llm.ChatRequest
 	i        int
+	pi       int
 	promptTk int
 }
 
@@ -112,10 +115,29 @@ func (f *fatFakeModel) Tags(ctx context.Context) ([]string, error) {
 	return nil, nil
 }
 func (f *fatFakeModel) ChatJSON(ctx context.Context, system, user string, out any) (llm.Usage, error) {
-	return llm.Usage{}, nil
+	reply := `{"action":"noop"}`
+	if f.pi < len(f.planJSON) {
+		reply = f.planJSON[f.pi]
+		f.pi++
+	}
+	if err := json.Unmarshal([]byte(reply), out); err != nil {
+		return llm.Usage{}, nil
+	}
+	return llm.Usage{PromptTokens: 5, CompletionTokens: 1}, nil
 }
 func (f *fatFakeModel) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	return make([][]float32, len(texts)), nil
+}
+
+// planScript is the AI planner's decision script for v2 runtime tests: map
+// the target first (recon), prove impact once the map exists (exploit),
+// then finish. This mirrors what the LLM planner is instructed to decide
+// for a fresh target - the planned sequence the deterministic ladder used
+// to hardcode.
+var planScript = []string{
+	`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface"}],"reason":"first look"}`,
+	`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove impact on what recon found"}],"reason":"the map is ready"}`,
+	`{"action":"finish","reason":"goal proved"}`,
 }
 
 // fakeExec answers every gated call with a canned ok.
@@ -211,9 +233,12 @@ func TestEngineV2EndToEnd(t *testing.T) {
 			Args: json.RawMessage(`{"summary":"sqli proven"}`)}}, FinishReason: llm.FinishToolCalls},
 	}}
 
+	// The AI planner decides the sequence: planScript maps the target
+	// (recon), then proves impact (exploit) - the same sequencing the
+	// deterministic ladder used to hardcode, now planned by the model.
+	model.planJSON = planScript
 	eng, task, err := BuildRuntime(context.Background(), RuntimeConfig{
 		Target: target.URL, Mode: "v2", Store: st, Model: model,
-		PlannerMode: "heuristic", // this test pins the deterministic ladder
 	})
 	if err != nil {
 		t.Fatalf("build: %v", err)
@@ -566,9 +591,11 @@ func TestEngineV2ModuleThenExploit(t *testing.T) {
 		{Content: "(no more work)", FinishReason: llm.FinishStop},
 	}}
 
+	// The AI planner decides the sequence (planScript: recon, then
+	// exploit); the exploit pass's own finding is what this test pins.
+	model.planJSON = planScript
 	eng, task, err := BuildRuntime(context.Background(), RuntimeConfig{
 		Target: target.URL, Mode: "v2", Store: st, Model: model,
-		PlannerMode: "heuristic", // deterministic ladder under test
 	})
 	if err != nil {
 		t.Fatalf("build: %v", err)
@@ -578,9 +605,9 @@ func TestEngineV2ModuleThenExploit(t *testing.T) {
 	}
 
 	// Both passes ran under one task id: module assets + an agent finding.
-	// The ladder's own findings vary with the fixture (its MinMode(Safe)
-	// checks run since the mode-gate fix); the exploiter's finding is what
-	// this test pins.
+	// The module ladder's own findings vary with the fixture (its
+	// MinMode(Safe) checks run since the mode-gate fix); the exploiter's
+	// finding is what this test pins.
 	assets, aerr := st.ListAssets(task.ID)
 	if aerr != nil || len(assets) == 0 {
 		t.Fatalf("recon pass left no assets: %v %d", aerr, len(assets))

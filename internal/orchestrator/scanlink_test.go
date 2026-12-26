@@ -40,9 +40,12 @@ func TestBuildRuntimeLinksWorkspaceAndCompletesScan(t *testing.T) {
 		{ToolCalls: []llm.ToolCall{{ID: "e2", Name: "finish",
 			Args: json.RawMessage(`{"summary":"done"}`)}}, FinishReason: llm.FinishToolCalls},
 	}}
+	// The AI planner plans the run (recon, then the exploit pass the
+	// script drives); the workspace link is what this test pins.
+	model.planJSON = planScript
 	eng, task, err := BuildRuntime(context.Background(), RuntimeConfig{
 		Target: target.URL, Mode: "v2", Store: st, Model: model,
-		TaskID: "task-ws-linked", WorkspaceID: ws.ID, PlannerMode: "heuristic",
+		TaskID: "task-ws-linked", WorkspaceID: ws.ID,
 	})
 	if err != nil {
 		t.Fatalf("build: %v", err)
