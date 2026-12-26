@@ -166,41 +166,70 @@ func TestEngineWorkerConfigBounds(t *testing.T) {
 	}
 }
 
-// TestMultiWorkerLoopPauseHoldsCampaign pins the multi-worker loop-guard
-// fix: the pass that trips the guard returns its intent to the queue
-// BEFORE the hold lands (the flush is one iteration later), so a second
-// worker loop can claim it inside that window. The claim must be released
-// unrun - one journal entry, one execution - and the campaign parks until
-// Resume. The lease makes this deterministic: the intent is only claimable
-// after the tripping pass completes, and by then the verdict is parked.
-func TestMultiWorkerLoopPauseHoldsCampaign(t *testing.T) {
-	var added sync.Once
+// TestMultiWorkerDeadEndsJournalExactlyOnce pins the multi-worker loop-guard
+// contract: with N worker loops, every pass that trips its guard completes
+// its intent as a failed dead end and journals its verdict exactly once -
+// no verdict is dropped, no dead end pauses the campaign, and the planner
+// closes the story on its own once everything is terminal.
+func TestMultiWorkerDeadEndsJournalExactlyOnce(t *testing.T) {
 	var mu sync.Mutex
 	var passes int
 	worker := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
 		mu.Lock()
 		passes++
-		n := passes
 		mu.Unlock()
-		if n == 1 {
-			return Action{Kind: ActionPause, Pause: loopPauseVerdict}, nil
-		}
-		return Action{Kind: ActionFinish, Summary: "continued past the rut"}, nil
+		return Action{Kind: ActionPause, Pause: loopPauseVerdict}, nil
 	})
-	env := newTestEnv(t, Config{Workers: 2, StagnationLimit: 50, Lease: time.Minute}, loopguardPlanner(&added), worker)
+	// The planner queues both intents in ONE wake, then finishes once both
+	// dead ends are terminal and nothing is claimable.
+	var added sync.Once
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		fired := false
+		added.Do(func() { fired = true })
+		if fired {
+			return Decision{Kind: DecisionAddIntent, Intents: []*core.Intent{
+				{Objective: "probe the root", MaxTurns: 1},
+				{Objective: "probe the api", MaxTurns: 1},
+			}}, nil
+		}
+		dead := 0
+		for _, in := range view.Recent {
+			if in.State == core.IntentFailed {
+				dead++
+			}
+		}
+		if dead >= 2 && view.Pending == 0 && view.Claimed == 0 {
+			return Decision{Kind: DecisionFinish, Reason: core.ReasonNoIntents}, nil
+		}
+		return Decision{Kind: DecisionNoop}, nil
+	})
+	env := newTestEnv(t, Config{Workers: 2, StagnationLimit: 50, Lease: time.Minute}, planner, worker)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	go func() { _ = env.engine.Run(ctx, env.task) }()
 
-	waitFor(t, func() bool { return env.engine.Status() == core.TaskPaused })
-
-	// The hold is ONE verdict and ONE pass: the second loop's racing claim
-	// was released without running.
+	select {
+	case <-env.engine.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("engine never finished after the dead ends")
+	}
+	if env.engine.TerminalReason() != core.ReasonNoIntents {
+		t.Fatalf("terminal reason = %s, want no_intents", env.engine.TerminalReason())
+	}
+	if env.engine.Status() == core.TaskPaused {
+		t.Fatal("the campaign must never pause on loop-guard dead ends")
+	}
 	mu.Lock()
-	if passes != 1 {
-		t.Fatalf("passes while held = %d, want 1 (a racing claim must release, never run)", passes)
+	if passes != 2 {
+		t.Fatalf("passes = %d, want 2 (one per queued intent)", passes)
 	}
 	mu.Unlock()
+	for _, objective := range []string{"probe the root", "probe the api"} {
+		in := findIntentByObjective(t, env, objective)
+		if in == nil || in.State != core.IntentFailed || !strings.HasPrefix(in.ResultSummary, "dead end:") {
+			t.Fatalf("dead-ended intent %q = %+v, want failed with a dead-end summary", objective, in)
+		}
+	}
 	events, err := env.store.ListEvents(ctx, env.task.ID, 100)
 	if err != nil {
 		t.Fatal(err)
@@ -211,29 +240,8 @@ func TestMultiWorkerLoopPauseHoldsCampaign(t *testing.T) {
 			n++
 		}
 	}
-	if n != 1 {
-		t.Fatalf("loop_pause events = %d, want 1 (each tripped guard journals exactly once)", n)
-	}
-	in := findIntentByObjective(t, env, "probe the root")
-	if in == nil || in.State != core.IntentPending {
-		t.Fatalf("paused intent = %+v, want pending (claimable again only after Resume)", in)
-	}
-
-	// Resume: the paused intent re-runs, finishes, and the campaign ends
-	// honestly once the queue empties.
-	env.engine.Resume()
-	select {
-	case <-env.engine.done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("engine never finished after the resume")
-	}
-	if env.engine.TerminalReason() != core.ReasonNoIntents {
-		t.Fatalf("terminal reason after resume = %s, want no_intents", env.engine.TerminalReason())
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if passes != 2 {
-		t.Fatalf("passes after resume = %d, want 2 (the resumed pass ran exactly once)", passes)
+	if n != 2 {
+		t.Fatalf("loop_pause events = %d, want 2 (each tripped guard journals exactly once)", n)
 	}
 }
 

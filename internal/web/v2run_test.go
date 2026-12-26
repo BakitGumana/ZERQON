@@ -263,12 +263,13 @@ func TestV2RunResolvesTargetFromGraphTask(t *testing.T) {
 	}
 }
 
-// TestV2RunLoopPauseResumeAndSkip walks the loop guard end to end: a pass
-// that repeats one call holds the campaign with a journaled verdict, Resume
-// re-runs the intent with that call refused (the scripted model insists, so
-// the guard holds again), and Skip closes the dead end and lets the campaign
-// finish.
-func TestV2RunLoopPauseResumeAndSkip(t *testing.T) {
+// TestV2RunLoopDeadEndsReplanAutonomously walks the loop guard end to end:
+// a pass that repeats one call dead-ends as a FAILED intent (journaled), the
+// planner - never the operator - re-plans the SAME objective with a NEW
+// approach (the dedupe contract), the refused call trips the guard again on
+// the second insistence, and the planner finishes honestly. The run never
+// reports paused and no skip endpoint exists to call.
+func TestV2RunLoopDeadEndsReplanAutonomously(t *testing.T) {
 	t.Setenv("ZERQON_WORKER_NET", "open") // no docker in unit tests; see TestV2RunLifecycle
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><head><title>loopguard</title></head><body>ok</body></html>`))
@@ -280,7 +281,11 @@ func TestV2RunLoopPauseResumeAndSkip(t *testing.T) {
 			// An exploit-kind intent reaches the exploiter worker (recon
 			// kinds ride the deterministic module ladder and never see the
 			// tool loop).
-			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure"}],"reason":"start"}`,
+			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure","approach":"probe the root directly"}],"reason":"start"}`,
+			// The AI-only replan: same objective, NEW approach - the dedupe
+			// contract's whole point. A repeat would be dropped.
+			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure","approach":"pivot through the api"}],"reason":"the first approach dead-ended"}`,
+			`{"action":"finish","reason":"unreachable"}`,
 		},
 		[]llm.ChatReply{
 			// The same identical probe every turn: five entries cover pass 1
@@ -353,54 +358,42 @@ func TestV2RunLoopPauseResumeAndSkip(t *testing.T) {
 		t.Fatalf("timed out waiting for %s (run=%+v)", desc, getRun())
 	}
 
-	// First hold: the repeated call journals the verdict.
-	waitFor("the loop guard to pause the run", func() bool { return getRun().Paused })
+	// The campaign runs straight through both dead ends: the first pass
+	// trips the repeat guard, the planner re-plans with a new approach, the
+	// second pass trips the failure guard on the refused call, and the
+	// planner finishes. No operator action, no pause, ever.
+	waitFor("the campaign to finish on its own", func() bool {
+		job := getRun()
+		return job.State == "done" || job.State == "error" || job.State == "cancelled"
+	})
+	job := getRun()
+	if job.Paused {
+		t.Fatal("the run reported paused: a loop-guard dead end must never hold the campaign")
+	}
+	if job.State != "done" {
+		t.Fatalf("run state = %q (error=%q terminal=%q), want done", job.State, job.Error, job.Terminal)
+	}
 
+	// Both dead ends are journaled with their verdicts.
 	events := loopPauseEvents(t, srv, id)
-	if len(events) != 1 {
-		t.Fatalf("loop_pause events = %d, want 1", len(events))
+	if len(events) != 2 {
+		t.Fatalf("loop_pause events = %d, want 2 (one per dead-ended pass)", len(events))
 	}
-	if events[0]["tool"] != "http_probe" || events[0]["fingerprint"] == "" || events[0]["intent_id"] == "" {
-		t.Fatalf("verdict payload: %+v", events[0])
+	for _, ev := range events {
+		if ev["tool"] != "http_probe" || ev["fingerprint"] == "" || ev["intent_id"] == "" {
+			t.Fatalf("verdict payload: %+v", ev)
+		}
 	}
 
-	// Resume: the repeated call is refused now, and the scripted model's
-	// insistence ends the pass again.
+	// A running (or finished) campaign has nothing to resume: the pause is
+	// the operator's tool, not the loop guard's.
 	resp, err = http.Post(api.URL+"/api/v2/tasks/"+id+"/resume", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("resume = %d, want 202", resp.StatusCode)
-	}
-	waitFor("the resumed pass to trip the guard again", func() bool { return getRun().Paused })
-	if events := loopPauseEvents(t, srv, id); len(events) != 2 {
-		t.Fatalf("loop_pause events after resume = %d, want 2", len(events))
-	}
-
-	// Skip: the dead end closes and the campaign finishes.
-	resp, err = http.Post(api.URL+"/api/v2/tasks/"+id+"/skip", "application/json", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("skip = %d, want 202", resp.StatusCode)
-	}
-	waitFor("the campaign to finish after the skip", func() bool {
-		job := getRun()
-		return job.State == "done" || job.State == "error" || job.State == "cancelled"
-	})
-
-	// Nothing is waiting on a loop pause anymore.
-	resp, err = http.Post(api.URL+"/api/v2/tasks/"+id+"/skip", "application/json", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
 	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("second skip = %d, want 409", resp.StatusCode)
+		t.Fatalf("resume of an unpaused campaign = %d, want 409", resp.StatusCode)
 	}
 }
 
@@ -437,16 +430,25 @@ func loopPauseEvents(t *testing.T, srv *Server, id string) []map[string]any {
 // view reports the state, and a finished run has nothing to flip.
 func TestV2RunTurboSwitch(t *testing.T) {
 	t.Setenv("ZERQON_WORKER_NET", "open") // no docker in unit tests; see TestV2RunLifecycle
+	// A slow target stretches pass 1 (the loop guard needs three identical
+	// probes to trip), so the flip below lands inside a live campaign
+	// deterministically - a dead end no longer pauses anything.
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(1200 * time.Millisecond)
 		_, _ = w.Write([]byte(`<html><head><title>turbo</title></head><body>ok</body></html>`))
 	}))
 	defer target.Close()
 
 	model := fakeOllamaV2(t,
-		[]string{`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure"}],"reason":"start"}`},
+		[]string{
+			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure"}],"reason":"start"}`,
+			// The dead end reaches the planner, which finishes honestly - a
+			// noop on an empty queue would park the event-driven campaign.
+			`{"action":"finish","reason":"unreachable"}`,
+		},
 		[]llm.ChatReply{
-			// A rut: the loop guard pauses the run, which keeps the job live
-			// long enough to flip the turbo switch deterministically.
+			// A rut: three identical probes trip the repeat guard and end
+			// the pass as a dead end the planner decides on.
 			repeatProbe(target.URL, "e1"),
 			repeatProbe(target.URL, "e2"),
 			repeatProbe(target.URL, "e3"),
@@ -480,28 +482,9 @@ func TestV2RunTurboSwitch(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// Wait for the loop guard to pause the run: a held campaign keeps the
-	// job live, so the flip and the skip below are deterministic.
+	// The flip window is the live campaign itself: pass 1 runs for seconds
+	// against the slow target, so the retry loop below lands inside it.
 	deadline := time.Now().Add(60 * time.Second)
-	paused := false
-	for time.Now().Before(deadline) {
-		rP, err := http.Get(api.URL + "/api/v2/tasks/" + id + "/run")
-		if err != nil {
-			t.Fatal(err)
-		}
-		job := bodyString(t, rP.Body)
-		if strings.Contains(job, `"paused":true`) {
-			paused = true
-			break
-		}
-		if strings.Contains(job, `"state":"done"`) || strings.Contains(job, `"state":"error"`) {
-			t.Fatalf("run ended before pausing: %s", job)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !paused {
-		t.Fatal("the loop guard never paused the run")
-	}
 
 	// The switch flips and the answer reports the new state.
 	seen := false
@@ -529,15 +512,7 @@ func TestV2RunTurboSwitch(t *testing.T) {
 		t.Fatalf("never caught the run live to flip the switch (run=%s)", bodyString(t, rDbg.Body))
 	}
 
-	// Skip the dead end so the campaign finishes, then the switch refuses.
-	rSkip, err := http.Post(api.URL+"/api/v2/tasks/"+id+"/skip", "application/json", strings.NewReader(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rSkip.Body.Close()
-	if rSkip.StatusCode != http.StatusAccepted {
-		t.Fatalf("skip = %d, want 202", rSkip.StatusCode)
-	}
+	// The dead ends close the campaign on their own, then the switch refuses.
 	deadline = time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		r3, err := http.Get(api.URL + "/api/v2/tasks/" + id + "/run")

@@ -44,15 +44,15 @@ type v2RunJob struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	Terminal   string     `json:"terminal,omitempty"` // core.TerminalReason
 	Error      string     `json:"error,omitempty"`
-	// Paused is the loop guard's hold: the campaign is waiting on the
-	// operator (resume or skip), not finished and not idle.
+	// Paused is the operator's pause: the campaign waits on Resume, not
+	// finished and not idle. The loop guard never pauses a campaign.
 	Paused bool `json:"paused,omitempty"`
 	// TurboOn is the live switch state (asks auto-accepted, operator deny
 	// rules overridden with an audit trail).
 	TurboOn bool               `json:"turbo_on,omitempty"`
 	cancel  context.CancelFunc `json:"-"`
-	// eng is the live engine, so the operator can pause decisions
-	// (resume/skip) reach the loop that is actually running.
+	// eng is the live engine, so the operator's pause decisions (resume)
+	// reach the loop that is actually running.
 	eng *orchestrator.Engine
 	// turbo is the pipeline's live switch: the console flips it mid-run.
 	turbo *policy.TurboSwitch
@@ -86,10 +86,9 @@ func (s *Server) registerV2Run(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/tasks/{id}/run", s.postV2Run)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/run", s.getV2Run)
 	mux.HandleFunc("POST /api/v2/tasks/{id}/run/stop", s.postV2RunStop)
-	// Loop guard decisions: resume the campaign after a paused pass, or
-	// close the repeated intent and let the planner route around it.
+	// Release an operator pause. The loop guard never pauses the campaign
+	// on its own - its dead ends complete and the planner re-plans.
 	mux.HandleFunc("POST /api/v2/tasks/{id}/resume", s.postV2RunResume)
-	mux.HandleFunc("POST /api/v2/tasks/{id}/skip", s.postV2RunSkip)
 	// Mid-run steering: inject a hint, edit the goal, pause or drain the
 	// live campaign (the engine wakes on every one of these writes).
 	mux.HandleFunc("POST /api/v2/tasks/{id}/hint", s.postV2RunHint)
@@ -529,11 +528,10 @@ func (s *Server) activeV2Engine(taskID string) *orchestrator.Engine {
 	return job.eng
 }
 
-// postV2RunResume releases a loop pause: the campaign continues and the call
-// that tripped the guard stays refused for the next pass. When no engine is
-// active (the console restarted since the task paused), the loop-pause
-// context is gone - resume then means CONTINUE: a fresh launch from the
-// persisted goals and findings.
+// postV2RunResume releases an operator pause: the campaign continues. When
+// no engine is active (the console restarted since the task paused), the
+// pause context is gone - resume then means CONTINUE: a fresh launch from
+// the persisted goals and findings.
 func (s *Server) postV2RunResume(w http.ResponseWriter, r *http.Request) {
 	eng := s.activeV2Engine(r.PathValue("id"))
 	if eng == nil {
@@ -566,21 +564,6 @@ func (s *Server) postV2RunResume(w http.ResponseWriter, r *http.Request) {
 	}
 	eng.Resume()
 	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": r.PathValue("id"), "status": "resumed"})
-}
-
-// postV2RunSkip closes the intent that tripped the loop guard and resumes the
-// campaign, so a dead-end attempt does not need a human to re-run it.
-func (s *Server) postV2RunSkip(w http.ResponseWriter, r *http.Request) {
-	eng := s.activeV2Engine(r.PathValue("id"))
-	if eng == nil {
-		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
-		return
-	}
-	if !eng.SkipLoopIntent(r.Context()) {
-		writeErr(w, http.StatusConflict, "no intent is waiting on a loop pause")
-		return
-	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": r.PathValue("id"), "status": "skipped"})
 }
 
 func (s *Server) postV2RunStop(w http.ResponseWriter, r *http.Request) {
@@ -689,8 +672,8 @@ func (s *Server) v2NotifyBridge(taskID, webhook, kind string) func(core.TaskEven
 		case "loop_pause":
 			tool, _ := ev.Payload["tool"].(string)
 			reason, _ := ev.Payload["reason"].(string)
-			title = "ZERQON: campaign needs you"
-			text = fmt.Sprintf("task %s paused - the %s call stopped being work (%s). Resume or skip it on the Autonomous screen.", taskID[:8], tool, reason)
+			title = "ZERQON: dead end re-planned"
+			text = fmt.Sprintf("task %s: the %s call stopped being work (%s). The pass completed as a dead end and the planner is re-planning with a new approach.", taskID[:8], tool, reason)
 		case "task_finished":
 			status, _ := ev.Payload["status"].(string)
 			reason, _ := ev.Payload["reason"].(string)

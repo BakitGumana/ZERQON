@@ -215,21 +215,8 @@ type V2RunJob = {
   finished_at?: string;
   terminal?: string; // goal_proved | no_intents | budget_exhausted | …
   error?: string;
-  paused?: boolean; // loop guard hold: waiting on resume or skip
+  paused?: boolean; // operator pause: waiting on resume
   turbo_on?: boolean; // live switch: asks auto-accepted, operator denies overridden
-};
-
-// LoopPause is the loop guard's verdict, journaled as a loop_pause task
-// event: which call kept repeating and why the pass stopped.
-type LoopPause = {
-  intent_id?: string;
-  fingerprint?: string;
-  tool?: string;
-  call?: string;
-  kind?: string; // repeat | poll | failure
-  count?: number;
-  reason?: string;
-  step?: number;
 };
 
 async function v2<T>(path: string): Promise<T> {
@@ -330,9 +317,6 @@ export function AutonomousScreen() {
   const [savedSessions, setSavedSessions] = useState<SavedSessionSummary[]>([]);
   const [savedSessionID, setSavedSessionID] = useState("");
   const [run, setRun] = useState<V2RunJob | null>(null);
-  // Latest loop guard verdict per task (status paused only). Keyed by task
-  // so switching selection never shows another task's verdict.
-  const [loopPauses, setLoopPauses] = useState<Record<string, LoopPause>>({});
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
 
@@ -656,23 +640,13 @@ export function AutonomousScreen() {
     }
   };
 
-  // Loop guard decisions. Resume reruns the paused intent with the repeated
-  // call refused; Skip closes that intent as a dead end and lets the planner
-  // route around it. Both keep the campaign's other work untouched.
+  // Release an operator pause: the campaign continues where it was. The
+  // loop guard never pauses a campaign - its dead ends complete and the
+  // planner re-plans on its own.
   const resumeRun = async (id: string) => {
     setError("");
     try {
       await v2Post<{ status: string }>(`tasks/${id}/resume`);
-      await refresh();
-    } catch (e) {
-      setError(String(e).replace(/^\d+: /, ""));
-    }
-  };
-
-  const skipLoopIntent = async (id: string) => {
-    setError("");
-    try {
-      await v2Post<{ status: string }>(`tasks/${id}/skip`);
       await refresh();
     } catch (e) {
       setError(String(e).replace(/^\d+: /, ""));
@@ -734,30 +708,6 @@ export function AutonomousScreen() {
   // Stable id for the engagement panel (archive link, relations relay).
   const selectedTaskID = selectedTask?.id ?? "";
   const campaignShown = !!run && run.task_id === selected;
-
-  // A paused task is a loop guard hold: read the journaled verdict so the
-  // banner can name the call instead of saying "something repeated".
-  const pausedTaskID = selectedTask?.status === "paused" ? selectedTask.id : "";
-  useEffect(() => {
-    if (!pausedTaskID) return;
-    let live = true;
-    v2<{ events: Array<{ kind: string; payload?: LoopPause }> }>(`tasks/${pausedTaskID}/events`)
-      .then((r) => {
-        if (!live) return;
-        const hits = (r.events ?? []).filter((e) => e.kind === "loop_pause");
-        const found = hits.length > 0 ? hits[hits.length - 1].payload : undefined;
-        setLoopPauses((prev) => {
-          if (found) return { ...prev, [pausedTaskID]: found };
-          if (!(pausedTaskID in prev)) return prev;
-          const next = { ...prev };
-          delete next[pausedTaskID];
-          return next;
-        });
-      })
-      .catch(() => {});
-    return () => { live = false; };
-  }, [pausedTaskID]);
-  const loopPause = pausedTaskID ? loopPauses[pausedTaskID] ?? null : null;
 
   // sessionBody never persists: the values live in React state and are sent
   // only with the run that uses them. A saved session rides by id when the
@@ -966,7 +916,7 @@ export function AutonomousScreen() {
             {run.paused && (
               <button
                 className="btn-primary"
-                title="Resume the paused campaign (after a loop pause or a Pause click)."
+                title="Resume the paused campaign (after a Pause click)."
                 onClick={() => void lifecycle(selected, "resume")}
               >
                 Resume
@@ -1202,33 +1152,19 @@ export function AutonomousScreen() {
       {selected && selectedTask?.status === "paused" && (
         <div className="panel panel-pad" style={{ marginTop: 16, borderColor: "var(--warn, #b8860b)" }}>
           <div className="panel-head">
-            <h3>Loop paused</h3>
+            <h3>Paused by operator</h3>
             <span className="chip warn">waiting on you</span>
           </div>
           <p className="muted" style={{ margin: "6px 0" }}>
-            The worker stopped making progress:{" "}
-            {loopPause
-              ? `${loopPause.tool ?? "a tool"} ${loopPause.reason ?? "kept repeating a call"}`
-              : "a call kept repeating"}.
-            {loopPause?.call && (
-              <>
-                {" "}Repeated call: <code className="mono small wrap-anywhere">{loopPause.call}</code>
-              </>
-            )}
+            You paused this campaign. Loop-guard dead ends never pause it: a stuck pass
+            completes as a dead end and the planner re-plans the objective with a new
+            approach on its own.
           </p>
           <div style={{ display: "flex", gap: 8 }}>
             <button className="btn-primary" onClick={() => void resumeRun(selectedTask.id)}>
               Resume
             </button>
-            <button className="btn-secondary" onClick={() => void skipLoopIntent(selectedTask.id)}>
-              Skip this intent
-            </button>
           </div>
-          <p className="muted small" style={{ marginTop: 8 }}>
-            Resume reruns the intent with that call refused. Skip closes the intent as a dead end and
-            lets the planner route around it. Either way the call stays refused for the rest of the
-            campaign.
-          </p>
         </div>
       )}
 

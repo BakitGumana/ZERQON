@@ -180,14 +180,15 @@ const (
 	ActionWrite  ActionKind = "write"
 	ActionFinish ActionKind = "finish"
 	// ActionPause is the loop guard's verdict: the worker stopped because a
-	// call stopped being work, and the campaign waits for the operator to
-	// resume (fresh pass, skipped call refused) or skip the intent.
+	// call stopped being work. The engine completes the intent as a dead
+	// end (failed, journaled) and wakes the planner - re-planning with a
+	// new approach is the PLANNER's decision, never an operator errand.
 	ActionPause ActionKind = "pause"
 )
 
 // LoopPause is the loop guard's stop, lifted out of the worker so the engine
-// can journal it and hold the campaign. It carries the fingerprint so the
-// next pass refuses the same call, and a readable call line for the console.
+// can journal it. It carries the fingerprint so later passes on this task
+// refuse the same call, and a readable call line for the console.
 type LoopPause struct {
 	Fingerprint string `json:"fingerprint"`
 	Tool        string `json:"tool"`
@@ -197,12 +198,13 @@ type LoopPause struct {
 	Reason      string `json:"reason"`
 }
 
-// Summary is the intent result line for a paused pass.
+// Summary is the intent result line for a dead-ended pass: the journal line
+// the planner reads before re-planning the objective.
 func (p *LoopPause) Summary() string {
 	if p == nil {
-		return "loop paused"
+		return "dead end: repeated call"
 	}
-	return fmt.Sprintf("loop paused: %s %s", p.Tool, p.Reason)
+	return fmt.Sprintf("dead end: %s %s (%d repeats)", p.Tool, p.Reason, p.Count)
 }
 
 // Action is one worker turn.
@@ -261,9 +263,9 @@ type WorkContext struct {
 	Overview *graph.Overview
 	Traces   []core.Trace
 	Turn     int
-	// LoopSkips are the calls the operator skipped after a loop pause. The
-	// next pass refuses them, so a resumed intent does not immediately
-	// rediscover the same rut.
+	// LoopSkips are the calls earlier passes dead-ended on (the loop
+	// guard's refused-call memory). The pass refuses them, so a re-planned
+	// objective does not immediately rediscover the same rut.
 	LoopSkips []LoopPause
 }
 
@@ -345,8 +347,8 @@ type Deps struct {
 	// ones. The console reads it through the engine handle.
 	Coverage *Coverage
 	// OnEvent is the runtime's notification hook: the engine delivers
-	// operator-relevant campaign events (a loop pause waiting on a human, a
-	// terminal state) as they land. Async and best-effort - see fireOnEvent.
+	// operator-relevant campaign events (a loop-guard dead end, a terminal
+	// state) as they land. Async and best-effort - see fireOnEvent.
 	OnEvent func(core.TaskEvent)
 }
 
@@ -410,16 +412,16 @@ type Engine struct {
 	// planner's own plan), then close with THAT reason - not
 	// operator_stopped.
 	drainReason core.TerminalReason
-	// loopSkips is the operator's loop-pause memory: fingerprint -> the
-	// paused call. Every later pass on this task refuses those calls.
+	// loopSkips is the loop guard's refused-call memory: fingerprint -> the
+	// call that dead-ended a pass. Every later pass on this task refuses
+	// those calls (the briefing names them up front).
 	loopSkips map[string]*LoopPause
-	// loopIntent is the intent waiting on the operator after a loop pause.
-	loopIntent string
-	// pendingPauses queues the guard verdicts that land after the workers'
-	// Complete (never before: the hold must not race the queue state). A
-	// slice, not one slot: N worker loops can trip their guards concurrently
-	// and every verdict must reach the journal - a single slot silently
-	// dropped all but the newest verdict.
+	// pendingPauses queues the guard verdicts until the worker loop's flush,
+	// so the journal event lands after the intent's terminal queue state (a
+	// console reader never sees a dead-end event over a still-claimed
+	// intent). A slice, not one slot: N worker loops can trip their guards
+	// concurrently and every verdict must reach the journal - a single slot
+	// silently dropped all but the newest verdict.
 	pendingPauses []pendingLoopPause
 
 	// ---- goal-attempt ledger (goal_blocked stop) ----
@@ -820,8 +822,9 @@ func (e *Engine) fireOnEvent(ev *core.TaskEvent) {
 	}()
 }
 
-// Resume wakes paused workers and the planner. After a loop pause the skipped
-// call stays refused: the resumed pass has to try something else.
+// Resume releases an operator pause: paused workers and the planner wake and
+// the campaign continues. The loop guard never pauses the campaign on its
+// own - a dead-ended pass completes and the planner re-plans without one.
 func (e *Engine) Resume() {
 	e.mu.Lock()
 	if e.status != core.TaskPaused {
@@ -836,66 +839,37 @@ func (e *Engine) Resume() {
 	e.signalQueue()
 }
 
-// SkipLoopIntent closes the intent that tripped the loop guard and resumes the
-// campaign. "Skip" is the operator saying the repeated attempt is a dead end:
-// the intent is done with that summary, the call stays refused for later
-// passes, and the planner is free to route around it. When the skip emptied
-// the queue there is nothing to resume into - workers would park in Claim
-// while the planner has nothing queued - so the campaign ends honestly.
-// Reports false when no intent is waiting on a loop pause.
-func (e *Engine) SkipLoopIntent(ctx context.Context) bool {
-	e.mu.Lock()
-	intentID := e.loopIntent
-	e.loopIntent = ""
-	paused := e.status == core.TaskPaused
-	taskID := e.task.ID
-	e.mu.Unlock()
-	if intentID == "" {
-		return false
-	}
-	_ = e.deps.Queue.Complete(ctx, intentID, core.IntentDone, "skipped by operator after a loop pause")
-	_ = e.deps.Graph.UpdateNodeStatus(ctx, taskID, intentID, string(core.IntentDone))
-	pending, claimed, _ := e.deps.Queue.Counts(ctx, taskID)
-	if pending == 0 && claimed == 0 {
-		e.finish(core.ReasonOperator, core.TaskDone)
-		return true
-	}
-	if paused {
-		e.Resume()
-	}
-	return true
-}
-
 // pendingLoopPause is the guard's verdict waiting to be applied. It is
-// separate from the intent's queue state so the hold can land AFTER the
-// worker's Complete: a console "Skip" click must never be overwritten by a
-// late pending write.
+// separate from the intent's queue state so the journal lands AFTER the
+// worker's Complete: a console reader never sees a dead-end event over a
+// still-claimed intent.
 type pendingLoopPause struct {
 	intentID string
 	pause    *LoopPause
 }
 
-// queueLoopPause parks the verdict for flushLoopPause.
+// queueLoopPause parks the verdict for flushLoopPause (journal + refused
+// memory; the dead-end completion itself is the runIntent return).
 func (e *Engine) queueLoopPause(intentID string, p *LoopPause) {
 	e.mu.Lock()
 	e.pendingPauses = append(e.pendingPauses, pendingLoopPause{intentID: intentID, pause: p})
 	e.mu.Unlock()
 }
 
-// campaignHeld reports whether a NEW pass must not start right now: a loop
-// guard verdict is parked (its flush may not have landed yet - the verdict is
-// parked before the paused intent returns to the queue, so a concurrent
-// claimer can observe it) or the campaign is operator-paused. Drain does
-// not hold: queued work is allowed to finish.
+// campaignHeld reports whether a NEW pass must not start right now: the
+// campaign is operator-paused. A loop-guard dead end never holds - the
+// intent completes and the planner re-plans. Drain does not hold either:
+// queued work is allowed to finish.
 func (e *Engine) campaignHeld() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.status == core.TaskPaused || len(e.pendingPauses) > 0
+	return e.status == core.TaskPaused
 }
 
-// flushLoopPause applies every parked verdict: remember the skipped calls,
-// journal one event per verdict (the console reads the journal as a list),
-// and hold the campaign once.
+// flushLoopPause applies every parked verdict: remember the refused calls
+// and journal one event per verdict (the console reads the journal as a
+// list). No hold, no operator wait - the dead end rides to the planner as
+// the intent's failed completion.
 func (e *Engine) flushLoopPause(ctx context.Context) {
 	e.mu.Lock()
 	pending := e.pendingPauses
@@ -913,25 +887,12 @@ func (e *Engine) flushLoopPause(ctx context.Context) {
 			e.loopSkips[p.Fingerprint] = &cp
 		}
 	}
-	// loopIntent targets the FIRST verdict: when concurrent passes each
-	// tripped a guard, the operator's Skip closes the intent that paused
-	// the campaign. Every other paused intent stays pending - after Resume
-	// it re-runs with its call refused via loopSkips.
-	e.loopIntent = pending[0].intentID
 	taskID := e.task.ID
-	// Pause here rather than through Pause(): that guard only fires from
-	// TaskRunning, and a drain that trips the guard must still hold the
-	// campaign instead of re-claiming the same intent in a busy loop.
-	if e.status == core.TaskRunning || e.status == core.TaskDraining {
-		e.status = core.TaskPaused
-	}
 	e.mu.Unlock()
 
 	if e.deps.Graph == nil {
-		e.wakePlanner()
 		return
 	}
-	_ = e.deps.Graph.SetStatus(ctx, taskID, core.TaskPaused, "")
 	for _, pnd := range pending {
 		p := pnd.pause
 		ev := &core.TaskEvent{
@@ -948,11 +909,10 @@ func (e *Engine) flushLoopPause(ctx context.Context) {
 			},
 		}
 		_ = e.deps.Graph.Store().AddEvent(ctx, ev)
-		// A paused campaign waits on a human: the notification hook exists
-		// exactly for this moment.
+		// Informational now: the planner was already woken by the worker
+		// loop; the hook carries the dead end to the operator's notes.
 		e.fireOnEvent(ev)
 	}
-	e.wakePlanner()
 }
 
 // Status returns the current lifecycle state.
@@ -1401,13 +1361,11 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 			return
 		}
 		if e.campaignHeld() {
-			// Another worker's guard verdict (or the operator's Pause)
-			// holds the campaign: this claim raced the hold landing -
-			// the paused intent returns to the queue before the hold
-			// does. Never run the pass. Release is conditional on the
-			// claim still being live, so a Skip that already closed the
-			// intent can never be resurrected; the loop then parks in
-			// waitIfPaused until Resume.
+			// The operator paused the campaign while this claim raced the
+			// pause landing. Never run the pass. Release is conditional on
+			// the claim still being live, so an already-closed intent can
+			// never be resurrected; the loop then parks in waitIfPaused
+			// until Resume.
 			_ = e.deps.Queue.Release(ctx, in.ID)
 			continue
 		}
@@ -1443,7 +1401,7 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 			e.envStreak = 0
 			e.mu.Unlock()
 		}
-		e.flushLoopPause(ctx) // the hold lands after the queue state, never before it
+		e.flushLoopPause(ctx) // the journal lands after the queue state, never before it
 		e.wakePlanner()
 	}
 }
@@ -1600,18 +1558,14 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 			return core.IntentDone, summary
 
 		case ActionPause:
-			// Loop guard: the pass stopped making progress. The trace and the
-			// hold are recorded by flushLoopPause AFTER the queue knows the
-			// intent is back to pending, so the console never shows a paused
-			// task whose intent is still claimed (and a Skip click can never
-			// be overwritten by the worker's own Complete).
-			//
-			// A paused pass does not spend the intent's turn either: the
-			// operator's resume must actually re-run it, not find the turn
-			// budget already spent. Tokens stay charged (zero turns
-			// persisted), so a resume cannot launder spend.
-			in.TurnsUsed--
-			e.persistProgressTurns(ctx, in, turnTokens, 0)
+			// Loop guard: the pass stopped making progress. The intent
+			// completes as a FAILED dead end - the journal line and the
+			// DEAD ENDS warning are the planner's input, and the planner
+			// (never the operator) re-plans the objective with a new
+			// approach. The journal event is recorded by flushLoopPause
+			// AFTER the queue knows the intent is terminal, so the console
+			// never shows a dead-end event over a still-claimed intent.
+			e.persistProgress(ctx, in, turnTokens)
 			if action.Pause == nil {
 				action.Pause = &LoopPause{Tool: "worker", Reason: "repeated call", Kind: "repeat"}
 			}
@@ -1626,7 +1580,7 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 				"step":        step,
 			})
 			e.queueLoopPause(in.ID, action.Pause)
-			return core.IntentPending, action.Pause.Summary()
+			return core.IntentFailed, action.Pause.Summary()
 
 		case ActionWrite:
 			if action.Write == nil {
@@ -1672,16 +1626,10 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 
 // persistProgress records the turn's spend on the durable intent so a
 // reclaimed lease (expired worker) resumes with the budget already burned.
+// The in-memory TurnsUsed was already bumped by the caller's turn.
 func (e *Engine) persistProgress(ctx context.Context, in *core.Intent, tokens int64) {
-	e.persistProgressTurns(ctx, in, tokens, 1)
-}
-
-// persistProgressTurns is persistProgress with an explicit turn count: the
-// loop guard's pause persists spend but no turn, so resuming the intent
-// re-runs the pass instead of finding the budget spent.
-func (e *Engine) persistProgressTurns(ctx context.Context, in *core.Intent, tokens int64, turns int64) {
 	in.TokensUsed += tokens
-	_ = e.deps.Queue.Progress(ctx, in.ID, tokens, turns)
+	_ = e.deps.Queue.Progress(ctx, in.ID, tokens, 1)
 }
 
 func (e *Engine) applyWrite(ctx context.Context, in *core.Intent, w *Write) error {
@@ -1855,10 +1803,9 @@ func (e *Engine) currentStatus() core.TaskStatus {
 }
 
 // waitIfPaused parks a loop until Resume wakes it. Pause, Resume and Drain
-// all send a wake, so there is no polling here. Hold-aware: a parked guard
-// verdict (its flush is one loop iteration away) holds new passes too - the
-// flush sends the same wake, so a claimer that raced the hold parks here
-// instead of spinning on the claim.
+// all send a wake, so there is no polling here. Only an operator pause holds
+// a loop - the loop guard's dead ends complete their intents and never park
+// the campaign.
 func (e *Engine) waitIfPaused(ctx context.Context) bool {
 	for e.campaignHeld() {
 		select {

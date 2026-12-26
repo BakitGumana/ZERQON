@@ -91,8 +91,14 @@ var toolSignatures = []string{
 // classifyFailure maps an intent's terminal state and summary onto a class.
 // "" = the intent did not fail (or its failure carries no known signature).
 // Only terminal failure shapes are classified: a failed state, or the
-// exploiter worker's honest error completion ("exploiter error: ...").
+// exploiter worker's honest error completion ("exploiter error: ..."). A
+// loop-guard dead end carries its own verdict ("dead end: ...") - the
+// approach failed, not the toolchain, and stamping it would misread the
+// journal (a dead end is never environment-retryable).
 func classifyFailure(state core.IntentState, summary string) ErrClass {
+	if strings.HasPrefix(summary, "dead end:") {
+		return ""
+	}
 	if state != core.IntentFailed && !strings.HasPrefix(summary, "exploiter error:") {
 		return ""
 	}

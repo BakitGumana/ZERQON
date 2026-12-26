@@ -1,14 +1,15 @@
 package orchestrator
 
-// The loop guard's engine half: a worker's ActionPause journals a loop_pause
-// event, holds the campaign (not just the intent), and the operator's two
-// decisions do what they say. Resume replays the intent with the repeated
-// call refused; Skip closes the intent as a dead end and lets the planner
-// route around it.
+// The loop guard's engine half: a worker's ActionPause completes the intent
+// as a FAILED dead end - journaled, traced, its call fingerprint remembered -
+// and the PLANNER re-plans. A dead end never pauses the campaign and the
+// operator is never asked to resume or skip.
 
 import (
 	"context"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,28 +23,6 @@ var loopPauseVerdict = &LoopPause{
 	Kind:        "repeat",
 	Count:       3,
 	Reason:      "returned the same output 3 times",
-}
-
-// loopguardPlanner adds one goal-less intent, then finishes once every intent
-// is done. A paused (pending) intent keeps it at DecisionNoop.
-func loopguardPlanner(added *sync.Once) Planner {
-	return PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
-		var fired bool
-		added.Do(func() {
-			fired = true
-		})
-		if fired {
-			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
-				Objective: "probe the root", MaxTurns: 1,
-			}}, nil
-		}
-		for _, in := range view.Intents {
-			if in.State != core.IntentDone {
-				return Decision{Kind: DecisionNoop}, nil
-			}
-		}
-		return Decision{Kind: DecisionFinish, Reason: core.ReasonNoIntents}, nil
-	})
 }
 
 func findIntentByObjective(t *testing.T, env *testEnv, objective string) *core.Intent {
@@ -60,27 +39,70 @@ func findIntentByObjective(t *testing.T, env *testEnv, objective string) *core.I
 	return nil
 }
 
-func TestLoopPauseHoldsCampaign(t *testing.T) {
+// containsTraceKind checks the intent's trace history for a kind.
+func containsTraceKind(t *testing.T, env *testEnv, intentID, kind string) bool {
+	t.Helper()
+	traces, err := env.engine.deps.Graph.Traces(context.Background(), env.task.ID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range traces {
+		if tr.IntentID == intentID && tr.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// TestLoopDeadEndFailsTheIntentForThePlanner: the guard trip ends the pass
+// as a failed dead end; the journal carries the verdict; the campaign keeps
+// running and the planner - never the operator - decides what comes next.
+func TestLoopDeadEndFailsTheIntentForThePlanner(t *testing.T) {
 	var added sync.Once
+	var sawDeadEnd atomic.Bool
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		fired := false
+		added.Do(func() { fired = true })
+		if fired {
+			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
+				Objective: "probe the root", MaxTurns: 1,
+			}}, nil
+		}
+		for _, in := range view.Recent {
+			if in.State == core.IntentFailed && strings.HasPrefix(in.ResultSummary, "dead end:") {
+				sawDeadEnd.Store(true)
+			}
+		}
+		// Finish only once the dead end reached the journal AND nothing is
+		// claimable: a dead-ended intent must never sit pending.
+		if sawDeadEnd.Load() && view.Pending == 0 && view.Claimed == 0 {
+			return Decision{Kind: DecisionFinish, Reason: core.ReasonNoIntents}, nil
+		}
+		return Decision{Kind: DecisionNoop}, nil
+	})
 	worker := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
 		return Action{Kind: ActionPause, Pause: loopPauseVerdict}, nil
 	})
-	env := newTestEnv(t, Config{StagnationLimit: 50}, loopguardPlanner(&added), worker)
+	env := newTestEnv(t, Config{StagnationLimit: 50}, planner, worker)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	go func() { _ = env.engine.Run(ctx, env.task) }()
 
-	// The hold: engine paused, graph row paused, intent back to pending.
+	// The dead end completes the intent: failed, with the verdict as the
+	// summary the planner's journal renders.
 	waitFor(t, func() bool {
-		return env.engine.Status() == core.TaskPaused &&
-			findIntentByObjective(t, env, "probe the root") != nil &&
-			findIntentByObjective(t, env, "probe the root").State == core.IntentPending
+		in := findIntentByObjective(t, env, "probe the root")
+		return in != nil && in.State == core.IntentFailed &&
+			strings.HasPrefix(in.ResultSummary, "dead end:")
 	})
-	if task, err := env.engine.deps.Graph.Task(ctx, env.task.ID); err != nil || task.Status != core.TaskPaused {
-		t.Fatalf("graph task status = %v err=%v", task, err)
+	if st := env.engine.Status(); st == core.TaskPaused {
+		t.Fatal("a loop-guard dead end must never pause the campaign")
+	}
+	if task, err := env.engine.deps.Graph.Task(ctx, env.task.ID); err == nil && task.Status == core.TaskPaused {
+		t.Fatalf("graph task status = %v, want anything but paused", task.Status)
 	}
 
-	// The verdict is journaled with the fingerprint the next pass refuses.
+	// The verdict is journaled with the fingerprint later passes refuse.
 	events, err := env.store.ListEvents(ctx, env.task.ID, 100)
 	if err != nil {
 		t.Fatal(err)
@@ -102,86 +124,86 @@ func TestLoopPauseHoldsCampaign(t *testing.T) {
 		t.Fatal("the intent's own history lacks the loop_pause trace")
 	}
 
-	// Skip closes the dead end and resumes the campaign.
-	if !env.engine.SkipLoopIntent(ctx) {
-		t.Fatal("SkipLoopIntent must report the intent it skipped")
-	}
-	in = findIntentByObjective(t, env, "probe the root")
-	if in == nil || in.State != core.IntentDone || in.ResultSummary != "skipped by operator after a loop pause" {
-		t.Fatalf("skipped intent = %+v", in)
-	}
-	// The skip emptied the queue, so the campaign ends instead of parking
-	// workers in Claim with nothing to do.
+	// The planner saw the dead end and finished on its own - no operator
+	// action ever happened.
 	select {
 	case <-env.engine.done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("engine never finished after the skip")
+		t.Fatal("the planner never got the dead end (engine did not finish)")
 	}
-	if env.engine.TerminalReason() != core.ReasonOperator {
-		t.Fatalf("terminal reason after skip = %s", env.engine.TerminalReason())
-	}
-	if env.engine.SkipLoopIntent(ctx) {
-		t.Fatal("a second skip has nothing to skip")
+	if !sawDeadEnd.Load() {
+		t.Fatal("the planner's case file never carried the dead end")
 	}
 }
 
-// containsTraceKind checks the intent's trace history for a kind.
-func containsTraceKind(t *testing.T, env *testEnv, intentID, kind string) bool {
-	t.Helper()
-	traces, err := env.engine.deps.Graph.Traces(context.Background(), env.task.ID, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tr := range traces {
-		if tr.IntentID == intentID && tr.Kind == kind {
-			return true
-		}
-	}
-	return false
-}
-
-// Resume replays the intent with the repeated call refused for the next pass.
-func TestLoopResumeRefusesRepeatedCall(t *testing.T) {
-	var added sync.Once
+// TestLoopRefusedMemoryReachesTheReplan: after a dead end the planner
+// re-queues the objective (a new pass), and that pass receives the refused
+// fingerprint - the rut cannot be silently re-entered.
+func TestLoopRefusedMemoryReachesTheReplan(t *testing.T) {
 	var mu sync.Mutex
-	var sawSkips [][]LoopPause
+	var passes []string
+	var skipSets [][]LoopPause
 	worker := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
 		mu.Lock()
-		sawSkips = append(sawSkips, work.LoopSkips)
+		passes = append(passes, objectiveText(*work.Intent))
+		skipSets = append(skipSets, append([]LoopPause(nil), work.LoopSkips...))
 		mu.Unlock()
-		if len(work.LoopSkips) == 0 {
+		if objectiveText(*work.Intent) == "probe the root" {
 			return Action{Kind: ActionPause, Pause: loopPauseVerdict}, nil
 		}
-		return Action{Kind: ActionFinish, Summary: "continued past the rut"}, nil
+		return Action{Kind: ActionFinish, Summary: "took the new approach"}, nil
 	})
-	env := newTestEnv(t, Config{StagnationLimit: 50}, loopguardPlanner(&added), worker)
+	var added, replanned sync.Once
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		fired := false
+		added.Do(func() { fired = true })
+		if fired {
+			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
+				Objective: "probe the root", MaxTurns: 1,
+			}}, nil
+		}
+		dead := false
+		for _, in := range view.Recent {
+			if in.State == core.IntentFailed {
+				dead = true
+			}
+			if objectiveText(in) == "pivot deeper" && in.State == core.IntentDone {
+				// The re-planned pass finished: the story is complete.
+				if view.Pending == 0 && view.Claimed == 0 {
+					return Decision{Kind: DecisionFinish, Reason: core.ReasonNoIntents}, nil
+				}
+			}
+		}
+		if dead {
+			fire := false
+			replanned.Do(func() { fire = true })
+			if fire {
+				return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
+					Objective: "pivot deeper", Approach: "a NEW approach", MaxTurns: 1,
+				}}, nil
+			}
+		}
+		return Decision{Kind: DecisionNoop}, nil
+	})
+	env := newTestEnv(t, Config{StagnationLimit: 50}, planner, worker)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	go func() { _ = env.engine.Run(ctx, env.task) }()
 
-	waitFor(t, func() bool { return env.engine.Status() == core.TaskPaused })
-
-	env.engine.Resume()
-	// The second pass can finish fast: running OR done means it got there.
-	waitFor(t, func() bool {
-		in := findIntentByObjective(t, env, "probe the root")
-		st := env.engine.Status()
-		return (st == core.TaskRunning || st == core.TaskDone) && in != nil && in.State == core.IntentDone
-	})
 	select {
 	case <-env.engine.done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("engine never finished after the resume")
+		t.Fatal("engine never finished after the replan")
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sawSkips) != 2 {
-		t.Fatalf("passes = %d, want 2", len(sawSkips))
+	if len(passes) != 2 || passes[0] != "probe the root" || passes[1] != "pivot deeper" {
+		t.Fatalf("passes = %v, want [probe the root pivot deeper]", passes)
 	}
-	if len(sawSkips[0]) != 0 {
-		t.Fatalf("first pass must run without skips: %+v", sawSkips[0])
+	if len(skipSets[0]) != 0 {
+		t.Fatalf("first pass must run without refusals: %+v", skipSets[0])
 	}
-	if len(sawSkips[1]) != 1 || sawSkips[1][0].Fingerprint != "fp-1" || sawSkips[1][0].Tool != "http_probe" {
-		t.Fatalf("resumed pass skips: %+v", sawSkips[1])
+	if len(skipSets[1]) != 1 || skipSets[1][0].Fingerprint != "fp-1" || skipSets[1][0].Tool != "http_probe" {
+		t.Fatalf("re-planned pass refusals: %+v", skipSets[1])
 	}
 }
