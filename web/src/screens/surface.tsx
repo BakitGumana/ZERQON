@@ -1,14 +1,35 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  Handle,
+  MarkerType,
+  MiniMap,
+  Panel,
+  Position,
+  ReactFlow,
+  ReactFlowProvider,
+  type Edge as RFEdge,
+  type Node as RFNode,
+  type NodeProps,
+  useEdgesState,
+  useNodesInitialized,
+  useNodesState,
+  useReactFlow,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
 import { api, type SurfaceEdge, type SurfaceGraph, type SurfaceNode, type V2TaskLite } from "../api";
 import { ReportDrawer } from "../components/report";
 
-// Session Surface: a workflow chart of what the AI did on one task and how
-// it led to vulnerabilities. Nodes flow left to right: goals spawn intents,
+// Session Surface: a workflow graph of what the AI did on one task and how
+// it led to vulnerabilities, drawn on a React Flow canvas (drag nodes, pan /
+// zoom, minimap, fit view). Nodes flow left to right: goals spawn intents,
 // intents yield findings, findings land on assets and carry bound proof.
-// Every edge is provenance from the projection endpoint (nothing
-// inferred). Clicking a node opens the inspector; every vulnerability
-// carries a fix recommendation and a source chip (tool | ai | catalog |
-// generic); AI text renders as plain text.
+// Every edge is provenance from the projection endpoint (nothing inferred).
+// Clicking a node opens its detail drawer; every vulnerability carries a fix
+// recommendation and a source chip (tool | ai | catalog | generic); AI text
+// renders as plain text.
 
 const SOURCE_LABELS: Record<string, string> = {
   tool: "tool fix",
@@ -17,37 +38,82 @@ const SOURCE_LABELS: Record<string, string> = {
   generic: "general guidance",
 };
 
-const EDGE_COLORS: Record<string, string> = {
-  spawns: "var(--edge-spawns)",
-  yields: "var(--edge-yields)",
-  found_on: "var(--edge-found-on)",
-  evidenced_by: "var(--edge-evidenced-by)",
-};
+type EdgeKind = "spawns" | "yields" | "found_on" | "evidenced_by";
 
-const EDGE_LABELS: Record<string, string> = {
+const EDGE_LABELS: Record<EdgeKind, string> = {
   spawns: "spawns",
   yields: "reported",
   found_on: "found on",
   evidenced_by: "proved by",
 };
 
+// Theme-aware colors: React Flow markers/minimap need resolved color values
+// (SVG presentation attributes do not accept var()), so read the CSS custom
+// properties off the root and refresh when the theme flips.
+type Palette = Record<EdgeKind | "goal" | "intent" | "finding" | "asset" | "proof", string>;
+
+const PALETTE_VARS: Record<keyof Palette, string> = {
+  spawns: "--edge-spawns",
+  yields: "--edge-yields",
+  found_on: "--edge-found-on",
+  evidenced_by: "--edge-evidenced-by",
+  goal: "--g-goal",
+  intent: "--g-intent",
+  finding: "--g-finding",
+  asset: "--g-out",
+  proof: "--edge-evidenced-by",
+};
+
+const PALETTE_FALLBACK: Palette = {
+  spawns: "#8b949e",
+  yields: "#d29922",
+  found_on: "#4c9aff",
+  evidenced_by: "#3fb950",
+  goal: "#6cb6ff",
+  intent: "#e5a455",
+  finding: "#e47474",
+  asset: "#9aa3ad",
+  proof: "#3fb950",
+};
+
+function readPalette(): Palette {
+  const cs = getComputedStyle(document.documentElement);
+  const out = { ...PALETTE_FALLBACK };
+  for (const k of Object.keys(PALETTE_VARS) as Array<keyof Palette>) {
+    const v = cs.getPropertyValue(PALETTE_VARS[k]).trim();
+    if (v) out[k] = v;
+  }
+  return out;
+}
+
+function usePalette(): Palette {
+  const [palette, setPalette] = useState<Palette>(readPalette);
+  useEffect(() => {
+    const obs = new MutationObserver(() => setPalette(readPalette()));
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
+    return () => obs.disconnect();
+  }, []);
+  return palette;
+}
+
 // ---- layout ---------------------------------------------------------------
 
 // Columns, left to right: the campaign's story. A proof node hangs off its
 // finding; an asset hangs off the intents/findings that touched it.
-const COLUMNS: Array<{ key: "work" | "vuln" | "asset" | "proof"; title: string; hint: string; x: number; w: number }> = [
-  { key: "work", title: "AI work", hint: "goals → the intents that chased them", x: 16, w: 264 },
-  { key: "vuln", title: "Vulnerabilities", hint: "every one carries a fix", x: 356, w: 264 },
-  { key: "asset", title: "Assets", hint: "what the work touched", x: 696, w: 240 },
-  { key: "proof", title: "Proof", hint: "bound exchanges", x: 976, w: 190 },
+type ColumnKey = "work" | "vuln" | "asset" | "proof";
+
+const COLUMNS: Array<{ key: ColumnKey; x: number; w: number }> = [
+  { key: "work", x: 0, w: 264 },
+  { key: "vuln", x: 340, w: 264 },
+  { key: "asset", x: 680, w: 240 },
+  { key: "proof", x: 960, w: 190 },
 ];
 
-const NODE_H = 92;  // layout slot: card (70) + gap; fixed so no measuring
-const CARD_H = 70;  // the card's own fixed height (content clips inside)
-const HEADER_H = 30;
-const PAD_Y = 14;
+const NODE_H = 92; // layout slot: card (70) + gap; fixed so no measuring
+const CARD_H = 70; // the card's own fixed height (content clips inside)
+const PAD_Y = 16;
 
-function nodeColumn(n: SurfaceNode): "work" | "vuln" | "asset" | "proof" {
+function nodeColumn(n: SurfaceNode): ColumnKey {
   if (n.lane === "work") return "work";
   if (n.lane === "assets") return "asset";
   if (n.kind === "proof") return "proof";
@@ -69,21 +135,13 @@ function sevRank(sev?: string) {
   }
 }
 
-type Layout = {
-  pos: Map<string, { x: number; y: number; w: number }>;
-  height: number;
-};
+type Placement = { x: number; y: number; w: number };
 
-// layoutNodes stacks each column top-down, then relaxes the order once so
+// layoutNodes stacks each column top-down, then relaxes the order twice so
 // connected nodes sit closer together (fewer crossings in the drawn edges).
-function layoutNodes(nodes: SurfaceNode[], edges: SurfaceEdge[]): Layout {
-  const colOf = new Map<string, "work" | "vuln" | "asset" | "proof">();
-  const cols: Record<string, SurfaceNode[]> = { work: [], vuln: [], asset: [], proof: [] };
-  for (const n of nodes) {
-    const c = nodeColumn(n);
-    colOf.set(n.id, c);
-    cols[c].push(n);
-  }
+function layoutNodes(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, Placement> {
+  const cols: Record<ColumnKey, SurfaceNode[]> = { work: [], vuln: [], asset: [], proof: [] };
+  for (const n of nodes) cols[nodeColumn(n)].push(n);
   // base order per column
   cols.work.sort((a, b) => (a.kind === b.kind ? a.label.localeCompare(b.label) : a.kind === "goal" ? -1 : 1));
   cols.vuln.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || a.label.localeCompare(b.label));
@@ -97,11 +155,10 @@ function layoutNodes(nodes: SurfaceNode[], edges: SurfaceEdge[]): Layout {
     (neighbors.get(e.to) ?? neighbors.set(e.to, []).get(e.to)!).push(e.from);
   }
 
-  // two passes: order each column by the mean center-y of its neighbors
-  let order: Record<string, SurfaceNode[]> = cols;
+  let order: Record<ColumnKey, SurfaceNode[]> = cols;
   let pos = place(order);
   for (let pass = 0; pass < 2; pass++) {
-    const next: Record<string, SurfaceNode[]> = { work: [], vuln: [], asset: [], proof: [] };
+    const next: Record<ColumnKey, SurfaceNode[]> = { work: [], vuln: [], asset: [], proof: [] };
     for (const key of ["work", "vuln", "asset", "proof"] as const) {
       const list = order[key];
       const scored = list.map((n, i) => {
@@ -111,29 +168,24 @@ function layoutNodes(nodes: SurfaceNode[], edges: SurfaceEdge[]): Layout {
         for (const id of ns) {
           const p = pos.get(id);
           if (p) {
-            sum += p.y + NODE_H / 2;
+            sum += p.y + CARD_H / 2;
             count++;
           }
         }
-        const base = i * NODE_H + PAD_Y + NODE_H / 2;
+        const base = PAD_Y + i * NODE_H + CARD_H / 2;
         return { n, key: count > 0 ? sum / count : base, i };
       });
-      scored.sort((a, b) => a.key - b.key);
+      scored.sort((a, b) => a.key - b.key || a.i - b.i);
       next[key] = scored.map((s) => s.n);
     }
     order = next;
     pos = place(order);
   }
-  const height =
-    Math.max(
-      ...["work", "vuln", "asset", "proof"].map((k) => order[k].length * NODE_H + PAD_Y * 2),
-      320,
-    ) + HEADER_H;
-  return { pos, height };
+  return pos;
 }
 
-function place(order: Record<string, SurfaceNode[]>): Map<string, { x: number; y: number; w: number }> {
-  const pos = new Map<string, { x: number; y: number; w: number }>();
+function place(order: Record<ColumnKey, SurfaceNode[]>): Map<string, Placement> {
+  const pos = new Map<string, Placement>();
   for (const col of COLUMNS) {
     order[col.key].forEach((n, i) => {
       pos.set(n.id, { x: col.x, y: PAD_Y + i * NODE_H, w: col.w });
@@ -142,18 +194,263 @@ function place(order: Record<string, SurfaceNode[]>): Map<string, { x: number; y
   return pos;
 }
 
-// ---- components -----------------------------------------------------------
+// ---- React Flow node card -------------------------------------------------
+
+type SurfaceNodeData = {
+  n: SurfaceNode;
+  dim: boolean;
+  hasProof: boolean;
+};
+
+type SurfaceRFNode = RFNode<SurfaceNodeData, "surface">;
+
+function SurfaceCard({ data, selected }: NodeProps<SurfaceRFNode>) {
+  const { n, dim, hasProof } = data;
+  const isFinding = n.kind === "finding";
+  const isLive = n.kind === "intent" && n.state === "claimed";
+  return (
+    <div style={{ position: "relative", width: "100%", height: "100%" }}>
+      <div
+        className={`surface-card${selected ? " selected" : ""}${dim ? " dim" : ""}`}
+        aria-label={`${n.kind}: ${n.label}`}
+      >
+        <div style={{ display: "flex", gap: 5, alignItems: "center", minWidth: 0 }}>
+          {isFinding && n.severity && <span className={sevClass(n.severity)}>{n.severity}</span>}
+          {isFinding && hasProof === false && <span className="chip muted">no proof bound</span>}
+          {n.kind === "intent" && n.owner && <span className="chip info mono">{n.owner}</span>}
+          {n.kind === "intent" && n.state && <span className="chip muted">{STATE_LABELS[n.state] ?? n.state}</span>}
+          {isLive && <span className="surface-live-dot" aria-hidden="true" />}
+          {n.kind === "goal" && <span className="chip muted">goal</span>}
+          {n.kind === "proof" && <span className="chip ok">proof</span>}
+          <b className="small" style={{ lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {oneLine(n.label)}
+          </b>
+        </div>
+        {isFinding ? (
+          <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            <span className={sourceClass(n.remediation_source)}>{SOURCE_LABELS[n.remediation_source ?? ""] ?? n.remediation_source}</span>{" "}
+            {oneLine(n.remediation ?? "")}
+          </div>
+        ) : n.kind === "asset" ? (
+          <div className="muted small mono" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {n.kind}
+          </div>
+        ) : n.kind === "proof" && n.refs?.traffic_id ? (
+          <div className="muted small mono" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            traffic {n.refs.traffic_id.slice(0, 8)}
+          </div>
+        ) : n.detail ? (
+          <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {oneLine(n.detail)}
+          </div>
+        ) : null}
+      </div>
+      {/* Connection anchors on every side: cross-column edges leave right and
+          enter left; same-column goal -> intent edges run bottom -> top. */}
+      <Handle type="target" id="t-left" position={Position.Left} isConnectable={false} />
+      <Handle type="target" id="t-right" position={Position.Right} isConnectable={false} />
+      <Handle type="target" id="t-top" position={Position.Top} isConnectable={false} />
+      <Handle type="target" id="t-bottom" position={Position.Bottom} isConnectable={false} />
+      <Handle type="source" id="s-left" position={Position.Left} isConnectable={false} />
+      <Handle type="source" id="s-right" position={Position.Right} isConnectable={false} />
+      <Handle type="source" id="s-top" position={Position.Top} isConnectable={false} />
+      <Handle type="source" id="s-bottom" position={Position.Bottom} isConnectable={false} />
+    </div>
+  );
+}
+
+const nodeTypes = { surface: SurfaceCard };
+
+// FitOnce frames the graph as soon as React Flow has measured the nodes
+// (nodes are fed after mount, so the fitView prop alone never sees them).
+// It lives inside ReactFlow so it remounts with the canvas when the task
+// changes; later polls keep the operator's pan/zoom.
+function FitOnce() {
+  const { fitView } = useReactFlow();
+  const initialized = useNodesInitialized();
+  const done = useRef(false);
+  useEffect(() => {
+    if (!initialized || done.current) return;
+    done.current = true;
+    const raf = requestAnimationFrame(() => {
+      void fitView({ padding: 0.08 });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [initialized, fitView]);
+  return null;
+}
+
+// ---- canvas ---------------------------------------------------------------
+
+type CanvasProps = {
+  nodes: SurfaceNode[];
+  edges: SurfaceEdge[];
+  selectedId: string;
+  onSelect: (id: string) => void;
+  proven: Set<string>;
+  related: Set<string> | null;
+  palette: Palette;
+};
+
+// SurfaceCanvas owns the React Flow node/edge state. Positions are preserved
+// across graph polls (a live campaign adding intents never makes the canvas
+// jump); new nodes land at their computed layout position.
+function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, palette }: CanvasProps) {
+  const [rfNodes, setRfNodes, onNodesChange] = useNodesState<SurfaceRFNode>([]);
+  const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState<RFEdge>([]);
+
+  const layout = useMemo(() => layoutNodes(nodes, edges), [nodes, edges]);
+
+  useEffect(() => {
+    setRfNodes((prev) => {
+      const prevPos = new Map(prev.map((p) => [p.id, p.position]));
+      return nodes.map((n) => {
+        const slot = layout.get(n.id);
+        const position = prevPos.get(n.id) ?? { x: slot?.x ?? 0, y: slot?.y ?? 0 };
+        return {
+          id: n.id,
+          type: "surface" as const,
+          position,
+          draggable: true,
+          selectable: true,
+          selected: n.id === selectedId,
+          style: { width: slot?.w ?? 240, height: CARD_H },
+          data: {
+            n,
+            dim: !!related && !related.has(n.id),
+            hasProof: proven.has(n.id),
+          },
+        } satisfies SurfaceRFNode;
+      });
+    });
+  }, [nodes, layout, selectedId, related, proven, setRfNodes]);
+
+  useEffect(() => {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    setRfEdges(
+      edges.map((e, i) => {
+        const a = layout.get(e.from);
+        const b = layout.get(e.to);
+        let sourceHandle = "s-right";
+        let targetHandle = "t-left";
+        if (a && b) {
+          if (a.x === b.x) {
+            if (b.y >= a.y) {
+              sourceHandle = "s-bottom";
+              targetHandle = "t-top";
+            } else {
+              sourceHandle = "s-top";
+              targetHandle = "t-bottom";
+            }
+          } else if (b.x < a.x) {
+            sourceHandle = "s-left";
+            targetHandle = "t-right";
+          }
+        }
+        const kind = (e.kind in EDGE_LABELS ? e.kind : "spawns") as EdgeKind;
+        const color = palette[kind] ?? PALETTE_FALLBACK.spawns;
+        const dim = related ? !(related.has(e.from) && related.has(e.to)) : false;
+        const target = byId.get(e.to);
+        const animated = target?.kind === "intent" && target.state === "claimed";
+        return {
+          id: `e:${e.kind}:${e.from}->${e.to}:${i}`,
+          source: e.from,
+          target: e.to,
+          sourceHandle,
+          targetHandle,
+          type: "default",
+          animated,
+          label: EDGE_LABELS[kind],
+          labelShowBg: false,
+          labelStyle: { fontSize: 10, fontWeight: 600, fill: color, opacity: dim ? 0.15 : 1 },
+          style: { stroke: color, strokeWidth: 1.8, strokeOpacity: dim ? 0.12 : 0.85 },
+          markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
+        } satisfies RFEdge;
+      }),
+    );
+  }, [edges, nodes, layout, related, palette, setRfEdges]);
+
+  return (
+    <ReactFlow<SurfaceRFNode, RFEdge>
+      nodes={rfNodes}
+      edges={rfEdges}
+      nodeTypes={nodeTypes}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      onNodeClick={(_, node) => onSelect(node.id)}
+      onPaneClick={() => onSelect("")}
+      nodesConnectable={false}
+      deleteKeyCode={null}
+      fitView
+      fitViewOptions={{ padding: 0.08 }}
+      minZoom={0.15}
+      maxZoom={2}
+      onlyRenderVisibleElements
+    >
+      <FitOnce />
+      <Background variant={BackgroundVariant.Dots} gap={16} size={1} color={palette.asset} style={{ opacity: 0.35 }} />
+      <Controls showInteractive={false} />
+      <MiniMap
+        pannable
+        zoomable
+        nodeStrokeWidth={0}
+        nodeBorderRadius={4}
+        maskColor="rgba(120, 120, 120, 0.18)"
+        nodeColor={(n) => {
+          const sn = (n.data as SurfaceNodeData | undefined)?.n;
+          if (!sn) return palette.asset;
+          if (sn.kind === "goal") return palette.goal;
+          if (sn.kind === "intent") return palette.intent;
+          if (sn.kind === "finding") return palette.finding;
+          if (sn.kind === "proof") return palette.proof;
+          return palette.asset;
+        }}
+      />
+      <Panel position="top-left">
+        <div className="surface-legend">
+          <div className="surface-legend-row">
+            {(
+              [
+                ["goal", "goal", palette.goal],
+                ["intent", "intent", palette.intent],
+                ["finding", "finding", palette.finding],
+                ["asset", "asset", palette.asset],
+                ["proof", "proof", palette.proof],
+              ] as const
+            ).map(([key, label, color]) => (
+              <span key={key} className="surface-legend-item">
+                <span className="surface-legend-dot" style={{ background: color }} />
+                {label}
+              </span>
+            ))}
+          </div>
+          <div className="surface-legend-row surface-legend-sep">
+            {(Object.keys(EDGE_LABELS) as EdgeKind[]).map((k) => (
+              <span key={k} className="surface-legend-item">
+                <span className="surface-legend-line" style={{ background: palette[k] }} />
+                {EDGE_LABELS[k]}
+              </span>
+            ))}
+          </div>
+        </div>
+      </Panel>
+    </ReactFlow>
+  );
+}
+
+// ---- screen ---------------------------------------------------------------
 
 export function SurfaceScreen() {
   const [tasks, setTasks] = useState<V2TaskLite[] | null>(null);
   const [taskId, setTaskId] = useState("");
   const [graph, setGraph] = useState<SurfaceGraph | null>(null);
-  const [selected, setSelected] = useState<string>("");
+  const [selectedId, setSelectedId] = useState<string>("");
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [live, setLive] = useState(true);
   const [view, setView] = useState<"chart" | "table">("chart");
   const [reportOpen, setReportOpen] = useState(false);
+  const palette = usePalette();
 
   useEffect(() => {
     let alive = true;
@@ -182,7 +479,8 @@ export function SurfaceScreen() {
   }, []);
 
   useEffect(() => {
-    setSelected("");
+    setSelectedId("");
+    setGraph(null);
     void load(taskId);
   }, [taskId, load]);
 
@@ -194,6 +492,16 @@ export function SurfaceScreen() {
     return () => clearInterval(t);
   }, [live, taskId, graph?.task?.status, load]);
 
+  // Escape closes the node detail drawer.
+  useEffect(() => {
+    if (!selectedId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedId("");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedId]);
+
   const nodes = graph?.nodes ?? [];
   const edges = graph?.edges ?? [];
   const byId = useMemo(() => {
@@ -201,7 +509,7 @@ export function SurfaceScreen() {
     nodes.forEach((n) => m.set(n.id, n));
     return m;
   }, [nodes]);
-  const selectedNode = selected ? byId.get(selected) : undefined;
+  const selectedNode = selectedId ? byId.get(selectedId) : undefined;
 
   // Findings with a bound proof: an evidenced_by edge means a captured
   // exchange is bound to that finding (the proof card reads it). Findings
@@ -212,19 +520,17 @@ export function SurfaceScreen() {
     return s;
   }, [edges]);
 
-  const layout = useMemo(() => layoutNodes(nodes, edges), [nodes, edges]);
-
-  // related: the selected node plus its direct neighbors (edges dim out).
+  // related: the selected node plus its direct neighbors (other nodes dim).
   const related = useMemo(() => {
     const s = new Set<string>();
-    if (!selected) return null;
-    s.add(selected);
+    if (!selectedId) return null;
+    s.add(selectedId);
     for (const e of edges) {
-      if (e.from === selected) s.add(e.to);
-      if (e.to === selected) s.add(e.from);
+      if (e.from === selectedId) s.add(e.to);
+      if (e.to === selectedId) s.add(e.from);
     }
     return s;
-  }, [selected, edges]);
+  }, [selectedId, edges]);
 
   const chain = useMemo(() => {
     if (!selectedNode) return [] as Array<{ kind: string; label: string; id: string }>;
@@ -268,17 +574,21 @@ export function SurfaceScreen() {
         <div>
           <h2>Surface</h2>
           <p className="muted small">
-            The campaign as a workflow: what the AI did (left) and how it led to vulnerabilities.
-            Edges are provenance from the stores - nothing inferred. Click a node for its details
-            and fix recommendation.
+            The campaign as a workflow graph: what the AI did (left) and how it led to vulnerabilities.
+            Edges are provenance from the stores - nothing inferred. Drag nodes, zoom/pan or fit the
+            view; click a node for its details and fix recommendation.
           </p>
         </div>
         <div className="row-actions">
-          <button className="btn-back" disabled={!taskId} onClick={() => setReportOpen(true)}>
+          <button
+            className="btn-back"
+            disabled={!taskId}
+            onClick={() => { setSelectedId(""); setReportOpen(true); }}
+          >
             Report
           </button>
           <button className="btn-back" onClick={() => setView(view === "chart" ? "table" : "chart")}>
-            {view === "chart" ? "Table view" : "Chart view"}
+            {view === "chart" ? "Table view" : "Graph view"}
           </button>
           <button className="btn-back" onClick={() => void load(taskId)}>Refresh</button>
         </div>
@@ -292,7 +602,7 @@ export function SurfaceScreen() {
       )}
 
       {tasks !== null && tasks.length > 0 && (
-        <div style={{ marginBottom: 10, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <div style={{ marginBottom: 10, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <select value={taskId} onChange={(e) => setTaskId(e.target.value)} style={{ maxWidth: 420 }}>
             {tasks.map((t) => (
               <option key={t.id} value={t.id}>
@@ -309,89 +619,33 @@ export function SurfaceScreen() {
           <label className="muted small" style={{ display: "flex", gap: 4, alignItems: "center" }}>
             <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> follow while running
           </label>
-          <span className="muted small" style={{ display: "inline-flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            {(["spawns", "yields", "found_on", "evidenced_by"] as const).map((k) => (
-              <span key={k} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                <span aria-hidden="true" style={{ display: "inline-block", width: 12, height: 2, borderRadius: 1, background: EDGE_COLORS[k] }} />
-                {EDGE_LABELS[k]}
-              </span>
-            ))}
-          </span>
         </div>
       )}
 
       {error && <p className="chip err" style={{ display: "inline-block", marginBottom: 8 }}>{error}</p>}
 
       {graph && view === "chart" && (
-        <div className="panel" style={{ overflow: "auto", minHeight: "calc(100vh - 170px)", maxHeight: "none", position: "relative" }}>
-          <div style={{ position: "relative", width: COLUMNS[COLUMNS.length - 1].x + COLUMNS[COLUMNS.length - 1].w + 16, height: layout.height }}>
-            <svg width="100%" height="100%" style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-              <defs>
-                {Object.entries(EDGE_COLORS).map(([k, color]) => (
-                  <marker key={k} id={`arrow-${k}`} viewBox="0 0 10 10" refX="9" refY="5"
-                    markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                    <path d="M 0 1 L 9 5 L 0 9 z" style={{ fill: color }} />
-                  </marker>
-                ))}
-              </defs>
-              {edges.map((e, i) => {
-                const a = layout.pos.get(e.from);
-                const b = layout.pos.get(e.to);
-                if (!a || !b) return null;
-                const dim = related ? !(related.has(e.from) && related.has(e.to)) : false;
-                const color = EDGE_COLORS[e.kind] ?? "var(--edge-spawns)";
-                // anchors track the CARD geometry: right-center of the
-                // source card → left-center of the target card; same-column
-                // edges (goal → intent) run bottom → top.
-                const cy = (p: { y: number }) => p.y + HEADER_H + CARD_H / 2;
-                let x1: number, y1: number, x2: number, y2: number;
-                if (a.x === b.x) {
-                  x1 = a.x + a.w / 2;
-                  y1 = a.y + HEADER_H + CARD_H;
-                  x2 = b.x + b.w / 2;
-                  y2 = b.y + HEADER_H + 1;
-                  if (y2 < y1) { // target above: flip the anchors
-                    y1 = a.y + HEADER_H + 1;
-                    y2 = b.y + HEADER_H + CARD_H;
-                  }
-                } else {
-                  x1 = a.x + a.w;
-                  y1 = cy(a);
-                  x2 = b.x;
-                  y2 = cy(b);
-                }
-                const mx = (x1 + x2) / 2;
-                const d = a.x === b.x
-                  ? `M ${x1} ${y1} C ${x1 + 26} ${y1}, ${x2 - 26} ${y2}, ${x2} ${y2}`
-                  : `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
-                return (
-                  <g key={i} opacity={dim ? 0.12 : 1}>
-                    <path d={d} fill="none" style={{ stroke: color }} strokeWidth={1.6} markerEnd={`url(#arrow-${e.kind})`} />
-                    <path d={d} fill="none" stroke="transparent" strokeWidth={10}>
-                      <title>{`${EDGE_LABELS[e.kind] ?? e.kind}`}</title>
-                    </path>
-                  </g>
-                );
-              })}
-            </svg>
-            {COLUMNS.map((col) => (
-              <div key={col.key} style={{ position: "absolute", left: col.x, top: 0, width: col.w }}>
-                <div className="muted small" style={{ fontWeight: 600, padding: "0 2px 6px" }}>
-                  {col.title} <span style={{ fontWeight: 400 }}>· {col.hint}</span>
-                </div>
-              </div>
-            ))}
-            {nodes.map((n) => {
-              const p = layout.pos.get(n.id);
-              if (!p) return null;
-              const dim = related ? !related.has(n.id) : false;
-              return (
-                <div key={n.id} style={{ position: "absolute", left: p.x, top: p.y + HEADER_H, width: p.w, zIndex: 1 }}>
-                  <FlowNode n={n} selected={selected === n.id} dim={dim} hasProof={proven.has(n.id)} onSelect={setSelected} />
-                </div>
-              );
-            })}
-          </div>
+        <div className="surface-canvas">
+          {nodes.length === 0 ? (
+            <p className="muted small" style={{ padding: 16 }}>
+              {graph.task?.status === "running" || graph.task?.status === "queued"
+                ? "Waiting for the planner to record its first goals and intents…"
+                : "This task recorded no goals, intents or findings yet."}
+            </p>
+          ) : (
+            <ReactFlowProvider>
+              <SurfaceCanvas
+                key={taskId}
+                nodes={nodes}
+                edges={edges}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                proven={proven}
+                related={related}
+                palette={palette}
+              />
+            </ReactFlowProvider>
+          )}
         </div>
       )}
 
@@ -405,7 +659,7 @@ export function SurfaceScreen() {
               </thead>
               <tbody>
                 {findings.map((n) => (
-                  <tr key={n.id} style={{ cursor: "pointer" }} onClick={() => { setSelected(n.id); setView("chart"); }}>
+                  <tr key={n.id} style={{ cursor: "pointer" }} onClick={() => { setSelectedId(n.id); setView("chart"); }}>
                     <td><span className={sevClass(n.severity)}>{n.severity}</span></td>
                     <td>
                       <b>{n.label}</b>
@@ -436,70 +690,95 @@ export function SurfaceScreen() {
       )}
 
       {selectedNode && (
-        <div className="panel panel-pad" style={{ marginTop: 12 }}>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
-            <b>{selectedNode.label}</b>
-            {selectedNode.kind === "finding" && <span className={sevClass(selectedNode.severity)}>{selectedNode.severity}</span>}
-            {selectedNode.verdict && <span className="chip">{selectedNode.verdict}</span>}
-            {selectedNode.state && <span className="chip muted">{STATE_LABELS[selectedNode.state] ?? selectedNode.state}</span>}
-            {selectedNode.owner && <span className="chip info mono">{selectedNode.owner}</span>}
-            {selectedNode.kind === "proof" && selectedNode.verify_status && (
-              <span className={`chip ${selectedNode.verify_status === "verified" ? "ok" : "muted"}`}>{selectedNode.verify_status}</span>
-            )}
-            <span className="chip muted">{selectedNode.kind}</span>
-            <button className="btn-back small" style={{ marginLeft: "auto" }} onClick={() => setSelected("")}>close</button>
-          </div>
-
-          {selectedNode.detail && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{selectedNode.detail}</p>}
-
-          {(selectedNode.started_at || selectedNode.finished_at || selectedNode.created_at) && (
-            <p className="muted small">
-              {selectedNode.created_at && <>created {new Date(selectedNode.created_at).toLocaleString()} </>}
-              {selectedNode.started_at && <>{" · "}started {new Date(selectedNode.started_at).toLocaleString()} </>}
-              {selectedNode.finished_at && <>{" · "}finished {new Date(selectedNode.finished_at).toLocaleString()}</>}
-            </p>
-          )}
-
-          {selectedNode.kind === "finding" && (
-            <>
-              <h3 style={{ margin: "10px 0 4px" }}>Fix recommendation</h3>
-              <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
-                <span className={sourceClass(selectedNode.remediation_source)}>
-                  {SOURCE_LABELS[selectedNode.remediation_source ?? ""] ?? selectedNode.remediation_source}
-                </span>
-                {selectedNode.module && <span className="muted small mono">{selectedNode.module}</span>}
-                {selectedNode.refs?.url && <span className="muted small mono">{selectedNode.refs.url}</span>}
-                <button className="btn-back small" onClick={() => void navigator.clipboard?.writeText(selectedNode.remediation ?? "")}>
-                  copy
-                </button>
+        <div className="scrape-drawer-overlay" onClick={() => setSelectedId("")} role="presentation">
+          <aside
+            className="drawer"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${selectedNode.kind}: ${selectedNode.label}`}
+          >
+            <div className="drawer-head">
+              <div className="meta">
+                <b className="small" style={{ minWidth: 0, overflowWrap: "anywhere" }}>{selectedNode.label}</b>
+                {selectedNode.kind === "finding" && <span className={sevClass(selectedNode.severity)}>{selectedNode.severity}</span>}
+                {selectedNode.verdict && <span className="chip">{selectedNode.verdict}</span>}
+                {selectedNode.state && <span className="chip muted">{STATE_LABELS[selectedNode.state] ?? selectedNode.state}</span>}
+                {selectedNode.owner && <span className="chip info mono">{selectedNode.owner}</span>}
+                {selectedNode.kind === "proof" && selectedNode.verify_status && (
+                  <span className={`chip ${selectedNode.verify_status === "verified" ? "ok" : "muted"}`}>{selectedNode.verify_status}</span>
+                )}
+                <span className="chip muted">{selectedNode.kind}</span>
+                <button className="btn-back small" style={{ marginLeft: "auto" }} onClick={() => setSelectedId("")}>close</button>
               </div>
-              <p className="small" style={{ whiteSpace: "pre-wrap" }}>{selectedNode.remediation}</p>
-            </>
-          )}
-
-          {selectedNode.kind === "proof" && selectedNode.refs?.traffic_id && (
-            <>
-              <p className="muted small">Traffic exchange <span className="mono">{selectedNode.refs.traffic_id}</span> bound to finding <span className="mono">{selectedNode.refs.finding_id?.slice(0, 8)}</span> - open it on the Traffic screen.</p>
-              {selectedNode.quote && (
-                <blockquote className="small mono" style={{ margin: "6px 0", whiteSpace: "pre-wrap" }}>
-                  {selectedNode.quote}
-                </blockquote>
+              {(selectedNode.started_at || selectedNode.finished_at || selectedNode.created_at) && (
+                <p className="muted small" style={{ margin: "8px 0 0" }}>
+                  {selectedNode.created_at && <>created {new Date(selectedNode.created_at).toLocaleString()} </>}
+                  {selectedNode.started_at && <>{" · "}started {new Date(selectedNode.started_at).toLocaleString()} </>}
+                  {selectedNode.finished_at && <>{" · "}finished {new Date(selectedNode.finished_at).toLocaleString()}</>}
+                </p>
               )}
-            </>
-          )}
+            </div>
+            <div className="drawer-body">
+              {selectedNode.detail && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{selectedNode.detail}</p>}
 
-          {chain.length > 0 && (
-            <>
-              <h3 style={{ margin: "10px 0 4px" }}>Provenance</h3>
-              <div className="pchips">
-                {chain.map((c) => (
-                  <button key={c.id} type="button" className="pchip" onClick={() => setSelected(c.id)}>
-                    {c.kind}: {oneLine(c.label).slice(0, 60)}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
+              {selectedNode.kind === "finding" && (
+                <>
+                  <h3 style={{ margin: "14px 0 4px" }}>Fix recommendation</h3>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+                    <span className={sourceClass(selectedNode.remediation_source)}>
+                      {SOURCE_LABELS[selectedNode.remediation_source ?? ""] ?? selectedNode.remediation_source}
+                    </span>
+                    {selectedNode.module && <span className="muted small mono">{selectedNode.module}</span>}
+                    {selectedNode.refs?.url && <span className="muted small mono wrap-anywhere">{selectedNode.refs.url}</span>}
+                    <button className="btn-back small" onClick={() => void navigator.clipboard?.writeText(selectedNode.remediation ?? "")}>
+                      copy
+                    </button>
+                  </div>
+                  <p className="small" style={{ whiteSpace: "pre-wrap" }}>{selectedNode.remediation}</p>
+                </>
+              )}
+
+              {selectedNode.kind === "proof" && selectedNode.refs?.traffic_id && (
+                <>
+                  <h3 style={{ margin: "14px 0 4px" }}>Bound proof</h3>
+                  <p className="muted small">
+                    Traffic exchange <span className="mono">{selectedNode.refs.traffic_id}</span> bound to finding{" "}
+                    <span className="mono">{selectedNode.refs.finding_id?.slice(0, 8)}</span> - open it on the Traffic screen.
+                  </p>
+                  {selectedNode.quote && (
+                    <blockquote
+                      className="small mono"
+                      style={{
+                        margin: "8px 0 0",
+                        padding: "8px 10px",
+                        borderRadius: "var(--radius-sm)",
+                        border: "1px solid var(--glass-border)",
+                        background: "var(--glass-soft)",
+                        whiteSpace: "pre-wrap",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {selectedNode.quote}
+                    </blockquote>
+                  )}
+                </>
+              )}
+
+              {chain.length > 0 && (
+                <>
+                  <h3 style={{ margin: "14px 0 4px" }}>Provenance</h3>
+                  <div className="pchips">
+                    {chain.map((c) => (
+                      <button key={c.id} type="button" className="pchip" onClick={() => setSelectedId(c.id)}>
+                        {c.kind}: {oneLine(c.label).slice(0, 60)}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </aside>
         </div>
       )}
     </>
@@ -509,6 +788,7 @@ export function SurfaceScreen() {
 function sevClass(sev?: string) {
   switch (sev) {
     case "critical":
+      return "chip err";
     case "high":
       return "chip err";
     case "medium":
@@ -541,68 +821,4 @@ const STATE_LABELS: Record<string, string> = {
 
 function oneLine(s: string) {
   return s.replace(/\s+/g, " ").trim();
-}
-
-function FlowNode(props: { n: SurfaceNode; selected: boolean; dim: boolean; hasProof?: boolean; onSelect: (id: string) => void }) {
-  const { n } = props;
-  const isFinding = n.kind === "finding";
-  // Solid surface (NOT the translucent glass panel): edges run behind the
-  // cards, and a see-through card turns every crossing line into noise.
-  // Fixed height with clipped text: the layout slot never overflows, so
-  // cards can never clamp into each other.
-  return (
-    <button
-      type="button"
-      onClick={() => props.onSelect(n.id)}
-      style={{
-        textAlign: "left",
-        cursor: "pointer",
-        width: "100%",
-        height: CARD_H,
-        overflow: "hidden",
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        gap: 4,
-        padding: "8px 10px",
-        background: "var(--surface, #1f1f1f)",
-        border: `1px solid ${props.selected ? "var(--acc, #4c9aff)" : "var(--glass-border, #333)"}`,
-        borderRadius: 10,
-        boxShadow: props.selected ? "var(--card-ring)" : "var(--card-shadow)",
-        color: "var(--text, #e6e6e6)",
-        opacity: props.dim ? 0.35 : 1,
-        transition: "opacity 120ms ease, box-shadow 120ms ease",
-      }}
-    >
-      <div style={{ display: "flex", gap: 5, alignItems: "center", minWidth: 0 }}>
-        {isFinding && n.severity && <span className={sevClass(n.severity)}>{n.severity}</span>}
-        {isFinding && props.hasProof === false && <span className="chip muted">no proof bound</span>}
-        {n.kind === "intent" && n.owner && <span className="chip info mono">{n.owner}</span>}
-        {n.kind === "intent" && n.state && <span className="chip muted">{STATE_LABELS[n.state] ?? n.state}</span>}
-        {n.kind === "goal" && <span className="chip muted">goal</span>}
-        {n.kind === "proof" && <span className="chip ok">proof</span>}
-        <b className="small" style={{ lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {oneLine(n.label)}
-        </b>
-      </div>
-      {isFinding ? (
-        <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          <span className={sourceClass(n.remediation_source)}>{SOURCE_LABELS[n.remediation_source ?? ""] ?? n.remediation_source}</span>{" "}
-          {oneLine(n.remediation ?? "")}
-        </div>
-      ) : n.kind === "asset" ? (
-        <div className="muted small mono" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {n.kind}
-        </div>
-      ) : n.kind === "proof" && n.refs?.traffic_id ? (
-        <div className="muted small mono" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          traffic {n.refs.traffic_id.slice(0, 8)}
-        </div>
-      ) : n.detail ? (
-        <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {oneLine(n.detail)}
-        </div>
-      ) : null}
-    </button>
-  );
 }

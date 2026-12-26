@@ -2811,3 +2811,81 @@ select:disabled {
 .set-card-label input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]) {
   min-height: var(--control-h, 42px);
 }
+
+/* ---- Surface: React Flow workflow canvas ---- */
+.surface-canvas {
+  position: relative; height: calc(100vh - 255px); min-height: 420px;
+  border: 1px solid var(--glass-border); border-radius: var(--radius); overflow: hidden;
+  background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
+}
+.surface-canvas .react-flow { background: transparent; }
+.surface-canvas .react-flow__node { cursor: pointer; }
+.surface-canvas .react-flow__controls {
+  box-shadow: var(--card-shadow); border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm); overflow: hidden;
+}
+.surface-canvas .react-flow__controls-button {
+  background: var(--surface); border-bottom: 1px solid var(--glass-border);
+  color: var(--text); fill: var(--text); width: 28px; height: 28px;
+}
+.surface-canvas .react-flow__controls-button:hover { background: var(--glass-soft); }
+.surface-canvas .react-flow__controls-button svg { fill: currentColor; max-width: 12px; max-height: 12px; }
+.surface-canvas .react-flow__controls-button:last-child { border-bottom: none; }
+.surface-canvas .react-flow__minimap {
+  background: var(--surface); border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm); overflow: hidden; box-shadow: var(--card-shadow);
+}
+/* React Flow attribution stays visible (the project is not a Pro
+   subscriber; hiding it draws a console warning) - just quiet and on-theme */
+.surface-canvas .react-flow__attribution {
+  background: var(--glass-strong); border-radius: 6px 0 0 0; padding: 2px 8px 2px 6px;
+  font-size: 10px; color: var(--muted);
+}
+.surface-canvas .react-flow__attribution a { color: var(--muted); }
+.surface-canvas .react-flow__handle {
+  width: 8px; height: 8px; border-radius: 999px; background: var(--surface);
+  border: 1px solid var(--glass-border-strong); opacity: 0; pointer-events: none;
+  transition: opacity .12s ease;
+}
+.surface-canvas .react-flow__node:hover .react-flow__handle,
+.surface-canvas .react-flow__node.selected .react-flow__handle,
+.surface-canvas .react-flow__node.dragging .react-flow__handle { opacity: 1; }
+.surface-canvas .react-flow__edge-path { stroke-linecap: round; }
+.surface-card {
+  width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column;
+  justify-content: center; gap: 4px; padding: 8px 10px; text-align: left;
+  background: var(--surface); border: 1px solid var(--glass-border);
+  border-radius: 10px; box-shadow: var(--card-shadow); color: var(--text);
+  transition: opacity .12s ease, border-color .12s ease, box-shadow .12s ease;
+}
+.surface-card:hover { border-color: var(--glass-border-strong); }
+.surface-card.selected { border-color: var(--edge-found-on); box-shadow: var(--card-ring), var(--card-shadow); }
+.surface-card.dim { opacity: 0.3; }
+/* compact chips inside cards: the card is fixed-height, so every pixel of
+   chip padding is a pixel of label/remediation lost to ellipsis */
+.surface-card .chip { padding: 1px 6px; font-size: 10px; line-height: 1.5; flex: none; }
+.surface-live-dot { position: relative; display: inline-flex; width: 8px; height: 8px; flex: none; }
+.surface-live-dot::before {
+  content: ""; position: absolute; inset: 0; border-radius: 99px;
+  background: var(--med); opacity: .6; animation: surface-ping 1.4s cubic-bezier(0, 0, .2, 1) infinite;
+}
+.surface-live-dot::after {
+  content: ""; position: relative; display: block; width: 8px; height: 8px;
+  border-radius: 99px; background: var(--med);
+}
+@keyframes surface-ping { 75%, 100% { transform: scale(2); opacity: 0; } }
+.surface-legend {
+  display: flex; flex-direction: column; gap: 7px; padding: 9px 11px; border-radius: 10px;
+  background: var(--glass-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-border); box-shadow: var(--card-shadow);
+  font-size: 11px; color: var(--muted);
+}
+.surface-legend-row { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; max-width: 330px; }
+.surface-legend-sep { border-top: 1px solid var(--glass-border); padding-top: 7px; }
+.surface-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.surface-legend-dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+.surface-legend-line { width: 14px; height: 2px; border-radius: 1px; display: inline-block; }
+@media (prefers-reduced-motion: reduce) {
+  .surface-live-dot::before { animation: none; }
+}
