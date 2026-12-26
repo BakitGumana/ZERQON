@@ -15,8 +15,8 @@ import (
 )
 
 // checkEngine validates --engine. v2 is live since the v2-runtime stage 1:
-// the orchestrator drives a campaign (heuristic planner + exploiter worker)
-// with the same pipeline and sandbox as every other tier.
+// the orchestrator drives a campaign (AI planner + worker team) with the
+// same pipeline and sandbox as every other tier.
 func checkEngine(raw string) error {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "v1", "v2":
@@ -27,7 +27,7 @@ func checkEngine(raw string) error {
 }
 
 func init() {
-	scanCmd.Flags().StringVar(&v2Opts.planner, "planner", "auto", "v2 engine planner: heuristic|llm|auto (auto = llm; falls back to heuristic only via --planner heuristic)")
+	scanCmd.Flags().StringVar(&v2Opts.planner, "planner", "auto", "v2 engine planner: llm|auto (the campaign is AI-planned; there is no deterministic mode)")
 	scanCmd.Flags().Int64Var(&v2Opts.budget, "v2-budget", 0, "v2 task token budget (0 = 2M default; local models re-count prompts per turn, so raise this for long campaigns)")
 	scanCmd.Flags().BoolVar(&v2Opts.turbo, "turbo", false, "v2: auto-accept interaction ask-rules (recorded as decided_by=turbo; deny rules still deny)")
 	scanCmd.Flags().IntVar(&v2Opts.goalAttempts, "v2-goal-attempts", 0, "v2: stop after N consecutive goal-directed passes with no new findings (0 = default 5, -1 = unlimited)")
@@ -95,7 +95,7 @@ func runEngineV2(target string, opts *scanOptions) error {
 		return err
 	}
 
-	fmt.Printf("engine v2: task=%s target=%s planner=heuristic worker=exploiter net=%s turbo=%v\n",
+	fmt.Printf("engine v2: task=%s target=%s planner=ai worker=exploiter net=%s turbo=%v\n",
 		task.ID, task.Target, sandbox.WorkerNetFromEnv(), v2Opts.turbo)
 	if err := eng.Run(ctx, task); err != nil {
 		return err

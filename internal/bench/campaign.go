@@ -35,7 +35,11 @@ func tempDir() (string, error) {
 
 // CampaignOptions is one v2 bench run's configuration.
 type CampaignOptions struct {
-	Planner string        // heuristic|llm|auto ("" = auto)
+	// Planner is reserved for the future model-vs-model comparison harness.
+	// The runtime is AI-only: "" and "auto"/"llm" mean the run's model;
+	// anything else is an honest error (there is no deterministic planner
+	// behind the AI to compare against anymore).
+	Planner string        // "" | llm | auto (anything else errors)
 	Budget  int64         // task token budget (0 = the runtime default 2M)
 	Goal    string        // campaign goal ("" = "assess <target>")
 	Timeout time.Duration // 0 = 15 minutes

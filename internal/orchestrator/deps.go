@@ -53,8 +53,8 @@ type RuntimeConfig struct {
 	Skills      []string            // optional: pack names for the briefing
 	MaxSteps    int                 // optional: exploiter steps per pass
 	Traffic     traffic.Store       // optional: nil = in-memory
-	Planner     Planner             // optional: default HeuristicPlanner
-	PlannerMode string              // optional: heuristic|llm|auto (auto = llm; BuildRuntime has already checked the model exists)
+	Planner     Planner             // optional: explicit planner override (tests inject scripted ones)
+	PlannerMode string              // optional: llm|auto (auto = llm; the campaign is AI-planned - anything else errors)
 	// Graph and Findings override the engine's graph service and finding
 	// sink - the console passes its Postgres-backed ones so campaigns are
 	// observable in the v2 endpoints and findings land in the evidence
@@ -339,11 +339,18 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		switch strings.ToLower(strings.TrimSpace(rc.PlannerMode)) {
 		case "llm", "auto", "":
 			// The runtime already requires a model: auto = the LLM
-			// planner, whose fail-closed Noop keeps runs alive when the
-			// model misbehaves.
+			// planner. The model is the only decision maker - invalid
+			// replies get a correction and the model retries its own
+			// decision; a model that keeps failing ends the campaign
+			// honestly instead of running a secret deterministic one.
 			planner = &LLMPlanner{Model: rc.Model}
 		default:
-			planner = &HeuristicPlanner{}
+			// AI-only campaigns (the operator's requirement): there is no
+			// deterministic planner mode to fall back to. The flag remains
+			// for the bench harness's model-comparison tooling, which
+			// constructs HeuristicPlanner explicitly; a runtime caller
+			// asking for it gets an honest error, never a silent ladder.
+			return nil, nil, fmt.Errorf("campaigns are AI-planned: %q is not a planner mode (no model behind the model)", rc.PlannerMode)
 		}
 	}
 	exploitWorker := &ExploiterWorker{
