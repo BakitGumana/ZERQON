@@ -2865,16 +2865,49 @@ select:disabled {
 .surface-canvas .react-flow__node.selected .react-flow__handle,
 .surface-canvas .react-flow__node.dragging .react-flow__handle { opacity: 1; }
 .surface-canvas .react-flow__edge-path { stroke-linecap: round; }
+/* every edge flows (animated: true on all surface edges); the library's
+   0.5s dash strobe reads frantic across a full campaign graph, so pace it
+   down to a calm stream. Unlayered, so it wins over the @layer xyflow rule. */
+.surface-canvas .react-flow__edge.animated .react-flow__edge-path {
+  stroke-dasharray: 6 9;
+  animation-duration: 1.4s;
+}
 .surface-card {
   width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column;
   justify-content: center; gap: 4px; padding: 8px 10px; text-align: left;
-  background: var(--surface); border: 1px solid var(--glass-border);
+  /* kind identity: the whole card takes its lane's color - a quiet wash
+     across the glass, strongest top-left where the eye lands, plus a border
+     pulled toward the hue. Both mix from the same theme-aware tokens the
+     legend dots and minimap use, and stay quiet so the canvas keeps its
+     greyscale-first read with color only as signal. */
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--kind, transparent) 9%, transparent), transparent 62%),
+    var(--surface);
+  border: 1px solid color-mix(in srgb, var(--kind, var(--glass-border)) 45%, var(--glass-border));
   border-radius: 10px; box-shadow: var(--card-shadow); color: var(--text);
   transition: opacity .12s ease, border-color .12s ease, box-shadow .12s ease;
 }
-.surface-card:hover { border-color: var(--glass-border-strong); }
-.surface-card.selected { border-color: var(--edge-found-on); box-shadow: var(--card-ring), var(--card-shadow); }
+/* one token per kind (same mapping as the legend) */
+.surface-card.kind-goal { --kind: var(--g-goal); }
+.surface-card.kind-intent { --kind: var(--g-intent); }
+.surface-card.kind-finding { --kind: var(--g-finding); }
+.surface-card.kind-asset { --kind: var(--g-out); }
+.surface-card.kind-proof { --kind: var(--edge-evidenced-by); }
+.surface-card.kind-decision { --kind: var(--g-hint); }
+.surface-card.kind-report { --kind: var(--g-fact); }
+.surface-card:hover { border-color: color-mix(in srgb, var(--kind, var(--glass-border-strong)) 80%, var(--glass-border)); }
+.surface-card.selected { border-color: var(--kind, var(--edge-found-on)); box-shadow: var(--card-ring), var(--card-shadow); }
 .surface-card.dim { opacity: 0.3; }
+/* a running card breathes: a soft ring of its own hue pulses outward from
+   the border, in step with the live dot and the flowing edges */
+.surface-card.live {
+  border-color: color-mix(in srgb, var(--kind, var(--g-intent)) 75%, var(--glass-border));
+  animation: surface-card-live 1.8s ease-in-out infinite;
+}
+@keyframes surface-card-live {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--kind, var(--g-intent)) 0%, transparent), var(--card-shadow); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--kind, var(--g-intent)) 20%, transparent), var(--card-shadow); }
+}
 /* new nodes pop in: React keys keep existing node DOM mounted across
    polls, so this animation only plays for nodes that genuinely appeared */
 @keyframes surface-node-in {
@@ -2884,6 +2917,11 @@ select:disabled {
 .surface-card { animation: surface-node-in 260ms ease-out; }
 @media (prefers-reduced-motion: reduce) {
   .surface-card { animation: none; }
+  /* no breathing under reduced motion: hold a static ring of the same hue */
+  .surface-card.live {
+    animation: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--kind, var(--g-intent)) 22%, transparent), var(--card-shadow);
+  }
   .surface-live-dot::before { animation: none; }
 }
 /* compact chips inside cards: the card is fixed-height, so every pixel of
