@@ -122,11 +122,18 @@ func TestV2SurfaceProjection(t *testing.T) {
 	}
 
 	// Work lane: goal + intent with the live queue state.
-	var intentNode *surfaceNode
+	var intentNode, goalNode, findingNode *surfaceNode
 	for i := range graph.Nodes {
-		if graph.Nodes[i].Kind == "intent" {
+		switch graph.Nodes[i].Kind {
+		case "intent":
 			n := graph.Nodes[i]
 			intentNode = &n
+		case "goal":
+			n := graph.Nodes[i]
+			goalNode = &n
+		case "finding":
+			n := graph.Nodes[i]
+			findingNode = &n
 		}
 	}
 	if intentNode == nil || intentNode.State != string(core.IntentDone) {
@@ -138,6 +145,13 @@ func TestV2SurfaceProjection(t *testing.T) {
 	if intentNode.CreatedAt == "" || intentNode.StartedAt == "" || intentNode.FinishedAt == "" {
 		t.Errorf("intent timestamps missing: created=%q started=%q finished=%q",
 			intentNode.CreatedAt, intentNode.StartedAt, intentNode.FinishedAt)
+	}
+	// The wave layout needs timestamps on goals and findings too.
+	if goalNode == nil || goalNode.CreatedAt == "" {
+		t.Errorf("goal node timestamps missing: %+v", goalNode)
+	}
+	if findingNode == nil || findingNode.CreatedAt == "" {
+		t.Errorf("finding node timestamps missing: %+v", findingNode)
 	}
 
 	// Plan lane: every recorded planner decision, verbatim, in order.
@@ -218,9 +232,11 @@ func TestV2SurfaceProjection(t *testing.T) {
 		}
 	}
 
-	// Edges: provenance only - spawns, yields, found_on, evidenced_by.
+	// Edges: provenance only - spawns, yields, found_on, evidenced_by, and
+	// the informed feedback lines (finding -> the plan decision it fed).
 	kinds := map[surfaceEdgeKind]bool{}
 	hasYields, hasFoundOn, hasEvidence := false, false, false
+	informed := 0
 	for _, e := range graph.Edges {
 		kinds[e.Kind] = true
 		if e.Kind == edgeYields && e.From == "intent1" && strings.HasPrefix(e.To, "finding:") {
@@ -232,10 +248,21 @@ func TestV2SurfaceProjection(t *testing.T) {
 		if e.Kind == edgeEvidencedBy && strings.HasPrefix(e.From, "finding:") && strings.HasPrefix(e.To, "proof:") {
 			hasEvidence = true
 		}
+		if e.Kind == edgeInformed {
+			// The feedback line runs from a rendered finding into a rendered
+			// plan decision - the wave layout's anchor.
+			informed++
+			if !strings.HasPrefix(e.From, "finding:") || !strings.HasPrefix(e.To, "plan:") {
+				t.Errorf("informed edge %+v does not run finding -> plan", e)
+			}
+		}
 	}
 	if !kinds[edgeSpawns] || !hasYields || !hasFoundOn || !hasEvidence {
 		t.Fatalf("edges = %+v (spawns=%v yields=%v found_on=%v evidenced_by=%v)",
 			graph.Edges, kinds[edgeSpawns], hasYields, hasFoundOn, hasEvidence)
+	}
+	if informed == 0 {
+		t.Fatal("no informed edge: the decision made after the findings must carry the feedback line")
 	}
 	// The proof node carries the traffic pointer for the inspector.
 	proofs := 0

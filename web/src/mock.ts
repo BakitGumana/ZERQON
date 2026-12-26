@@ -61,18 +61,20 @@ const surface: SurfaceGraph = {
   task: { id: tasks[0].id, target: tasks[0].target, goal: tasks[0].goal, mode: tasks[0].mode, status: "running" },
   counts: { findings: 3, verified: 1 },
   nodes: [
-    // The whiteboard's opening lane: the planner's decisions, in order.
+    // The whiteboard reads as a timeline: wave 1's plan > goal > workers >
+    // findings, then the feedback line into wave 2's plan.
     { id: "plan-1", lane: "plan", kind: "decision", label: "add_goal", action: "add_goal", reason: "the login flow is the operator's goal", created_at: ago(232) },
     { id: "plan-2", lane: "plan", kind: "decision", label: "add_intents", action: "add_intents", objectives: ["Probe the login form", "Test session cookie flags"], reason: "split the goal into parallel probes", created_at: ago(228) },
-    { id: "plan-3", lane: "plan", kind: "decision", label: "noop", action: "noop", reason: "waiting on the running passes", created_at: ago(30) },
+    { id: "plan-3", lane: "plan", kind: "decision", label: "add_intents", action: "add_intents", objectives: ["Pivot through the reflected parameter and extract session data"], reason: "the workers found a reflected parameter - follow it", created_at: ago(25) },
     // The work: the engine's start marker, the planner's goals, the workers' intents.
     { id: "goal-0", lane: "work", kind: "goal", label: "Task started", detail: "inspect protected routes", state: "open", created_by: "engine", created_at: ago(235) },
     { id: "goal-1", lane: "work", kind: "goal", label: "Prove impact on the login flow", detail: "Goal recorded by the planner", state: "open", created_at: ago(230) },
     { id: "intent-1", lane: "work", kind: "intent", label: "Probe the login form", detail: "enumerate /login, /protected", state: "done", owner: "worker-1", created_at: ago(220), started_at: ago(219), finished_at: ago(200) },
-    { id: "intent-2", lane: "work", kind: "intent", label: "Test session cookie flags", detail: "replay issued cookies", state: "claimed", owner: "worker-2", created_at: ago(40), started_at: ago(2) },
-    { id: "find-1", lane: "vulnerabilities", kind: "finding", label: "Reflected parameter in ?next=", detail: "The next parameter is reflected unescaped into the login form.", severity: "high", verdict: "vulnerable", status: "open", module: "xss.reflected", remediation_source: "tool", remediation: "Encode the next parameter on output and validate it against an allowlist of internal paths.", refs: { finding_id: "find-1", intent_id: "intent-1", url: "https://your-target.example/login?next=" } },
-    { id: "find-2", lane: "vulnerabilities", kind: "finding", label: "Rate-limit bypass via X-Forwarded-For", detail: "Rotating X-Forwarded-For resets the login throttle bucket.", severity: "medium", verdict: "suspected", status: "open", module: "ratelimit.bypass", remediation_source: "ai", remediation: "Key the throttle on the authenticated account and the edge client IP, never on a client-supplied header.", refs: { finding_id: "find-2", intent_id: "intent-1" } },
-    { id: "find-3", lane: "vulnerabilities", kind: "finding", label: "Session cookie lacks HttpOnly", detail: "The session cookie is readable from script.", severity: "low", verdict: "vulnerable", status: "open", module: "cookie.flags", remediation_source: "catalog", remediation: "Set HttpOnly and SameSite=Lax on the session cookie.", refs: { finding_id: "find-3", intent_id: "intent-1" } },
+    { id: "intent-2", lane: "work", kind: "intent", label: "Test session cookie flags", detail: "replay issued cookies", state: "done", owner: "worker-2", created_at: ago(190), started_at: ago(189), finished_at: ago(60) },
+    { id: "intent-3", lane: "work", kind: "intent", label: "Extract session data via the reflection", detail: "use the reflected next parameter to steal the session cookie", state: "claimed", owner: "worker-3", created_at: ago(24), started_at: ago(2) },
+    { id: "find-1", lane: "vulnerabilities", kind: "finding", label: "Reflected parameter in ?next=", detail: "The next parameter is reflected unescaped into the login form.", severity: "high", verdict: "vulnerable", status: "open", module: "xss.reflected", created_at: ago(195), remediation_source: "tool", remediation: "Encode the next parameter on output and validate it against an allowlist of internal paths.", refs: { finding_id: "find-1", intent_id: "intent-1", url: "https://your-target.example/login?next=" } },
+    { id: "find-2", lane: "vulnerabilities", kind: "finding", label: "Rate-limit bypass via X-Forwarded-For", detail: "Rotating X-Forwarded-For resets the login throttle bucket.", severity: "medium", verdict: "suspected", status: "open", module: "ratelimit.bypass", created_at: ago(194), remediation_source: "ai", remediation: "Key the throttle on the authenticated account and the edge client IP, never on a client-supplied header.", refs: { finding_id: "find-2", intent_id: "intent-1" } },
+    { id: "find-3", lane: "vulnerabilities", kind: "finding", label: "Session cookie lacks HttpOnly", detail: "The session cookie is readable from script.", severity: "low", verdict: "vulnerable", status: "open", module: "cookie.flags", created_at: ago(193), remediation_source: "catalog", remediation: "Set HttpOnly and SameSite=Lax on the session cookie.", refs: { finding_id: "find-3", intent_id: "intent-2" } },
     { id: "asset-1", lane: "assets", kind: "endpoint", label: "https://your-target.example/login", refs: { asset_id: "asset-1", url: "https://your-target.example/login" } },
     { id: "asset-2", lane: "assets", kind: "endpoint", label: "https://your-target.example/protected", refs: { asset_id: "asset-2", url: "https://your-target.example/protected" } },
     { id: "proof-1", lane: "vulnerabilities", kind: "proof", label: "proof 64b1c0de", quote: "GET /login?next=%3Cscript%3Ealert(1)%3C%2Fscript%3E HTTP/1.1 -> 200, body reflects <script>alert(1)</script>", verify_status: "verified", refs: { finding_id: "find-1", traffic_id: "64b1c0de-example", evidence_id: "ev-1" } },
@@ -82,13 +84,16 @@ const surface: SurfaceGraph = {
   edges: [
     { from: "goal-1", to: "intent-1", kind: "spawns" },
     { from: "goal-1", to: "intent-2", kind: "spawns" },
+    { from: "goal-1", to: "intent-3", kind: "spawns" },
     { from: "intent-1", to: "find-1", kind: "yields" },
     { from: "intent-1", to: "find-2", kind: "yields" },
-    { from: "intent-1", to: "find-3", kind: "yields" },
+    { from: "intent-2", to: "find-3", kind: "yields" },
     { from: "find-1", to: "asset-1", kind: "found_on" },
     { from: "find-2", to: "asset-1", kind: "found_on" },
     { from: "find-3", to: "asset-2", kind: "found_on" },
     { from: "find-1", to: "proof-1", kind: "evidenced_by" },
+    // The feedback line: the findings fed the next wave's plan.
+    { from: "find-1", to: "plan-3", kind: "informed" },
   ],
 };
 

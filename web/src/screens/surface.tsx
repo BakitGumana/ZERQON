@@ -38,13 +38,14 @@ const SOURCE_LABELS: Record<string, string> = {
   generic: "general guidance",
 };
 
-type EdgeKind = "spawns" | "yields" | "found_on" | "evidenced_by";
+type EdgeKind = "spawns" | "yields" | "found_on" | "evidenced_by" | "informed";
 
 const EDGE_LABELS: Record<EdgeKind, string> = {
   spawns: "spawns",
   yields: "reported",
   found_on: "found on",
   evidenced_by: "proved by",
+  informed: "fed the plan",
 };
 
 // Card identity: each kind pulls its color from the same theme-aware token
@@ -76,6 +77,7 @@ const PALETTE_VARS: Record<keyof Palette, string> = {
   yields: "--edge-yields",
   found_on: "--edge-found-on",
   evidenced_by: "--edge-evidenced-by",
+  informed: "--g-hint", // the feedback line flows into a plan card: planner color
   goal: "--g-goal",
   intent: "--g-intent",
   finding: "--g-finding",
@@ -90,6 +92,7 @@ const PALETTE_FALLBACK: Palette = {
   yields: "#d29922",
   found_on: "#4c9aff",
   evidenced_by: "#3fb950",
+  informed: "#c39be0",
   goal: "#6cb6ff",
   intent: "#e5a455",
   finding: "#e47474",
@@ -119,111 +122,139 @@ function usePalette(): Palette {
   return palette;
 }
 
-// ---- layout ---------------------------------------------------------------
+// ---- wave layout ------------------------------------------------------------
+// The whiteboard reads as a campaign timeline: each wave is one planning
+// cycle - plan > goal > workers > findings > assets - laid left to right.
+// A wave's findings feed the NEXT wave's plan (the informed edges the
+// projection draws), so the story grows rightward wave by wave instead of
+// stacking everything into shared columns.
 
-// Columns, left to right: the campaign's story. The planner's decisions
-// open it, the work/vuln/asset/proof lanes carry it, the report ends it.
-// A proof node hangs off its finding; an asset hangs off the
-// intents/findings that touched it.
-type ColumnKey = "plan" | "work" | "vuln" | "asset" | "proof" | "report";
+type WaveColumnKey = "plan" | "goal" | "intent" | "finding" | "asset" | "proof";
 
-// ~100px between columns: edge labels and arrowheads need clear air between
-// the lanes so an edge's start and end card are readable at a glance.
-const COLUMNS: Array<{ key: ColumnKey; x: number; w: number }> = [
-  { key: "plan", x: 0, w: 230 },
-  { key: "work", x: 330, w: 264 },
-  { key: "vuln", x: 700, w: 264 },
-  { key: "asset", x: 1070, w: 240 },
-  { key: "proof", x: 1410, w: 190 },
-  { key: "report", x: 1700, w: 200 },
-];
+const WAVE_COLUMNS: Record<WaveColumnKey, { x: number; w: number }> = {
+  plan: { x: 0, w: 230 },
+  goal: { x: 290, w: 264 },
+  intent: { x: 610, w: 264 },
+  finding: { x: 930, w: 264 },
+  asset: { x: 1250, w: 240 },
+  proof: { x: 1560, w: 190 },
+};
+// ~60px between columns: edge labels and arrowheads need clear air so an
+// edge's start and end card are readable at a glance.
+const WAVE_STRIDE = 1810;
+const REPORT_GAP = 70;
 
 const NODE_H = 112; // layout slot: card (70) + 42px of air so stacked cards never blur together
 const CARD_H = 70; // the card's own fixed height (content clips inside)
 const PAD_Y = 16;
+const REPORT_W = 200;
 
-function nodeColumn(n: SurfaceNode): ColumnKey {
-  if (n.lane === "plan") return "plan";
-  if (n.lane === "report") return "report";
-  if (n.lane === "work") return "work";
-  if (n.lane === "assets") return "asset";
-  if (n.kind === "proof") return "proof";
-  return "vuln";
+function ts(s?: string): number {
+  return s ? Date.parse(s) : 0;
 }
 
-function sevRank(sev?: string) {
-  switch (sev) {
-    case "critical":
-      return 0;
-    case "high":
-      return 1;
-    case "medium":
-      return 2;
-    case "low":
-      return 3;
-    default:
-      return 4;
-  }
+function waveColumn(n: SurfaceNode): WaveColumnKey {
+  if (n.kind === "decision") return "plan";
+  if (n.kind === "goal") return "goal";
+  if (n.kind === "intent") return "intent";
+  if (n.kind === "finding") return "finding";
+  if (n.kind === "proof") return "proof";
+  return "asset"; // every asset kind
 }
 
 type Placement = { x: number; y: number; w: number };
 
-// layoutNodes stacks each column top-down, then relaxes the order twice so
-// connected nodes sit closer together (fewer crossings in the drawn edges).
-// The plan lane is exempt: decisions read chronologically (the story's
-// order), never by graph distance.
+// layoutNodes assigns each node a wave and stacks it chronologically inside
+// its (wave, column) slot:
+//   - decisions: a decision that follows NEW findings (the informed edges)
+//     opens the next wave - that is the feedback moment the story shows.
+//   - goals/intents: the wave of the decision that created them (by time).
+//   - findings: the wave of the intent that reported them, so a wave keeps
+//     everything its workers found together.
+//   - assets/proofs: the wave of the finding they belong to.
+//   - the report end-cap sits past the last wave's proof column.
 function layoutNodes(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, Placement> {
-  const cols: Record<ColumnKey, SurfaceNode[]> = { plan: [], work: [], vuln: [], asset: [], proof: [], report: [] };
-  for (const n of nodes) cols[nodeColumn(n)].push(n);
-  // base order per column
-  cols.plan.sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""));
-  cols.work.sort((a, b) => (a.kind === b.kind ? a.label.localeCompare(b.label) : a.kind === "goal" ? -1 : 1));
-  cols.vuln.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || a.label.localeCompare(b.label));
-  cols.asset.sort((a, b) => a.label.localeCompare(b.label));
-  cols.proof.sort((a, b) => a.label.localeCompare(b.label));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const decisions = nodes
+    .filter((n) => n.kind === "decision")
+    .sort((a, b) => ts(a.created_at) - ts(b.created_at));
+  const findings = nodes.filter((n) => n.kind === "finding");
 
-  // neighbors for the relaxation pass
-  const neighbors = new Map<string, string[]>();
-  for (const e of edges) {
-    (neighbors.get(e.from) ?? neighbors.set(e.from, []).get(e.from)!).push(e.to);
-    (neighbors.get(e.to) ?? neighbors.set(e.to, []).get(e.to)!).push(e.from);
-  }
-
-  let order: Record<ColumnKey, SurfaceNode[]> = cols;
-  let pos = place(order);
-  for (let pass = 0; pass < 2; pass++) {
-    const next: Record<ColumnKey, SurfaceNode[]> = { plan: cols.plan, work: [], vuln: [], asset: [], proof: [], report: cols.report };
-    for (const key of ["work", "vuln", "asset", "proof"] as const) {
-      const list = order[key];
-      const scored = list.map((n, i) => {
-        const ns = neighbors.get(n.id) ?? [];
-        let sum = 0;
-        let count = 0;
-        for (const id of ns) {
-          const p = pos.get(id);
-          if (p) {
-            sum += p.y + CARD_H / 2;
-            count++;
-          }
-        }
-        const base = PAD_Y + i * NODE_H + CARD_H / 2;
-        return { n, key: count > 0 ? sum / count : base, i };
-      });
-      scored.sort((a, b) => a.key - b.key || a.i - b.i);
-      next[key] = scored.map((s) => s.n);
+  // Decision waves: fed decisions (new findings arrived since the previous
+  // decision) bump the wave counter - the timeline's chapters.
+  const decisionWave = new Map<string, number>();
+  let prev = 0;
+  let wave = 0;
+  for (const d of decisions) {
+    const t = ts(d.created_at);
+    if (findings.some((f) => {
+      const ft = ts(f.created_at);
+      return ft > prev && ft <= t;
+    })) {
+      wave++;
     }
-    order = next;
-    pos = place(order);
+    decisionWave.set(d.id, wave);
+    prev = t;
   }
-  return pos;
-}
+  const waveAtTime = (t: number): number => {
+    let w = 0;
+    for (const d of decisions) {
+      if (ts(d.created_at) <= t) w = decisionWave.get(d.id) ?? 0;
+      else break;
+    }
+    return w;
+  };
 
-function place(order: Record<ColumnKey, SurfaceNode[]>): Map<string, Placement> {
+  const nodeWave = new Map<string, number>();
+  const setWaveFromSource = (n: SurfaceNode, srcId?: string) => {
+    const src = srcId ? byId.get(srcId) : undefined;
+    nodeWave.set(n.id, src ? nodeWave.get(src.id) ?? 0 : 0);
+  };
+  for (const n of nodes) {
+    switch (n.kind) {
+      case "decision":
+        nodeWave.set(n.id, decisionWave.get(n.id) ?? 0);
+        break;
+      case "goal":
+      case "intent":
+        nodeWave.set(n.id, waveAtTime(ts(n.created_at)));
+        break;
+      // findings/assets/proofs resolve in later passes (their source node
+      // must already have a wave).
+    }
+  }
+  for (const n of findings) {
+    setWaveFromSource(n, n.refs?.intent_id);
+    if (!n.refs?.intent_id) nodeWave.set(n.id, waveAtTime(ts(n.created_at)));
+  }
+  for (const n of nodes) {
+    if (n.kind !== "asset" && n.kind !== "proof") continue;
+    const e = edges.find((e2) => e2.to === n.id && (e2.kind === "found_on" || e2.kind === "evidenced_by"));
+    setWaveFromSource(n, e?.from);
+  }
+
+  let maxWave = 0;
+  nodeWave.forEach((w) => {
+    if (w > maxWave) maxWave = w;
+  });
+
+  // Stack each (wave, column) chronologically, then place.
+  const stacks = new Map<string, number>();
   const pos = new Map<string, Placement>();
-  for (const col of COLUMNS) {
-    order[col.key].forEach((n, i) => {
-      pos.set(n.id, { x: col.x, y: PAD_Y + i * NODE_H, w: col.w });
-    });
+  const order = [...nodes].sort((a, b) => ts(a.created_at) - ts(b.created_at));
+  for (const n of order) {
+    if (n.kind === "report") {
+      const px = maxWave * WAVE_STRIDE + WAVE_COLUMNS.proof.x + WAVE_COLUMNS.proof.w + REPORT_GAP;
+      pos.set(n.id, { x: px, y: PAD_Y, w: REPORT_W });
+      continue;
+    }
+    const col = waveColumn(n);
+    const w = nodeWave.get(n.id) ?? 0;
+    const key = `${w}:${col}`;
+    const i = stacks.get(key) ?? 0;
+    stacks.set(key, i + 1);
+    const base = WAVE_COLUMNS[col];
+    pos.set(n.id, { x: w * WAVE_STRIDE + base.x, y: PAD_Y + i * NODE_H, w: base.w });
   }
   return pos;
 }

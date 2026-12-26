@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -48,6 +49,11 @@ const (
 	edgeYields      surfaceEdgeKind = "yields"       // intent → finding (finding.intent_id)
 	edgeFoundOn     surfaceEdgeKind = "found_on"     // finding → asset (finding URL match)
 	edgeEvidencedBy surfaceEdgeKind = "evidenced_by" // finding → proof (bound evidence/traffic)
+	// edgeInformed marks the feedback loop: the finding existed in the
+	// planner's case file when it made this decision (timestamps prove
+	// it - the case file reads every recorded finding). The line the
+	// whiteboard draws from a wave's findings into the next wave's plan.
+	edgeInformed surfaceEdgeKind = "informed" // finding → plan decision (case file at decision time)
 )
 
 type surfaceTask struct {
@@ -268,7 +274,7 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 			g.Nodes = append(g.Nodes, surfaceNode{
 				ID: n.ID, Lane: laneWork, Kind: "goal",
 				Label: firstNonEmptySurface(n.Title, "Goal"), Detail: n.Body, State: n.Status,
-				CreatedBy: n.CreatedBy,
+				CreatedBy: n.CreatedBy, CreatedAt: formatSurfaceTime(n.CreatedAt),
 			})
 		case core.NodeIntent:
 			workIDs[n.ID] = true
@@ -375,6 +381,7 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 			Remediation:       remText,
 			RemediationSource: remSource,
 			Module:            f.Module,
+			CreatedAt:         formatSurfaceTime(f.CreatedAt),
 			Refs: &surfaceRefs{
 				FindingID: f.ID,
 				URL:       f.URL,
@@ -413,6 +420,38 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 			g.Edges = append(g.Edges, surfaceEdge{
 				From: node.ID, To: proofID, Kind: edgeEvidencedBy,
 			})
+		}
+	}
+
+	// ---- feedback lines: findings → the plan they fed --------------------
+	// The whiteboard's campaign timeline: each plan decision made after new
+	// findings arrived drew on those findings (the case file reads every
+	// recorded finding - timestamps prove what was in view when the
+	// decision happened). One line per fed decision, from the LATEST
+	// finding that arrived since the previous decision, into the decision
+	// card. The frontend lays waves left-to-right from these moments, so
+	// the story reads plan > goal > workers > findings > (fed) next plan.
+	if len(decisions) > 0 && len(findings) > 0 {
+		chron := make([]evidence.Finding, len(findings))
+		copy(chron, findings)
+		sort.Slice(chron, func(i, j int) bool { return chron[i].CreatedAt.Before(chron[j].CreatedAt) })
+		prev := time.Time{}
+		for _, tr := range decisions {
+			if tr.CreatedAt.IsZero() {
+				continue
+			}
+			var fed *evidence.Finding
+			for i := range chron {
+				if chron[i].CreatedAt.After(prev) && !chron[i].CreatedAt.After(tr.CreatedAt) {
+					fed = &chron[i]
+				}
+			}
+			if fed != nil {
+				g.Edges = append(g.Edges, surfaceEdge{
+					From: "finding:" + fed.ID, To: "plan:" + tr.ID, Kind: edgeInformed,
+				})
+			}
+			prev = tr.CreatedAt
 		}
 	}
 
