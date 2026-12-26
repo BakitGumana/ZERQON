@@ -409,9 +409,12 @@ type Engine struct {
 	loopSkips map[string]*LoopPause
 	// loopIntent is the intent waiting on the operator after a loop pause.
 	loopIntent string
-	// pendingPause is the guard verdict that lands after the worker's
-	// Complete (never before: the hold must not race the queue state).
-	pendingPause *pendingLoopPause
+	// pendingPauses queues the guard verdicts that land after the workers'
+	// Complete (never before: the hold must not race the queue state). A
+	// slice, not one slot: N worker loops can trip their guards concurrently
+	// and every verdict must reach the journal - a single slot silently
+	// dropped all but the newest verdict.
+	pendingPauses []pendingLoopPause
 
 	// ---- goal-attempt ledger (goal_blocked stop) ----
 	// lastOutcomes queues every intent completion from the worker loops,
@@ -865,29 +868,46 @@ type pendingLoopPause struct {
 // queueLoopPause parks the verdict for flushLoopPause.
 func (e *Engine) queueLoopPause(intentID string, p *LoopPause) {
 	e.mu.Lock()
-	e.pendingPause = &pendingLoopPause{intentID: intentID, pause: p}
+	e.pendingPauses = append(e.pendingPauses, pendingLoopPause{intentID: intentID, pause: p})
 	e.mu.Unlock()
 }
 
-// flushLoopPause applies a parked verdict: remember the skipped call, journal
-// the event the console reads, and hold the campaign.
+// campaignHeld reports whether a NEW pass must not start right now: a loop
+// guard verdict is parked (its flush may not have landed yet - the verdict is
+// parked before the paused intent returns to the queue, so a concurrent
+// claimer can observe it) or the campaign is operator-paused. Drain does
+// not hold: queued work is allowed to finish.
+func (e *Engine) campaignHeld() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.status == core.TaskPaused || len(e.pendingPauses) > 0
+}
+
+// flushLoopPause applies every parked verdict: remember the skipped calls,
+// journal one event per verdict (the console reads the journal as a list),
+// and hold the campaign once.
 func (e *Engine) flushLoopPause(ctx context.Context) {
 	e.mu.Lock()
-	pending := e.pendingPause
-	e.pendingPause = nil
-	if pending == nil {
+	pending := e.pendingPauses
+	e.pendingPauses = nil
+	if len(pending) == 0 {
 		e.mu.Unlock()
 		return
 	}
 	if e.loopSkips == nil {
 		e.loopSkips = map[string]*LoopPause{}
 	}
-	p := pending.pause
-	if p.Fingerprint != "" {
-		cp := *p
-		e.loopSkips[p.Fingerprint] = &cp
+	for _, pnd := range pending {
+		if p := pnd.pause; p != nil && p.Fingerprint != "" {
+			cp := *p
+			e.loopSkips[p.Fingerprint] = &cp
+		}
 	}
-	e.loopIntent = pending.intentID
+	// loopIntent targets the FIRST verdict: when concurrent passes each
+	// tripped a guard, the operator's Skip closes the intent that paused
+	// the campaign. Every other paused intent stays pending - after Resume
+	// it re-runs with its call refused via loopSkips.
+	e.loopIntent = pending[0].intentID
 	taskID := e.task.ID
 	// Pause here rather than through Pause(): that guard only fires from
 	// TaskRunning, and a drain that trips the guard must still hold the
@@ -902,23 +922,26 @@ func (e *Engine) flushLoopPause(ctx context.Context) {
 		return
 	}
 	_ = e.deps.Graph.SetStatus(ctx, taskID, core.TaskPaused, "")
-	ev := &core.TaskEvent{
-		TaskID: taskID,
-		Kind:   "loop_pause",
-		Payload: map[string]any{
-			"intent_id":   pending.intentID,
-			"fingerprint": p.Fingerprint,
-			"tool":        p.Tool,
-			"call":        p.Call,
-			"kind":        p.Kind,
-			"count":       p.Count,
-			"reason":      p.Reason,
-		},
+	for _, pnd := range pending {
+		p := pnd.pause
+		ev := &core.TaskEvent{
+			TaskID: taskID,
+			Kind:   "loop_pause",
+			Payload: map[string]any{
+				"intent_id":   pnd.intentID,
+				"fingerprint": p.Fingerprint,
+				"tool":        p.Tool,
+				"call":        p.Call,
+				"kind":        p.Kind,
+				"count":       p.Count,
+				"reason":      p.Reason,
+			},
+		}
+		_ = e.deps.Graph.Store().AddEvent(ctx, ev)
+		// A paused campaign waits on a human: the notification hook exists
+		// exactly for this moment.
+		e.fireOnEvent(ev)
 	}
-	_ = e.deps.Graph.Store().AddEvent(ctx, ev)
-	// A paused campaign waits on a human: the notification hook exists
-	// exactly for this moment.
-	e.fireOnEvent(ev)
 	e.wakePlanner()
 }
 
@@ -1338,6 +1361,17 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		in, err := e.deps.Queue.Claim(ctx, e.task.ID, owner, e.cfg.Lease)
 		if err != nil {
 			return
+		}
+		if e.campaignHeld() {
+			// Another worker's guard verdict (or the operator's Pause)
+			// holds the campaign: this claim raced the hold landing -
+			// the paused intent returns to the queue before the hold
+			// does. Never run the pass. Release is conditional on the
+			// claim still being live, so a Skip that already closed the
+			// intent can never be resurrected; the loop then parks in
+			// waitIfPaused until Resume.
+			_ = e.deps.Queue.Release(ctx, in.ID)
+			continue
 		}
 		state, summary := e.runIntent(ctx, owner, in)
 		// Classify BEFORE the summary lands in the queue: the class rides
@@ -1783,9 +1817,12 @@ func (e *Engine) currentStatus() core.TaskStatus {
 }
 
 // waitIfPaused parks a loop until Resume wakes it. Pause, Resume and Drain
-// all send a wake, so there is no polling here.
+// all send a wake, so there is no polling here. Hold-aware: a parked guard
+// verdict (its flush is one loop iteration away) holds new passes too - the
+// flush sends the same wake, so a claimer that raced the hold parks here
+// instead of spinning on the claim.
 func (e *Engine) waitIfPaused(ctx context.Context) bool {
-	for e.currentStatus() == core.TaskPaused {
+	for e.campaignHeld() {
 		select {
 		case <-ctx.Done():
 			return false

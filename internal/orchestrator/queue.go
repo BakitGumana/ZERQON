@@ -21,6 +21,12 @@ type Queue interface {
 	Add(ctx context.Context, intent *core.Intent) error
 	Claim(ctx context.Context, taskID, owner string, lease time.Duration) (*core.Intent, error)
 	Complete(ctx context.Context, intentID string, state core.IntentState, summary string) error
+	// Release returns a claimed intent to pending WITHOUT running it, and
+	// only while it is still claimed: a release that lost a race against an
+	// operator action (a loop-pause Skip completes the intent) must never
+	// resurrect the terminal state that operator action wrote. Idempotent:
+	// releasing an intent that is not claimed (or not present) is a no-op.
+	Release(ctx context.Context, intentID string) error
 	// Progress persists an intent's spend mid-run so a reclaimed intent
 	// (expired lease) resumes with the budget it already consumed.
 	Progress(ctx context.Context, intentID string, tokens, turns int64) error
@@ -210,6 +216,21 @@ func (q *memQueue) Complete(ctx context.Context, intentID string, state core.Int
 	in.LeaseOwner = ""
 	in.LeaseUntil = time.Time{}
 	in.FinishedAt = time.Now().UTC()
+	delete(q.claimAt, intentID)
+	q.signal()
+	return nil
+}
+
+func (q *memQueue) Release(ctx context.Context, intentID string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	in, ok := q.byID[intentID]
+	if !ok || in.State != core.IntentClaimed {
+		return nil
+	}
+	in.State = core.IntentPending
+	in.LeaseOwner = ""
+	in.LeaseUntil = time.Time{}
 	delete(q.claimAt, intentID)
 	q.signal()
 	return nil

@@ -204,6 +204,20 @@ WHERE id = $1`
 	return err
 }
 
+// Release returns a claimed intent to pending WITHOUT running it, and only
+// while it is still claimed: a release that lost a race against an operator
+// action (a loop-pause Skip completes the intent) must never resurrect the
+// terminal state that operator action wrote. The state predicate makes the
+// write conditional, so release-vs-skip interleavings resolve safely in
+// either order.
+func (q *PostgresQueue) Release(ctx context.Context, intentID string) error {
+	qry := `
+UPDATE engine.intents SET state='pending', lease_owner=NULL, lease_until=NULL
+WHERE id = $1 AND state = 'claimed'`
+	_, err := q.db.ExecContext(ctx, qry, intentID)
+	return err
+}
+
 // Progress persists an intent's spend so a reclaimed intent resumes with the
 // budget it already consumed.
 func (q *PostgresQueue) Progress(ctx context.Context, intentID string, tokens, turns int64) error {
