@@ -141,6 +141,11 @@ func TestMultiWorkerCampaignClaimsOnceAndSurvivesFailure(t *testing.T) {
 }
 
 func TestEngineWorkerConfigBounds(t *testing.T) {
+	// The engine library normalizes only the degenerate case (0/negative ->
+	// the classic single-worker posture); the campaign runtime pins the team
+	// size at CampaignWorkers (see deps.go) and tests pick their own small
+	// numbers. There is deliberately no upper clamp here: the runtime, not
+	// the engine, owns the team-size policy.
 	cases := []struct {
 		in, want int
 	}{
@@ -148,8 +153,7 @@ func TestEngineWorkerConfigBounds(t *testing.T) {
 		{-3, 1},
 		{1, 1},
 		{3, 3},
-		{MaxCampaignWorkers, MaxCampaignWorkers},
-		{MaxCampaignWorkers + 20, MaxCampaignWorkers},
+		{CampaignWorkers, CampaignWorkers},
 	}
 	for _, tc := range cases {
 		eng, err := New(Config{Workers: tc.in})

@@ -13,6 +13,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -31,6 +32,11 @@ const (
 	laneAssets          surfaceLane = "assets"
 	laneWork            surfaceLane = "work"
 	laneVulnerabilities surfaceLane = "vulnerabilities"
+	// The whiteboard frame: the planner's decisions (chronological, the
+	// campaign's story) on the far left, the auto-written report (the
+	// story's end) on the far right.
+	lanePlan   surfaceLane = "plan"
+	laneReport surfaceLane = "report"
 )
 
 // surfaceEdgeKind is the provenance of a link. Only stored relationships
@@ -59,6 +65,7 @@ type surfaceRefs struct {
 	URL        string `json:"url,omitempty"`
 	TrafficID  string `json:"traffic_id,omitempty"`
 	EvidenceID string `json:"evidence_id,omitempty"`
+	ScanID     string `json:"scan_id,omitempty"`
 }
 
 type surfaceNode struct {
@@ -87,6 +94,16 @@ type surfaceNode struct {
 	// status (verbatim from the stored evidence row; never synthesized).
 	Quote        string `json:"quote,omitempty"`
 	VerifyStatus string `json:"verify_status,omitempty"`
+	// Plan-decision-only: the planner's recorded decision, verbatim from
+	// the plan trace - the action it took, the objectives it queued, its
+	// stated reason and hint. Nothing inferred, nothing synthesized.
+	Action     string   `json:"action,omitempty"`
+	Objectives []string `json:"objectives,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
+	Hint       string   `json:"hint,omitempty"`
+	// Creator attribution (goal nodes): the engine's own "Task started"
+	// root is the campaign's start marker.
+	CreatedBy string `json:"created_by,omitempty"`
 	// Finding-only: the module/check that reported it.
 	Module string       `json:"module,omitempty"`
 	Refs   *surfaceRefs `json:"refs,omitempty"`
@@ -135,7 +152,15 @@ func (s *Server) v2Surface(w http.ResponseWriter, r *http.Request) {
 	if terr != nil {
 		traces = nil
 	}
-	writeJSON(w, http.StatusOK, buildSurface(ov, findings, evidenceRows(deps.Evidence, findings), traces))
+	// Report state: the auto-generated narrative is stored on the scan row
+	// (nil store / read error = honestly pending, never a 500).
+	narrative := false
+	if s.Store != nil {
+		if n, nerr := s.Store.GetScanNarrative(id); nerr == nil && n != nil {
+			narrative = true
+		}
+	}
+	writeJSON(w, http.StatusOK, buildSurface(ov, findings, evidenceRows(deps.Evidence, findings), traces, narrative))
 }
 
 // evidenceRows fetches the proof rows for every finding (read-only helper;
@@ -156,7 +181,7 @@ func evidenceRows(st evidence.Store, findings []evidence.Finding) map[string][]e
 	return out
 }
 
-func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[string][]evidence.Evidence, traces []core.Trace) *surfaceGraph {
+func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[string][]evidence.Evidence, traces []core.Trace, narrative bool) *surfaceGraph {
 	g := &surfaceGraph{TaskID: ov.Task.ID, Nodes: []surfaceNode{}, Edges: []surfaceEdge{}}
 	if ov.Task != nil {
 		g.Task = &surfaceTask{
@@ -194,6 +219,44 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 		}
 	}
 
+	// ---- plan lane: the planner's decisions, in the order it made them --
+	// Traces arrive newest-first; the whiteboard reads chronologically.
+	// Every field is verbatim from the recorded plan trace payload.
+	decisions := make([]core.Trace, 0, 16)
+	for _, tr := range traces {
+		if tr.Role == "planner" && tr.Kind == "plan" {
+			decisions = append(decisions, tr)
+		}
+	}
+	for i := len(decisions) - 1; i >= 0; i-- {
+		tr := decisions[i]
+		node := surfaceNode{
+			ID: "plan:" + tr.ID, Lane: lanePlan, Kind: "decision",
+			Label: "decide", CreatedAt: formatSurfaceTime(tr.CreatedAt),
+		}
+		var payload map[string]any
+		_ = json.Unmarshal(tr.Payload, &payload)
+		if action, ok := payload["action"].(string); ok && action != "" {
+			node.Action = action
+			node.Label = action
+		}
+		if reason, ok := payload["reason"].(string); ok {
+			node.Reason = reason
+		}
+		if hint, ok := payload["hint"].(string); ok {
+			node.Hint = hint
+		}
+		if raw, ok := payload["objectives"].([]any); ok {
+			node.Objectives = make([]string, 0, len(raw))
+			for _, o := range raw {
+				if s, ok := o.(string); ok && s != "" {
+					node.Objectives = append(node.Objectives, s)
+				}
+			}
+		}
+		g.Nodes = append(g.Nodes, node)
+	}
+
 	// ---- work lane: goals + intents from the exploration graph ----------
 	goalIDs := map[string]bool{}
 	workIDs := map[string]bool{}
@@ -205,6 +268,7 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 			g.Nodes = append(g.Nodes, surfaceNode{
 				ID: n.ID, Lane: laneWork, Kind: "goal",
 				Label: firstNonEmptySurface(n.Title, "Goal"), Detail: n.Body, State: n.Status,
+				CreatedBy: n.CreatedBy,
 			})
 		case core.NodeIntent:
 			workIDs[n.ID] = true
@@ -350,6 +414,25 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 				From: node.ID, To: proofID, Kind: edgeEvidencedBy,
 			})
 		}
+	}
+
+	// ---- report lane: the story's end -------------------------------------
+	// The end-cap is always present so the whiteboard reads as one arc:
+	// written when the auto-generated narrative exists, pending until then
+	// (still running, no model configured, feature off - or a campaign
+	// that ended without completing, where Generate still works by hand).
+	// The state chip carries the honesty; the node never claims more.
+	if ov.Task != nil {
+		state := "pending"
+		if narrative {
+			state = "written"
+		}
+		g.Nodes = append(g.Nodes, surfaceNode{
+			ID: "report:" + ov.Task.ID, Lane: laneReport, Kind: "report",
+			Label: "Report", State: state,
+			Detail: "The campaign's narrative: one advisory model pass over the merged case file. Auto-written on completion.",
+			Refs:   &surfaceRefs{ScanID: ov.Task.ID},
+		})
 	}
 
 	g.Counts = map[string]int{

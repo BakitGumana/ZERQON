@@ -35,13 +35,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// Campaign worker bounds. The console sends the operator's team size in the
-// run body and clamps it here; BuildRuntime is the last fence.
-const (
-	MinCampaignWorkers     = 1
-	DefaultCampaignWorkers = 2
-	MaxCampaignWorkers     = 4
-)
+// CampaignWorkers is the fixed team size every campaign runs with: five
+// worker loops claiming from one leased queue. Not operator-configurable
+// by design - the team shape is part of the engine, not a per-run knob.
+const CampaignWorkers = 5
 
 // RuntimeConfig is everything BuildRuntime needs.
 type RuntimeConfig struct {
@@ -71,7 +68,6 @@ type RuntimeConfig struct {
 	TaskID        string        // optional: reuse an existing scan id
 	WorkspaceID   string        // optional: workspace the scan row belongs to ("" = default workspace)
 	Budget        int64         // optional: task token budget (0 = default)
-	Workers       int           // optional: worker loops for the campaign (1..MaxCampaignWorkers; 0 = 1)
 	Lease         time.Duration // optional: intent lease (0 = 2h - a full pass outlives the 2m default)
 	NoSpawn       bool          // optional: refuse child agents in passes
 	Role          string        // optional: mission flavor for passes
@@ -192,11 +188,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	cfg := DefaultConfig()
 	// Multi-worker: each worker loop claims one leased intent at a time; the
 	// queue's claim is atomic, so N loops run N independent intents in
-	// parallel. rc.Workers == 0 keeps the classic single-worker posture for
-	// CLI/bench callers; the console clamps and defaults the operator's team
-	// size to DefaultCampaignWorkers. New's normalizeConfig enforces the
-	// 1..MaxCampaignWorkers bounds again.
-	cfg.Workers = rc.Workers
+	// parallel. Fixed at CampaignWorkers for every campaign (the operator
+	// decision): the team shape is the engine's, not a per-run knob.
+	cfg.Workers = CampaignWorkers
 	cfg.Lease = orDur(rc.Lease, V2LeaseDefault)
 	cfg.IntentTurns = 1 // a delegated pass completes in one turn
 	// v2 budget defaults sized for LOCAL model accounting: Ollama counts

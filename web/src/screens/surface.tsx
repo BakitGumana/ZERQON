@@ -50,7 +50,7 @@ const EDGE_LABELS: Record<EdgeKind, string> = {
 // Theme-aware colors: React Flow markers/minimap need resolved color values
 // (SVG presentation attributes do not accept var()), so read the CSS custom
 // properties off the root and refresh when the theme flips.
-type Palette = Record<EdgeKind | "goal" | "intent" | "finding" | "asset" | "proof", string>;
+type Palette = Record<EdgeKind | "goal" | "intent" | "finding" | "asset" | "proof" | "plan" | "report", string>;
 
 const PALETTE_VARS: Record<keyof Palette, string> = {
   spawns: "--edge-spawns",
@@ -62,6 +62,8 @@ const PALETTE_VARS: Record<keyof Palette, string> = {
   finding: "--g-finding",
   asset: "--g-out",
   proof: "--edge-evidenced-by",
+  plan: "--g-hint",
+  report: "--g-fact",
 };
 
 const PALETTE_FALLBACK: Palette = {
@@ -74,6 +76,8 @@ const PALETTE_FALLBACK: Palette = {
   finding: "#e47474",
   asset: "#9aa3ad",
   proof: "#3fb950",
+  plan: "#c39be0",
+  report: "#4ead83",
 };
 
 function readPalette(): Palette {
@@ -98,15 +102,19 @@ function usePalette(): Palette {
 
 // ---- layout ---------------------------------------------------------------
 
-// Columns, left to right: the campaign's story. A proof node hangs off its
-// finding; an asset hangs off the intents/findings that touched it.
-type ColumnKey = "work" | "vuln" | "asset" | "proof";
+// Columns, left to right: the campaign's story. The planner's decisions
+// open it, the work/vuln/asset/proof lanes carry it, the report ends it.
+// A proof node hangs off its finding; an asset hangs off the
+// intents/findings that touched it.
+type ColumnKey = "plan" | "work" | "vuln" | "asset" | "proof" | "report";
 
 const COLUMNS: Array<{ key: ColumnKey; x: number; w: number }> = [
-  { key: "work", x: 0, w: 264 },
-  { key: "vuln", x: 340, w: 264 },
-  { key: "asset", x: 680, w: 240 },
-  { key: "proof", x: 960, w: 190 },
+  { key: "plan", x: 0, w: 230 },
+  { key: "work", x: 280, w: 264 },
+  { key: "vuln", x: 620, w: 264 },
+  { key: "asset", x: 960, w: 240 },
+  { key: "proof", x: 1250, w: 190 },
+  { key: "report", x: 1490, w: 200 },
 ];
 
 const NODE_H = 92; // layout slot: card (70) + gap; fixed so no measuring
@@ -114,6 +122,8 @@ const CARD_H = 70; // the card's own fixed height (content clips inside)
 const PAD_Y = 16;
 
 function nodeColumn(n: SurfaceNode): ColumnKey {
+  if (n.lane === "plan") return "plan";
+  if (n.lane === "report") return "report";
   if (n.lane === "work") return "work";
   if (n.lane === "assets") return "asset";
   if (n.kind === "proof") return "proof";
@@ -139,10 +149,13 @@ type Placement = { x: number; y: number; w: number };
 
 // layoutNodes stacks each column top-down, then relaxes the order twice so
 // connected nodes sit closer together (fewer crossings in the drawn edges).
+// The plan lane is exempt: decisions read chronologically (the story's
+// order), never by graph distance.
 function layoutNodes(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, Placement> {
-  const cols: Record<ColumnKey, SurfaceNode[]> = { work: [], vuln: [], asset: [], proof: [] };
+  const cols: Record<ColumnKey, SurfaceNode[]> = { plan: [], work: [], vuln: [], asset: [], proof: [], report: [] };
   for (const n of nodes) cols[nodeColumn(n)].push(n);
   // base order per column
+  cols.plan.sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""));
   cols.work.sort((a, b) => (a.kind === b.kind ? a.label.localeCompare(b.label) : a.kind === "goal" ? -1 : 1));
   cols.vuln.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || a.label.localeCompare(b.label));
   cols.asset.sort((a, b) => a.label.localeCompare(b.label));
@@ -158,7 +171,7 @@ function layoutNodes(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, Pl
   let order: Record<ColumnKey, SurfaceNode[]> = cols;
   let pos = place(order);
   for (let pass = 0; pass < 2; pass++) {
-    const next: Record<ColumnKey, SurfaceNode[]> = { work: [], vuln: [], asset: [], proof: [] };
+    const next: Record<ColumnKey, SurfaceNode[]> = { plan: cols.plan, work: [], vuln: [], asset: [], proof: [], report: cols.report };
     for (const key of ["work", "vuln", "asset", "proof"] as const) {
       const list = order[key];
       const scored = list.map((n, i) => {
@@ -220,8 +233,13 @@ function SurfaceCard({ data, selected }: NodeProps<SurfaceRFNode>) {
           {n.kind === "intent" && n.owner && <span className="chip info mono">{n.owner}</span>}
           {n.kind === "intent" && n.state && <span className="chip muted">{STATE_LABELS[n.state] ?? n.state}</span>}
           {isLive && <span className="surface-live-dot" aria-hidden="true" />}
-          {n.kind === "goal" && <span className="chip muted">goal</span>}
+          {n.kind === "goal" && <span className="chip muted">{n.created_by === "engine" ? "start" : "goal"}</span>}
           {n.kind === "proof" && <span className="chip ok">proof</span>}
+          {n.kind === "decision" && <span className="chip decision">{n.action ?? "decide"}</span>}
+          {(n.objectives?.length ?? 0) > 0 && (
+            <span className="chip muted">{n.objectives!.length} {n.objectives!.length === 1 ? "intent" : "intents"}</span>
+          )}
+          {n.kind === "report" && <span className={`chip ${n.state === "written" ? "ok" : "muted"}`}>{n.state === "written" ? "report written" : "report pending"}</span>}
           <b className="small" style={{ lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {oneLine(n.label)}
           </b>
@@ -238,6 +256,14 @@ function SurfaceCard({ data, selected }: NodeProps<SurfaceRFNode>) {
         ) : n.kind === "proof" && n.refs?.traffic_id ? (
           <div className="muted small mono" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             traffic {n.refs.traffic_id.slice(0, 8)}
+          </div>
+        ) : n.kind === "decision" && (n.objectives?.length ?? 0) > 0 ? (
+          <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {oneLine(n.objectives![0])}
+          </div>
+        ) : n.kind === "report" ? (
+          <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {n.state === "written" ? "auto-written on completion" : "written when the campaign completes"}
           </div>
         ) : n.detail ? (
           <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -411,11 +437,13 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
           <div className="surface-legend-row">
             {(
               [
+                ["plan", "planner decision", palette.plan],
                 ["goal", "goal", palette.goal],
                 ["intent", "intent", palette.intent],
                 ["finding", "finding", palette.finding],
                 ["asset", "asset", palette.asset],
                 ["proof", "proof", palette.proof],
+                ["report", "report", palette.report],
               ] as const
             ).map(([key, label, color]) => (
               <span key={key} className="surface-legend-item">
@@ -705,6 +733,7 @@ export function SurfaceScreen() {
                 {selectedNode.verdict && <span className="chip">{selectedNode.verdict}</span>}
                 {selectedNode.state && <span className="chip muted">{STATE_LABELS[selectedNode.state] ?? selectedNode.state}</span>}
                 {selectedNode.owner && <span className="chip info mono">{selectedNode.owner}</span>}
+                {selectedNode.kind === "decision" && selectedNode.action && <span className="chip">{selectedNode.action}</span>}
                 {selectedNode.kind === "proof" && selectedNode.verify_status && (
                   <span className={`chip ${selectedNode.verify_status === "verified" ? "ok" : "muted"}`}>{selectedNode.verify_status}</span>
                 )}
@@ -736,6 +765,52 @@ export function SurfaceScreen() {
                     </button>
                   </div>
                   <p className="small" style={{ whiteSpace: "pre-wrap" }}>{selectedNode.remediation}</p>
+                </>
+              )}
+
+              {selectedNode.kind === "decision" && (
+                <>
+                  <h3 style={{ margin: "14px 0 4px" }}>Planner decision</h3>
+                  <p className="muted small">
+                    The planner's recorded decision, verbatim from the plan trace
+                    {selectedNode.created_at && <> at {new Date(selectedNode.created_at).toLocaleString()}</>}.
+                  </p>
+                  {(selectedNode.objectives ?? []).length > 0 && (
+                    <>
+                      <p className="small" style={{ margin: "10px 0 4px" }}>
+                        <b>Objectives queued ({selectedNode.objectives!.length})</b>
+                      </p>
+                      <ol className="small" style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 4 }}>
+                        {selectedNode.objectives!.map((o, i) => (
+                          <li key={i} style={{ overflowWrap: "anywhere" }}>{o}</li>
+                        ))}
+                      </ol>
+                    </>
+                  )}
+                  {selectedNode.reason && (
+                    <p className="small" style={{ margin: "10px 0 0", whiteSpace: "pre-wrap" }}>
+                      <b>Reason:</b> {selectedNode.reason}
+                    </p>
+                  )}
+                  {selectedNode.hint && (
+                    <p className="small muted" style={{ margin: "6px 0 0", whiteSpace: "pre-wrap" }}>
+                      <b>Hint:</b> {selectedNode.hint}
+                    </p>
+                  )}
+                </>
+              )}
+
+              {selectedNode.kind === "report" && (
+                <>
+                  <h3 style={{ margin: "14px 0 4px" }}>Report</h3>
+                  <p className="muted small">
+                    {selectedNode.state === "written"
+                      ? "The campaign's narrative is written: one advisory model pass over the merged case file (v1 findings, chat drafts, v2 evidence), labelled AI-GENERATED in every download. It never changes a verdict."
+                      : "The narrative writes itself when the campaign completes - one advisory model pass over the merged case file. If it stays pending, no model is configured or the report feature is off; Generate works by hand."}
+                  </p>
+                  <button className="btn-primary small" style={{ marginTop: 8 }} onClick={() => setReportOpen(true)}>
+                    Open the report
+                  </button>
                 </>
               )}
 

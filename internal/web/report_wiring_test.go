@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
@@ -207,5 +209,77 @@ func TestChatReportToolGeneratesStoresAndReadsNarrative(t *testing.T) {
 	}
 	if !strings.Contains(gres.Summary, "stored AI report narrative") || !strings.Contains(string(gres.Output), "Cross-tenant order read") {
 		t.Fatalf("get action: %q / %s", gres.Summary, gres.Output)
+	}
+}
+
+// TestV2RunAutoNarrativeOnDone pins the auto-report contract: a campaign
+// that completes writes its own narrative (one advisory pass, stored on the
+// scan) without anyone clicking Generate - and error/cancelled finishes
+// never auto-write, because a failed run's case file is the operator's to
+// judge.
+func TestV2RunAutoNarrativeOnDone(t *testing.T) {
+	const scanID = "task-auto-narrative"
+	srv, st, _ := v2ReportFixture(t, scanID)
+	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
+	api := httptest.NewServer(srv.Handler())
+	defer api.Close()
+
+	var chatCalls int32
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			_ = json.NewEncoder(w).Encode(map[string]any{"models": []map[string]string{{"name": "test-model"}}})
+		case "/api/chat":
+			atomic.AddInt32(&chatCalls, 1)
+			reply := `{"executive_summary":"The v2 campaign proved an IDOR on /api/orders.","key_observations":[{"title":"Cross-tenant order read","detail":"Evidence-bound in the v2 store."}],"recommended_actions":["Enforce tenant ownership checks"],"risk_story":"Any authenticated tenant can read another's orders."}`
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"message": map[string]string{"role": "assistant", "content": reply},
+				"done":    true, "prompt_eval_count": 10, "eval_count": 5,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer model.Close()
+	if err := putLLMConfigForTest(api.URL, model.URL, map[string]bool{
+		"triage": false, "scraper": false, "report": true, "plan": false, "embeddings": false, "payloads": false, "agent": false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// done: the auto pass fires off the run's critical path and stores.
+	srv.finishV2Run(&v2RunJob{TaskID: scanID}, "done", "", core.ReasonGoalProved)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		narr, nerr := st.GetScanNarrative(scanID)
+		if nerr != nil {
+			t.Fatal(nerr)
+		}
+		if narr != nil {
+			if !strings.Contains(narr.ExecutiveSummary, "IDOR") {
+				t.Fatalf("auto narrative summary = %q", narr.ExecutiveSummary)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the auto narrative never landed after a done finish")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if atomic.LoadInt32(&chatCalls) != 1 {
+		t.Fatalf("model chat calls = %d, want exactly one narrative pass", atomic.LoadInt32(&chatCalls))
+	}
+
+	// cancelled: never auto-writes.
+	if err := st.DeleteScanNarrative(scanID); err != nil {
+		t.Fatal(err)
+	}
+	srv.finishV2Run(&v2RunJob{TaskID: scanID}, "cancelled", "")
+	time.Sleep(300 * time.Millisecond)
+	if atomic.LoadInt32(&chatCalls) != 1 {
+		t.Fatalf("a cancelled finish triggered %d extra narrative passes", atomic.LoadInt32(&chatCalls)-1)
+	}
+	if narr, _ := st.GetScanNarrative(scanID); narr != nil {
+		t.Fatal("a cancelled finish auto-wrote a narrative")
 	}
 }

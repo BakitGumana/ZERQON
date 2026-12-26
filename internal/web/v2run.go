@@ -36,8 +36,8 @@ type v2RunJob struct {
 	Target  string `json:"target"`
 	State   string `json:"state"` // queued | running | done | error | cancelled
 	Planner string `json:"planner"`
-	// Workers is the clamped team size the campaign actually runs with
-	// (1..MaxCampaignWorkers).
+	// Workers is the fixed team size the campaign runs with
+	// (orchestrator.CampaignWorkers). Informational: never a knob.
 	Workers   int       `json:"workers,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	// Pointer so a live run omits the field entirely: `omitempty` is a no-op
@@ -69,7 +69,6 @@ type v2RunStartBody struct {
 	Mode           string            `json:"mode,omitempty"`
 	Planner        string            `json:"planner,omitempty"`      // heuristic|llm|auto
 	Budget         int64             `json:"budget,omitempty"`       // task token budget; 0 = v2 default
-	Workers        int               `json:"workers,omitempty"`      // team size 1..4; 0 = default 2 (clamped server-side)
 	WorkspaceID    string            `json:"workspace_id,omitempty"` // workspace the scan row belongs to (Export is per-workspace)
 	Turbo          bool              `json:"turbo,omitempty"`        // auto-accept ask-rules (deny rules still deny)
 	ScopeGate      bool              `json:"scope_gate"`             // OPT-IN: out-of-scope targets ask first (default off)
@@ -122,22 +121,6 @@ func (s *Server) v2RunState() map[string]*v2RunJob {
 		s.v2Runs = map[string]*v2RunJob{}
 	}
 	return s.v2Runs
-}
-
-// clampCampaignWorkers bounds the operator's requested team size: 0 (field
-// omitted) = DefaultCampaignWorkers, values below the floor or above the
-// ceiling are clamped, never trusted.
-func clampCampaignWorkers(n int) int {
-	if n == 0 {
-		return orchestrator.DefaultCampaignWorkers
-	}
-	if n < orchestrator.MinCampaignWorkers {
-		return orchestrator.MinCampaignWorkers
-	}
-	if n > orchestrator.MaxCampaignWorkers {
-		return orchestrator.MaxCampaignWorkers
-	}
-	return n
 }
 
 func (s *Server) postV2Run(w http.ResponseWriter, r *http.Request) {
@@ -248,8 +231,6 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			workspaceID = scan.WorkspaceID
 		}
 	}
-	workers := clampCampaignWorkers(body.Workers)
-
 	// Lock ordering: agentState() takes analysisMu itself, so it must run
 	// OUTSIDE this function's critical section (sync.Mutex is not
 	// reentrant - nesting them here deadlocked the duplicate-start check).
@@ -275,7 +256,8 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		scopeGate = policy.NewScopeGate(true, scopeSeedFor(target))
 	}
 	job := &v2RunJob{
-		TaskID: taskID, Target: target, State: "queued", Planner: planner, Workers: workers,
+		TaskID: taskID, Target: target, State: "queued", Planner: planner,
+		Workers:   orchestrator.CampaignWorkers, // fixed team size, shown not chosen
 		StartedAt: time.Now(), cancel: cancel, turbo: turboSwitch, scope: scopeGate,
 	}
 	jobs[taskID] = job
@@ -352,7 +334,6 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			Target: target, Goal: goal, Mode: mode,
 			Store: s.Store, Model: model, Session: session,
 			TaskID: taskID, WorkspaceID: workspaceID, PlannerMode: planner, Budget: body.Budget,
-			Workers:  workers,
 			Graph:    depsGraph(deps),
 			Findings: findings,
 			// The console's traffic store: the workers' tool calls land in
@@ -443,6 +424,28 @@ func (s *Server) finishV2Run(job *v2RunJob, state, errMsg string, terminal ...co
 				_ = s.Store.FinishScan(taskID, "completed")
 			}
 		}
+	}
+	// Auto-report (operator decision): a campaign that completed writes its
+	// own narrative - one advisory model pass over the merged case file,
+	// stored on the scan so every download carries it. Async and
+	// best-effort by contract: generation must never block or fail the
+	// run's own completion, and a missing model / disabled report feature
+	// leaves the report pending (the Surface shows that honestly; the
+	// operator can still Generate by hand). Error paths never auto-write:
+	// a failed run's case file is the operator's to judge.
+	if finalState == "done" && taskID != "" {
+		go s.autoNarrative(taskID)
+	}
+}
+
+// autoNarrative generates one scan's report narrative off the run's
+// critical path. Advisory only and labelled so in every report format; it
+// never changes a verdict, a severity or a confidence.
+func (s *Server) autoNarrative(scanID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if _, err := s.generateScanNarrative(ctx, scanID); err != nil {
+		log.Printf("web: auto narrative %s: %v", scanID, err)
 	}
 }
 

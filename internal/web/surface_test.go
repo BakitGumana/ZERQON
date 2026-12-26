@@ -47,6 +47,21 @@ func TestV2SurfaceProjection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Planner traces: the whiteboard's plan lane reads these verbatim - the
+	// action, the objectives the planner queued, its stated reason - in
+	// the order they were decided.
+	if err := gs.AddTrace(ctx, &core.Trace{
+		TaskID: task.ID, Role: "planner", Kind: "plan",
+		Payload: []byte(`{"action":"add_intents","objectives":["Probe the login form"],"reason":"split the goal"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gs.AddTrace(ctx, &core.Trace{
+		TaskID: task.ID, Role: "planner", Kind: "plan",
+		Payload: []byte(`{"action":"noop","reason":"waiting on the running pass"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Assets: the app host and an endpoint the finding lands on.
 	if _, _, err := gs.Observe(ctx, task.ID, "", "https://t.example"); err != nil {
@@ -123,6 +138,55 @@ func TestV2SurfaceProjection(t *testing.T) {
 	if intentNode.CreatedAt == "" || intentNode.StartedAt == "" || intentNode.FinishedAt == "" {
 		t.Errorf("intent timestamps missing: created=%q started=%q finished=%q",
 			intentNode.CreatedAt, intentNode.StartedAt, intentNode.FinishedAt)
+	}
+
+	// Plan lane: every recorded planner decision, verbatim, in order.
+	decisions := 0
+	for _, n := range graph.Nodes {
+		if n.Kind != "decision" {
+			continue
+		}
+		decisions++
+		switch n.Action {
+		case "add_intents":
+			if len(n.Objectives) != 1 || n.Objectives[0] != "Probe the login form" {
+				t.Errorf("decision objectives = %v, want the queued objective", n.Objectives)
+			}
+			if n.Reason != "split the goal" {
+				t.Errorf("decision reason = %q, want the planner's stated reason", n.Reason)
+			}
+			if n.CreatedAt == "" {
+				t.Errorf("decision created_at missing on %q", n.ID)
+			}
+		case "noop":
+			if n.Reason != "waiting on the running pass" {
+				t.Errorf("noop reason = %q", n.Reason)
+			}
+		default:
+			t.Errorf("unknown decision action %q", n.Action)
+		}
+	}
+	if decisions != 2 {
+		t.Fatalf("decision nodes = %d, want 2", decisions)
+	}
+
+	// Report lane: the end-cap is always present; without a stored
+	// narrative it reads as pending (this server has no store wired).
+	var reportNode *surfaceNode
+	for i := range graph.Nodes {
+		if graph.Nodes[i].Kind == "report" {
+			n := graph.Nodes[i]
+			reportNode = &n
+		}
+	}
+	if reportNode == nil {
+		t.Fatal("report node missing from the Surface")
+	}
+	if reportNode.State != "pending" {
+		t.Fatalf("report state = %q, want pending without a stored narrative", reportNode.State)
+	}
+	if reportNode.Refs == nil || reportNode.Refs.ScanID != task.ID {
+		t.Fatalf("report refs = %+v, want the scan id for the drawer", reportNode.Refs)
 	}
 
 	// Vulnerability lane: every finding has a non-empty, labeled fix.
@@ -246,9 +310,75 @@ func TestV2SurfaceIntentStatusFollowsQueue(t *testing.T) {
 		t.Fatalf("surface = %d (%v)", res.StatusCode, out)
 	}
 	graph := decodeSurface(t, out)
-	if len(graph.Nodes) != 1 || graph.Nodes[0].State != string(core.IntentDone) {
-		t.Fatalf("surface nodes = %+v", graph.Nodes)
+	// The intent node plus the always-present report end-cap.
+	var intent *surfaceNode
+	reports := 0
+	for i := range graph.Nodes {
+		switch graph.Nodes[i].Kind {
+		case "intent":
+			n := graph.Nodes[i]
+			intent = &n
+		case "report":
+			reports++
+		}
 	}
+	if intent == nil || intent.State != string(core.IntentDone) {
+		t.Fatalf("surface intent node = %+v, want state done", intent)
+	}
+	if reports != 1 {
+		t.Fatalf("report nodes = %d, want the one end-cap", reports)
+	}
+}
+
+// TestV2SurfaceReportNodeFollowsNarrative pins the end-cap's honesty: the
+// report node reads "written" only when the stored narrative exists - the
+// auto-generated pass landed (or the operator generated one by hand).
+func TestV2SurfaceReportNodeFollowsNarrative(t *testing.T) {
+	const scanID = "task-surface-report"
+	srv, st, _ := v2ReportFixture(t, scanID)
+	// v2ReportFixture wires srv.V2 with memory stores; the task row the
+	// surface reads comes from the graph service.
+	ctx := context.Background()
+	gs := srv.V2.Graph
+	task := &core.Task{ID: scanID, Target: "https://v2.example", Goal: "assess", Mode: "v2", Status: core.TaskDone}
+	if err := gs.CreateTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before: pending.
+	res, out := v2Request(t, srv, http.MethodGet, "/api/v2/tasks/"+scanID+"/surface", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("surface = %d (%v)", res.StatusCode, out)
+	}
+	g := decodeSurface(t, out)
+	if n := findReportNode(t, g); n.State != "pending" {
+		t.Fatalf("report state before narrative = %q, want pending", n.State)
+	}
+
+	// The auto pass (or a manual Generate) stores the narrative.
+	if err := st.PutScanNarrative(scanID, &core.AINarrative{ExecutiveSummary: "The campaign proved an IDOR."}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, out = v2Request(t, srv, http.MethodGet, "/api/v2/tasks/"+scanID+"/surface", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("surface = %d (%v)", res.StatusCode, out)
+	}
+	g = decodeSurface(t, out)
+	if n := findReportNode(t, g); n.State != "written" {
+		t.Fatalf("report state after narrative = %q, want written", n.State)
+	}
+}
+
+func findReportNode(t *testing.T, g *surfaceGraph) surfaceNode {
+	t.Helper()
+	for i := range g.Nodes {
+		if g.Nodes[i].Kind == "report" {
+			return g.Nodes[i]
+		}
+	}
+	t.Fatal("no report node on the Surface")
+	return surfaceNode{}
 }
 
 func decodeSurface(t *testing.T, out map[string]any) *surfaceGraph {
