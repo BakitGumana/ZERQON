@@ -47,6 +47,25 @@ const EDGE_LABELS: Record<EdgeKind, string> = {
   evidenced_by: "proved by",
 };
 
+// Card identity: each kind pulls its color from the same theme-aware token
+// the legend dot and minimap already use (CSS kind-* classes in styles.css).
+// Asset nodes carry their real kind (endpoint, subdomain, ip, ...) - they all
+// take the asset grey.
+const KIND_CLASS: Record<string, string> = {
+  decision: "decision",
+  goal: "goal",
+  intent: "intent",
+  finding: "finding",
+  proof: "proof",
+  report: "report",
+  root_domain: "asset",
+  subdomain: "asset",
+  ip: "asset",
+  service: "asset",
+  app: "asset",
+  endpoint: "asset",
+};
+
 // Theme-aware colors: React Flow markers/minimap need resolved color values
 // (SVG presentation attributes do not accept var()), so read the CSS custom
 // properties off the root and refresh when the theme flips.
@@ -108,16 +127,18 @@ function usePalette(): Palette {
 // intents/findings that touched it.
 type ColumnKey = "plan" | "work" | "vuln" | "asset" | "proof" | "report";
 
+// ~100px between columns: edge labels and arrowheads need clear air between
+// the lanes so an edge's start and end card are readable at a glance.
 const COLUMNS: Array<{ key: ColumnKey; x: number; w: number }> = [
   { key: "plan", x: 0, w: 230 },
-  { key: "work", x: 280, w: 264 },
-  { key: "vuln", x: 620, w: 264 },
-  { key: "asset", x: 960, w: 240 },
-  { key: "proof", x: 1250, w: 190 },
-  { key: "report", x: 1490, w: 200 },
+  { key: "work", x: 330, w: 264 },
+  { key: "vuln", x: 700, w: 264 },
+  { key: "asset", x: 1070, w: 240 },
+  { key: "proof", x: 1410, w: 190 },
+  { key: "report", x: 1700, w: 200 },
 ];
 
-const NODE_H = 92; // layout slot: card (70) + gap; fixed so no measuring
+const NODE_H = 112; // layout slot: card (70) + 42px of air so stacked cards never blur together
 const CARD_H = 70; // the card's own fixed height (content clips inside)
 const PAD_Y = 16;
 
@@ -224,7 +245,7 @@ function SurfaceCard({ data, selected }: NodeProps<SurfaceRFNode>) {
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
       <div
-        className={`surface-card${selected ? " selected" : ""}${dim ? " dim" : ""}`}
+        className={`surface-card kind-${KIND_CLASS[n.kind] ?? "asset"}${selected ? " selected" : ""}${dim ? " dim" : ""}${isLive ? " live" : ""}`}
         aria-label={`${n.kind}: ${n.label}`}
       >
         <div style={{ display: "flex", gap: 5, alignItems: "center", minWidth: 0 }}>
@@ -352,7 +373,6 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
   }, [nodes, layout, selectedId, related, proven, setRfNodes]);
 
   useEffect(() => {
-    const byId = new Map(nodes.map((n) => [n.id, n]));
     setRfEdges(
       edges.map((e, i) => {
         const a = layout.get(e.from);
@@ -376,8 +396,6 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
         const kind = (e.kind in EDGE_LABELS ? e.kind : "spawns") as EdgeKind;
         const color = palette[kind] ?? PALETTE_FALLBACK.spawns;
         const dim = related ? !(related.has(e.from) && related.has(e.to)) : false;
-        const target = byId.get(e.to);
-        const animated = target?.kind === "intent" && target.state === "claimed";
         return {
           id: `e:${e.kind}:${e.from}->${e.to}:${i}`,
           source: e.from,
@@ -385,7 +403,7 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
           sourceHandle,
           targetHandle,
           type: "default",
-          animated,
+          animated: true, // every edge flows: the campaign always reads as live
           label: EDGE_LABELS[kind],
           labelShowBg: false,
           labelStyle: { fontSize: 10, fontWeight: 600, fill: color, opacity: dim ? 0.15 : 1 },
