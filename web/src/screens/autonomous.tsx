@@ -211,6 +211,7 @@ type V2RunJob = {
   target: string;
   state: string; // queued | running | done | error | cancelled
   planner: string;
+  workers?: number; // clamped team size the campaign runs with (1..4)
   started_at?: string;
   finished_at?: string;
   terminal?: string; // goal_proved | no_intents | budget_exhausted | …
@@ -290,6 +291,10 @@ export function AutonomousScreen() {
   const [goal, setGoal] = useState("");
   const [planner, setPlanner] = useState("auto");
   const [budget, setBudget] = useState("0");
+  // Team size: the campaign's worker loops (claims are leased, so N loops
+  // execute N independent intents in parallel). 1..4, default 2; the server
+  // clamps the same range.
+  const [workers, setWorkers] = useState("2");
   // Turbo auto-accepts ask-rules (deny rules still refuse, decisions
   // attributed "turbo"); off by default like every governed switch.
   const [turbo, setTurbo] = useState(false);
@@ -484,6 +489,7 @@ export function AutonomousScreen() {
       // The task row carries the target/goal (the run endpoint reads the
       // body first, then the scan row, then needs these).
       const budgetNum = Number(budget) || 0;
+      const workersNum = Math.min(4, Math.max(1, Math.round(Number(workers) || 2)));
       // Engagement labels (F) ride the run: category/template attach to
       // the task before the campaign starts.
       if (categoryID || templateID) {
@@ -495,6 +501,7 @@ export function AutonomousScreen() {
         goal: t.goal,
         planner,
         budget: budgetNum,
+        workers: workersNum,
         turbo,
         scope_gate: scopeGate,
         ...(ws ? { workspace_id: ws } : {}),
@@ -713,9 +720,10 @@ export function AutonomousScreen() {
       if (!created.id) throw new Error("task created without an id");
       setSelected(created.id);
       const budgetNum = Number(budget) || 0;
+      const workersNum = Math.min(4, Math.max(1, Math.round(Number(workers) || 2)));
       const ws = activeWorkspaceID();
       await v2Post<{ task_id: string }>(`tasks/${created.id}/run`, {
-        planner, budget: budgetNum,
+        planner, budget: budgetNum, workers: workersNum,
         ...(ws ? { workspace_id: ws } : {}),
         ...sessionBody(),
       });
@@ -918,6 +926,7 @@ export function AutonomousScreen() {
             <div className="row-actions">
               <span className={`chip ${runStateTone(run.state)}`}>{run.state}</span>
               <span className="chip info">{run.planner}</span>
+              {run.workers ? <span className="chip info">{run.workers} {run.workers === 1 ? "worker" : "workers"}</span> : null}
               {run.terminal && <span className="chip low mono">{run.terminal}</span>}
             </div>
           </div>
@@ -1079,6 +1088,17 @@ export function AutonomousScreen() {
                 step={100_000}
                 value={budget}
                 onChange={(e) => setBudget(e.target.value)}
+              />
+            </label>
+            <label className="set-card-label" title="Worker loops running leased intents in parallel (1-4). Default 2; the server clamps the same range.">
+              <span>Team size <span className="muted">(workers, 1-4)</span></span>
+              <input
+                type="number"
+                min={1}
+                max={4}
+                step={1}
+                value={workers}
+                onChange={(e) => setWorkers(e.target.value)}
               />
             </label>
             <label className="set-card-label" title="Auto-accept ask-rules; deny rules still refuse. Every decision is recorded as decided_by=turbo.">

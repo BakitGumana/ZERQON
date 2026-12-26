@@ -353,8 +353,10 @@ func TestModuleWorkerRunsReconnChain(t *testing.T) {
 	if statusDuringReconn != "running" {
 		t.Fatalf("scan status during reconn = %q, want running", statusDuringReconn)
 	}
-	if row, _ := st.GetScan("scan-reconn"); row == nil || row.Status != "completed" {
-		t.Fatalf("scan finalization: %+v", row)
+	// The scan row's status is the engine's terminal hook now (OnTerminal):
+	// a direct worker Act leaves it "running" until the campaign ends.
+	if row, _ := st.GetScan("scan-reconn"); row == nil || row.Status != "running" {
+		t.Fatalf("scan status after direct worker Act = %+v, want running (engine owns completion)", row)
 	}
 	if gotOpts.DumpCap != 200 || gotOpts.MaxPages != 15 {
 		t.Fatalf("campaign scrape caps not applied: %+v", gotOpts)

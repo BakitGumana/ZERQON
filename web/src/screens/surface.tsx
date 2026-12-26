@@ -442,11 +442,23 @@ export function SurfaceScreen() {
             {selectedNode.kind === "finding" && <span className={sevClass(selectedNode.severity)}>{selectedNode.severity}</span>}
             {selectedNode.verdict && <span className="chip">{selectedNode.verdict}</span>}
             {selectedNode.state && <span className="chip muted">{STATE_LABELS[selectedNode.state] ?? selectedNode.state}</span>}
+            {selectedNode.owner && <span className="chip info mono">{selectedNode.owner}</span>}
+            {selectedNode.kind === "proof" && selectedNode.verify_status && (
+              <span className={`chip ${selectedNode.verify_status === "verified" ? "ok" : "muted"}`}>{selectedNode.verify_status}</span>
+            )}
             <span className="chip muted">{selectedNode.kind}</span>
             <button className="btn-back small" style={{ marginLeft: "auto" }} onClick={() => setSelected("")}>close</button>
           </div>
 
           {selectedNode.detail && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{selectedNode.detail}</p>}
+
+          {(selectedNode.started_at || selectedNode.finished_at || selectedNode.created_at) && (
+            <p className="muted small">
+              {selectedNode.created_at && <>created {new Date(selectedNode.created_at).toLocaleString()} </>}
+              {selectedNode.started_at && <>{" · "}started {new Date(selectedNode.started_at).toLocaleString()} </>}
+              {selectedNode.finished_at && <>{" · "}finished {new Date(selectedNode.finished_at).toLocaleString()}</>}
+            </p>
+          )}
 
           {selectedNode.kind === "finding" && (
             <>
@@ -466,7 +478,14 @@ export function SurfaceScreen() {
           )}
 
           {selectedNode.kind === "proof" && selectedNode.refs?.traffic_id && (
-            <p className="muted small">Traffic exchange <span className="mono">{selectedNode.refs.traffic_id}</span> bound to finding <span className="mono">{selectedNode.refs.finding_id?.slice(0, 8)}</span> - open it on the Traffic screen.</p>
+            <>
+              <p className="muted small">Traffic exchange <span className="mono">{selectedNode.refs.traffic_id}</span> bound to finding <span className="mono">{selectedNode.refs.finding_id?.slice(0, 8)}</span> - open it on the Traffic screen.</p>
+              {selectedNode.quote && (
+                <blockquote className="small mono" style={{ margin: "6px 0", whiteSpace: "pre-wrap" }}>
+                  {selectedNode.quote}
+                </blockquote>
+              )}
+            </>
           )}
 
           {chain.length > 0 && (
@@ -558,6 +577,7 @@ function FlowNode(props: { n: SurfaceNode; selected: boolean; dim: boolean; hasP
       <div style={{ display: "flex", gap: 5, alignItems: "center", minWidth: 0 }}>
         {isFinding && n.severity && <span className={sevClass(n.severity)}>{n.severity}</span>}
         {isFinding && props.hasProof === false && <span className="chip muted">no proof bound</span>}
+        {n.kind === "intent" && n.owner && <span className="chip info mono">{n.owner}</span>}
         {n.kind === "intent" && n.state && <span className="chip muted">{STATE_LABELS[n.state] ?? n.state}</span>}
         {n.kind === "goal" && <span className="chip muted">goal</span>}
         {n.kind === "proof" && <span className="chip ok">proof</span>}

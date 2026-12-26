@@ -32,10 +32,13 @@ import (
 )
 
 type v2RunJob struct {
-	TaskID    string    `json:"task_id"`
-	Target    string    `json:"target"`
-	State     string    `json:"state"` // queued | running | done | error | cancelled
-	Planner   string    `json:"planner"`
+	TaskID  string `json:"task_id"`
+	Target  string `json:"target"`
+	State   string `json:"state"` // queued | running | done | error | cancelled
+	Planner string `json:"planner"`
+	// Workers is the clamped team size the campaign actually runs with
+	// (1..MaxCampaignWorkers).
+	Workers   int       `json:"workers,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	// Pointer so a live run omits the field entirely: `omitempty` is a no-op
 	// on a time.Time struct, and a zero value rendered "finished 12/31/1".
@@ -66,6 +69,7 @@ type v2RunStartBody struct {
 	Mode           string            `json:"mode,omitempty"`
 	Planner        string            `json:"planner,omitempty"`      // heuristic|llm|auto
 	Budget         int64             `json:"budget,omitempty"`       // task token budget; 0 = v2 default
+	Workers        int               `json:"workers,omitempty"`      // team size 1..4; 0 = default 2 (clamped server-side)
 	WorkspaceID    string            `json:"workspace_id,omitempty"` // workspace the scan row belongs to (Export is per-workspace)
 	Turbo          bool              `json:"turbo,omitempty"`        // auto-accept ask-rules (deny rules still deny)
 	ScopeGate      bool              `json:"scope_gate"`             // OPT-IN: out-of-scope targets ask first (default off)
@@ -118,6 +122,22 @@ func (s *Server) v2RunState() map[string]*v2RunJob {
 		s.v2Runs = map[string]*v2RunJob{}
 	}
 	return s.v2Runs
+}
+
+// clampCampaignWorkers bounds the operator's requested team size: 0 (field
+// omitted) = DefaultCampaignWorkers, values below the floor or above the
+// ceiling are clamped, never trusted.
+func clampCampaignWorkers(n int) int {
+	if n == 0 {
+		return orchestrator.DefaultCampaignWorkers
+	}
+	if n < orchestrator.MinCampaignWorkers {
+		return orchestrator.MinCampaignWorkers
+	}
+	if n > orchestrator.MaxCampaignWorkers {
+		return orchestrator.MaxCampaignWorkers
+	}
+	return n
 }
 
 func (s *Server) postV2Run(w http.ResponseWriter, r *http.Request) {
@@ -228,6 +248,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			workspaceID = scan.WorkspaceID
 		}
 	}
+	workers := clampCampaignWorkers(body.Workers)
 
 	// Lock ordering: agentState() takes analysisMu itself, so it must run
 	// OUTSIDE this function's critical section (sync.Mutex is not
@@ -254,7 +275,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		scopeGate = policy.NewScopeGate(true, scopeSeedFor(target))
 	}
 	job := &v2RunJob{
-		TaskID: taskID, Target: target, State: "queued", Planner: planner,
+		TaskID: taskID, Target: target, State: "queued", Planner: planner, Workers: workers,
 		StartedAt: time.Now(), cancel: cancel, turbo: turboSwitch, scope: scopeGate,
 	}
 	jobs[taskID] = job
@@ -331,6 +352,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			Target: target, Goal: goal, Mode: mode,
 			Store: s.Store, Model: model, Session: session,
 			TaskID: taskID, WorkspaceID: workspaceID, PlannerMode: planner, Budget: body.Budget,
+			Workers:  workers,
 			Graph:    depsGraph(deps),
 			Findings: findings,
 			// The console's traffic store: the workers' tool calls land in

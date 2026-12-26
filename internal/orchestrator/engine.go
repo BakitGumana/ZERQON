@@ -414,10 +414,12 @@ type Engine struct {
 	pendingPause *pendingLoopPause
 
 	// ---- goal-attempt ledger (goal_blocked stop) ----
-	// lastOutcome is the worker loop's most recent completed intent, consumed
-	// exactly once by the planner loop's accounting (the planner is the only
-	// observer that already runs after every completion).
-	lastOutcome completedOutcome
+	// lastOutcomes queues every intent completion from the worker loops,
+	// consumed exactly once by the planner loop's accounting (the planner is
+	// the only observer that already runs after every completion). A slice,
+	// not one slot: N worker loops complete concurrently and a single slot
+	// dropped all but the newest outcome.
+	lastOutcomes []completedOutcome
 	// lastFindingsN is the findings-brief watermark the attempt accounting
 	// compares against: a completion is productive when the brief grew.
 	lastFindingsN int
@@ -452,6 +454,11 @@ func New(cfg Config) (*Engine, error) {
 func normalizeConfig(cfg Config) Config {
 	if cfg.Workers <= 0 {
 		cfg.Workers = 1
+	}
+	// The operator's team size is bounded here for every constructor (CLI,
+	// bench, console): no config can spawn unbounded worker loops.
+	if cfg.Workers > MaxCampaignWorkers {
+		cfg.Workers = MaxCampaignWorkers
 	}
 	if cfg.IntentTurns <= 0 {
 		cfg.IntentTurns = 20
@@ -1352,7 +1359,7 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		// next wake (it is the only observer that already runs after every
 		// completion).
 		e.mu.Lock()
-		e.lastOutcome = completedOutcome{kind: kindOf(*in), state: state}
+		e.lastOutcomes = append(e.lastOutcomes, completedOutcome{kind: kindOf(*in), state: state})
 		e.mu.Unlock()
 		// Environment failures retry (bounded) and count toward the campaign
 		// circuit breaker; every other completion resets the streak. Both
@@ -1447,11 +1454,14 @@ func (e *Engine) goalAttemptsExhausted(view *PlanView) bool {
 		return false
 	}
 	e.mu.Lock()
-	out := e.lastOutcome
-	e.lastOutcome = completedOutcome{}
+	outs := e.lastOutcomes
+	e.lastOutcomes = nil
 	e.mu.Unlock()
 
-	if out.kind != "" && (out.state == core.IntentDone || out.state == core.IntentFailed) {
+	for _, out := range outs {
+		if out.kind == "" || (out.state != core.IntentDone && out.state != core.IntentFailed) {
+			continue
+		}
 		now := len(view.Findings)
 		grew := now > e.lastFindingsN
 		e.lastFindingsN = now

@@ -37,6 +37,16 @@ func TestV2SurfaceProjection(t *testing.T) {
 	if err := gs.AddEdge(ctx, &core.ExplorationEdge{TaskID: task.ID, Src: "goal1", Dst: "intent1", Edge: core.EdgeSpawns}); err != nil {
 		t.Fatal(err)
 	}
+	// Worker traces: the first worker-scoped trace attributes the pass to
+	// that loop and its span gives the intent's timestamps.
+	for i, role := range []string{"worker-2", "module"} {
+		if err := gs.AddTrace(ctx, &core.Trace{
+			TaskID: task.ID, IntentID: "intent1", Role: role, Kind: "finish",
+			Step: i, Payload: []byte(`{}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	// Assets: the app host and an endpoint the finding lands on.
 	if _, _, err := gs.Observe(ctx, task.ID, "", "https://t.example"); err != nil {
@@ -107,6 +117,13 @@ func TestV2SurfaceProjection(t *testing.T) {
 	if intentNode == nil || intentNode.State != string(core.IntentDone) {
 		t.Fatalf("intent node = %+v, want state done", intentNode)
 	}
+	if intentNode.Owner != "worker-2" {
+		t.Errorf("intent owner = %q, want worker-2 (from stored trace role)", intentNode.Owner)
+	}
+	if intentNode.CreatedAt == "" || intentNode.StartedAt == "" || intentNode.FinishedAt == "" {
+		t.Errorf("intent timestamps missing: created=%q started=%q finished=%q",
+			intentNode.CreatedAt, intentNode.StartedAt, intentNode.FinishedAt)
+	}
 
 	// Vulnerability lane: every finding has a non-empty, labeled fix.
 	fixes := 0
@@ -161,6 +178,12 @@ func TestV2SurfaceProjection(t *testing.T) {
 	for _, n := range graph.Nodes {
 		if n.Kind == "proof" && n.Refs != nil && n.Refs.TrafficID == trec.ID {
 			proofs++
+			if n.Quote != quote {
+				t.Errorf("proof quote = %q, want the bound evidence quote %q", n.Quote, quote)
+			}
+			if n.VerifyStatus != string(evidence.VerifyVerified) {
+				t.Errorf("proof verify_status = %q, want verified", n.VerifyStatus)
+			}
 		}
 	}
 	if proofs != 1 {

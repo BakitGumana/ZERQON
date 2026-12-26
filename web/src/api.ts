@@ -1059,6 +1059,12 @@ export type SurfaceNode = {
   remediation?: string;
   remediation_source?: string; // tool | ai | catalog | generic
   module?: string;
+  owner?: string; // worker loop that claimed the intent (from traces)
+  created_at?: string;
+  started_at?: string;
+  finished_at?: string;
+  quote?: string; // proof nodes: bound evidence quote
+  verify_status?: string; // proof nodes: verified | unverified | failed
   refs?: SurfaceRefs;
 };
 

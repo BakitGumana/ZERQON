@@ -146,15 +146,20 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 	// <script src> as in-scope (how Vercel's status CDN produced two bogus
 	// source-map findings on a page we never actually reached).
 	settings.EnforceScope = true
-	if w.Session != nil {
-		settings.AuthCookie = w.Session.CookieA
-		settings.AuthBearer = w.Session.Bearer
-		settings.AuthHeaders = w.Session.Headers
+	// Session is read once into a local: the worker is shared by every
+	// campaign worker loop, so warming a browser session must never mutate
+	// w.Session under concurrent passes (the -race failure multi-worker
+	// campaigns surfaced).
+	session := w.Session
+	if session != nil {
+		settings.AuthCookie = session.CookieA
+		settings.AuthBearer = session.Bearer
+		settings.AuthHeaders = session.Headers
 	}
 	// Bot mitigation: a plain HTTP ladder is blind against a host that only
 	// serves its app to a real browser. One rendered load harvests the
 	// solved session, so the ladder (and the scrape below) see the app.
-	if w.Session.Empty() && w.Browser != nil {
+	if session.Empty() && w.Browser != nil {
 		hdr, berr := w.warmBrowserSession(ctx, target)
 		if berr != nil {
 			w.trace(ctx, work, "browser_session", "browser_fetch", map[string]any{
@@ -169,7 +174,7 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 		}
 		if hdr != "" {
 			settings.AuthCookie = hdr
-			w.Session = &tools.SessionCreds{CookieA: hdr}
+			session = &tools.SessionCreds{CookieA: hdr}
 		}
 	}
 
@@ -203,11 +208,12 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 	result, err := eng.Run(ctx, &settings)
 	if err != nil {
 		// The ladder failed (dead target, transport): complete the intent
-		// honestly so the campaign continues rather than dying.
+		// honestly so the campaign continues rather than dying. The scan
+		// row's terminal status belongs to the engine's OnTerminal hook:
+		// another worker loop may still be running work for this scan.
 		w.trace(ctx, work, "ladder_error", "", map[string]any{
 			"stage": "run", "error": err.Error(),
 		})
-		_ = w.Store.FinishScan(scanID, "failed")
 		return Action{Kind: ActionFinish, Summary: "module ladder failed: " + err.Error()}, nil
 	}
 	summary := fmt.Sprintf("requests=%d", result.Requests)
@@ -219,10 +225,11 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 	})
 	// Reconn chain: the deterministic scrapes that turn a login wall into
 	// evidence (app id → config oracle → entity walk → bounded dumps).
-	// Runs BEFORE FinishScan so the findings exist when the scan's
-	// finished_at is stamped (a report must not predate its own evidence).
+	// Runs before the engine's terminal scan close (OnTerminal) so the
+	// findings exist when the scan's finished_at is stamped (a report must
+	// not predate its own evidence).
 	if w.Scrape != nil {
-		rs := w.runReconn(ctx, target, scanID)
+		rs := w.runReconn(ctx, target, scanID, session)
 		w.trace(ctx, work, "reconn_done", "scrape", map[string]any{"result": rs})
 		if rs != "" {
 			summary += " · " + rs
@@ -244,7 +251,9 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 	if finds, ferr := w.Store.ListFindings(scanID); ferr == nil && len(finds) > 0 {
 		summary += fmt.Sprintf(" · %d finding(s): %s", len(finds), findingDigest(finds, 5))
 	}
-	_ = w.Store.FinishScan(scanID, "completed")
+	// Scan completion is the engine's terminal hook (OnTerminal): one recon
+	// intent finishing must not stamp the scan completed while another
+	// worker loop is still running its exploit pass.
 	return Action{Kind: ActionFinish, Summary: summary}, nil
 }
 
@@ -342,15 +351,15 @@ func (w *ModuleWorker) warmBrowserSession(ctx context.Context, target string) (s
 // are deliberately small: the campaign wants evidence and a sample, not a
 // full archive (the Scraper screen is the deep-dump path). Errors are
 // reported in the summary, never fatal to the campaign.
-func (w *ModuleWorker) runReconn(ctx context.Context, target, scanID string) string {
+func (w *ModuleWorker) runReconn(ctx context.Context, target, scanID string, session *tools.SessionCreds) string {
 	if w.Scrape == nil || w.Store == nil {
 		return ""
 	}
 	ss := &scraper.ScrapeSettings{Rate: 5, Timeout: 15}
-	if w.Session != nil {
-		ss.Cookie = w.Session.CookieA
-		ss.Bearer = w.Session.Bearer
-		ss.Headers = w.Session.Headers
+	if session != nil {
+		ss.Cookie = session.CookieA
+		ss.Bearer = session.Bearer
+		ss.Headers = session.Headers
 	}
 	// the scrape joins the campaign's workspace so it appears in the same
 	// console filter as the scan it belongs to.

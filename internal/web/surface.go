@@ -16,6 +16,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
@@ -69,12 +70,23 @@ type surfaceNode struct {
 	Detail string `json:"detail,omitempty"`
 	// Work lane state (intent queue state / goal status).
 	State string `json:"state,omitempty"`
+	// Worker attribution and timestamps (read from stored traces): the
+	// worker loop that claimed the intent and when its pass ran. Only
+	// recorded facts - absent when no worker trace exists yet.
+	Owner      string `json:"owner,omitempty"`
+	CreatedAt  string `json:"created_at,omitempty"`
+	StartedAt  string `json:"started_at,omitempty"`
+	FinishedAt string `json:"finished_at,omitempty"`
 	// Vulnerability lane fields.
 	Severity          string `json:"severity,omitempty"`
 	Verdict           string `json:"verdict,omitempty"`
 	Status            string `json:"status,omitempty"`
 	Remediation       string `json:"remediation,omitempty"`
 	RemediationSource string `json:"remediation_source,omitempty"`
+	// Proof-only: the evidence quote bound to the exchange and its verify
+	// status (verbatim from the stored evidence row; never synthesized).
+	Quote        string `json:"quote,omitempty"`
+	VerifyStatus string `json:"verify_status,omitempty"`
 	// Finding-only: the module/check that reported it.
 	Module string       `json:"module,omitempty"`
 	Refs   *surfaceRefs `json:"refs,omitempty"`
@@ -116,7 +128,14 @@ func (s *Server) v2Surface(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, buildSurface(ov, findings, evidenceRows(deps.Evidence, findings)))
+	// Worker attribution + pass timing come from the stored traces (the
+	// only durable record of which worker loop ran an intent). Fail-open:
+	// a trace read error leaves the chips/timestamps off, never a 500.
+	traces, terr := deps.Graph.Traces(r.Context(), id, 500)
+	if terr != nil {
+		traces = nil
+	}
+	writeJSON(w, http.StatusOK, buildSurface(ov, findings, evidenceRows(deps.Evidence, findings), traces))
 }
 
 // evidenceRows fetches the proof rows for every finding (read-only helper;
@@ -137,12 +156,41 @@ func evidenceRows(st evidence.Store, findings []evidence.Finding) map[string][]e
 	return out
 }
 
-func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[string][]evidence.Evidence) *surfaceGraph {
+func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[string][]evidence.Evidence, traces []core.Trace) *surfaceGraph {
 	g := &surfaceGraph{TaskID: ov.Task.ID, Nodes: []surfaceNode{}, Edges: []surfaceEdge{}}
 	if ov.Task != nil {
 		g.Task = &surfaceTask{
 			ID: ov.Task.ID, Target: ov.Task.Target, Goal: ov.Task.Goal,
 			Mode: ov.Task.Mode, Status: string(ov.Task.Status),
+		}
+	}
+
+	// Per-intent trace facts: the worker loop that claimed it (engine
+	// traces carry role worker-N) and the span of its recorded pass.
+	type intentActivity struct {
+		owner       string
+		first, last time.Time
+	}
+	activity := map[string]*intentActivity{}
+	for _, tr := range traces {
+		if tr.IntentID == "" {
+			continue
+		}
+		act := activity[tr.IntentID]
+		if act == nil {
+			act = &intentActivity{}
+			activity[tr.IntentID] = act
+		}
+		if act.owner == "" && strings.HasPrefix(tr.Role, "worker-") {
+			act.owner = tr.Role
+		}
+		if !tr.CreatedAt.IsZero() {
+			if act.first.IsZero() || tr.CreatedAt.Before(act.first) {
+				act.first = tr.CreatedAt
+			}
+			if act.last.IsZero() || tr.CreatedAt.After(act.last) {
+				act.last = tr.CreatedAt
+			}
 		}
 	}
 
@@ -160,11 +208,22 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 			})
 		case core.NodeIntent:
 			workIDs[n.ID] = true
-			g.Nodes = append(g.Nodes, surfaceNode{
+			node := surfaceNode{
 				ID: n.ID, Lane: laneWork, Kind: "intent",
 				Label: firstNonEmptySurface(n.Title, "Intent"), Detail: n.Body, State: n.Status,
-				Refs: &surfaceRefs{IntentID: n.ID},
-			})
+				CreatedAt: formatSurfaceTime(n.CreatedAt),
+				Refs:      &surfaceRefs{IntentID: n.ID},
+			}
+			if act := activity[n.ID]; act != nil {
+				node.Owner = act.owner
+				node.StartedAt = formatSurfaceTime(act.first)
+				// A pass is finished only once the queue state is terminal.
+				switch n.Status {
+				case string(core.IntentDone), string(core.IntentFailed), string(core.IntentDead):
+					node.FinishedAt = formatSurfaceTime(act.last)
+				}
+			}
+			g.Nodes = append(g.Nodes, node)
 		}
 	}
 	// Stored exploration edges (spawns/derived_from): provenance only, and
@@ -284,7 +343,8 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 			g.Nodes = append(g.Nodes, surfaceNode{
 				ID: proofID, Lane: laneVulnerabilities, Kind: "proof",
 				Label: "proof " + clipID(ev.TrafficID),
-				Refs:  &surfaceRefs{FindingID: f.ID, TrafficID: ev.TrafficID, EvidenceID: ev.ID},
+				Quote: ev.Quote, VerifyStatus: string(ev.VerifyStatus),
+				Refs: &surfaceRefs{FindingID: f.ID, TrafficID: ev.TrafficID, EvidenceID: ev.ID},
 			})
 			g.Edges = append(g.Edges, surfaceEdge{
 				From: node.ID, To: proofID, Kind: edgeEvidencedBy,
@@ -352,6 +412,15 @@ func firstNonEmptySurface(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// formatSurfaceTime renders a stored timestamp for the Surface JSON; zero
+// times stay absent rather than rendering a false epoch.
+func formatSurfaceTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // clipID shortens an id for a node label.
