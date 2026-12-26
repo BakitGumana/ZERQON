@@ -139,7 +139,7 @@ func TestV2RunSteeringEndpoints(t *testing.T) {
 	defer api.Close()
 	putLLMConfigV2(t, api.URL, model.URL)
 
-	body, _ := json.Marshal(map[string]any{"planner": "llm", "notify_webhook": webhook.URL, "notify_kind": "generic"})
+	body, _ := json.Marshal(map[string]any{"notify_webhook": webhook.URL, "notify_kind": "generic"})
 	resp, err := http.Post(api.URL+"/api/v2/tasks/task-steer/run", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)

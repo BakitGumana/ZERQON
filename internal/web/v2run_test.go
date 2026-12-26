@@ -129,8 +129,8 @@ func TestV2RunLifecycle(t *testing.T) {
 	defer api.Close()
 	putLLMConfigV2(t, api.URL, model.URL)
 
-	// Start.
-	body, _ := json.Marshal(map[string]any{"planner": "llm"})
+	// Start (planner is not a choice: console campaigns are AI-planned).
+	body, _ := json.Marshal(map[string]any{})
 	resp, err := http.Post(api.URL+"/api/v2/tasks/task-v2run/run", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ func TestV2RunResolvesTargetFromGraphTask(t *testing.T) {
 	}))
 	defer target.Close()
 
-	model := fakeOllamaV2(t, nil, nil) // heuristic planner: no model turns needed
+	model := fakeOllamaV2(t, nil, nil) // AI planner: noop replies fall back to the ladder
 	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
 	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "v2graphrun.db"))
 	if err != nil {
@@ -225,8 +225,8 @@ func TestV2RunResolvesTargetFromGraphTask(t *testing.T) {
 	}
 	id, _ := out["id"].(string)
 
-	// Empty body except planner/budget: the endpoint must find the target.
-	body, _ := json.Marshal(map[string]any{"planner": "heuristic", "budget": 1000})
+	// Empty body except the budget: the endpoint must find the target.
+	body, _ := json.Marshal(map[string]any{"budget": 1000})
 	resp, err := http.Post(api.URL+"/api/v2/tasks/"+id+"/run", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -315,7 +315,7 @@ func TestV2RunLoopPauseResumeAndSkip(t *testing.T) {
 	id, _ := out["id"].(string)
 
 	resp, err := http.Post(api.URL+"/api/v2/tasks/"+id+"/run", "application/json",
-		strings.NewReader(`{"planner":"llm"}`))
+		strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +474,7 @@ func TestV2RunTurboSwitch(t *testing.T) {
 	id, _ := out["id"].(string)
 
 	resp, err := http.Post(api.URL+"/api/v2/tasks/"+id+"/run", "application/json",
-		strings.NewReader(`{"planner":"llm","turbo":true}`))
+		strings.NewReader(`{"turbo":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}

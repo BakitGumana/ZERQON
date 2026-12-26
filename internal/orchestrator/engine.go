@@ -1123,10 +1123,12 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 					malformed++
 					continue
 				}
-				if !e.gate.allow(view.Task.ID, cand.Objective) {
-					// A duplicate objective is NOT a malfunction: the intent
-					// exists (pending, claimed, or finished) and the planner
-					// should wait for progress, not be re-asked in a spin.
+				if !e.gate.allow(view.Task.ID, cand.Objective, cand.Approach) {
+					// A duplicate objective+approach is NOT a malfunction:
+					// the intent exists (pending, claimed, or finished) and
+					// the planner should wait for progress, not be re-asked
+					// in a spin. A re-planned approach passes on purpose -
+					// the dead-end replan depends on it.
 					continue
 				}
 				if err := e.addIntent(ctx, view, cand); err != nil {
@@ -1287,7 +1289,8 @@ func (e *Engine) addIntent(ctx context.Context, view *PlanView, in *core.Intent)
 	}
 	if err := e.deps.Graph.AddNode(ctx, &core.ExplorationNode{
 		ID: in.ID, TaskID: in.TaskID, Kind: core.NodeIntent,
-		Title: in.Objective, Status: string(core.IntentPending), CreatedBy: "planner",
+		Title: in.Objective, Body: in.Approach,
+		Status: string(core.IntentPending), CreatedBy: "planner",
 	}); err != nil {
 		return err
 	}
@@ -1899,9 +1902,11 @@ func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
 	})
 }
 
-// discoveryGate prevents the planner from repeating an objective. It is the
-// Phase 1 anti-pollution layer; richer hypothesis-based gating arrives with
-// the discovery agent.
+// discoveryGate prevents the planner from repeating itself. The key is
+// objective+approach: the same objective with a NEW approach is a
+// re-planned attempt, not a repeat - a dead end must be re-attackable with
+// a different plan. The Phase 1 anti-pollution layer; richer
+// hypothesis-based gating arrives with the discovery agent.
 type discoveryGate struct {
 	mu   sync.Mutex
 	seen map[string]bool
@@ -1909,8 +1914,9 @@ type discoveryGate struct {
 
 func newDiscoveryGate() *discoveryGate { return &discoveryGate{seen: map[string]bool{}} }
 
-func (g *discoveryGate) allow(taskID, objective string) bool {
-	key := taskID + "|" + strings.ToLower(strings.Join(strings.Fields(objective), " "))
+func (g *discoveryGate) allow(taskID, objective, approach string) bool {
+	key := taskID + "|" + strings.ToLower(strings.Join(strings.Fields(objective), " ")) +
+		"|" + strings.ToLower(strings.Join(strings.Fields(approach), " "))
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.seen[key] {

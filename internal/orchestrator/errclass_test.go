@@ -312,7 +312,10 @@ func TestPlannerCaseFileJournalAndAttempts(t *testing.T) {
 	for _, want := range []string{
 		"JOURNAL (finished intents, newest first):",
 		"[exploit] gain admin access -> failed: [environment] docker down",
-		"WARNING - these recently FAILED",
+		// The dead-end warning: failed APPROACHES, named so the planner
+		// re-plans instead of repeating them.
+		"WARNING - DEAD ENDS",
+		"gain admin access",
 		"GOAL ATTEMPTS: 3 unproductive goal-directed pass(es) in a row",
 		"stops at 5",
 	} {

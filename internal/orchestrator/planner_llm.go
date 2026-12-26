@@ -33,8 +33,11 @@ type LLMPlanner struct {
 	fallback HeuristicPlanner
 }
 
-// MaxPlannerIntents bounds one Decide's additions.
-const MaxPlannerIntents = 3
+// MaxPlannerIntents bounds one Decide's additions. It matches the fixed
+// worker team (CampaignWorkers): the planner's one call per wake should be
+// able to hand every worker loop its own intent, or the extra loops sit
+// idle waiting for the next planner wake.
+const MaxPlannerIntents = CampaignWorkers
 
 // plannerDecision is the validated model reply.
 //
@@ -43,10 +46,16 @@ const MaxPlannerIntents = 3
 // The model references goals by 1-based index or by exact title, never by
 // UUID (models cannot copy ids reliably).
 type plannerIntent struct {
-	Kind      string     `json:"kind"`
-	Objective string     `json:"objective"`
-	Goal      flexString `json:"goal"`     // goal index or title; empty = unassigned
-	Priority  int        `json:"priority"` // 0-10, higher runs first; 0 = planner default
+	Kind      string `json:"kind"`
+	Objective string `json:"objective"`
+	// Approach is the planner's plan for HOW the worker should pursue the
+	// objective: which technique, parameter or path to try. It reaches the
+	// worker's briefing verbatim. Re-queueing an objective whose approach
+	// failed REQUIRES a new approach here - the same objective with an
+	// unchanged approach is a duplicate and is dropped.
+	Approach string     `json:"approach"`
+	Goal     flexString `json:"goal"`     // goal index or title; empty = unassigned
+	Priority int        `json:"priority"` // 0-10, higher runs first; 0 = planner default
 }
 
 type plannerGoal struct {
@@ -103,17 +112,20 @@ Rules:
   states the evidence that would prove it. after lists the goals this one
   waits for, by index or exact title; a goal whose dependencies are not
   proved cannot start, so order multi-step chains this way.
-- action "add_intents": queue up to 3 next steps in ONE reply. kind is
+- action "add_intents": queue up to 5 next steps in ONE reply (the team is
+  5 parallel workers - a full batch keeps them all working at once). kind is
   "recon" (deterministic mapping: DNS/subdomains/crawl/tech/secrets AND the
   reconn chain that finds app ids, exposed APIs and dumps sample data -
   cheap, no model needed) or "exploit" (an agent pass that probes and proves
   impact) or "audit" (an agent pass sweeping for completeness). Give each a
   specific, self-contained objective: the worker will not see this
-  conversation. goal names the todolist item the intent works on (index or
-  exact title). priority (0-10, optional) orders the queue: higher runs
-  first - use it when one step clearly matters more. Intents whose goal's
-  dependencies are unfinished wait in the queue; that is correct, queue the
-  chain.
+  conversation. approach is the concrete plan for HOW the worker should
+  pursue the objective (which parameter, endpoint or technique to try) -
+  the worker's briefing carries it verbatim, so make it actionable. goal
+  names the todolist item the intent works on (index or exact title).
+  priority (0-10, optional) orders the queue: higher runs first - use it
+  when one step clearly matters more. Intents whose goal's dependencies are
+  unfinished wait in the queue; that is correct, queue the chain.
 - action "prove_goal": mark one todolist goal proved. Use it as soon as the
   goal's intents finished and the recorded facts or the FINDINGS section
   satisfy the goal's body - the findings ARE the evidence, read them.
@@ -124,10 +136,13 @@ Rules:
   re-verify what finished intents already reported. Every turn you keep a
   proven goal open spends the operator's budget for nothing.
 - action "noop": wait for in-flight work.
-- Never repeat an intent that already exists (same kind + same objective).
+- Never repeat an intent that already exists (same kind + objective +
+  approach).
 - Read the JOURNAL before re-planning: a finished intent's summary tells you
-  what it learned and what failed. Queue similar work ONLY with a changed
-  approach, and say the change in the objective.
+  what it learned and what failed. A FAILED approach is a dead end: when a
+  goal still matters, re-queue the same objective with a NEW approach (the
+  approach field is what makes it a new attempt) - never re-run the dead
+  approach. The WARNING section lists every dead end.
 - If the task goal is out of reach - the same approach keeps failing with no
   new findings, or the GOAL ATTEMPTS line shows the campaign nearing its
   stop - finish honestly with reason "unreachable". Stopping without the
@@ -217,7 +232,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		// planner turn re-sends the whole case file - the Ollama shape).
 		existing := map[string]bool{}
 		for _, in := range view.Intents {
-			existing[plannerKey(kindOf(in), objectiveText(in))] = true
+			existing[plannerKey(kindOf(in), objectiveText(in), in.Approach)] = true
 		}
 		batch := make([]*core.Intent, 0, MaxPlannerIntents)
 		seen := map[string]bool{}
@@ -230,7 +245,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			if objective == "" {
 				continue
 			}
-			key := plannerKey(kind, objective)
+			approach := strings.TrimSpace(pi.Approach)
+			key := plannerKey(kind, objective, approach)
 			if existing[key] || seen[key] {
 				continue
 			}
@@ -247,6 +263,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			seen[key] = true
 			batch = append(batch, &core.Intent{
 				Objective: IntentObjective(kind, objective),
+				Approach:  approach,
 				GoalID:    goalID,
 				MaxTurns:  1,
 				Priority:  clampPriority(pi.Priority),
@@ -411,8 +428,12 @@ func truncateStr(s string, n int) string {
 	return s[:n-1] + "…"
 }
 
-func plannerKey(kind, objective string) string {
-	return kind + "|" + strings.Join(strings.Fields(strings.ToLower(objective)), " ")
+// plannerKey is the planner-side dedupe: kind + objective + approach. The
+// approach in the key is what lets a dead-end objective come back as a new
+// attempt - the planner re-plans HOW, the objective (WHAT) stays.
+func plannerKey(kind, objective, approach string) string {
+	return kind + "|" + strings.Join(strings.Fields(strings.ToLower(objective)), " ") +
+		"|" + strings.Join(strings.Fields(strings.ToLower(approach)), " ")
 }
 
 // plannerCaseFile renders the read model for the model.
@@ -472,6 +493,9 @@ func plannerCaseFile(view *PlanView) string {
 			state += ", blocked on its goal dependencies"
 		}
 		fmt.Fprintf(&b, "  [%s] %s%s (%s)\n", kindOf(in), detail, goal, state)
+		if in.Approach != "" {
+			fmt.Fprintf(&b, "      approach: %s\n", truncateStr(in.Approach, 140))
+		}
 	}
 	// Recorded findings: the only evidence that says what was actually
 	// found. Without this section the model could not see a satisfied
@@ -525,7 +549,8 @@ func plannerCaseFile(view *PlanView) string {
 	// stateless wake-by-wake planner otherwise lacks.
 	if len(view.Recent) > 0 {
 		b.WriteString("JOURNAL (finished intents, newest first):\n")
-		var failed []string
+		type deadEnd struct{ objective, approach string }
+		var failed []deadEnd
 		for _, in := range view.Recent {
 			detail := in.ResultSummary
 			if detail == "" {
@@ -533,23 +558,32 @@ func plannerCaseFile(view *PlanView) string {
 			}
 			fmt.Fprintf(&b, "  [%s] %s -> %s: %s\n", kindOf(in),
 				truncateStr(objectiveText(in), 90), in.State, truncateStr(detail, 140))
+			if in.Approach != "" {
+				fmt.Fprintf(&b, "      approach: %s\n", truncateStr(in.Approach, 140))
+			}
 			if in.State == core.IntentFailed {
-				failed = append(failed, objectiveText(in))
+				failed = append(failed, deadEnd{objectiveText(in), in.Approach})
 			}
 		}
-		// The failed-objective warning: a proposed objective resembling one
-		// of these needs a DIFFERENT approach, not the same one again.
+		// The dead-end warning: each failed APPROACH is a road that led
+		// nowhere. A goal that still matters gets its objective re-queued
+		// with a NEW approach - the approach field is the difference
+		// between a retry and a repeat.
 		if len(failed) > 0 {
-			b.WriteString("WARNING - these recently FAILED; only queue similar work if you changed the approach and say so in the objective:\n")
+			b.WriteString("WARNING - DEAD ENDS. These approaches failed; never re-run one. If the objective still matters, re-queue it with a NEW approach:\n")
 			for _, f := range failed {
-				b.WriteString("  - " + truncateStr(f, 90) + "\n")
+				if f.approach != "" {
+					fmt.Fprintf(&b, "  - %s (dead approach: %s)\n", truncateStr(f.objective, 90), truncateStr(f.approach, 90))
+				} else {
+					b.WriteString("  - " + truncateStr(f.objective, 90) + "\n")
+				}
 			}
 		}
 	}
 	b.WriteString("\nReply with exactly one JSON object: " +
 		`{"action":"add_goals|prove_goal|add_intents|finish|noop",` +
 		`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
-		`"intents":[{"kind":"recon|exploit|audit","objective":"...","goal":"...","priority":0}],` +
+		`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0}],` +
 		`"reason":"..."}`)
 	return b.String()
 }

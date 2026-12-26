@@ -171,7 +171,7 @@ func TestLiveV2BrowserToolWithLiveViewDoesNotRace(t *testing.T) {
 		}()
 	}
 
-	body, _ := json.Marshal(map[string]any{"planner": "llm", "turbo": true})
+	body, _ := json.Marshal(map[string]any{"turbo": true})
 	resp, err := http.Post(api.URL+"/api/v2/tasks/task-live-browser/run", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)

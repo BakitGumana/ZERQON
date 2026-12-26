@@ -744,7 +744,12 @@ export function SurfaceScreen() {
               )}
             </div>
             <div className="drawer-body">
-              {selectedNode.detail && <p className="small" style={{ whiteSpace: "pre-wrap" }}>{selectedNode.detail}</p>}
+              {selectedNode.detail && (
+                <p className="small" style={{ whiteSpace: "pre-wrap" }}>
+                  {selectedNode.kind === "intent" && <b>Planner approach: </b>}
+                  {selectedNode.detail}
+                </p>
+              )}
 
               {selectedNode.kind === "finding" && (
                 <>

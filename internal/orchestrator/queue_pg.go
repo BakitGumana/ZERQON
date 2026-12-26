@@ -24,7 +24,7 @@ type PostgresQueue struct {
 // schema must already exist (storage.OpenPostgres applies migrations).
 func NewPostgresQueue(db *sql.DB) *PostgresQueue { return &PostgresQueue{db: db} }
 
-const intentCols = `id, task_id, goal_id, objective, array_to_string(asset_ids, ',') AS asset_ids,
+const intentCols = `id, task_id, goal_id, objective, approach, array_to_string(asset_ids, ',') AS asset_ids,
 	array_to_string(requires, ',') AS requires,
 	priority, state, lease_owner, lease_until, max_turns, budget_tokens,
 	tokens_used, turns_used, result_summary, created_at, started_at, finished_at`
@@ -35,7 +35,7 @@ func scanIntent(row *sql.Row) (*core.Intent, error) {
 	var lease sql.NullTime
 	var started, finished sql.NullTime
 	var assetIDs, requires string
-	err := row.Scan(&in.ID, &in.TaskID, &goal, &in.Objective, &assetIDs, &requires,
+	err := row.Scan(&in.ID, &in.TaskID, &goal, &in.Objective, &in.Approach, &assetIDs, &requires,
 		&in.Priority, &in.State, &leaseOwner, &lease, &in.MaxTurns, &in.BudgetTokens,
 		&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished)
 	if err != nil {
@@ -59,7 +59,7 @@ func scanIntents(rows *sql.Rows, withBlocked bool) ([]core.Intent, error) {
 		var lease, started, finished sql.NullTime
 		var assetIDs, requires string
 		var blocked bool
-		dest := []any{&in.ID, &in.TaskID, &goal, &in.Objective, &assetIDs, &requires,
+		dest := []any{&in.ID, &in.TaskID, &goal, &in.Objective, &in.Approach, &assetIDs, &requires,
 			&in.Priority, &in.State, &leaseOwner, &lease, &in.MaxTurns, &in.BudgetTokens,
 			&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished}
 		if withBlocked {
@@ -135,15 +135,15 @@ func (q *PostgresQueue) Add(ctx context.Context, intent *core.Intent) error {
 	assetIDs := strings.Join(intent.AssetIDs, ",")
 	requires := strings.Join(intent.Requires, ",")
 	qry := `
-INSERT INTO engine.intents (id, task_id, goal_id, objective, asset_ids, requires, priority, state,
+INSERT INTO engine.intents (id, task_id, goal_id, objective, approach, asset_ids, requires, priority, state,
 	max_turns, budget_tokens, tokens_used, turns_used, created_at)
-VALUES ($1,$2,$3,$4,
-	CASE WHEN $5 = '' THEN '{}'::uuid[] ELSE string_to_array($5, ',')::uuid[] END,
+VALUES ($1,$2,$3,$4,$5,
 	CASE WHEN $6 = '' THEN '{}'::uuid[] ELSE string_to_array($6, ',')::uuid[] END,
-	$7,$8,$9,$10,$11,$12,$13)
+	CASE WHEN $7 = '' THEN '{}'::uuid[] ELSE string_to_array($7, ',')::uuid[] END,
+	$8,$9,$10,$11,$12,$13,$14)
 ON CONFLICT (id) DO NOTHING`
 	_, err := q.db.ExecContext(ctx, qry, intent.ID, intent.TaskID, textOrNull(intent.GoalID),
-		intent.Objective, assetIDs, requires, intent.Priority, string(intent.State),
+		intent.Objective, intent.Approach, assetIDs, requires, intent.Priority, string(intent.State),
 		intent.MaxTurns, intent.BudgetTokens, intent.TokensUsed, intent.TurnsUsed,
 		intent.CreatedAt)
 	if err != nil {
