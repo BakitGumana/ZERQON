@@ -4,7 +4,7 @@
 
 import type {
   AgentRegistry, ChatMessage, ChatSession, GraphCoverage, GraphExploration,
-  LLMProfile, LLMUsageRow, LogEntry, TrafficRecord, V2TaskLite,
+  LLMProfile, LLMUsageRow, LogEntry, SurfaceGraph, TrafficRecord, V2TaskLite,
 } from "./api";
 
 export function mockMode(): boolean {
@@ -51,6 +51,37 @@ const exploration: GraphExploration = {
   ],
   edges: [{ task_id: tasks[0].id, src: "n-intent", dst: "n-fact", edge: "yields" }],
   anchors: { "n-fact": ["a-1"] },
+};
+
+// Surface fixture: every lane the projection can emit (goals -> intents ->
+// findings -> assets + bound proof, plus an unproven finding) so the mock
+// preview and screenshot pass exercise the React Flow canvas end to end.
+const surface: SurfaceGraph = {
+  task_id: tasks[0].id,
+  task: { id: tasks[0].id, target: tasks[0].target, goal: tasks[0].goal, mode: tasks[0].mode, status: "running" },
+  counts: { findings: 3, verified: 1 },
+  nodes: [
+    { id: "goal-1", lane: "work", kind: "goal", label: "Prove impact on the login flow", detail: "Goal recorded by the planner", state: "open", created_at: ago(230) },
+    { id: "intent-1", lane: "work", kind: "intent", label: "Probe the login form", detail: "enumerate /login, /protected", state: "done", owner: "worker-1", created_at: ago(220), started_at: ago(219), finished_at: ago(200) },
+    { id: "intent-2", lane: "work", kind: "intent", label: "Test session cookie flags", detail: "replay issued cookies", state: "claimed", owner: "worker-2", created_at: ago(40), started_at: ago(2) },
+    { id: "find-1", lane: "vulnerabilities", kind: "finding", label: "Reflected parameter in ?next=", detail: "The next parameter is reflected unescaped into the login form.", severity: "high", verdict: "vulnerable", status: "open", module: "xss.reflected", remediation_source: "tool", remediation: "Encode the next parameter on output and validate it against an allowlist of internal paths.", refs: { finding_id: "find-1", intent_id: "intent-1", url: "https://your-target.example/login?next=" } },
+    { id: "find-2", lane: "vulnerabilities", kind: "finding", label: "Rate-limit bypass via X-Forwarded-For", detail: "Rotating X-Forwarded-For resets the login throttle bucket.", severity: "medium", verdict: "suspected", status: "open", module: "ratelimit.bypass", remediation_source: "ai", remediation: "Key the throttle on the authenticated account and the edge client IP, never on a client-supplied header.", refs: { finding_id: "find-2", intent_id: "intent-1" } },
+    { id: "find-3", lane: "vulnerabilities", kind: "finding", label: "Session cookie lacks HttpOnly", detail: "The session cookie is readable from script.", severity: "low", verdict: "vulnerable", status: "open", module: "cookie.flags", remediation_source: "catalog", remediation: "Set HttpOnly and SameSite=Lax on the session cookie.", refs: { finding_id: "find-3", intent_id: "intent-1" } },
+    { id: "asset-1", lane: "assets", kind: "endpoint", label: "https://your-target.example/login", refs: { asset_id: "asset-1", url: "https://your-target.example/login" } },
+    { id: "asset-2", lane: "assets", kind: "endpoint", label: "https://your-target.example/protected", refs: { asset_id: "asset-2", url: "https://your-target.example/protected" } },
+    { id: "proof-1", lane: "vulnerabilities", kind: "proof", label: "proof 64b1c0de", quote: "GET /login?next=%3Cscript%3Ealert(1)%3C%2Fscript%3E HTTP/1.1 -> 200, body reflects <script>alert(1)</script>", verify_status: "verified", refs: { finding_id: "find-1", traffic_id: "64b1c0de-example", evidence_id: "ev-1" } },
+  ],
+  edges: [
+    { from: "goal-1", to: "intent-1", kind: "spawns" },
+    { from: "goal-1", to: "intent-2", kind: "spawns" },
+    { from: "intent-1", to: "find-1", kind: "yields" },
+    { from: "intent-1", to: "find-2", kind: "yields" },
+    { from: "intent-1", to: "find-3", kind: "yields" },
+    { from: "find-1", to: "asset-1", kind: "found_on" },
+    { from: "find-2", to: "asset-1", kind: "found_on" },
+    { from: "find-3", to: "asset-2", kind: "found_on" },
+    { from: "find-1", to: "proof-1", kind: "evidenced_by" },
+  ],
 };
 
 const coverage: GraphCoverage = {
@@ -107,6 +138,7 @@ export function mockFor<T>(url: string): T | undefined {
   if (find(/\/api\/v2\/chat\/sessions$/)) return sessions as unknown as T;
   if (find(/\/api\/v2\/tasks\/[^/]+\/graph\/exploration$/)) return exploration as unknown as T;
   if (find(/\/api\/v2\/tasks\/[^/]+\/graph\/coverage$/)) return coverage as unknown as T;
+  if (find(/\/api\/v2\/tasks\/[^/]+\/surface$/)) return surface as unknown as T;
   if (find(/\/api\/v2\/tasks\/[^/]+\/traces/)) return { traces: [] } as unknown as T;
   if (find(/\/api\/v2\/tasks/)) return { tasks } as unknown as T;
   if (find(/\/api\/v2\/llm\/profiles$/)) return llm as unknown as T;
