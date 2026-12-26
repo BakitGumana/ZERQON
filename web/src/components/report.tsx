@@ -63,7 +63,14 @@ export function NarrativeCard({ scanId, showDownloads = false }: { scanId: strin
     setBusy(true);
     setErr("");
     try {
-      const r = await fetch(authedURL(`/api/scans/${scanId}/report/narrative`), { method: "POST" });
+      // The server's CSRF guard 415s any POST without an application/json
+      // content type - even a bodyless one (same rule the shared req()
+      // helper enforces; this card just bypassed it).
+      const r = await fetch(authedURL(`/api/scans/${scanId}/report/narrative`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
       if (!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
       setNarrative(await r.json());
     } catch (e) {

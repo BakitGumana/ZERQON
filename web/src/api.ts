@@ -1044,12 +1044,13 @@ export type SurfaceRefs = {
   url?: string;
   traffic_id?: string;
   evidence_id?: string;
+  scan_id?: string;
 };
 
 export type SurfaceNode = {
   id: string;
-  lane: "assets" | "work" | "vulnerabilities";
-  kind: string; // goal | intent | asset kind | finding | proof
+  lane: "assets" | "work" | "vulnerabilities" | "plan" | "report";
+  kind: string; // decision | goal | intent | asset kind | finding | proof | report
   label: string;
   detail?: string;
   state?: string; // intent queue state / goal status
@@ -1065,6 +1066,11 @@ export type SurfaceNode = {
   finished_at?: string;
   quote?: string; // proof nodes: bound evidence quote
   verify_status?: string; // proof nodes: verified | unverified | failed
+  action?: string; // decision nodes: the planner's action (verbatim)
+  objectives?: string[]; // decision nodes: the objectives the planner queued
+  reason?: string; // decision nodes: the planner's stated reason
+  hint?: string; // decision nodes: the planner's recorded hint
+  created_by?: string; // goal nodes: "engine" marks the campaign start root
   refs?: SurfaceRefs;
 };
 

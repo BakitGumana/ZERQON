@@ -1,8 +1,9 @@
 package web
 
-// Campaign team size: the run body's `workers` field is the operator's
-// requested worker-loop count (1..4, default 2) and the server clamps it
-// before it reaches the engine. The job snapshot reports the clamped value.
+// The campaign team size is fixed at orchestrator.CampaignWorkers (five
+// leased worker loops). The old `workers` run-body field is ignored: a
+// body that still sends it gets the same fixed team, and the job snapshot
+// reports the size the campaign actually runs with.
 
 import (
 	"bytes"
@@ -14,29 +15,11 @@ import (
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
-func TestClampCampaignWorkers(t *testing.T) {
-	cases := []struct {
-		in, want int
-	}{
-		{0, 2},  // omitted = default 2
-		{-5, 1}, // below floor clamps up
-		{1, 1},
-		{3, 3},
-		{4, 4},
-		{5, 4}, // above ceiling clamps down
-		{99, 4},
-	}
-	for _, tc := range cases {
-		if got := clampCampaignWorkers(tc.in); got != tc.want {
-			t.Errorf("clampCampaignWorkers(%d) = %d, want %d", tc.in, got, tc.want)
-		}
-	}
-}
-
-func TestV2RunWorkersClampedInStartBody(t *testing.T) {
+func TestV2RunWorkersFixedAtFive(t *testing.T) {
 	t.Setenv("ZERQON_WORKER_NET", "open")
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><head><title>workers</title></head><body>ok</body></html>`))
@@ -58,62 +41,53 @@ func TestV2RunWorkersClampedInStartBody(t *testing.T) {
 	defer api.Close()
 	putLLMConfigV2(t, api.URL, model.URL)
 
-	cases := []struct {
-		name string
-		body map[string]any
-		want int
-	}{
-		{"above ceiling clamps to 4", map[string]any{"planner": "heuristic", "workers": 99}, 4},
-		{"omitted defaults to 2", map[string]any{"planner": "heuristic"}, 2},
-		{"below floor clamps to 1", map[string]any{"planner": "heuristic", "workers": -3}, 1},
+	// A body still carrying the retired field must not change the team: the
+	// field is ignored, not honored.
+	body, _ := json.Marshal(map[string]any{"planner": "heuristic", "workers": 99})
+	resp, err := http.Post(api.URL+"/api/v2/tasks/task-workers/run", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		body, _ := json.Marshal(tc.body)
-		resp, err := http.Post(api.URL+"/api/v2/tasks/task-workers/run", "application/json", bytes.NewReader(body))
-		if err != nil {
-			t.Fatalf("%s: start: %v", tc.name, err)
+	var job struct {
+		TaskID  string `json:"task_id"`
+		State   string `json:"state"`
+		Workers int    `json:"workers"`
+	}
+	err = json.NewDecoder(resp.Body).Decode(&job)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("start status = %d", resp.StatusCode)
+	}
+	if job.Workers != orchestrator.CampaignWorkers {
+		t.Fatalf("job.workers = %d, want the fixed CampaignWorkers = %d", job.Workers, orchestrator.CampaignWorkers)
+	}
+
+	// Stop and wait for the job to leave queued/running before finishing.
+	stop, err := http.Post(api.URL+"/api/v2/tasks/task-workers/run/stop", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop.Body.Close()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		r, rerr := http.Get(api.URL + "/api/v2/tasks/task-workers/run")
+		if rerr != nil {
+			t.Fatal(rerr)
 		}
-		var job struct {
-			TaskID  string `json:"task_id"`
-			State   string `json:"state"`
-			Workers int    `json:"workers"`
+		var cur struct {
+			State string `json:"state"`
 		}
-		err = json.NewDecoder(resp.Body).Decode(&job)
-		resp.Body.Close()
-		if err != nil {
-			t.Fatalf("%s: decode: %v", tc.name, err)
+		_ = json.NewDecoder(r.Body).Decode(&cur)
+		r.Body.Close()
+		if cur.State != "queued" && cur.State != "running" {
+			break
 		}
-		if resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("%s: start status = %d", tc.name, resp.StatusCode)
+		if time.Now().After(deadline) {
+			t.Fatalf("run did not stop (state=%s)", cur.State)
 		}
-		if job.Workers != tc.want {
-			t.Fatalf("%s: job.workers = %d, want %d", tc.name, job.Workers, tc.want)
-		}
-		// Stop and wait for the job to leave queued/running before the next
-		// start (duplicate start fires 409 while active).
-		stop, err := http.Post(api.URL+"/api/v2/tasks/task-workers/run/stop", "application/json", nil)
-		if err != nil {
-			t.Fatalf("%s: stop: %v", tc.name, err)
-		}
-		stop.Body.Close()
-		deadline := time.Now().Add(30 * time.Second)
-		for {
-			r, rerr := http.Get(api.URL + "/api/v2/tasks/task-workers/run")
-			if rerr != nil {
-				t.Fatalf("%s: poll: %v", tc.name, rerr)
-			}
-			var cur struct {
-				State string `json:"state"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&cur)
-			r.Body.Close()
-			if cur.State != "queued" && cur.State != "running" {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: run did not stop (state=%s)", tc.name, cur.State)
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

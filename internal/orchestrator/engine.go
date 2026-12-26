@@ -458,11 +458,6 @@ func normalizeConfig(cfg Config) Config {
 	if cfg.Workers <= 0 {
 		cfg.Workers = 1
 	}
-	// The operator's team size is bounded here for every constructor (CLI,
-	// bench, console): no config can spawn unbounded worker loops.
-	if cfg.Workers > MaxCampaignWorkers {
-		cfg.Workers = MaxCampaignWorkers
-	}
 	if cfg.IntentTurns <= 0 {
 		cfg.IntentTurns = 20
 	}

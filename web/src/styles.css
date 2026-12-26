@@ -2862,9 +2862,24 @@ select:disabled {
 .surface-card:hover { border-color: var(--glass-border-strong); }
 .surface-card.selected { border-color: var(--edge-found-on); box-shadow: var(--card-ring), var(--card-shadow); }
 .surface-card.dim { opacity: 0.3; }
+/* new nodes pop in: React keys keep existing node DOM mounted across
+   polls, so this animation only plays for nodes that genuinely appeared */
+@keyframes surface-node-in {
+  from { opacity: 0; transform: translateY(5px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.surface-card { animation: surface-node-in 260ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .surface-card { animation: none; }
+  .surface-live-dot::before { animation: none; }
+}
 /* compact chips inside cards: the card is fixed-height, so every pixel of
    chip padding is a pixel of label/remediation lost to ellipsis */
 .surface-card .chip { padding: 1px 6px; font-size: 10px; line-height: 1.5; flex: none; }
+/* planner-decision chip: the plan lane's accent (theme-aware text color) */
+.surface-card .chip.decision {
+  color: var(--g-hint); border-color: rgba(195, 155, 224, 0.4); background: rgba(195, 155, 224, 0.1);
+}
 .surface-live-dot { position: relative; display: inline-flex; width: 8px; height: 8px; flex: none; }
 .surface-live-dot::before {
   content: ""; position: absolute; inset: 0; border-radius: 99px;
@@ -2886,6 +2901,3 @@ select:disabled {
 .surface-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .surface-legend-dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
 .surface-legend-line { width: 14px; height: 2px; border-radius: 1px; display: inline-block; }
-@media (prefers-reduced-motion: reduce) {
-  .surface-live-dot::before { animation: none; }
-}

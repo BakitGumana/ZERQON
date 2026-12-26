@@ -61,6 +61,12 @@ const surface: SurfaceGraph = {
   task: { id: tasks[0].id, target: tasks[0].target, goal: tasks[0].goal, mode: tasks[0].mode, status: "running" },
   counts: { findings: 3, verified: 1 },
   nodes: [
+    // The whiteboard's opening lane: the planner's decisions, in order.
+    { id: "plan-1", lane: "plan", kind: "decision", label: "add_goal", action: "add_goal", reason: "the login flow is the operator's goal", created_at: ago(232) },
+    { id: "plan-2", lane: "plan", kind: "decision", label: "add_intents", action: "add_intents", objectives: ["Probe the login form", "Test session cookie flags"], reason: "split the goal into parallel probes", created_at: ago(228) },
+    { id: "plan-3", lane: "plan", kind: "decision", label: "noop", action: "noop", reason: "waiting on the running passes", created_at: ago(30) },
+    // The work: the engine's start marker, the planner's goals, the workers' intents.
+    { id: "goal-0", lane: "work", kind: "goal", label: "Task started", detail: "inspect protected routes", state: "open", created_by: "engine", created_at: ago(235) },
     { id: "goal-1", lane: "work", kind: "goal", label: "Prove impact on the login flow", detail: "Goal recorded by the planner", state: "open", created_at: ago(230) },
     { id: "intent-1", lane: "work", kind: "intent", label: "Probe the login form", detail: "enumerate /login, /protected", state: "done", owner: "worker-1", created_at: ago(220), started_at: ago(219), finished_at: ago(200) },
     { id: "intent-2", lane: "work", kind: "intent", label: "Test session cookie flags", detail: "replay issued cookies", state: "claimed", owner: "worker-2", created_at: ago(40), started_at: ago(2) },
@@ -70,6 +76,8 @@ const surface: SurfaceGraph = {
     { id: "asset-1", lane: "assets", kind: "endpoint", label: "https://your-target.example/login", refs: { asset_id: "asset-1", url: "https://your-target.example/login" } },
     { id: "asset-2", lane: "assets", kind: "endpoint", label: "https://your-target.example/protected", refs: { asset_id: "asset-2", url: "https://your-target.example/protected" } },
     { id: "proof-1", lane: "vulnerabilities", kind: "proof", label: "proof 64b1c0de", quote: "GET /login?next=%3Cscript%3Ealert(1)%3C%2Fscript%3E HTTP/1.1 -> 200, body reflects <script>alert(1)</script>", verify_status: "verified", refs: { finding_id: "find-1", traffic_id: "64b1c0de-example", evidence_id: "ev-1" } },
+    // The story's end: written when the campaign completes.
+    { id: "report-1", lane: "report", kind: "report", label: "Report", state: "pending", detail: "auto-written on completion", created_at: ago(1) },
   ],
   edges: [
     { from: "goal-1", to: "intent-1", kind: "spawns" },
