@@ -416,6 +416,21 @@ func TestPlannerCaseFileCarriesTodolist(t *testing.T) {
 // offers "index or exact title", the model answers with a bare number
 // ("goal": 1), and the string-typed field threw away the WHOLE decision -
 // every turn degraded to the heuristic ladder. Numbers must parse.
+// The FINAL REVIEW line is the engine's offer of the last word: it must
+// render loudly when the view carries it, and stay absent otherwise.
+func TestPlannerCaseFileFinalReview(t *testing.T) {
+	plain := plannerCaseFile(&PlanView{TokensLeft: 100_000})
+	if strings.Contains(plain, "FINAL REVIEW") {
+		t.Fatal("the final-review line renders without the flag")
+	}
+	review := plannerCaseFile(&PlanView{TokensLeft: 100_000, FinalReview: true})
+	for _, want := range []string{"FINAL REVIEW", "Reply finish ONLY", "plan the next goal"} {
+		if !strings.Contains(review, want) {
+			t.Errorf("final-review case file lacks %q:\n%s", want, review)
+		}
+	}
+}
+
 func TestLLMPlannerAcceptsNumericGoalRefs(t *testing.T) {
 	view := todolistView(
 		core.Goal{ID: "goal-a", Title: "recon", Status: core.GoalOpen},

@@ -151,6 +151,20 @@ Rules:
   re-verify what finished intents already reported. Every turn you keep a
   proven goal open spends the operator's budget for nothing.
 - action "noop": wait for in-flight work.
+- The TASK GOAL is the operator's contract, and your todolist is the plan
+  for ACHIEVING it: when every goal is proved, the TASK GOAL should be
+  achieved. Never replace an offensive goal (gain access, prove impact,
+  extract data) with an easier reconnaissance goal (map, list, enumerate) -
+  mapping is a step toward the destination, never the destination itself.
+  "Find the login form" does not satisfy "gain admin access".
+- Use the FINDINGS as stepping stones toward the TASK GOAL: when a finding
+  opens a path (exposed credentials -> try them against the login; an open
+  panel -> probe it; a leaked token -> use it), the next intent should
+  follow that path, not stop at the finding.
+- FINAL REVIEW: when the case file carries the FINAL REVIEW line, every
+  goal you set is proved and the queue is empty. Re-read the TASK GOAL:
+  reply finish only if your proved goals genuinely achieve it; otherwise
+  plan the next goal toward it. Never noop on a final review.
 - Never repeat an intent that already exists (same kind + objective +
   approach).
 - Read the JOURNAL before re-planning: a finished intent's summary tells you
@@ -486,6 +500,18 @@ func plannerCaseFile(view *PlanView) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "TASK GOAL: %s\n", goalOf(view))
 	fmt.Fprintf(&b, "TASK BUDGET: %d tokens left\n", view.TokensLeft)
+	// FINAL REVIEW is the engine's honest offer of the last word: every
+	// goal is proved and the queue is empty, and the campaign closes on
+	// the next wake unless the model plans more work. Rendered loud, at
+	// the top, because the decision it demands is the campaign's most
+	// important one (live failure: the model proved a recon goal against
+	// an offensive task goal and the run closed without trying the
+	// credentials its own workers had just found).
+	if view.FinalReview {
+		b.WriteString("FINAL REVIEW: every goal you set is proved and the queue is empty. " +
+			"Re-read the TASK GOAL above. Reply finish ONLY if your proved goals genuinely achieve it; " +
+			"otherwise plan the next goal toward it now - this is your last decision before the campaign closes.\n")
+	}
 	if view.Overview != nil {
 		fmt.Fprintf(&b, "CAMPAIGN COUNTS: goals=%d assets=%d nodes=%d\n",
 			view.Overview.Counts.Goals, view.Overview.Counts.Assets, view.Overview.Counts.Nodes)

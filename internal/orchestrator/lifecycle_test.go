@@ -143,10 +143,11 @@ func TestDeadlineContractReportsTimeout(t *testing.T) {
 func TestEngineStopsWhenTodolistComplete(t *testing.T) {
 	// The planner proves its goal and then never says finish - exactly the
 	// live failure where a satisfied goal kept the run burning budget on
-	// verify passes. The todolist-completion rule must close the campaign
-	// with goal_proved on the next wake, without the planner ever emitting
-	// a finish decision and without queueing anything else.
-	var finishCalled atomic.Bool
+	// verify passes. The FIRST complete wake is the planner's FINAL REVIEW
+	// (one last word: finish, or plan more); the rule closes the campaign
+	// with goal_proved on the SECOND still-complete wake, so a planner
+	// that never finishes still cannot spin forever.
+	var finalReviews atomic.Int32
 	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
 		goals := planGoals(view)
 		if len(goals) == 0 {
@@ -158,9 +159,10 @@ func TestEngineStopsWhenTodolistComplete(t *testing.T) {
 		if goals[0].Status != core.GoalProved {
 			return Decision{Kind: DecisionProveGoal, GoalID: goals[0].ID}, nil
 		}
-		// Proved and empty-queued: the engine's rule fires BEFORE Decide on
-		// this wake, so this branch is unreachable by construction.
-		finishCalled.Store(true)
+		// The final review: this planner declines both to finish and to
+		// plan more (a noop). The rule - not this decision - must be what
+		// closes the campaign, on the next wake.
+		finalReviews.Add(1)
 		return Decision{Kind: DecisionNoop}, nil
 	})
 	worker := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
@@ -171,8 +173,10 @@ func TestEngineStopsWhenTodolistComplete(t *testing.T) {
 	if err := env.engine.Run(context.Background(), env.task); err != nil {
 		t.Fatal(err)
 	}
-	if finishCalled.Load() {
-		t.Fatal("the engine finished via the planner's decision, not the todolist rule")
+	if n := finalReviews.Load(); n == 0 {
+		t.Fatal("the planner never got its final-review turn")
+	} else if n > 1 {
+		t.Fatalf("final reviews = %d, want exactly one before the rule closes", n)
 	}
 	if env.engine.Status() != core.TaskDone {
 		t.Fatalf("status after todolist completion = %s", env.engine.Status())
@@ -184,6 +188,85 @@ func TestEngineStopsWhenTodolistComplete(t *testing.T) {
 	ov, err := graph.New(env.store).Overview(context.Background(), env.task.ID)
 	if err != nil || len(ov.Goals) != 1 || ov.Goals[0].Status != core.GoalProved {
 		t.Fatalf("goal not proved on the graph: %v %+v", err, ov.Goals)
+	}
+}
+
+// TestTodolistFinalReviewContinues pins the live failure's fix: a planner
+// that proved an easier goal than the task goal gets its final-review turn,
+// and using it to plan the NEXT goal actually continues the campaign - the
+// todolist-completion rule must not close on the first complete wake.
+// Mirrors the observed run: a recon goal proved from the findings, and the
+// final review is where the model plans the follow-up (use what recon
+// found).
+func TestTodolistFinalReviewContinues(t *testing.T) {
+	var reviewed atomic.Bool
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		goals := planGoals(view)
+		if len(goals) == 0 {
+			return Decision{Kind: DecisionAddGoal, Goal: &core.Goal{
+				Title: "map the login",
+				Body:  "a login form is recorded",
+			}}, nil
+		}
+		// The first open goal needs its intent, then its proof.
+		for _, g := range goals {
+			if g.Status == core.GoalProved {
+				continue
+			}
+			hasIntent := false
+			for _, in := range view.Intents {
+				if in.GoalID == g.ID {
+					hasIntent = true
+					break
+				}
+			}
+			if !hasIntent {
+				return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
+					Objective: "[recon] work on: " + g.Title, GoalID: g.ID, MaxTurns: 1,
+				}}, nil
+			}
+			return Decision{Kind: DecisionProveGoal, GoalID: g.ID}, nil
+		}
+		// Every goal proved, queue empty: the final review.
+		if view.FinalReview && !reviewed.Swap(true) {
+			// The last word: the task goal is NOT achieved - plan the next
+			// goal toward it, exactly like the live run should have (use
+			// the credentials its own workers found).
+			return Decision{Kind: DecisionAddGoal, Goal: &core.Goal{
+				Title: "use the found credentials",
+				Body:  "an authentication attempt is recorded",
+			}}, nil
+		}
+		// Second final review: the planner is done; the rule closes on
+		// the next (self-scheduled) wake.
+		return Decision{Kind: DecisionNoop}, nil
+	})
+	worker := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
+		return Action{Kind: ActionFinish, Summary: "ran it"}, nil
+	})
+	env := newTestEnv(t, Config{StagnationLimit: 1000}, planner, worker)
+
+	if err := env.engine.Run(context.Background(), env.task); err != nil {
+		t.Fatal(err)
+	}
+	if !reviewed.Load() {
+		t.Fatal("the planner never received its final review")
+	}
+	// The second goal EXISTS and is proved: the final review's plan was
+	// honored, not discarded by an early close.
+	ov, err := graph.New(env.store).Overview(context.Background(), env.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := goalByTitle(ov.Goals, "use the found credentials")
+	if second == nil {
+		t.Fatal("the goal planned on the final review never landed - the engine closed too early")
+	}
+	if second.Status != core.GoalProved {
+		t.Fatalf("second goal status = %s, want proved", second.Status)
+	}
+	if env.engine.TerminalReason() != core.ReasonGoalProved {
+		t.Fatalf("terminal reason = %s, want goal_proved", env.engine.TerminalReason())
 	}
 }
 

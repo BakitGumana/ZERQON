@@ -164,6 +164,12 @@ type PlanView struct {
 	// with goal_blocked.
 	GoalAttempts     int
 	GoalAttemptsLeft int
+	// FinalReview is set on the wake after the planner proved its last
+	// goal with nothing queued: the engine is offering the planner one
+	// last decision before its todolist-completion rule closes the
+	// campaign. The case file renders it; the model replies finish (the
+	// task goal is achieved) or plans the next goal (it is not).
+	FinalReview bool
 }
 
 // ActionKind is what a worker does with one turn.
@@ -423,6 +429,15 @@ type Engine struct {
 	// not one slot: N worker loops complete concurrently and a single slot
 	// dropped all but the newest outcome.
 	lastOutcomes []completedOutcome
+	// completeWakes counts consecutive wakes where the todolist was
+	// complete and the queue empty. The FIRST such wake belongs to the
+	// planner (a FINAL REVIEW: its todolist is proved, but the TASK GOAL
+	// may not be achieved - observed live, the planner proved a recon
+	// goal against an offensive task goal and the engine closed 60ms
+	// later, stealing the turn where it might have planned the next
+	// step). The rule closes on the SECOND still-complete wake, so
+	// termination stays guaranteed and the decision stays with the model.
+	completeWakes int
 	// lastFindingsN is the findings-brief watermark the attempt accounting
 	// compares against: a completion is productive when the brief grew.
 	lastFindingsN int
@@ -1005,20 +1020,45 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			e.finish(core.ReasonError, core.TaskFailed)
 			return
 		}
-		// Todolist completion is a CODE stop, not a prompt hope: when every
-		// goal the planner created is proved and nothing is queued or
-		// running, the campaign is done. The planner's own finish decision
-		// remains the documented path; this rule is the backstop for a
-		// planner that never says finish (observed live: the goal was
-		// satisfied, the model kept queueing verify passes, and the run
-		// burned to its budget floor). Checked BEFORE Decide so a heuristic
-		// fallback cannot queue another ladder step past a completed
-		// todolist. A planner that wants to keep working adds the next goal
-		// before proving the last one.
+		// Todolist completion is a CODE stop, not a prompt hope - but the
+		// FIRST complete wake belongs to the planner: its todolist is
+		// proved, yet the TASK GOAL may not be achieved (observed live: the
+		// planner decomposed "gain admin access" into a recon goal, proved
+		// it from the findings, and the rule closed the run 60ms later -
+		// stealing the turn where the model might have followed the
+		// embedded-password finding). The FINAL REVIEW view is the
+		// planner's one last word: reply finish, or plan the next goal.
+		// The rule closes on the SECOND still-complete wake, so a planner
+		// that never says finish still cannot spin forever (the original
+		// backstop's contract). A planner that wants to keep working adds
+		// the next goal on the final review - or before proving the last
+		// one.
 		if allGoalsProved(view) && view.Pending == 0 && view.Claimed == 0 {
-			e.planTrace(ctx, "plan", map[string]any{"action": "finish", "reason": "todolist complete"})
-			e.finish(core.ReasonGoalProved, core.TaskDone)
-			return
+			e.mu.Lock()
+			e.completeWakes++
+			wakes := e.completeWakes
+			e.mu.Unlock()
+			if wakes >= 2 {
+				e.planTrace(ctx, "plan", map[string]any{"action": "finish", "reason": "todolist complete"})
+				e.finish(core.ReasonGoalProved, core.TaskDone)
+				return
+			}
+			// First complete wake: the planner decides, informed. The
+			// self-scheduled wake guarantees the second check runs even
+			// when the decision is a noop (a noop produces no graph write,
+			// so nothing else would ever wake the planner again): the
+			// token is consumed on the next pass, which either sees new
+			// work (the counter resets) or still-completion (the rule
+			// closes).
+			view.FinalReview = true
+			e.wakePlanner()
+			e.planTrace(ctx, "plan", map[string]any{
+				"action": "final_review", "reason": "todolist complete - the planner gets the last word",
+			})
+		} else {
+			e.mu.Lock()
+			e.completeWakes = 0
+			e.mu.Unlock()
 		}
 		// Goal-attempt stop (the budget-guard twin for unreachable goals):
 		// when the goal-directed passes keep completing without a single new
