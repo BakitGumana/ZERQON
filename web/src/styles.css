@@ -2812,9 +2812,22 @@ select:disabled {
   min-height: var(--control-h, 42px);
 }
 
-/* ---- Surface: React Flow workflow canvas ---- */
+/* ---- Surface: full-bleed React Flow whiteboard ---- */
+/* The host fills the content column exactly (the live-full pattern): the
+   header, task picker and error line take what they need, the canvas gets
+   every remaining pixel - the whole screen is the picture. */
+.content:has(> .surface-host) {
+  overflow: hidden; padding: 12px 16px 16px;
+  display: flex; flex-direction: column;
+}
+.surface-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.surface-host > * { flex: none; }
+.surface-host .page-head { margin: 0 0 10px; }
+.surface-host .surface-canvas { flex: 1 1 0; min-height: 320px; }
+/* the table view (and the empty-tasks panel) fill the same space */
+.surface-host > .panel { flex: 1 1 0; min-height: 0; overflow: auto; }
 .surface-canvas {
-  position: relative; height: calc(100vh - 255px); min-height: 420px;
+  position: relative;
   border: 1px solid var(--glass-border); border-radius: var(--radius); overflow: hidden;
   background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
   box-shadow: var(--shadow);
