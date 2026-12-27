@@ -16,8 +16,10 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/graph"
 )
 
 // jsonUnmarshal is a thin alias so the trace-payload read stays one line.
@@ -138,6 +140,59 @@ func (e *Engine) hypothesisByID(ctx context.Context, taskID, id string) *core.Hy
 		}
 	}
 	return nil
+}
+
+// grantExtend queues the ONE bounded follow-up a delegated pass requested
+// (Phase 5.3): the pass finished with a concrete next step, and the engine
+// queues it as its own intent - journaled, frontier-seeded, planned like
+// any other. The grant is judged by code: at most one extension per
+// objective chain (an extended chain cannot extend again), so a model
+// cannot chain extensions into an unbounded run. Failures are traced, the
+// pass still completes normally.
+func (e *Engine) grantExtend(ctx context.Context, in *core.Intent, owner, nextStep string) {
+	nextStep = strings.TrimSpace(nextStep)
+	if in == nil || nextStep == "" {
+		return
+	}
+	e.mu.Lock()
+	if e.extends == nil {
+		e.extends = map[string]bool{}
+	}
+	base := retryBaseObjective(objectiveText(*in))
+	if e.extends[base] {
+		e.mu.Unlock()
+		_ = e.appendTrace(ctx, in, 0, owner, "extend_denied", "", map[string]any{
+			"reason": "this objective chain already used its one extension",
+		})
+		return
+	}
+	e.extends[base] = true
+	e.mu.Unlock()
+
+	clone := *in
+	clone.ID = ""    // a fresh intent: addIntent assigns the id
+	clone.State = "" // queued as pending
+	clone.TokensUsed = 0
+	clone.TurnsUsed = 0
+	clone.ResultSummary = ""
+	clone.CreatedAt = time.Time{}
+	clone.StartedAt = time.Time{}
+	clone.FinishedAt = time.Time{}
+	clone.LeaseOwner = ""
+	clone.LeaseUntil = time.Time{}
+	clone.Blocked = false
+	clone.ExtendOf = in.ID
+	clone.Approach = nextStep
+	clone.Objective = IntentObjective(kindOf(*in), fmt.Sprintf("%s (extend)", retryBaseObjective(objectiveText(*in))))
+	view := &PlanView{Overview: &graph.Overview{Task: &core.Task{ID: in.TaskID}}}
+	if err := e.addIntent(ctx, view, &clone); err != nil {
+		_ = e.appendTrace(ctx, in, 0, owner, "extend_failed", "", map[string]any{"error": err.Error()})
+		return
+	}
+	_ = e.appendTrace(ctx, in, 0, owner, "extend_granted", "", map[string]any{
+		"next_step":     truncateStr(nextStep, 120),
+		"extend_intent": clone.ID,
+	})
 }
 
 // checkpointIntent writes the engine checkpoint for an intent that ended

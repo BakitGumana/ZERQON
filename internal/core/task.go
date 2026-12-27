@@ -113,7 +113,11 @@ type Intent struct {
 	// GateRef (transient, Phase 4.2) cites a GATE fact the intent plans
 	// around: targeting a gated route without citing its id is refused by
 	// the planner's validation.
-	GateRef  string
+	GateRef string
+	// ExtendOf (transient, Phase 5.3) marks this intent as the ONE bounded
+	// extension of a delegated pass: the pass finished with a concrete next
+	// step (extend_with) and the engine queued it as its own intent.
+	ExtendOf string
 	AssetIDs []string
 	// Requires lists goal ids that must be proved before this intent may
 	// run, in addition to the intent's own goal dependencies.

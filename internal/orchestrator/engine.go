@@ -124,6 +124,14 @@ type Decision struct {
 	KillIntentID string
 }
 
+// ExtendRequest is a delegated pass's request for one bounded follow-up
+// (Phase 5.3): the concrete next step the pass would take. It rides an
+// ActionFinish; the engine queues the follow-up as its own intent, once
+// per objective chain.
+type ExtendRequest struct {
+	NextStep string
+}
+
 // Planner is the sole intent generator. It receives a read model and returns
 // one decision per wake.
 type Planner interface {
@@ -280,6 +288,9 @@ type Action struct {
 	Pause   *LoopPause      // ActionPause
 	Summary string          // Charge result / finish reason
 	Tokens  int64           // tokens charged by this turn
+	// Extend (ActionFinish, Phase 5.3) requests ONE bounded follow-up pass
+	// with a concrete next step. Nil = no extension (the default).
+	Extend *ExtendRequest
 }
 
 // WriteKind is a graph write-back. Agents submit raw values; the graph
@@ -580,9 +591,11 @@ type Engine struct {
 	// Per-intent pass control (Phase 4.6): intentCancels carries each
 	// running pass's cancel func; killed marks the intents whose pass was
 	// killed (the pass checks after every action and completes FAILED).
-	// Guarded by mu.
+	// Guarded by mu. extends (Phase 5.3) marks the objective chains that
+	// used their one worker extension.
 	intentCancels map[string]context.CancelFunc
 	killed        map[string]bool
+	extends       map[string]bool
 	// lastFindingsN is the findings-brief watermark the attempt accounting
 	// compares against: a completion is productive when the brief grew.
 	lastFindingsN int
@@ -1884,6 +1897,14 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 			// keeps its cell open: coverage needs proof, not attempts.
 			if action.Summary != "" {
 				e.coverFrontier(in, summary)
+			}
+			// Worker extend (Phase 5.3): the pass requested ONE bounded
+			// follow-up with a concrete next step. The grant is judged by
+			// code - at most one extension per objective chain - and the
+			// follow-up is its own intent (journaled, seeded, planned like
+			// any other). The deliberate 1-turn delegation stays default.
+			if action.Extend != nil && strings.TrimSpace(action.Extend.NextStep) != "" {
+				e.grantExtend(ctx, in, owner, action.Extend.NextStep)
 			}
 			_ = e.appendTrace(ctx, in, step, owner, "finish", "", map[string]any{"summary": summary})
 			return core.IntentDone, summary

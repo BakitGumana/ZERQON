@@ -3,8 +3,8 @@ package evidence
 // Decoy / honeypot hygiene (Phase 2.4): a honeypot can have a
 // language model write its answers, and every trace it leaves also occurs
 // on real targets. So a HOST is flagged only when two independent families
-// hold together (a two-family rule is required; with two implemented, both
-// must hold - the conservative side):
+// hold together (conservative: with only two families implemented, both
+// must hold - stricter than a two-of-three rule):
 //
 //	latency_tracks_size: plain pages are slow, and slower the longer they
 //	                     are, at the pace of text being generated;

@@ -80,6 +80,10 @@ type Server struct {
 	chatCorporaMu sync.Mutex
 	chatCorpora   map[string]*agent.Corpus
 	analysisSem   chan struct{}
+	// v2 campaign concurrency (Phase 5.3): separate from analysisSem,
+	// capped by ZERQON_V2_CONCURRENT (default 2, max 5).
+	campaignSem    chan struct{}
+	v2OOBListeners *v2OOBShared
 
 	// agentHub (v3 C3): live fan-out of agent transcript events to the
 	// Mission Control terminals

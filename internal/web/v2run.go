@@ -23,7 +23,6 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 	"github.com/IloveSinigang666/zerqon/internal/notify"
-	"github.com/IloveSinigang666/zerqon/internal/oob"
 	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/remediation"
@@ -254,7 +253,11 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	// Lock ordering: agentState() takes analysisMu itself, so it must run
 	// OUTSIDE this function's critical section (sync.Mutex is not
 	// reentrant - nesting them here deadlocked the duplicate-start check).
-	_, sem := s.agentState()
+	// The campaign semaphore (Phase 5.3) is separate from the analysis one:
+	// campaigns are long-lived, and multi-campaign concurrency is capped by
+	// ZERQON_V2_CONCURRENT (default 2, max 5) instead of the shared
+	// one-at-a-time AI semaphore.
+	sem := s.campaignSlot()
 	jobs := s.v2RunState()
 	s.analysisMu.Lock()
 	if job, busy := jobs[taskID]; busy && (job.State == "queued" || job.State == "running") {
@@ -338,25 +341,13 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		if session.Empty() {
 			session = nil
 		}
-		// Out-of-band listener for this campaign (Phase 2.1, same pattern
-		// as the agent tier): the operator supplies the canary domain;
-		// passes generate per-pass canaries, poll in-loop, and register
-		// them with the engine, whose ticker records fresh hits as facts
-		// that wake the planner. A port that will not bind degrades to no
-		// OOB detection - the campaign continues honestly.
-		var oobRec core.OOBRecorder
-		if domain := strings.TrimSpace(body.OOBDomain); domain != "" {
-			addr := body.OOBListen
-			if addr == "" {
-				addr = "127.0.0.1:8943"
-			}
-			ln := oob.New(addr)
-			ln.Domain = domain
-			if err := ln.Start(); err == nil {
-				oobRec = ln
-				defer ln.Close()
-			}
-		}
+		// Out-of-band listener (Phase 2.1 + 5.3): campaigns SHARE one
+		// listener per (domain, addr) from the server's registry - canary
+		// ids namespace the callbacks, and the operator's port-forward
+		// stays stable across concurrent campaigns instead of racing
+		// per-run binds. A listener that cannot bind degrades to no OOB
+		// detection - the campaign continues honestly.
+		oobRec := s.oobForRun(strings.TrimSpace(body.OOBDomain), body.OOBListen)
 		// Console wiring: the campaign writes intents/traces into the
 		// console's Postgres graph (the Autonomous screen reads the same
 		// store) and reports findings through the evidence verifier, so

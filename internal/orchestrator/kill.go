@@ -1,6 +1,6 @@
 package orchestrator
 
-// Per-intent kill (Phase 4.6): the only remedy for a
+// Per-intent kill (Phase 4.6_work): the only remedy for a
 // wedged pass used to be waiting - the operator's stop/pause act at
 // campaign level, and the planner had no way to retire a pass it could see
 // was going nowhere. A kill cancels the pass's own context: the current

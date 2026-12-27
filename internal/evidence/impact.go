@@ -77,7 +77,7 @@ var (
 // checkImpact loads the finding's cited exchanges and judges the claimed
 // class. The second return is false when the claim is not judged (unknown
 // class, no cited exchanges, unreadable exchange) - those reports are left
-// alone.
+// alone - unreadable exchanges contradict nothing.
 func (v *Verifier) checkImpact(ctx context.Context, title string, rows []Evidence) (impactVerdict, bool) {
 	judge := impactJudge(title)
 	if judge == nil || v.traffic == nil {
