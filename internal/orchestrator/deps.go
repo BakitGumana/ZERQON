@@ -478,6 +478,10 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// The coverage ledger: intents register cells, completion closes
 		// them, the operator waives stuck ones.
 		Coverage: NewCoverage(),
+		// The frontier matrix (Phase 3.3): target-shaped coverage cells
+		// seeded by intents, closed by evidence, waived by the operator;
+		// a finish with open cells bounces once to the planner.
+		Frontier: NewFrontier(),
 		// Campaign notifications: loop pauses and terminal states ride out
 		// to the operator's webhook (wired by the console/CLI caller).
 		OnEvent: rc.OnEvent,

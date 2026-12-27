@@ -120,6 +120,10 @@ func (s *Server) registerV2Run(mux *http.ServeMux) {
 	// Coverage ledger: the run's commitments, and the operator's waive.
 	mux.HandleFunc("GET /api/v2/tasks/{id}/coverage", s.getV2Coverage)
 	mux.HandleFunc("POST /api/v2/tasks/{id}/coverage/waive", s.postV2CoverageWaive)
+	// Frontier matrix (Phase 3.3): the target-shaped coverage map and the
+	// operator's conscious-skip waive.
+	mux.HandleFunc("GET /api/v2/tasks/{id}/frontier", s.getV2Frontier)
+	mux.HandleFunc("POST /api/v2/tasks/{id}/frontier/waive", s.postV2FrontierWaive)
 	// Live egress control: the operator walks back an approval or walls
 	// off a host while the campaign runs (the sidecar is rebuilt with the
 	// new policy; the panel owns the truth).

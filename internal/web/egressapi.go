@@ -82,6 +82,61 @@ func (s *Server) postV2CoverageWaive(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// getV2Frontier returns the live run's target-shaped frontier matrix
+// (Phase 3.3): the coverage map the planner's TOP UNCOVERED section reads.
+func (s *Server) getV2Frontier(w http.ResponseWriter, r *http.Request) {
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	f := eng.Frontier()
+	if f == nil {
+		writeErr(w, http.StatusConflict, "no frontier for this run")
+		return
+	}
+	cells := f.Cells()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"task_id": r.PathValue("id"),
+		"cells":   cells,
+		"open":    len(f.OpenCells()),
+		"total":   len(cells),
+	})
+}
+
+// postV2FrontierWaive marks a frontier cell as the operator's conscious
+// skip: it neither blocks a finish nor counts as covered.
+func (s *Server) postV2FrontierWaive(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Key string `json:"key"`
+		By  string `json:"by,omitempty"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil || strings.TrimSpace(body.Key) == "" {
+		writeErr(w, http.StatusBadRequest, "need {\"key\": \"<cell key>\"}")
+		return
+	}
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	f := eng.Frontier()
+	if f == nil {
+		writeErr(w, http.StatusConflict, "no frontier for this run")
+		return
+	}
+	if err := f.Waive(strings.TrimSpace(body.Key)); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"task_id": r.PathValue("id"),
+		"waived":  strings.TrimSpace(body.Key),
+		"cells":   f.Cells(),
+		"open":    len(f.OpenCells()),
+	})
+}
+
 // postV2Scope adds one entry to the OPT-IN target gate of a live run.
 func (s *Server) postV2Scope(w http.ResponseWriter, r *http.Request) {
 	var body struct {

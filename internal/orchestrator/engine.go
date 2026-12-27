@@ -107,6 +107,13 @@ type Decision struct {
 	GoalID  string
 	Hint    string
 	Reason  core.TerminalReason
+	// FrontierAccept (Phase 3.3) marks a finish the model REPEATED after a
+	// frontier rejection: "I know the listed cells are open; the task goal
+	// is achieved without them". The engine accepts the conscious skip -
+	// the decision stays the model's, the operator reads it in the finish
+	// trace. Set by the LLM planner when its finish follows a bounced one
+	// and the reply says accept.
+	FrontierAccept bool
 }
 
 // Planner is the sole intent generator. It receives a read model and returns
@@ -187,6 +194,31 @@ type PlanView struct {
 	// The case file renders a bounded window so the planner knows what the
 	// campaign already changed on the target.
 	Mutations []core.MutationRecord
+	// Gaps (Phase 3.1) are the campaign's open observation blind spots:
+	// scoped facts whose untested dimensions nobody has dispatched. The
+	// case file renders them as OBSERVATION GAPS so the planner plans the
+	// untested dimension instead of re-covering tested ground.
+	Gaps []ObservationGap
+	// Capabilities (Phase 3.2) is the program-computed per-host attack
+	// state: proven accesses, requirements of open goals, principals with
+	// held powers. The case file renders CAPABILITIES so the planner plans
+	// from capability gaps instead of noticing prose.
+	Capabilities []HostCapabilities
+	// TopUncovered (Phase 3.3) is the frontier matrix's open cells, the
+	// case file's map of unexplored ground.
+	TopUncovered []FrontierCell
+	// FinishBounced (Phase 3.3) is set when the planner's last finish was
+	// rejected with open unwaived cells: the case file renders WHY, and
+	// the model plans the cells or consciously repeats its finish.
+	FinishBounced bool
+	// Checkpoints (Phase 3.4) are the engine-authored handover facts of
+	// unfinished intents (stop reason + last tool calls), newest first.
+	// The case file renders them so a re-planned pass resumes from the
+	// dead end instead of repeating it.
+	Checkpoints []core.ExplorationNode
+	// Cold (Phase 3.5) is the program-computed digest of terminal intents
+	// older than the journal's hot window, grouped per goal.
+	Cold []ColdDigest
 }
 
 // ActionKind is what a worker does with one turn.
@@ -245,6 +277,10 @@ const (
 	WriteHypothesis WriteKind = "hypothesis"
 	WriteCoverage   WriteKind = "coverage"
 	WriteFinding    WriteKind = "finding"
+	// WriteCapability (Phase 3.2) records an exploitation capability: a
+	// power the campaign obtained over the target. The payload is
+	// code-validated (NormalizeCapability) and lands as a capability fact.
+	WriteCapability WriteKind = "capability"
 )
 
 // Write is a worker's write-back instruction.
@@ -258,6 +294,16 @@ type Write struct {
 	Status     core.HypothesisStatus
 	Evidence   string
 	Finding    *FindingReport // WriteFinding: the candidate + proof pointers
+	// Scope (Phase 3.1) optionally structures WriteFact: what was tested
+	// (host/path/method/actor) and what was NOT (UntestedDimensions). The
+	// engine renders it into the fact body under core.ScopeFactKey; the
+	// blindspot detector reads it back out. Code validates and bounds it -
+	// the model proposes, the program normalizes.
+	Scope *core.ObservationScope
+	// Capability (WriteCapability, Phase 3.2) is the validated capability
+	// payload: holder/verb/object + evidence POINTER + confidence. Secrets
+	// never ride it - the evidence is a finding id or traffic id.
+	Capability *Capability
 }
 
 // Worker executes exactly one claimed intent, one turn at a time, then
@@ -368,6 +414,11 @@ type Deps struct {
 	// register cells, completion closes them, the operator waives stuck
 	// ones. The console reads it through the engine handle.
 	Coverage *Coverage
+	// Frontier (Phase 3.3) is the campaign's target-shaped coverage
+	// matrix (nil = none): intents seed host×mechanism×surface cells,
+	// evidence closes them, the operator waives stuck ones, and a finish
+	// with open unwaived cells is bounced back with a CORRECTION.
+	Frontier *Frontier
 	// OnEvent is the runtime's notification hook: the engine delivers
 	// operator-relevant campaign events (a loop-guard dead end, a terminal
 	// state) as they land. Async and best-effort - see fireOnEvent.
@@ -413,6 +464,14 @@ func (e *Engine) Coverage() *Coverage {
 		return nil
 	}
 	return e.deps.Coverage
+}
+
+// Frontier returns the campaign's target-shaped coverage matrix, or nil.
+func (e *Engine) Frontier() *Frontier {
+	if e == nil {
+		return nil
+	}
+	return e.deps.Frontier
 }
 
 // Engine owns the planner/worker lifecycle for one task.
@@ -473,6 +532,27 @@ type Engine struct {
 	// step). The rule closes on the SECOND still-complete wake, so
 	// termination stays guaranteed and the decision stays with the model.
 	completeWakes int
+	// finishBounced (Phase 3.3): the planner's finish was rejected with open
+	// unwaived frontier cells. The next view carries the rejection so the
+	// case file says why; the planner's next finish - with FrontierAccept,
+	// or after the cells are covered/waived - stands.
+	finishBounced bool
+	// frontierBounces counts consecutive rejections of the SAME open-cell
+	// count; after frontierMaxBounces the next repeated finish stands
+	// (recorded) so a model that will not accept can never spin the loop
+	// forever. frontierBounceOpen is the open count the streak started at:
+	// a change means the model responded, and the count resets.
+	frontierBounces    int
+	frontierBounceOpen int
+	// drainAccept carries the draining finish's FrontierAccept through the
+	// drain: the post-drain gate needs it.
+	drainAccept bool
+	// bouncedFinish holds the reason of the finish the frontier gate just
+	// rejected. If the planner's next decision is a NOOP on an empty queue
+	// - it did not plan the cells, nor repeat its finish - the engine
+	// closes with THAT finish, recorded: the bounce is feedback, and
+	// termination may not depend on the model answering it.
+	bouncedFinish core.TerminalReason
 	// lastFindingsN is the findings-brief watermark the attempt accounting
 	// compares against: a completion is productive when the brief grew.
 	lastFindingsN int
@@ -1036,6 +1116,20 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 		if e.currentStatus() == core.TaskDraining {
 			pending, claimed, _ := e.deps.Queue.Counts(ctx, e.task.ID)
 			if pending == 0 && claimed == 0 {
+				// Frontier gate after the drain (Phase 3.3): in-flight
+				// work is done, so cells still open are the model's to
+				// plan or consciously skip. A bounced drain returns the
+				// campaign to RUNNING and hands the decision back.
+				e.mu.Lock()
+				accept := e.drainAccept
+				e.mu.Unlock()
+				if gate := e.frontierGate(ctx, accept, "drained finish"); !gate {
+					e.mu.Lock()
+					e.bouncedFinish = e.drainReason
+					e.status = core.TaskRunning
+					e.mu.Unlock()
+					continue
+				}
 				e.mu.Lock()
 				reason := e.drainReason
 				e.mu.Unlock()
@@ -1150,6 +1244,13 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 
 		switch decision.Kind {
 		case DecisionAddGoal:
+			if e.bouncedFinish != "" {
+				// The model responded to the bounce with a plan: the
+				// bounced finish is superseded.
+				e.mu.Lock()
+				e.bouncedFinish = ""
+				e.mu.Unlock()
+			}
 			if decision.Goal == nil || strings.TrimSpace(decision.Goal.Title) == "" {
 				// A REJECTED decision: the planner proposed something
 				// invalid. Unlike a noop (a legitimate wait - the
@@ -1256,18 +1357,37 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			if reason == "" {
 				reason = core.ReasonGoalProved
 			}
-			// Work still queued or running: drain it first. Finishing now
-			// would silently discard the very intents the planner queued -
-			// the workers complete them and the task then closes with the
-			// planner's reason (drainReason, carried through the draining
-			// branch of this loop).
+			// Work still queued or running: drain it first - finishing now
+			// would silently discard the very intents the planner queued.
+			// The frontier gate re-checks after the drain (in-flight work
+			// may cover the cells); whether the draining finish carried
+			// accept rides along as drainAccept.
 			if pending, claimed, _ := e.deps.Queue.Counts(ctx, view.Task.ID); pending > 0 || claimed > 0 {
 				e.mu.Lock()
 				e.drainReason = reason
+				e.drainAccept = decision.FrontierAccept
 				e.mu.Unlock()
 				e.Drain()
 				continue
 			}
+			// Frontier gate (Phase 3.3), queue empty: a finish with open
+			// UNWAIVED cells is bounced with the cells listed - feedback,
+			// never a veto. The model plans them, or repeats the finish
+			// with accept. Termination stays guaranteed: after
+			// frontierMaxBounces repeated rejections the next finish
+			// stands, recorded as accepted-after-repeated-rejection; a
+			// model that responds by covering cells resets the count; and
+			// an unanswered bounce closes with the bounced finish.
+			if !e.frontierGate(ctx, decision.FrontierAccept, "planner finish") {
+				e.mu.Lock()
+				e.bouncedFinish = reason
+				e.mu.Unlock()
+				continue // bounced: the next wake re-decides with the banner
+			}
+			e.mu.Lock()
+			e.finishBounced = false
+			e.bouncedFinish = ""
+			e.mu.Unlock()
 			e.finish(reason, core.TaskDone)
 			return
 
@@ -1295,6 +1415,27 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 		// planner asleep, worker blocked in Claim, nothing pending.
 		if decision.Kind == DecisionNoop {
 			if pending, claimed, _ := e.deps.Queue.Counts(ctx, e.task.ID); pending == 0 && claimed == 0 {
+				// An unanswered frontier bounce (Phase 3.3): the model was
+				// asked to plan the open cells or repeat its finish, and
+				// noop-ed instead. Termination may not depend on the model
+				// answering feedback: close with the finish it DID make,
+				// recorded. (With work in flight the noop is legitimate
+				// waiting - the gate re-fires after the drain.)
+				e.mu.Lock()
+				bounced := e.bouncedFinish
+				e.mu.Unlock()
+				if bounced != "" {
+					e.mu.Lock()
+					e.bouncedFinish = ""
+					e.finishBounced = false
+					e.mu.Unlock()
+					e.planTrace(ctx, "plan", map[string]any{
+						"action": "finish", "reason": string(bounced),
+						"note": "frontier bounce went unanswered - the bounced finish closes the campaign, recorded",
+					})
+					e.finish(bounced, core.TaskDone)
+					return
+				}
 				fresh, ferr := e.deps.Queue.Pending(ctx, e.task.ID)
 				if ferr == nil && intentSignature(fresh) != intentSignature(view.Intents) {
 					continue // the view was stale: decide again on fresh state
@@ -1384,6 +1525,9 @@ func (e *Engine) addIntent(ctx context.Context, view *PlanView, in *core.Intent)
 	// The intent is a commitment: it registers a coverage cell (idempotent
 	// per kind+objective) that auto-closes with the intent's outcome.
 	e.deps.Coverage.RegisterForIntent(in)
+	// And its target-shaped frontier cell (Phase 3.3): host × mechanism ×
+	// objective, closed only by evidence.
+	e.seedFrontier(in)
 	return e.deps.Queue.Add(ctx, in)
 }
 
@@ -1485,6 +1629,12 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		if state == core.IntentDone {
 			_ = e.deps.Graph.SetStatus(ctx, e.task.ID, core.TaskRunning, "")
 		}
+		// Auto-checkpoint (Phase 3.4): an intent that ended WITHOUT a real
+		// finish hands its stop reason + last calls to the next pass as an
+		// engine-authored fact (workers cannot imitate the subtyping).
+		// RecordFact wakes the planner, so the checkpoint feeds the very
+		// next re-plan.
+		e.checkpointIntent(ctx, in, state, summary)
 		// The planner loop's goal-attempt accounting consumes this on its
 		// next wake (it is the only observer that already runs after every
 		// completion).
@@ -1654,6 +1804,14 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 				summary = "finished"
 			}
 			e.deps.Coverage.CloseForIntent(in, summary)
+			// Frontier (Phase 3.3): a finished pass is evidence its cell
+			// was worked ONLY when the pass reported something - a real
+			// summary is the outcome line. The default "finished" (a pass
+			// that said nothing) is not evidence, and a failed pass below
+			// keeps its cell open: coverage needs proof, not attempts.
+			if action.Summary != "" {
+				e.coverFrontier(in, summary)
+			}
 			_ = e.appendTrace(ctx, in, step, owner, "finish", "", map[string]any{"summary": summary})
 			return core.IntentDone, summary
 
@@ -1748,7 +1906,27 @@ func (e *Engine) applyWrite(ctx context.Context, in *core.Intent, w *Write) erro
 		}
 		return nil
 	case WriteFact:
-		_, err := e.deps.Graph.RecordFact(ctx, in.TaskID, in.ID, w.Title, w.Body, "worker", w.AssetID)
+		// Structured scope (Phase 3.1): a malformed scope is refused (the
+		// worker sees the error and rewrites its fact plainly), never
+		// silently trimmed into a different observation.
+		body := w.Body
+		if w.Scope != nil {
+			scope, serr := core.NormalizeScope(w.Scope)
+			if serr != nil {
+				return serr
+			}
+			if scope != nil {
+				raw, merr := json.Marshal(map[string]any{core.ScopeFactKey: scope})
+				if merr != nil {
+					return merr
+				}
+				// The scope block rides at the END of the body - older
+				// readers (the console's plain-text fact view) see the
+				// human text first, the one-line JSON last.
+				body = strings.TrimSpace(body) + "\n" + string(raw)
+			}
+		}
+		_, err := e.deps.Graph.RecordFact(ctx, in.TaskID, in.ID, w.Title, body, "worker", w.AssetID)
 		return err
 	case WriteHypothesis:
 		return e.deps.Graph.AddHypothesis(ctx, &core.Hypothesis{
@@ -1757,6 +1935,22 @@ func (e *Engine) applyWrite(ctx context.Context, in *core.Intent, w *Write) erro
 		})
 	case WriteCoverage:
 		return e.deps.Graph.MarkCoverage(ctx, in.TaskID, w.AssetID, in.ID, core.CoverageTested)
+	case WriteCapability:
+		// Code-validated payload, rendered like the observation scope: the
+		// human line first, the one-line JSON block last. Malformed
+		// capabilities are refused - never padded into a different power.
+		cap, cerr := NormalizeCapability(w.Capability)
+		if cerr != nil {
+			return cerr
+		}
+		raw, merr := json.Marshal(map[string]any{capabilityKey: cap})
+		if merr != nil {
+			return merr
+		}
+		title := fmt.Sprintf("%s: %s can %s %s", capabilityTitle, cap.Holder, cap.Verb, cap.Object)
+		body := strings.TrimSpace(w.Body) + "\n" + string(raw)
+		_, err := e.deps.Graph.RecordFact(ctx, in.TaskID, in.ID, title, body, "worker")
+		return err
 	default:
 		return fmt.Errorf("orchestrator: unknown write %q", w.Kind)
 	}
@@ -1878,12 +2072,27 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	if muts, merr := e.deps.Graph.Mutations(ctx, e.task.ID, mutationDepth); merr == nil {
 		view.Mutations = muts
 	}
+	view.Gaps = e.observationGaps(ctx)
+	view.Capabilities = e.capabilityView(ctx)
+	if e.deps.Frontier != nil {
+		view.TopUncovered = e.deps.Frontier.TopUncovered()
+	}
+	e.mu.Lock()
+	view.FinishBounced = e.finishBounced
+	e.mu.Unlock()
+	view.Checkpoints = e.checkpointView(ctx)
 	// The campaign journal: the newest terminal intents, for the case file's
-	// JOURNAL section. Optional - a queue that cannot look back renders no
-	// journal rather than a wrong one.
+	// JOURNAL section (hot window), with the older ones rolled into the
+	// COLD MEMORY digests (Phase 3.5). Optional - a queue that cannot look
+	// back renders no journal rather than a wrong one.
 	if rq, ok := e.deps.Queue.(RecentQueue); ok {
-		if rec, rerr := rq.Recent(ctx, e.task.ID, journalDepth); rerr == nil {
+		if rec, rerr := rq.Recent(ctx, e.task.ID, journalDepth+coldDepth); rerr == nil {
 			view.Recent = rec
+			titleByID := map[string]string{}
+			for _, g := range planGoals(view) {
+				titleByID[g.ID] = g.Title
+			}
+			view.Cold = coldDigests(rec, func(id string) string { return titleByID[id] })
 		}
 	}
 	// The attempt ledger, so the model can see how close the campaign is to
