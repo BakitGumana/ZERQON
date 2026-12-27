@@ -97,7 +97,23 @@ type Intent struct {
 	// Host is the hostname a mutating intent acts on. The planner sets it
 	// explicitly; the engine falls back to the task target's host when the
 	// planner leaves it empty.
-	Host     string
+	Host string
+	// Hypothesis (Phase 4.1, transient - never queued) is the claim this
+	// intent tests, declared by the planner. The engine records it as a
+	// hypothesis-ledger row linked to the intent and settles it at
+	// completion: a completed pass without a finding REFUTES the claim
+	// (tested, not proven), one with a finding SUPPORTS it, an errored
+	// pass leaves it open (inconclusive - the test never ran).
+	Hypothesis string
+	// HypothesisRef (transient) reopens an existing ledger entry: the
+	// planner cites a refuted hypothesis it wants to re-test with a NEW
+	// approach. The planner's validation rejects re-testing a refuted
+	// claim with the same approach.
+	HypothesisRef string
+	// GateRef (transient, Phase 4.2) cites a GATE fact the intent plans
+	// around: targeting a gated route without citing its id is refused by
+	// the planner's validation.
+	GateRef  string
 	AssetIDs []string
 	// Requires lists goal ids that must be proved before this intent may
 	// run, in addition to the intent's own goal dependencies.

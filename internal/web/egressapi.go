@@ -137,6 +137,25 @@ func (s *Server) postV2FrontierWaive(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// postV2IntentKill retires a wedged RUNNING pass (Phase 4.6): the same
+// engine method the planner's kill_work decision uses. The pass unwinds on
+// its own context, completes FAILED (journaled), and the planner re-plans.
+func (s *Server) postV2IntentKill(w http.ResponseWriter, r *http.Request) {
+	eng := s.activeV2Engine(r.PathValue("id"))
+	if eng == nil {
+		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
+		return
+	}
+	intentID := strings.TrimSpace(r.PathValue("intentId"))
+	if !eng.KillIntent(intentID) {
+		writeErr(w, http.StatusNotFound, "no running pass for intent "+intentID)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"task_id": r.PathValue("id"), "killed": intentID,
+	})
+}
+
 // postV2Scope adds one entry to the OPT-IN target gate of a live run.
 func (s *Server) postV2Scope(w http.ResponseWriter, r *http.Request) {
 	var body struct {

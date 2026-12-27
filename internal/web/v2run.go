@@ -124,6 +124,9 @@ func (s *Server) registerV2Run(mux *http.ServeMux) {
 	// operator's conscious-skip waive.
 	mux.HandleFunc("GET /api/v2/tasks/{id}/frontier", s.getV2Frontier)
 	mux.HandleFunc("POST /api/v2/tasks/{id}/frontier/waive", s.postV2FrontierWaive)
+	// Per-intent kill (Phase 4.6): the operator retires a wedged RUNNING
+	// pass through the same engine method the planner's kill_work uses.
+	mux.HandleFunc("POST /api/v2/tasks/{id}/intents/{intentId}/kill", s.postV2IntentKill)
 	// Live egress control: the operator walks back an approval or walls
 	// off a host while the campaign runs (the sidecar is rebuilt with the
 	// new policy; the panel owns the truth).

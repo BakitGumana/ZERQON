@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -40,6 +41,104 @@ const (
 	// distinguishes a turn-cap stop from a real ActionFinish.
 	checkpointExhausted = "max turns reached"
 )
+
+// recordHypothesis records the intent's declared claim as an open
+// hypothesis-ledger entry (Phase 4.1). A refuted reference re-test creates
+// a NEW open entry (the old refuted row stays as history); a fresh claim
+// creates its own. Failures are logged, never fatal - the ledger is
+// memory, not a gate.
+func (e *Engine) recordHypothesis(ctx context.Context, in *core.Intent) {
+	if in == nil || e.deps.Graph == nil {
+		return
+	}
+	statement := strings.TrimSpace(in.Hypothesis)
+	if statement == "" && strings.TrimSpace(in.HypothesisRef) != "" {
+		// A re-opened claim: carry the old statement forward so the new
+		// entry is self-describing.
+		if h := e.hypothesisByID(ctx, in.TaskID, strings.TrimSpace(in.HypothesisRef)); h != nil {
+			statement = h.Statement
+		}
+	}
+	if statement == "" {
+		return
+	}
+	if err := e.deps.Graph.AddHypothesis(ctx, &core.Hypothesis{
+		TaskID: in.TaskID, IntentID: in.ID,
+		Statement: statement, Status: core.HypothesisOpen,
+	}); err != nil {
+		log.Printf("orchestrator: record hypothesis task=%s intent=%s: %v", in.TaskID, in.ID, err)
+	}
+}
+
+// settleHypothesis settles the intent's claim at completion (Phase 4.1):
+// a completed pass WITHOUT a finding refutes it (tested, not proven - the
+// falsification evidence is the pass summary); one WITH a finding supports
+// it; an errored pass leaves it open (inconclusive - the test never ran).
+func (e *Engine) settleHypothesis(ctx context.Context, in *core.Intent, state core.IntentState, summary string) {
+	if in == nil || e.deps.Graph == nil {
+		return
+	}
+	h := e.hypothesisByIntent(ctx, in.TaskID, in.ID)
+	if h == nil || h.Status != core.HypothesisOpen {
+		return // no claim, or already settled
+	}
+	switch {
+	case state == core.IntentDone && findingsInSummary(summary) > 0:
+		_ = e.deps.Graph.SetHypothesis(ctx, in.TaskID, h.ID, core.HypothesisSupported, summary)
+	case state == core.IntentDone:
+		_ = e.deps.Graph.SetHypothesis(ctx, in.TaskID, h.ID, core.HypothesisRefuted, summary)
+	default:
+		// Failed/paused: inconclusive. The claim stays open - a transport
+		// error is not evidence about the target.
+	}
+}
+
+// findingsInSummary reads the exploiter summary's findings=N prefix (0 when
+// the summary does not carry one - module passes rarely declare
+// hypotheses, and an unparseable summary settles as refuted only via the
+// done-without-finding branch above).
+func findingsInSummary(summary string) int {
+	i := strings.Index(summary, "findings=")
+	if i < 0 {
+		return 0
+	}
+	n := 0
+	for _, r := range summary[i+len("findings="):] {
+		if r < '0' || r > '9' {
+			break
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
+}
+
+// hypothesisByIntent finds the OPEN ledger entry an intent tests.
+func (e *Engine) hypothesisByIntent(ctx context.Context, taskID, intentID string) *core.Hypothesis {
+	hs, err := e.deps.Graph.Hypotheses(ctx, taskID)
+	if err != nil {
+		return nil
+	}
+	for i := range hs {
+		if hs[i].IntentID == intentID && hs[i].Status == core.HypothesisOpen {
+			return &hs[i]
+		}
+	}
+	return nil
+}
+
+// hypothesisByID finds one ledger entry by id.
+func (e *Engine) hypothesisByID(ctx context.Context, taskID, id string) *core.Hypothesis {
+	hs, err := e.deps.Graph.Hypotheses(ctx, taskID)
+	if err != nil {
+		return nil
+	}
+	for i := range hs {
+		if hs[i].ID == id {
+			return &hs[i]
+		}
+	}
+	return nil
+}
 
 // checkpointIntent writes the engine checkpoint for an intent that ended
 // unfinished. Returns the fact id ("" when there was nothing to hand

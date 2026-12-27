@@ -91,6 +91,10 @@ const (
 	DecisionFinish      DecisionKind = "finish"
 	DecisionNoop        DecisionKind = "noop"
 	DecisionRequestHint DecisionKind = "request_hint"
+	// DecisionKillWork (Phase 4.6) retires a wedged RUNNING pass: the pass
+	// unwinds on its own context and completes FAILED, journaled - the
+	// planner re-plans from the dead end like any other.
+	DecisionKillWork DecisionKind = "kill_work"
 )
 
 // Decision is one planner turn. Workers never construct one. A batched
@@ -114,6 +118,10 @@ type Decision struct {
 	// trace. Set by the LLM planner when its finish follows a bounced one
 	// and the reply says accept.
 	FrontierAccept bool
+	// KillIntentID (Phase 4.6, kill_work) is the RUNNING pass the planner
+	// retires. Only a pass that is actually running can be killed; the
+	// engine refuses anything else and the planner re-decides.
+	KillIntentID string
 }
 
 // Planner is the sole intent generator. It receives a read model and returns
@@ -219,6 +227,13 @@ type PlanView struct {
 	// Cold (Phase 3.5) is the program-computed digest of terminal intents
 	// older than the journal's hot window, grouped per goal.
 	Cold []ColdDigest
+	// Fixations (Phase 4.1) warn about stuck planning patterns
+	// (single-route fixation, shallow switching) - advisory feedback.
+	Fixations []string
+	// Stalled (Phase 5.2) is set one wake before the stagnation stop: the
+	// case file renders the reassessment CORRECTION so the model's last
+	// noop-decision turn is an informed one.
+	Stalled bool
 }
 
 // ActionKind is what a worker does with one turn.
@@ -281,6 +296,11 @@ const (
 	// power the campaign obtained over the target. The payload is
 	// code-validated (NormalizeCapability) and lands as a capability fact.
 	WriteCapability WriteKind = "capability"
+	// WriteGate (Phase 4.2) records an immutable route fact - "auth
+	// required", "WAF blocks this" - that gates re-probing: a planner
+	// intent targeting the gated route is refused unless it cites the
+	// gate fact id.
+	WriteGate WriteKind = "gate"
 )
 
 // Write is a worker's write-back instruction.
@@ -304,6 +324,10 @@ type Write struct {
 	// payload: holder/verb/object + evidence POINTER + confidence. Secrets
 	// never ride it - the evidence is a finding id or traffic id.
 	Capability *Capability
+	// Gate (WriteGate, Phase 4.2) is the validated route-fact payload:
+	// host/path + why it is gated. The planner must cite the gate's fact
+	// id to target that route again.
+	Gate *Gate
 }
 
 // Worker executes exactly one claimed intent, one turn at a time, then
@@ -553,6 +577,12 @@ type Engine struct {
 	// closes with THAT finish, recorded: the bounce is feedback, and
 	// termination may not depend on the model answering it.
 	bouncedFinish core.TerminalReason
+	// Per-intent pass control (Phase 4.6): intentCancels carries each
+	// running pass's cancel func; killed marks the intents whose pass was
+	// killed (the pass checks after every action and completes FAILED).
+	// Guarded by mu.
+	intentCancels map[string]context.CancelFunc
+	killed        map[string]bool
 	// lastFindingsN is the findings-brief watermark the attempt accounting
 	// compares against: a completion is productive when the brief grew.
 	lastFindingsN int
@@ -1352,6 +1382,25 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			}
 			e.stagnant = 0
 
+		case DecisionKillWork:
+			// Phase 4.6: retire a wedged RUNNING pass. The kill is judged
+			// by code: only a pass that is actually running cancels - a
+			// kill of an idle/unknown id is refused and the planner
+			// re-decides (the stagnation guard bounds the loop).
+			if id := strings.TrimSpace(decision.KillIntentID); id != "" && e.killIntent(id) {
+				e.stagnant = 0
+				_ = e.appendTrace(ctx, &core.Intent{ID: id, TaskID: view.Task.ID}, 0, "planner",
+					"kill_work", "", map[string]any{"intent_id": id})
+				e.fireOnEvent(&core.TaskEvent{
+					TaskID: view.Task.ID, Kind: "intent_killed",
+					Payload: map[string]any{"intent_id": id}, CreatedAt: time.Now().UTC(),
+				})
+				// The pass completes FAILED on its own unwind and wakes the
+				// planner; nothing more to do this wake.
+			} else {
+				e.noteStagnation()
+			}
+
 		case DecisionFinish:
 			reason := decision.Reason
 			if reason == "" {
@@ -1528,6 +1577,9 @@ func (e *Engine) addIntent(ctx context.Context, view *PlanView, in *core.Intent)
 	// And its target-shaped frontier cell (Phase 3.3): host × mechanism ×
 	// objective, closed only by evidence.
 	e.seedFrontier(in)
+	// Hypothesis ledger (Phase 4.1): the intent's declared claim lands as
+	// an open ledger entry linked to this intent; completion settles it.
+	e.recordHypothesis(ctx, in)
 	return e.deps.Queue.Add(ctx, in)
 }
 
@@ -1635,6 +1687,10 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		// RecordFact wakes the planner, so the checkpoint feeds the very
 		// next re-plan.
 		e.checkpointIntent(ctx, in, state, summary)
+		// Hypothesis settlement (Phase 4.1): the intent's declared claim
+		// is settled by the pass's outcome - done without a finding
+		// refutes it, done with findings supports it, errors stay open.
+		e.settleHypothesis(ctx, in, state, summary)
 		// The planner loop's goal-attempt accounting consumes this on its
 		// next wake (it is the only observer that already runs after every
 		// completion).
@@ -1770,26 +1826,43 @@ func (e *Engine) goalAttemptsExhausted(view *PlanView) bool {
 }
 
 func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (core.IntentState, string) {
+	// Per-intent pass control (Phase 4.6): the pass runs on its own
+	// cancelable context so kill_work can unwind a wedged call without
+	// touching the campaign. The kill marker converts the unwind into a
+	// FAILED completion (never a re-queue); the marker is dropped at
+	// completion so a retried intent id starts clean.
+	passCtx, unregister := e.registerIntentPass(ctx, in.ID)
+	defer unregister()
+	defer e.forgetKill(in.ID)
 	step := 0
 	for in.TurnsUsed < in.MaxTurns {
 		if ctx.Err() != nil {
 			return core.IntentPending, "cancelled"
 		}
+		if e.wasKilled(in.ID) {
+			return core.IntentFailed, killSummary("")
+		}
 		if e.intentBudgetExhausted(in) {
 			return core.IntentDone, "intent budget exhausted"
 		}
-		work, err := e.workView(ctx, in, step)
+		work, err := e.workView(passCtx, in, step)
 		if err != nil {
 			return core.IntentFailed, err.Error()
 		}
-		action, err := e.deps.Workers[step%len(e.deps.Workers)].Act(ctx, work)
+		action, err := e.deps.Workers[step%len(e.deps.Workers)].Act(passCtx, work)
 		if err != nil {
 			_ = e.appendTrace(ctx, in, step, owner, "error", "", map[string]any{"error": err.Error()})
+			if e.wasKilled(in.ID) {
+				return core.IntentFailed, killSummary("")
+			}
 			if ctx.Err() != nil {
 				// Cancelled mid-turn: leave the intent reclaimable.
 				return core.IntentPending, "cancelled"
 			}
 			return core.IntentFailed, err.Error()
+		}
+		if e.wasKilled(in.ID) {
+			return core.IntentFailed, killSummary("")
 		}
 		in.TurnsUsed++
 		step++
@@ -1951,6 +2024,22 @@ func (e *Engine) applyWrite(ctx context.Context, in *core.Intent, w *Write) erro
 		body := strings.TrimSpace(w.Body) + "\n" + string(raw)
 		_, err := e.deps.Graph.RecordFact(ctx, in.TaskID, in.ID, title, body, "worker")
 		return err
+	case WriteGate:
+		// Code-validated route fact (Phase 4.2): the human line names the
+		// route, the block carries the structured payload the planner's
+		// gate validation reads back.
+		gate, gerr := NormalizeGate(w.Gate)
+		if gerr != nil {
+			return gerr
+		}
+		raw, merr := json.Marshal(map[string]any{gateKey: gate})
+		if merr != nil {
+			return merr
+		}
+		title := fmt.Sprintf("%s: %s%s - %s", gateTitle, orDash(gate.Host), gate.Path, gate.Reason)
+		body := strings.TrimSpace(w.Body) + "\n" + string(raw)
+		_, err := e.deps.Graph.RecordFact(ctx, in.TaskID, in.ID, title, body, "worker")
+		return err
 	default:
 		return fmt.Errorf("orchestrator: unknown write %q", w.Kind)
 	}
@@ -2079,8 +2168,13 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	}
 	e.mu.Lock()
 	view.FinishBounced = e.finishBounced
+	// Reassess-on-stagnation (Phase 5.2): one wake before the stagnation
+	// stop, the case file carries the CORRECTION - the model's last
+	// waiting turn is an informed one.
+	view.Stalled = e.stagnant > 0 && e.cfg.StagnationLimit > 1 && e.stagnant >= e.cfg.StagnationLimit-1
 	e.mu.Unlock()
 	view.Checkpoints = e.checkpointView(ctx)
+	view.Fixations = fixationWarnings(view.Recent, view.Intents)
 	// The campaign journal: the newest terminal intents, for the case file's
 	// JOURNAL section (hot window), with the older ones rolled into the
 	// COLD MEMORY digests (Phase 3.5). Optional - a queue that cannot look

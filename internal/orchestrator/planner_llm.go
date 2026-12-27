@@ -73,7 +73,17 @@ type plannerIntent struct {
 	// Mutation marks an intent that may change target state; Host is the
 	// hostname it acts on (empty = the campaign target's host). Code
 	// serializes mutating intents per host with a mutation lease.
-	Mutation bool       `json:"mutation"`
+	Mutation bool `json:"mutation"`
+	// Hypothesis (Phase 4.1) is the claim this intent tests ("the login
+	// form is injectable via id"). The engine records it in the hypothesis
+	// ledger and settles it at completion. HypothesisRef reopens an
+	// existing entry - re-testing a REFUTED claim requires a new approach,
+	// which the validation below enforces.
+	Hypothesis    string `json:"hypothesis,omitempty"`
+	HypothesisRef string `json:"hypothesis_ref,omitempty"`
+	// GateRef (Phase 4.2) cites a GATE fact the intent plans around:
+	// targeting a gated route without citing its id is refused.
+	GateRef  string     `json:"gate_ref,omitempty"`
 	Host     string     `json:"host"`
 	Goal     flexString `json:"goal"`     // goal index or title; empty = unassigned
 	Priority int        `json:"priority"` // 0-10, higher runs first; 0 = planner default
@@ -86,7 +96,7 @@ type plannerGoal struct {
 }
 
 type plannerDecision struct {
-	Action  string          `json:"action"` // add_goals | prove_goal | add_intents | finish | noop
+	Action  string          `json:"action"` // add_goals | prove_goal | add_intents | finish | noop | kill_work
 	Intents []plannerIntent `json:"intents"`
 	Goal    *plannerGoal    `json:"goal"`     // add_goals
 	GoalRef flexString      `json:"goal_ref"` // prove_goal: index or title
@@ -95,6 +105,8 @@ type plannerDecision struct {
 	// finish after a frontier rejection - "the listed open cells are
 	// consciously skipped". The engine accepts the skip.
 	Accept bool `json:"accept"`
+	// KillIntentID (kill_work, Phase 4.6): the RUNNING pass to retire.
+	KillIntentID flexString `json:"intent_id"`
 }
 
 // flexString accepts a JSON string OR number. The prompt lets the model
@@ -219,6 +231,22 @@ Rules:
   recorded). Do not finish with open cells you have not either covered or
   consciously decided to skip - and do not pad "accept": true onto a
   finish that was never rejected.
+- HYPOTHESES are claims the campaign tests ("the login form is injectable
+  via id"). Give every exploit intent a "hypothesis": the engine settles
+  it at completion - a pass without a finding REFUTES the claim, a pass
+  with a finding supports it. Re-testing a REFUTED claim needs
+  "hypothesis_ref" (the ledger id) AND a new approach; re-running the dead
+  approach is rejected. FIXATION WARNINGS mean your recent pattern is
+  stuck: switch mechanism class or surface, or take one objective deeper.
+- GATES are immutable route facts a worker recorded (auth required, WAF
+  blocks). An intent targeting a gated route is REFUSED unless it carries
+  "gate_ref": the gate's fact id - cite it only when you have a concrete
+  plan around the gate (different actor, different encoding, out-of-band).
+- action "kill_work" retires a wedged RUNNING pass ("intent_id": the id
+  from the INTENTS list). Use it only when a claimed pass is demonstrably
+  going nowhere (a loop guard already dead-ended it, or its objective is
+  proven unreachable); the pass completes FAILED and you re-plan from the
+  dead end. Do not kill pending work - it has not had a chance yet.
 - If the task goal is out of reach - the same approach keeps failing with no
   new findings, or the GOAL ATTEMPTS line shows the campaign nearing its
   stop - finish honestly with reason "unreachable". Stopping without the
@@ -264,6 +292,18 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 	p.failStreak = 0
 
 	switch strings.ToLower(strings.TrimSpace(d.Action)) {
+	case "kill_work":
+		// Phase 4.6: retire a wedged RUNNING pass. The engine judges the
+		// kill by code (only a running pass cancels); a kill of an idle id
+		// comes back as a rejected-noop-style nudge and the model
+		// re-decides.
+		id := strings.TrimSpace(string(d.KillIntentID))
+		if id == "" {
+			return p.reject("kill_work without intent_id")
+		}
+		return Decision{Kind: DecisionKillWork, KillIntentID: id,
+			Hint: truncateStr(d.Reason, 120)}, nil
+
 	case "noop":
 		// The prompt's documented "wait for in-flight work". Honored when
 		// there is something to wait for; a wait with NOTHING to wait for
@@ -361,15 +401,41 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 					continue
 				}
 			}
+			// Hypothesis ledger (Phase 4.1): re-testing a REFUTED claim
+			// requires a NEW approach - the falsification is evidence, and
+			// re-running the dead approach is a repeat, not a retry. The
+			// correction names the refuted claim; the model retries its
+			// own decision.
+			if ref := strings.TrimSpace(pi.HypothesisRef); ref != "" {
+				if h := hypothesisByID(view, ref); h != nil && h.Status == core.HypothesisRefuted {
+					if sameApproach(view, h, approach) {
+						return p.reject("hypothesis " + shortID(h.ID) + " was REFUTED (" +
+							truncateStr(h.Evidence, 80) + ") - re-testing it needs a NEW approach" +
+							orDefault(" ("+truncateStr(approach, 60)+")", ""))
+					}
+				}
+			}
+			// Gate constants (Phase 4.2): an intent targeting a gated
+			// route is refused unless it cites the gate's fact id - the
+			// planner must show it read the gate and has a plan around it.
+			if view.Overview != nil {
+				gates := gatesOf(view.Overview.Nodes, 32)
+				if refusal := gateRefusal(objective, pi.Host, targetHostOf(view), strings.TrimSpace(pi.GateRef), gates); refusal != "" {
+					return p.reject(refusal)
+				}
+			}
 			seen[key] = true
 			batch = append(batch, &core.Intent{
-				Objective: IntentObjective(kind, objective),
-				Approach:  approach,
-				Mutation:  pi.Mutation,
-				Host:      normalizeHost(pi.Host),
-				GoalID:    goalID,
-				MaxTurns:  1,
-				Priority:  clampPriority(pi.Priority),
+				Objective:     IntentObjective(kind, objective),
+				Approach:      approach,
+				Mutation:      pi.Mutation,
+				Host:          normalizeHost(pi.Host),
+				GoalID:        goalID,
+				MaxTurns:      1,
+				Priority:      clampPriority(pi.Priority),
+				Hypothesis:    strings.TrimSpace(pi.Hypothesis),
+				HypothesisRef: strings.TrimSpace(pi.HypothesisRef),
+				GateRef:       strings.TrimSpace(pi.GateRef),
 			})
 		}
 		if len(batch) == 0 {
@@ -380,6 +446,40 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 	default:
 		return p.reject(fmt.Sprintf("unknown action %q", d.Action))
 	}
+}
+
+// hypothesisByID finds one ledger entry in the view's overview. Bare
+// unit-test views (nil overview) find nothing - validation degrades
+// accordingly.
+func hypothesisByID(view *PlanView, id string) *core.Hypothesis {
+	if view == nil || view.Overview == nil {
+		return nil
+	}
+	for i := range view.Overview.Hypotheses {
+		if view.Overview.Hypotheses[i].ID == id {
+			return &view.Overview.Hypotheses[i]
+		}
+	}
+	return nil
+}
+
+// sameApproach reports whether the re-test reuses the approach that
+// refuted the claim. The falsifying intent rides the hypothesis row
+// (IntentID); its approach is in the journal when recent. An EMPTY
+// approach on the new intent always counts as "the same one" - re-testing
+// a refuted claim without saying what is new is exactly the fixation the
+// ledger exists to catch.
+func sameApproach(view *PlanView, h *core.Hypothesis, approach string) bool {
+	approach = strings.TrimSpace(approach)
+	if approach == "" {
+		return true
+	}
+	for _, in := range view.Recent {
+		if in.ID == h.IntentID && strings.EqualFold(strings.TrimSpace(in.Approach), approach) {
+			return true
+		}
+	}
+	return false
 }
 
 // worthWaitingFor reports whether the queue view has work a model's "wait"
@@ -554,6 +654,13 @@ func plannerCaseFile(view *PlanView) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "TASK GOAL: %s\n", goalOf(view))
 	fmt.Fprintf(&b, "TASK BUDGET: %d tokens left\n", view.TokensLeft)
+	// STALLED (Phase 5.2): the campaign is one noop away from its
+	// stagnation stop - the reassessment CORRECTION rides now, so the
+	// model's last decision is made with that knowledge.
+	if view.Stalled {
+		b.WriteString("STALLED - your recent decisions made no progress, and one more idle wake CLOSES this campaign (reason no_intents).\n" +
+			"Reassess now: switch the mechanism class, touch a surface nothing has covered (see TOP UNCOVERED / OBSERVATION GAPS), or finish honestly if the goal is out of reach.\n")
+	}
 	// FINISH REJECTED (Phase 3.3): the last finish was bounced with open
 	// unwaived frontier cells. Rendered louder than a section - it is the
 	// reason the model is being asked again.
@@ -799,6 +906,27 @@ func plannerCaseFile(view *PlanView) string {
 			b.WriteString("  - " + truncateStr(n.Body, 400) + "\n")
 		}
 	}
+	// GATES (Phase 4.2): immutable route facts recorded by worker passes.
+	if view.Overview != nil {
+		if gates := renderGates(view.Overview.Nodes); gates != "" {
+			b.WriteString(gates + "\n")
+		}
+	}
+	// HYPOTHESES (Phase 4.1): the claim ledger - open claims are the live
+	// search space, refuted ones carry their falsification evidence.
+	if view.Overview != nil {
+		if ledger := renderHypotheses(view.Overview.Hypotheses); ledger != "" {
+			b.WriteString("HYPOTHESES (claims the campaign is testing or has settled):\n" + ledger + "\n")
+		}
+	}
+	// FIXATION WARNINGS (Phase 4.1): stuck planning patterns. Advisory -
+	// the model decides, but it decides looking at them.
+	if len(view.Fixations) > 0 {
+		b.WriteString("FIXATION WARNINGS (your recent planning pattern looks stuck):\n")
+		for _, w := range view.Fixations {
+			b.WriteString("  - " + w + "\n")
+		}
+	}
 	// HINTS: operator steering and the planner's own recorded lessons. An
 	// injected hint must reach the very next decision - without this
 	// section a mid-run hint changes nothing (the graph holds it, the
@@ -881,10 +1009,10 @@ func plannerCaseFile(view *PlanView) string {
 		}
 	}
 	b.WriteString("\nReply with exactly one JSON object: " +
-		`{"action":"add_goals|prove_goal|add_intents|finish|noop",` +
+		`{"action":"add_goals|prove_goal|add_intents|finish|noop|kill_work",` +
 		`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
-		`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"..."}],` +
-		`"accept":false,` +
+		`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_ref":"...","gate_ref":"..."}],` +
+		`"intent_id":"...","accept":false,` +
 		`"reason":"..."}`)
 	return b.String()
 }
