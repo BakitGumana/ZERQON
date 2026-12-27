@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -241,23 +240,9 @@ func (s *Server) v2ActivateLLMProfile(w http.ResponseWriter, r *http.Request) {
 // with an unreadable key is skipped (logged) instead of killing the whole
 // chain: failover is the point of the registry.
 func poolFromProfiles(ctx context.Context, st storage.LLMProfileStore) (*llmpool.Pool, error) {
-	profiles, err := st.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	chain := make([]llmpool.Profile, 0, len(profiles))
-	for _, p := range profiles {
-		lp, err := poolProfile(ctx, st, p)
-		if err != nil {
-			log.Printf("llm profiles: skipping %q - %v", p.Name, err)
-			continue
-		}
-		chain = append(chain, lp)
-	}
-	if len(chain) == 0 {
-		return nil, llmpool.ErrNoProvider
-	}
-	return llmpool.New(chain), nil
+	// The shared builder (Phase 4.4): the console, the CLI engine and any
+	// future llm.ChatClient consumer ride the same failover chain.
+	return llmpool.FromProfileStore(ctx, st)
 }
 
 // v2LLMProfileModels lists the model ids one stored profile's provider

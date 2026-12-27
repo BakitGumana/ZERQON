@@ -8,11 +8,14 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/IloveSinigang666/zerqon/internal/auth"
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 	"github.com/IloveSinigang666/zerqon/internal/oob"
 	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
 	"github.com/IloveSinigang666/zerqon/internal/sandbox"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
 )
 
@@ -77,6 +80,29 @@ func runEngineV2(target string, opts *scanOptions) error {
 		return err
 	}
 	defer func() { _ = st.Close() }()
+
+	// Failover chain (Phase 4.4): when the console's profile registry has
+	// profiles, the campaign rides the SAME chain the chat screen uses -
+	// the ACTIVE profile first, the rest as per-request failover. A down
+	// profile no longer fails the planner; only every profile down does
+	// (the planner's 3-strike remains the honest last resort across the
+	// pool). The llm.json model is the fallback for installs without
+	// profiles (the registry is PostgreSQL-only, exactly like the console).
+	if st.IsPostgres() {
+		if key, kerr := auth.LoadOrCreateKey(auth.DefaultKeysDir()); kerr == nil {
+			if sealer, serr := auth.NewSecretsStore(st.SQL(), key); serr == nil {
+				profiles := storage.NewLLMProfilePostgresStore(st.SQL(), sealer)
+				if pool, perr := llmpool.FromProfileStore(ctx, profiles); perr == nil {
+					chain := llmpool.NewChainModel(pool)
+					if herr := chain.Health(ctx); herr == nil {
+						model = chain
+					} else {
+						fmt.Printf("engine v2: profile chain unhealthy (%v) - using llm.json model %s\n", herr, model.Model())
+					}
+				}
+			}
+		}
+	}
 
 	var session *tools.SessionCreds
 	if strings.TrimSpace(opts.authCookie) != "" {

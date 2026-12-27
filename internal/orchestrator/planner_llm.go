@@ -840,8 +840,15 @@ func plannerCaseFile(view *PlanView) string {
 			if detail == "" {
 				detail = "(no summary)"
 			}
+			// Structured debrief (Phase 4.5): a labeled "debrief:" section
+			// in the summary renders as its own sub-line - the falsified
+			// claims and adjacent pivots are the replan's raw material.
+			base, debrief := splitDebrief(detail)
 			fmt.Fprintf(&b, "  [%s] %s -> %s: %s\n", kindOf(in),
-				truncateStr(objectiveText(in), 90), in.State, truncateStr(detail, 140))
+				truncateStr(objectiveText(in), 90), in.State, truncateStr(base, 140))
+			if debrief != "" {
+				fmt.Fprintf(&b, "      debrief: %s\n", truncateStr(debrief, 220))
+			}
 			if in.Approach != "" {
 				fmt.Fprintf(&b, "      approach: %s\n", truncateStr(in.Approach, 140))
 			}
@@ -880,6 +887,15 @@ func plannerCaseFile(view *PlanView) string {
 		`"accept":false,` +
 		`"reason":"..."}`)
 	return b.String()
+}
+
+// splitDebrief separates a summary's labeled debrief section (Phase 4.5)
+// from its base text. Old free-text summaries have none and render whole.
+func splitDebrief(summary string) (base, debrief string) {
+	if i := strings.Index(summary, "\ndebrief: "); i >= 0 {
+		return strings.TrimSpace(summary[:i]), strings.TrimSpace(summary[i+len("\ndebrief: "):])
+	}
+	return summary, ""
 }
 
 // orDash keeps an empty field readable in log-style case-file lines.
