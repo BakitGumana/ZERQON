@@ -835,13 +835,13 @@ export function AutonomousScreen() {
             />
           </label>
           <label className="set-card-label">
-            <span>Goal <span className="muted">(optional)</span></span>
-            <input
-              type="text"
-              placeholder="e.g. inspect protected routes"
+            <span>Goal <span className="muted">(optional — the planner's contract; write it fully, it renders in every case file)</span></span>
+            <textarea
+              rows={4}
+              placeholder={"e.g. gain admin access to the orders API — prove it by reading another tenant's orders and reach the admin panel"}
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") void create(); }}
+              style={{ resize: "vertical", minHeight: 96, lineHeight: 1.45 }}
             />
           </label>
         </div>
