@@ -169,7 +169,10 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	if err != nil {
 		return nil, nil, fmt.Errorf("orchestrator: tool registry: %w", err)
 	}
-	skStore, err := skills.Load(skills.DirFromEnv())
+	// Skills load from BOTH directories (Phase 5.1): the repo-shipped
+	// templates and the distilled packs a finished campaign earned - the
+	// distilled copy supersedes a shipped pack with the same name.
+	skStore, err := skills.LoadDirs(skills.DirFromEnv(), skills.DistilledDir())
 	if err != nil {
 		return nil, nil, fmt.Errorf("orchestrator: skills: %w", err)
 	}
@@ -237,6 +240,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	if db := campaignGraph.PostgresDB(); db != nil {
 		queue = NewPostgresQueue(db)
 	}
+	// The frontier matrix (Phase 3.3) is built here so the terminal hook
+	// can distill its mechanism vocabulary into the campaign's skill pack.
+	frontier := NewFrontier()
 	// The worker's proof + trace tools (B1/B2) ride the same stores the
 	// console and the engine read.
 	env.Graph = campaignGraph
@@ -471,6 +477,12 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 			if st := scanStatusForTask(status); st != "" {
 				_ = rc.Store.FinishScan(taskID, st)
 			}
+			// Skill distillation (Phase 5.1): the campaign's earned
+			// knowledge becomes a pack the NEXT campaign against this
+			// target inherits. Program-computed from the ledger, the
+			// evidence store and the frontier; a failure is logged, never
+			// fatal - the campaign already finished.
+			distillCampaign(taskID, rc, campaignGraph, queue, frontier)
 		},
 		// The operator's live egress handle: revoke/widen decisions hit
 		// the boundary that is actually running this campaign.
@@ -481,7 +493,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// The frontier matrix (Phase 3.3): target-shaped coverage cells
 		// seeded by intents, closed by evidence, waived by the operator;
 		// a finish with open cells bounces once to the planner.
-		Frontier: NewFrontier(),
+		Frontier: frontier,
 		// Campaign notifications: loop pauses and terminal states ride out
 		// to the operator's webhook (wired by the console/CLI caller).
 		OnEvent: rc.OnEvent,
