@@ -51,6 +51,11 @@ const (
 	POEResponseHeader    POE = "response_header"
 	POEResponseBodyQuote POE = "response_body_quote"
 	POERetest            POE = "retest"
+	// POEControl marks a NEGATIVE-CONTROL row: a benign exchange on the
+	// same route whose response must NOT carry the quote for the finding
+	// to verify (Phase 1.3 - a single matched request proves nothing on a
+	// static page).
+	POEControl POE = "control"
 )
 
 // Severity levels shared with the v1 scanner's vocabulary.
@@ -88,9 +93,13 @@ type Finding struct {
 	UpdatedAt         time.Time `json:"updated_at"`
 }
 
-// Evidence binds one proof to a finding. A bound TrafficID plus a Quote that
-// survives verbatim in the decoded response body is the only path to
-// verdict=verified (invariant 5).
+// Evidence binds one proof to a finding. An ATTACK row (Control=false) is a
+// bound TrafficID plus a Quote that survives verbatim in the decoded response
+// body; a CONTROL row (Control=true, POEControl) is a benign exchange on the
+// same route whose response must NOT carry the quote. The verdict path to
+// verified requires BOTH: the matched attack AND the clean control
+// (Phase 1.3, negative-control verification - invariant 5 stays, and a static
+// page or cached error that echoes everything can no longer verify a claim).
 type Evidence struct {
 	ID           string       `json:"id"`
 	TaskID       string       `json:"task_id"`
@@ -100,7 +109,10 @@ type Evidence struct {
 	POE          POE          `json:"poe,omitempty"`
 	VerifyStatus VerifyStatus `json:"verify_status"`
 	Note         string       `json:"note,omitempty"`
-	CreatedAt    time.Time    `json:"created_at"`
+	// Control marks a negative-control row: its exchange is the benign
+	// baseline the attack row is diffed against.
+	Control   bool      `json:"control,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // RetestOutcome is the retest loop's verdict for one check.

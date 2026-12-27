@@ -904,6 +904,14 @@ export type InterceptRule = {
   created_at?: string | null;
 };
 
+export type BuiltInRule = {
+  id: string;
+  kind: "string" | "regex" | "argv";
+  pattern: string;
+  action: "allow" | "deny" | "ask";
+  builtin: boolean;
+};
+
 export type PendingApproval = {
   id: string;
   task_id?: string;
@@ -1594,6 +1602,7 @@ export const api = {
 
   // ---- interception rules + approval queue (v2, PostgreSQL required) ----
   interceptRules: () => req<InterceptRule[]>("/api/v2/intercept/rules"),
+  interceptDefaults: () => req<{ asklist: BuiltInRule[] }>("/api/v2/intercept/defaults"),
   // Governance D3/D4: replay rewrite rules.
   rewrites: () => req<RewriteRule[]>("/api/v2/rewrites"),
   createRewrite: (r: Partial<RewriteRule>) => req<RewriteRule>("/api/v2/rewrites", { method: "POST", body: JSON.stringify(r) }),

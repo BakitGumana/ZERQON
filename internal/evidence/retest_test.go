@@ -36,6 +36,14 @@ func TestReplayCheckJudgesFreshResponse(t *testing.T) {
 	if err := st.Put(ctx, &traffic.Record{ID: "t1", Method: "GET", URL: srv.URL + "/x", Status: 200}, reqRaw, respRaw); err != nil {
 		t.Fatal(err)
 	}
+	// The captured benign control (same route, harmless value) whose
+	// response does not carry the quote (Phase 1.3: verified is the
+	// differential, so the control is part of the captured proof).
+	ctlRaw := []byte("GET " + srv.URL + "/x?u=benign HTTP/1.1\r\nHost: " + strings.TrimPrefix(srv.URL, "http://") + "\r\n\r\n")
+	if err := st.Put(ctx, &traffic.Record{ID: "t2", Method: "GET", URL: srv.URL + "/x?u=benign", Status: 200},
+		ctlRaw, wire(200, "a perfectly normal page")); err != nil {
+		t.Fatal(err)
+	}
 
 	ev := NewMemoryStore()
 	fID, _, err := ev.AddFinding(ctx, &Finding{TaskID: "task-1", Title: "flag leak", URL: srv.URL + "/x", Fingerprint: "fp"})
@@ -44,7 +52,11 @@ func TestReplayCheckJudgesFreshResponse(t *testing.T) {
 	}
 	v := NewVerifier(ev, st, nil)
 
-	// First bind: the captured response carries the quote → verified.
+	// Captured proof: the attack response carries the quote AND the benign
+	// control's does not → verified.
+	if _, _, err := v.BindControl(ctx, fID, "t2", "FLAG-flagged-data-1234", "control"); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok, err := v.Bind(ctx, fID, "t1", "FLAG-flagged-data-1234", POEResponseBodyQuote, "captured"); err != nil || !ok {
 		t.Fatalf("bind: ok=%v err=%v", ok, err)
 	}
@@ -65,8 +77,8 @@ func TestReplayCheckJudgesFreshResponse(t *testing.T) {
 
 	// Original evidence preserved (Retest also records its own retest row).
 	rows, _ := ev.ListEvidence(ctx, fID)
-	if len(rows) != 2 {
-		t.Fatalf("evidence rows = %d, want 2", len(rows))
+	if len(rows) != 3 { // attack + control + the retest row
+		t.Fatalf("evidence rows = %d, want 3", len(rows))
 	}
 	var original *Evidence
 	for i := range rows {

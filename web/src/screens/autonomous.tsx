@@ -217,7 +217,7 @@ type V2RunJob = {
   tokens_used?: number; // the campaign's own spend counter (live)
   budget_tokens?: number; // the spend cap from the run form (default 2M)
   allow_writes?: boolean; // run-form choice: risk:write/destructive tools unlocked (pipeline still gates)
-  turbo_on?: boolean; // live switch: asks auto-accepted, operator denies overridden
+  turbo_on?: boolean; // live switch: asks auto-accepted, deny rules still always refuse
 };
 
 async function v2<T>(path: string): Promise<T> {
@@ -1247,6 +1247,21 @@ export function AutonomousScreen() {
                     aria-label="search worker traces"
                   />
                   <button className="btn-secondary" type="submit">Search</button>
+                  {/* Mutation ledger quick filter (write-enabled campaigns): the
+                      policy boundary writes one "mutation" trace per executed
+                      state-changing call - this is the operator's what-did-we-
+                      change view. */}
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    title="Filter to state-changing calls the policy boundary executed (the durable mutation ledger)"
+                    onClick={() => {
+                      setTraceQuery("mutation");
+                      void searchTraces("mutation");
+                    }}
+                  >
+                    Mutations
+                  </button>
                 </form>
               </div>
               {shownTraces.map((t) => (

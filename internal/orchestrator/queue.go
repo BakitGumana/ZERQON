@@ -14,22 +14,31 @@ import (
 // ErrNoIntent is returned by a non-blocking claim when the queue is empty.
 var ErrNoIntent = errors.New("orchestrator: no claimable intent")
 
+// ErrLeaseLost is returned when a worker tries to finish or report progress
+// on an intent whose lease it no longer holds (reaped after expiry and
+// possibly re-claimed by another worker).
+var ErrLeaseLost = errors.New("orchestrator: intent lease lost")
+
 // Queue is the intent queue contract: one producer (the planner) and N
 // consumers (workers). A claim is a lease, not a pop: an expired lease is
-// reclaimed, so a crashed worker cannot strand work.
+// reclaimed, so a crashed worker cannot strand work. Complete, Release and
+// Progress are owner-scoped: a stale worker whose lease was reclaimed can
+// never finalize, release or renew another worker's intent.
 type Queue interface {
 	Add(ctx context.Context, intent *core.Intent) error
 	Claim(ctx context.Context, taskID, owner string, lease time.Duration) (*core.Intent, error)
-	Complete(ctx context.Context, intentID string, state core.IntentState, summary string) error
+	Complete(ctx context.Context, intentID, owner string, state core.IntentState, summary string) error
 	// Release returns a claimed intent to pending WITHOUT running it, and
-	// only while it is still claimed: a release that lost a race against an
-	// operator action (a loop-pause Skip completes the intent) must never
-	// resurrect the terminal state that operator action wrote. Idempotent:
-	// releasing an intent that is not claimed (or not present) is a no-op.
-	Release(ctx context.Context, intentID string) error
+	// only while it is still claimed (and still held by owner): a release
+	// that lost a race against an operator action (a loop-pause Skip
+	// completes the intent) must never resurrect the terminal state that
+	// operator action wrote. Idempotent: releasing an intent that is not
+	// claimed (or not present, or owned by someone else) is a no-op.
+	Release(ctx context.Context, intentID, owner string) error
 	// Progress persists an intent's spend mid-run so a reclaimed intent
-	// (expired lease) resumes with the budget it already consumed.
-	Progress(ctx context.Context, intentID string, tokens, turns int64) error
+	// (expired lease) resumes with the budget it already consumed, and renews
+	// the owner's live lease so a slow pass is not reaped out from under it.
+	Progress(ctx context.Context, intentID, owner string, tokens, turns int64, lease time.Duration) error
 	RequeueExpired(ctx context.Context, now time.Time) (int, error)
 	Pending(ctx context.Context, taskID string) ([]core.Intent, error)
 	Counts(ctx context.Context, taskID string) (pending, claimed int, err error)
@@ -167,6 +176,10 @@ func (q *memQueue) Claim(ctx context.Context, taskID, owner string, lease time.D
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-q.notify:
+		case <-time.After(250 * time.Millisecond):
+			// Lease expiry is timestamp-based (no writer fires when a
+			// mutation lease lapses): re-check the gate periodically so a
+			// parked worker does not sleep past the expiry.
 		}
 	}
 }
@@ -201,12 +214,15 @@ func (q *memQueue) takeLocked(ctx context.Context, taskID, owner string, until t
 	return best
 }
 
-func (q *memQueue) Complete(ctx context.Context, intentID string, state core.IntentState, summary string) error {
+func (q *memQueue) Complete(ctx context.Context, intentID, owner string, state core.IntentState, summary string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	in, ok := q.byID[intentID]
 	if !ok {
 		return ErrNoIntent
+	}
+	if in.State != core.IntentClaimed || in.LeaseOwner != owner {
+		return ErrLeaseLost
 	}
 	if state == "" {
 		state = core.IntentDone
@@ -221,11 +237,11 @@ func (q *memQueue) Complete(ctx context.Context, intentID string, state core.Int
 	return nil
 }
 
-func (q *memQueue) Release(ctx context.Context, intentID string) error {
+func (q *memQueue) Release(ctx context.Context, intentID, owner string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	in, ok := q.byID[intentID]
-	if !ok || in.State != core.IntentClaimed {
+	if !ok || in.State != core.IntentClaimed || in.LeaseOwner != owner {
 		return nil
 	}
 	in.State = core.IntentPending
@@ -236,7 +252,7 @@ func (q *memQueue) Release(ctx context.Context, intentID string) error {
 	return nil
 }
 
-func (q *memQueue) Progress(ctx context.Context, intentID string, tokens, turns int64) error {
+func (q *memQueue) Progress(ctx context.Context, intentID, owner string, tokens, turns int64, lease time.Duration) error {
 	if tokens <= 0 && turns <= 0 {
 		return nil
 	}
@@ -246,8 +262,20 @@ func (q *memQueue) Progress(ctx context.Context, intentID string, tokens, turns 
 	if !ok {
 		return ErrNoIntent
 	}
+	now := time.Now().UTC()
+	if in.State != core.IntentClaimed || in.LeaseOwner != owner {
+		return ErrLeaseLost
+	}
+	// An expired lease is already reclaimable; the worker that overshot it
+	// must not resurrect its claim by reporting progress late.
+	if !in.LeaseUntil.IsZero() && !now.Before(in.LeaseUntil) {
+		return ErrLeaseLost
+	}
 	in.TokensUsed += tokens
 	in.TurnsUsed += int(turns)
+	if lease > 0 {
+		in.LeaseUntil = now.Add(lease)
+	}
 	return nil
 }
 

@@ -91,7 +91,7 @@ type RuntimeConfig struct {
 	Rules     *policy.Rules
 	Approvals policy.Approvals
 	Traces    policy.TraceSink
-	Turbo     bool // initial turbo state (asks auto-accepted, operator denies overridden)
+	Turbo     bool // initial turbo state (asks auto-accepted, deny rules still always refuse)
 	// TurboSwitch is the pipeline's LIVE turbo switch: the console flips it
 	// per task while the campaign runs. Nil = a fresh switch seeded from
 	// Turbo.
@@ -283,7 +283,10 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	}
 	traces := rc.Traces
 	if traces == nil {
-		traces = GraphTraceSink{G: campaignGraph}
+		// The graph service is both the trace sink and the mutation-ledger
+		// recorder: executed write/destructive calls land in engine.mutations
+		// (Phase 1.2) with the bound traffic id and host lease.
+		traces = GraphTraceSink{G: campaignGraph, M: campaignGraph}
 	}
 
 	runner := &sandbox.PolicyRunner{
@@ -324,12 +327,18 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		turboSwitch = policy.NewTurboSwitch(rc.Turbo)
 	}
 	pipe, err := policy.New(policy.Options{
-		Sandbox:       runner,
-		InProcess:     &tools.InProcessRunner{Reg: reg, Env: env},
-		Rules:         rules,
-		Approvals:     approvals,
-		Budgets:       BudgetsFor(taskID, cfg),
-		Traces:        traces,
+		Sandbox:   runner,
+		InProcess: &tools.InProcessRunner{Reg: reg, Env: env},
+		Rules:     rules,
+		Approvals: approvals,
+		Budgets:   BudgetsFor(taskID, cfg),
+		Traces:    traces,
+		ToolRisk: func(name string) string {
+			if e, ok := reg.Get(name); ok && e.Tool != nil {
+				return string(e.Tool.Risk())
+			}
+			return ""
+		},
 		WrapUpReserve: cfg.WrapUpReserve,
 		Turbo:         turboSwitch,
 		// OPT-IN target gate (A1): nil = the no-host-restrictions posture

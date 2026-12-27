@@ -100,6 +100,24 @@ func RenderDOCX(d *Data) ([]byte, error) {
 			"this table is the machine-readable index of the same rows.")
 	}
 
+	// ---- mutation audit log (write-enabled campaigns) ----
+	if len(d.Mutations) > 0 {
+		w.heading1("Mutations (state-changing calls)")
+		w.para(fmt.Sprintf("The campaign executed %d state-changing tool call(s). Recorded by the policy boundary, not authored by the model.", len(d.Mutations)))
+		for _, m := range d.Mutations {
+			ts := ""
+			if !m.CreatedAt.IsZero() {
+				ts = m.CreatedAt.UTC().Format("2006-01-02 15:04:05")
+			}
+			ev := m.TrafficID
+			if ev == "" {
+				ev = "-"
+			}
+			w.bullet(fmt.Sprintf("%s | host %s | %s (%s) | %s | evidence %s",
+				ts, dashStr(m.Host), m.Tool, dashStr(m.Risk), m.ArgvSummary, ev))
+		}
+	}
+
 	// ---- notes ----
 	if len(d.Notes) > 0 {
 		w.heading1("Operator notes")

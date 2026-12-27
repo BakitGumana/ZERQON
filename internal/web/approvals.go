@@ -55,6 +55,7 @@ func approvalTimeout() time.Duration {
 // the v2 availability rule: 503 without PostgreSQL.
 func (s *Server) registerApprovals(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/intercept/rules", s.v2ListRules)
+	mux.HandleFunc("GET /api/v2/intercept/defaults", s.v2ListDefaultRules)
 	mux.HandleFunc("POST /api/v2/intercept/rules", s.v2CreateRule)
 	mux.HandleFunc("PATCH /api/v2/intercept/rules/{id}", s.v2UpdateRule)
 	mux.HandleFunc("DELETE /api/v2/intercept/rules/{id}", s.v2DeleteRule)
@@ -84,6 +85,32 @@ func (s *Server) v2ListRules(w http.ResponseWriter, r *http.Request) {
 		rules = []storage.InterceptRule{}
 	}
 	writeJSON(w, http.StatusOK, rules)
+}
+
+// builtInRule is the read-only view of the code-owned asklist the console
+// renders beside operator rules. Operator rules are evaluated first
+// (first-match-wins), so a broad operator allow rule pre-empts these asks.
+type builtInRule struct {
+	ID      string            `json:"id"`
+	Kind    policy.RuleKind   `json:"kind"`
+	Pattern string            `json:"pattern"`
+	Action  policy.RuleAction `json:"action"`
+	Builtin bool              `json:"builtin"`
+}
+
+func (s *Server) v2ListDefaultRules(w http.ResponseWriter, r *http.Request) {
+	if s.V2 == nil || s.V2.Intercept == nil {
+		s.v2Unavailable(w)
+		return
+	}
+	src := policy.DefaultAsklist()
+	out := make([]builtInRule, 0, len(src))
+	for _, rule := range src {
+		out = append(out, builtInRule{
+			ID: rule.ID, Kind: rule.Kind, Pattern: rule.Pattern, Action: rule.Action, Builtin: true,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"asklist": out})
 }
 
 func (s *Server) v2CreateRule(w http.ResponseWriter, r *http.Request) {

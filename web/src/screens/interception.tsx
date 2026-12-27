@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type InterceptRule, type PendingApproval } from "../api";
+import { api, type BuiltInRule, type InterceptRule, type PendingApproval } from "../api";
 
 // Interception screens (gap-closure G1.1): the operator's side of the policy
 // pipeline. Rules decide allow/deny/ask per tool call (string / regex /
@@ -41,6 +41,7 @@ function RuleBadges({ rule }: { rule: InterceptRule }) {
 
 export function InterceptRulesScreen() {
   const [rules, setRules] = useState<InterceptRule[] | null>(null);
+  const [defaults, setDefaults] = useState<BuiltInRule[] | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState("");
   const [kind, setKind] = useState<InterceptRule["kind"]>("string");
@@ -49,7 +50,9 @@ export function InterceptRulesScreen() {
 
   const load = useCallback(async () => {
     try {
-      setRules(await api.interceptRules());
+      const [r, d] = await Promise.all([api.interceptRules(), api.interceptDefaults()]);
+      setRules(r);
+      setDefaults(d.asklist);
       setError("");
     } catch (e) {
       if (String(e).includes("503")) setUnavailable(true);
@@ -102,7 +105,10 @@ export function InterceptRulesScreen() {
           <p className="muted small">
             Every agent tool call passes one pipeline; a matching rule allows it, refuses it,
             or holds it for your approval below. First match wins; a deny rule you write here
-            always refuses (turbo never overrides it).
+            always refuses (turbo never overrides it). Your rules are evaluated BEFORE the
+            built-in asklist below, so a broad operator <span className="mono">allow</span> rule
+            (for example <span className="mono">string: bash</span>) silently pre-empts the
+            built-in asks for sqlmap, dalfox and the heavy tier. Keep allow rules narrow.
           </p>
         </div>
       </header>
@@ -152,6 +158,34 @@ export function InterceptRulesScreen() {
                       <button className="btn-back small danger" onClick={() => remove(r.id)}>delete</button>
                     </td>
                     <td className="muted small" style={{ textAlign: "right" }}>{r.created_at ? new Date(r.created_at).toLocaleString() : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="panel panel-pad">
+        <h3>Built-in asklist {defaults ? `(${defaults.length})` : ""} <span className="chip">read-only</span></h3>
+        <p className="muted small">
+          Code-owned ask rules appended after your rules. Without turbo each call blocks on the
+          approval queue below; with turbo they are auto-accepted (attributed to turbo in the trace).
+        </p>
+        {defaults === null && <p className="muted small">loading…</p>}
+        {defaults !== null && (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%" }}>
+              <thead>
+                <tr><th>id</th><th>kind</th><th>pattern</th><th>action</th></tr>
+              </thead>
+              <tbody>
+                {defaults.map((r) => (
+                  <tr key={r.id}>
+                    <td className="mono small">{r.id}</td>
+                    <td><span className="chip">{r.kind}</span></td>
+                    <td className="mono" style={{ wordBreak: "break-all" }}>{r.pattern}</td>
+                    <td><span className="chip warn">{r.action}</span></td>
                   </tr>
                 ))}
               </tbody>

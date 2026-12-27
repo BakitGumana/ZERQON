@@ -170,6 +170,14 @@ type PlanView struct {
 	// campaign. The case file renders it; the model replies finish (the
 	// task goal is achieved) or plans the next goal (it is not).
 	FinalReview bool
+	// MutationLeases are the live per-host leases held by running mutating
+	// intents. The case file renders them so the planner does not queue a
+	// competing mutating intent on a locked host.
+	MutationLeases []core.MutationLease
+	// Mutations is the campaign's durable mutation audit log, newest first.
+	// The case file renders a bounded window so the planner knows what the
+	// campaign already changed on the target.
+	Mutations []core.MutationRecord
 }
 
 // ActionKind is what a worker does with one turn.
@@ -306,7 +314,12 @@ type FindingReport struct {
 	URL               string
 	TrafficID         string
 	Quote             string
-	POE               string
+	// ControlTrafficID is the benign control exchange (same route, benign
+	// value): the finding verifies only when the attack response carries the
+	// quote and this control's response does not (Phase 1.3). Empty = no
+	// control; the verdict stays suspected.
+	ControlTrafficID string
+	POE              string
 }
 
 // FindingSink reports candidates and returns the program's verdict.
@@ -558,7 +571,16 @@ func (e *Engine) signalQueue() {
 // failure must not strand the queue. The PostgreSQL queue applies the same
 // rule in SQL, so offline runs and durable runs agree.
 func (e *Engine) claimGate(ctx context.Context, taskID string, in *core.Intent) bool {
-	if in == nil || (in.GoalID == "" && len(in.Requires) == 0) {
+	if in == nil {
+		return true
+	}
+	// Mutation lease: a mutating intent is not claimable while another live
+	// lease holds its host. Read-only intents are never gated.
+	if in.Mutation && in.Host != "" &&
+		e.deps.Graph.MutationLeaseHeldByOther(ctx, taskID, in.Host, in.ID) {
+		return false
+	}
+	if in.GoalID == "" && len(in.Requires) == 0 {
 		return true
 	}
 	goals, err := e.deps.Graph.Goals(ctx, taskID)
@@ -1300,6 +1322,15 @@ func (e *Engine) addIntent(ctx context.Context, view *PlanView, in *core.Intent)
 	if in.State == "" {
 		in.State = core.IntentPending
 	}
+	in.Host = normalizeHost(in.Host)
+	if in.Mutation && in.Host == "" {
+		if view != nil && view.Overview != nil && view.Overview.Task != nil {
+			in.Host = hostOfTarget(view.Overview.Task.Target)
+		}
+		if in.Host == "" && e.task != nil {
+			in.Host = hostOfTarget(e.task.Target)
+		}
+	}
 	if err := e.deps.Graph.AddNode(ctx, &core.ExplorationNode{
 		ID: in.ID, TaskID: in.TaskID, Kind: core.NodeIntent,
 		Title: in.Objective, Body: in.Approach,
@@ -1379,7 +1410,15 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 			// the claim still being live, so an already-closed intent can
 			// never be resurrected; the loop then parks in waitIfPaused
 			// until Resume.
-			_ = e.deps.Queue.Release(ctx, in.ID)
+			_ = e.deps.Queue.Release(ctx, in.ID, owner)
+			continue
+		}
+		// A mutating intent acquires its host's mutation lease before it
+		// runs. If another live lease holds the host (raced past the claim
+		// gate), return the intent to pending and let the gate re-evaluate
+		// once the lease is released or expires.
+		if in.Mutation && !e.acquireMutationLease(ctx, in, owner) {
+			_ = e.deps.Queue.Release(ctx, in.ID, owner)
 			continue
 		}
 		state, summary := e.runIntent(ctx, owner, in)
@@ -1391,7 +1430,17 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		if class != "" {
 			summary = stampClass(class, summary)
 		}
-		_ = e.deps.Queue.Complete(ctx, in.ID, state, summary)
+		if err := e.deps.Queue.Complete(ctx, in.ID, owner, state, summary); err != nil {
+			if errors.Is(err, ErrLeaseLost) {
+				// Our lease was reaped and (possibly) re-claimed: the intent
+				// now belongs to another worker (or is pending again). Never
+				// overwrite its outcome or account this stale pass. The
+				// owner-scoped release cannot drop the new holder's lease.
+				e.releaseMutationLease(ctx, in, owner)
+				continue
+			}
+		}
+		e.releaseMutationLease(ctx, in, owner)
 		// The exploration node's status is the Surface's Work lane: a stale
 		// "pending" on a finished intent reads as work in progress forever.
 		_ = e.deps.Graph.UpdateNodeStatus(ctx, e.task.ID, in.ID, string(state))
@@ -1561,7 +1610,7 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 
 		switch action.Kind {
 		case ActionFinish:
-			e.persistProgress(ctx, in, turnTokens)
+			e.persistProgress(ctx, owner, in, turnTokens)
 			summary := action.Summary
 			if summary == "" {
 				summary = "finished"
@@ -1578,7 +1627,7 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 			// approach. The journal event is recorded by flushLoopPause
 			// AFTER the queue knows the intent is terminal, so the console
 			// never shows a dead-end event over a still-claimed intent.
-			e.persistProgress(ctx, in, turnTokens)
+			e.persistProgress(ctx, owner, in, turnTokens)
 			if action.Pause == nil {
 				action.Pause = &LoopPause{Tool: "worker", Reason: "repeated call", Kind: "repeat"}
 			}
@@ -1597,12 +1646,12 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 
 		case ActionWrite:
 			if action.Write == nil {
-				e.persistProgress(ctx, in, turnTokens)
+				e.persistProgress(ctx, owner, in, turnTokens)
 				continue
 			}
 			if action.Write.Kind == WriteFinding {
 				e.reportFinding(ctx, in, owner, step, action.Write)
-				e.persistProgress(ctx, in, turnTokens)
+				e.persistProgress(ctx, owner, in, turnTokens)
 				continue
 			}
 			if err := e.applyWrite(ctx, in, action.Write); err != nil {
@@ -1632,17 +1681,21 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 		default:
 			_ = e.appendTrace(ctx, in, step, owner, "noop", "", nil)
 		}
-		e.persistProgress(ctx, in, turnTokens)
+		e.persistProgress(ctx, owner, in, turnTokens)
 	}
 	return core.IntentDone, "max turns reached"
 }
 
 // persistProgress records the turn's spend on the durable intent so a
-// reclaimed lease (expired worker) resumes with the budget already burned.
-// The in-memory TurnsUsed was already bumped by the caller's turn.
-func (e *Engine) persistProgress(ctx context.Context, in *core.Intent, tokens int64) {
+// reclaimed lease (expired worker) resumes with the budget already burned,
+// and renews the owner's lease so a slow pass is not reaped mid-run. The
+// in-memory TurnsUsed was already bumped by the caller's turn.
+func (e *Engine) persistProgress(ctx context.Context, owner string, in *core.Intent, tokens int64) {
 	in.TokensUsed += tokens
-	_ = e.deps.Queue.Progress(ctx, in.ID, tokens, 1)
+	if err := e.deps.Queue.Progress(ctx, in.ID, owner, tokens, 1, e.cfg.Lease); err != nil {
+		return // stale owner / expired claim: do not resurrect the lease
+	}
+	e.renewMutationLease(ctx, in, owner)
 }
 
 func (e *Engine) applyWrite(ctx context.Context, in *core.Intent, w *Write) error {
@@ -1781,6 +1834,12 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	if e.deps.FindingsForPlanner != nil {
 		view.Findings = e.deps.FindingsForPlanner(ctx, e.task.ID)
 	}
+	if leases, lerr := e.deps.Graph.MutationLeases(ctx, e.task.ID); lerr == nil {
+		view.MutationLeases = leases
+	}
+	if muts, merr := e.deps.Graph.Mutations(ctx, e.task.ID, mutationDepth); merr == nil {
+		view.Mutations = muts
+	}
 	// The campaign journal: the newest terminal intents, for the case file's
 	// JOURNAL section. Optional - a queue that cannot look back renders no
 	// journal rather than a wrong one.
@@ -1806,6 +1865,9 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 
 // journalDepth is how many terminal intents the case file's journal renders.
 const journalDepth = 8
+
+// mutationDepth is how many recent mutation-audit rows the case file renders.
+const mutationDepth = 12
 
 // ---- lifecycle helpers ---------------------------------------------------
 

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
@@ -34,11 +35,27 @@ type TraceAppender interface {
 	AddTrace(ctx context.Context, trace *core.Trace) error
 }
 
+// MutationRecorder is the durable mutation-ledger seam the wiring needs;
+// *graph.Service implements it. Kept separate from TraceAppender so the sink
+// falls back to the trace graph when no explicit recorder is injected.
+type MutationRecorder interface {
+	RecordMutation(ctx context.Context, m *core.MutationRecord) error
+	MutationLeases(ctx context.Context, taskID string) ([]core.MutationLease, error)
+	Task(ctx context.Context, id string) (*core.Task, error)
+}
+
 // GraphTraceSink routes policy decisions (tool_exec, tool_denied) into the
 // campaign graph. Role is fixed to "policy" so the traces panel can separate
 // gate decisions from planner/worker steps.
+//
+// It is also the single mutation-audit boundary (Phase 1.2): the pipeline
+// marks executed write/destructive calls with risk + mutating on token
+// tool_exec, and this sink records one durable mutation row with the bound
+// evidence exchange and lease alongside a searchable "mutation" trace. A
+// worker cannot skip it because the worker never writes the tracer.
 type GraphTraceSink struct {
 	G TraceAppender
+	M MutationRecorder
 }
 
 // Append implements policy.TraceSink. Trace failures are logged, never
@@ -46,23 +63,105 @@ type GraphTraceSink struct {
 // but silently dropping it would make the trace panel lie about what the
 // worker did.
 func (s GraphTraceSink) Append(ctx context.Context, taskID, intentID, kind, tool string, payload map[string]any) {
-	if s.G == nil {
+	if s.G == nil && s.M == nil {
 		return
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		raw = []byte(`{}`)
 	}
+	if s.G != nil {
+		if err := s.G.AddTrace(ctx, &core.Trace{
+			TaskID: taskID, IntentID: intentID,
+			Role: "policy", Kind: kind, Tool: tool, Payload: raw,
+		}); err != nil {
+			log.Printf("orchestrator: persist policy trace kind=%s tool=%s task=%s intent=%s: %v",
+				kind, tool, taskID, intentID, err)
+		}
+	}
+	if kind != "tool_exec" || !payloadBool(payload, "mutating") {
+		return
+	}
+	rec := s.M
+	if rec == nil {
+		if r, ok := s.G.(MutationRecorder); ok {
+			rec = r
+		}
+	}
+	if rec == nil {
+		return
+	}
+	s.recordMutation(ctx, rec, taskID, intentID, tool, payload)
+}
+
+// recordMutation writes the durable ledger row and its searchable trace.
+func (s GraphTraceSink) recordMutation(ctx context.Context, rec MutationRecorder, taskID, intentID, tool string, payload map[string]any) {
+	mut := &core.MutationRecord{
+		TaskID:      taskID,
+		IntentID:    intentID,
+		Host:        payloadString(payload, "host"),
+		Tool:        tool,
+		ArgvSummary: payloadString(payload, "argv_summary"),
+		Risk:        payloadString(payload, "risk"),
+		TrafficID:   payloadString(payload, "traffic_id"),
+		CreatedAt:   time.Now().UTC(),
+	}
+	// The live per-host lease held by this intent identifies the lease and
+	// supplies the host when the call itself was not URL-shaped (bash, etc.).
+	if leases, err := rec.MutationLeases(ctx, taskID); err == nil {
+		for _, l := range leases {
+			if l.IntentID == intentID {
+				mut.LeaseID = l.Host
+				if mut.Host == "" {
+					mut.Host = l.Host
+				}
+				break
+			}
+		}
+	}
+	if mut.Host == "" {
+		if t, err := rec.Task(ctx, taskID); err == nil && t != nil {
+			mut.Host = normalizeHost(t.Target)
+		}
+	}
+	if err := rec.RecordMutation(ctx, mut); err != nil {
+		log.Printf("orchestrator: persist mutation tool=%s task=%s intent=%s: %v",
+			tool, taskID, intentID, err)
+	}
+	if s.G == nil {
+		return
+	}
+	raw, err := json.Marshal(mut)
+	if err != nil {
+		raw = []byte(`{}`)
+	}
 	if err := s.G.AddTrace(ctx, &core.Trace{
 		TaskID: taskID, IntentID: intentID,
-		Role: "policy", Kind: kind, Tool: tool, Payload: raw,
+		Role: "policy", Kind: "mutation", Tool: tool, Payload: raw,
 	}); err != nil {
-		log.Printf("orchestrator: persist policy trace kind=%s tool=%s task=%s intent=%s: %v",
-			kind, tool, taskID, intentID, err)
+		log.Printf("orchestrator: persist mutation trace tool=%s task=%s intent=%s: %v",
+			tool, taskID, intentID, err)
 	}
 }
 
+func payloadBool(payload map[string]any, key string) bool {
+	if payload == nil {
+		return false
+	}
+	b, ok := payload[key].(bool)
+	return ok && b
+}
+
+func payloadString(payload map[string]any, key string) string {
+	if payload == nil {
+		return ""
+	}
+	s, _ := payload[key].(string)
+	return s
+}
+
 var _ policy.TraceSink = GraphTraceSink{}
+var _ MutationRecorder = (*graph.Service)(nil)
 
 // RulesFromIntercept converts the console's enabled rule rows into the
 // pipeline evaluator. The code-owned hard denylist is retired (operator

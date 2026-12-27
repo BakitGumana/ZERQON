@@ -261,7 +261,7 @@ func TestQueueReleaseIsConditional(t *testing.T) {
 		t.Fatalf("claim = %v, %v", claimed, err)
 	}
 	// Release returns the claim to pending.
-	if err := q.Release(ctx, "rel-1"); err != nil {
+	if err := q.Release(ctx, "rel-1", "worker-1"); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := q.Pending(ctx, "t-rel")
@@ -272,10 +272,10 @@ func TestQueueReleaseIsConditional(t *testing.T) {
 	if _, err := q.Claim(ctx, "t-rel", "worker-1", time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.Complete(ctx, "rel-1", core.IntentDone, "skipped by operator"); err != nil {
+	if err := q.Complete(ctx, "rel-1", "worker-1", core.IntentDone, "skipped by operator"); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.Release(ctx, "rel-1"); err != nil {
+	if err := q.Release(ctx, "rel-1", "worker-1"); err != nil {
 		t.Fatal(err)
 	}
 	pending, err = q.Pending(ctx, "t-rel")

@@ -87,14 +87,24 @@ func TestV2SurfaceProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Real proof: a bound traffic exchange whose decoded body carries the
-	// quote, verified through the verifier (the only verified path).
+	// quote, verified through the verifier (the only verified path) - with
+	// the benign control exchange backing it (Phase 1.3: verified needs the
+	// matched attack AND a clean control).
 	quote := "the admin token is ADMIN_TOKEN_LEAKED"
 	trec := &traffic.Record{TaskID: task.ID, Method: "GET", URL: "https://t.example/admin", Status: 200}
 	if err := tf.Put(ctx, trec, []byte("GET /admin HTTP/1.1\r\nHost: t.example\r\n\r\n"),
 		[]byte("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n"+quote)); err != nil {
 		t.Fatal(err)
 	}
+	ctl := &traffic.Record{TaskID: task.ID, Method: "GET", URL: "https://t.example/admin?u=benign", Status: 200}
+	if err := tf.Put(ctx, ctl, []byte("GET /admin?u=benign HTTP/1.1\r\nHost: t.example\r\n\r\n"),
+		[]byte("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nWelcome to the admin panel")); err != nil {
+		t.Fatal(err)
+	}
 	verifier := evidence.NewVerifier(ev, tf, gs)
+	if _, _, err := verifier.BindControl(ctx, id1, ctl.ID, quote, ""); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := verifier.Bind(ctx, id1, trec.ID, quote, evidence.POEManual, ""); err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
@@ -68,7 +69,12 @@ type plannerIntent struct {
 	// worker's briefing verbatim. Re-queueing an objective whose approach
 	// failed REQUIRES a new approach here - the same objective with an
 	// unchanged approach is a duplicate and is dropped.
-	Approach string     `json:"approach"`
+	Approach string `json:"approach"`
+	// Mutation marks an intent that may change target state; Host is the
+	// hostname it acts on (empty = the campaign target's host). Code
+	// serializes mutating intents per host with a mutation lease.
+	Mutation bool       `json:"mutation"`
+	Host     string     `json:"host"`
 	Goal     flexString `json:"goal"`     // goal index or title; empty = unassigned
 	Priority int        `json:"priority"` // 0-10, higher runs first; 0 = planner default
 }
@@ -141,6 +147,15 @@ Rules:
   priority (0-10, optional) orders the queue: higher runs first - use it
   when one step clearly matters more. Intents whose goal's dependencies are
   unfinished wait in the queue; that is correct, queue the chain.
+- Mutation safety: set "mutation": true for any intent whose worker may
+  CHANGE target state (state-changing requests - POST/PUT/PATCH/DELETE -
+  password/account changes, uploads, file patches, and state-changing
+  scanners) and set "host" to the hostname it acts on (the campaign target's
+  host when unsure). Only ONE mutating intent may run against a host at a
+  time: the engine serializes them with per-host leases. Never queue a
+  competing mutating intent for a host listed under MUTATION LEASES - do
+  read-only work or work on another host first. Read-only intents are
+  unaffected and need no host.
 - action "prove_goal": mark one todolist goal proved. Use it as soon as the
   goal's intents finished and the recorded facts or the FINDINGS section
   satisfy the goal's body - the findings ARE the evidence, read them.
@@ -313,6 +328,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			batch = append(batch, &core.Intent{
 				Objective: IntentObjective(kind, objective),
 				Approach:  approach,
+				Mutation:  pi.Mutation,
+				Host:      normalizeHost(pi.Host),
 				GoalID:    goalID,
 				MaxTurns:  1,
 				Priority:  clampPriority(pi.Priority),
@@ -544,6 +561,25 @@ func plannerCaseFile(view *PlanView) string {
 		}
 		b.WriteString(line + "\n")
 	}
+	// MUTATION LEASES: hosts currently locked by a running mutating intent.
+	// The planner must not queue a competing mutating intent on a locked host.
+	if len(view.MutationLeases) > 0 {
+		b.WriteString("MUTATION LEASES (hosts locked by a running mutating intent - do NOT queue a competing mutating intent on these hosts):\n")
+		objByID := make(map[string]string, len(view.Intents))
+		for _, in := range view.Intents {
+			objByID[in.ID] = objectiveText(in)
+		}
+		for _, l := range view.MutationLeases {
+			line := fmt.Sprintf("  host=%s intent=%s owner=%s", l.Host, shortID(l.IntentID), l.Owner)
+			if !l.Acquired.IsZero() {
+				line += " age=" + time.Since(l.Acquired).Round(time.Second).String()
+			}
+			if obj := objByID[l.IntentID]; obj != "" {
+				line += " objective=" + truncateStr(obj, 80)
+			}
+			b.WriteString(line + "\n")
+		}
+	}
 	b.WriteString("INTENTS:\n")
 	if len(view.Intents) == 0 {
 		b.WriteString("  (none yet)\n")
@@ -561,11 +597,22 @@ func plannerCaseFile(view *PlanView) string {
 		}
 		state := string(in.State)
 		if in.Blocked {
-			state += ", blocked on its goal dependencies"
+			if in.Mutation {
+				state += ", blocked (goal dependencies or a mutation lease holds its host)"
+			} else {
+				state += ", blocked on its goal dependencies"
+			}
 		}
 		fmt.Fprintf(&b, "  [%s] %s%s (%s)\n", kindOf(in), detail, goal, state)
 		if in.Approach != "" {
 			fmt.Fprintf(&b, "      approach: %s\n", truncateStr(in.Approach, 140))
+		}
+		if in.Mutation {
+			host := in.Host
+			if host == "" {
+				host = "target"
+			}
+			fmt.Fprintf(&b, "      mutating intent (host=%s)\n", host)
 		}
 	}
 	// Recorded findings: the only evidence that says what was actually
@@ -585,6 +632,28 @@ func plannerCaseFile(view *PlanView) string {
 			line += " (" + f.Status + ")"
 		}
 		b.WriteString(line + "\n")
+	}
+	// MUTATIONS: the durable audit log of state-changing calls already
+	// executed (newest first, bounded). The planner must know the campaign
+	// changed the target before queueing more work on the same host.
+	if len(view.Mutations) > 0 {
+		b.WriteString("MUTATIONS (state-changing calls the campaign already executed, newest first - the target was changed; do not repeat a change unless planned):\n")
+		for _, m := range view.Mutations {
+			line := fmt.Sprintf("  host=%s tool=%s risk=%s", orDash(m.Host), m.Tool, orDash(m.Risk))
+			if m.IntentID != "" {
+				line += " intent=" + shortID(m.IntentID)
+			}
+			if m.TrafficID != "" {
+				line += " traffic=" + shortID(m.TrafficID)
+			}
+			if m.LeaseID != "" {
+				line += " lease=" + m.LeaseID
+			}
+			if m.ArgvSummary != "" {
+				line += " | " + truncateStr(m.ArgvSummary, 120)
+			}
+			b.WriteString(line + "\n")
+		}
 	}
 	// HINTS: operator steering and the planner's own recorded lessons. An
 	// injected hint must reach the very next decision - without this
@@ -654,9 +723,25 @@ func plannerCaseFile(view *PlanView) string {
 	b.WriteString("\nReply with exactly one JSON object: " +
 		`{"action":"add_goals|prove_goal|add_intents|finish|noop",` +
 		`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
-		`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0}],` +
+		`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"..."}],` +
 		`"reason":"..."}`)
 	return b.String()
+}
+
+// orDash keeps an empty field readable in log-style case-file lines.
+func orDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
+}
+
+// shortID shortens an id for the case file (full UUIDs waste planner tokens).
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }
 
 func goalOf(view *PlanView) string {

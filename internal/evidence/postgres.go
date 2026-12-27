@@ -177,24 +177,24 @@ func (p *PostgresStore) AddEvidence(ctx context.Context, e *Evidence) error {
 		e.ID = graph.NewID()
 	}
 	qry := `
-INSERT INTO engine.evidence (id, task_id, finding_id, traffic_id, quote, poe, verify_status, note)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+INSERT INTO engine.evidence (id, task_id, finding_id, traffic_id, quote, poe, verify_status, note, control)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 ON CONFLICT (id) DO NOTHING`
 	_, err := p.db.ExecContext(ctx, qry,
 		e.ID, e.TaskID, textOrNull(e.FindingID), textOrNull(e.TrafficID),
 		textOrNull(e.Quote), textOrNull(string(e.POE)),
-		string(orDefault(e.VerifyStatus, VerifyUnverified)), textOrNull(e.Note))
+		string(orDefault(e.VerifyStatus, VerifyUnverified)), textOrNull(e.Note), e.Control)
 	return err
 }
 
 func (p *PostgresStore) GetEvidence(ctx context.Context, id string) (*Evidence, error) {
 	const qry = `
-SELECT id, task_id, finding_id, traffic_id, quote, poe, verify_status, note
+SELECT id, task_id, finding_id, traffic_id, quote, poe, verify_status, note, control
 FROM engine.evidence WHERE id = $1`
 	e := &Evidence{}
 	var findingID, trafficID, quote, poe, status, note sql.NullString
 	if err := p.db.QueryRowContext(ctx, qry, id).Scan(
-		&e.ID, &e.TaskID, &findingID, &trafficID, &quote, &poe, &status, &note); err != nil {
+		&e.ID, &e.TaskID, &findingID, &trafficID, &quote, &poe, &status, &note, &e.Control); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -209,7 +209,7 @@ FROM engine.evidence WHERE id = $1`
 
 func (p *PostgresStore) ListEvidence(ctx context.Context, findingID string) ([]Evidence, error) {
 	const qry = `
-SELECT id, task_id, finding_id, traffic_id, quote, poe, verify_status, note
+SELECT id, task_id, finding_id, traffic_id, quote, poe, verify_status, note, control
 FROM engine.evidence WHERE finding_id = $1 ORDER BY created_at, id`
 	rows, err := p.db.QueryContext(ctx, qry, findingID)
 	if err != nil {
@@ -220,7 +220,7 @@ FROM engine.evidence WHERE finding_id = $1 ORDER BY created_at, id`
 	for rows.Next() {
 		var e Evidence
 		var findingID2, trafficID, quote, poe, status, note sql.NullString
-		if err := rows.Scan(&e.ID, &e.TaskID, &findingID2, &trafficID, &quote, &poe, &status, &note); err != nil {
+		if err := rows.Scan(&e.ID, &e.TaskID, &findingID2, &trafficID, &quote, &poe, &status, &note, &e.Control); err != nil {
 			return nil, err
 		}
 		e.FindingID, e.TrafficID, e.Quote = findingID2.String, trafficID.String, quote.String

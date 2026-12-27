@@ -27,7 +27,8 @@ func NewPostgresQueue(db *sql.DB) *PostgresQueue { return &PostgresQueue{db: db}
 const intentCols = `id, task_id, goal_id, objective, approach, array_to_string(asset_ids, ',') AS asset_ids,
 	array_to_string(requires, ',') AS requires,
 	priority, state, lease_owner, lease_until, max_turns, budget_tokens,
-	tokens_used, turns_used, result_summary, created_at, started_at, finished_at`
+	tokens_used, turns_used, result_summary, created_at, started_at, finished_at,
+	mutation, host`
 
 func scanIntent(row *sql.Row) (*core.Intent, error) {
 	in := &core.Intent{}
@@ -37,7 +38,8 @@ func scanIntent(row *sql.Row) (*core.Intent, error) {
 	var assetIDs, requires string
 	err := row.Scan(&in.ID, &in.TaskID, &goal, &in.Objective, &in.Approach, &assetIDs, &requires,
 		&in.Priority, &in.State, &leaseOwner, &lease, &in.MaxTurns, &in.BudgetTokens,
-		&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished)
+		&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished,
+		&in.Mutation, &in.Host)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +63,8 @@ func scanIntents(rows *sql.Rows, withBlocked bool) ([]core.Intent, error) {
 		var blocked bool
 		dest := []any{&in.ID, &in.TaskID, &goal, &in.Objective, &in.Approach, &assetIDs, &requires,
 			&in.Priority, &in.State, &leaseOwner, &lease, &in.MaxTurns, &in.BudgetTokens,
-			&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished}
+			&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished,
+			&in.Mutation, &in.Host}
 		if withBlocked {
 			dest = append(dest, &blocked)
 		}
@@ -103,6 +106,13 @@ AND NOT EXISTS (
 	WHERE NOT EXISTS (
 		SELECT 1 FROM engine.plan_goals rg WHERE rg.id = r.id AND rg.status = 'proved'
 	)
+)
+AND (
+	NOT i.mutation OR i.host = '' OR NOT EXISTS (
+		SELECT 1 FROM engine.mutation_leases ml
+		WHERE ml.task_id = i.task_id AND ml.host = i.host
+		  AND ml.expires_at > now() AND ml.intent_id <> i.id
+	)
 )`
 
 func splitUUIDs(s string) []string {
@@ -136,16 +146,16 @@ func (q *PostgresQueue) Add(ctx context.Context, intent *core.Intent) error {
 	requires := strings.Join(intent.Requires, ",")
 	qry := `
 INSERT INTO engine.intents (id, task_id, goal_id, objective, approach, asset_ids, requires, priority, state,
-	max_turns, budget_tokens, tokens_used, turns_used, created_at)
+	max_turns, budget_tokens, tokens_used, turns_used, created_at, mutation, host)
 VALUES ($1,$2,$3,$4,$5,
 	CASE WHEN $6 = '' THEN '{}'::uuid[] ELSE string_to_array($6, ',')::uuid[] END,
 	CASE WHEN $7 = '' THEN '{}'::uuid[] ELSE string_to_array($7, ',')::uuid[] END,
-	$8,$9,$10,$11,$12,$13,$14)
+	$8,$9,$10,$11,$12,$13,$14,$15,$16)
 ON CONFLICT (id) DO NOTHING`
 	_, err := q.db.ExecContext(ctx, qry, intent.ID, intent.TaskID, textOrNull(intent.GoalID),
 		intent.Objective, intent.Approach, assetIDs, requires, intent.Priority, string(intent.State),
 		intent.MaxTurns, intent.BudgetTokens, intent.TokensUsed, intent.TurnsUsed,
-		intent.CreatedAt)
+		intent.CreatedAt, intent.Mutation, intent.Host)
 	if err != nil {
 		// A duplicate insert under concurrency is not an error for the caller:
 		// the planner is the only writer and uses fresh ids.
@@ -195,38 +205,82 @@ RETURNING ` + intentCols
 	}
 }
 
-func (q *PostgresQueue) Complete(ctx context.Context, intentID string, state core.IntentState, summary string) error {
+func (q *PostgresQueue) Complete(ctx context.Context, intentID, owner string, state core.IntentState, summary string) error {
 	qry := `
 UPDATE engine.intents SET state=$2, result_summary=$3, lease_owner=NULL, lease_until=NULL,
 	finished_at = COALESCE(finished_at, now())
-WHERE id = $1`
-	_, err := q.db.ExecContext(ctx, qry, intentID, string(state), textOrNull(summary))
-	return err
+WHERE id = $1 AND state = 'claimed' AND lease_owner = $4`
+	res, err := q.db.ExecContext(ctx, qry, intentID, string(state), textOrNull(summary), owner)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrLeaseLost
+	}
+	return nil
 }
 
 // Release returns a claimed intent to pending WITHOUT running it, and only
-// while it is still claimed: a release that lost a race against an operator
-// action (a loop-pause Skip completes the intent) must never resurrect the
-// terminal state that operator action wrote. The state predicate makes the
-// write conditional, so release-vs-skip interleavings resolve safely in
-// either order.
-func (q *PostgresQueue) Release(ctx context.Context, intentID string) error {
+// while it is still claimed by owner: a release that lost a race against an
+// operator action (a loop-pause Skip completes the intent) must never
+// resurrect the terminal state that operator action wrote. The predicates
+// make the write conditional, so release-vs-skip interleavings resolve safely
+// in either order; releasing anything else is an idempotent no-op.
+func (q *PostgresQueue) Release(ctx context.Context, intentID, owner string) error {
 	qry := `
 UPDATE engine.intents SET state='pending', lease_owner=NULL, lease_until=NULL
-WHERE id = $1 AND state = 'claimed'`
-	_, err := q.db.ExecContext(ctx, qry, intentID)
+WHERE id = $1 AND state = 'claimed' AND lease_owner = $2`
+	_, err := q.db.ExecContext(ctx, qry, intentID, owner)
 	return err
 }
 
 // Progress persists an intent's spend so a reclaimed intent resumes with the
-// budget it already consumed.
-func (q *PostgresQueue) Progress(ctx context.Context, intentID string, tokens, turns int64) error {
+// budget it already consumed, and renews the owner's live lease so a slow
+// pass is not reaped while it is still working. A stale owner (or an expired
+// lease) is refused.
+func (q *PostgresQueue) Progress(ctx context.Context, intentID, owner string, tokens, turns int64, lease time.Duration) error {
 	if tokens <= 0 && turns <= 0 {
 		return nil
 	}
-	qry := `UPDATE engine.intents SET tokens_used = tokens_used + $2, turns_used = turns_used + $3 WHERE id = $1`
-	_, err := q.db.ExecContext(ctx, qry, intentID, tokens, turns)
-	return err
+	now := time.Now().UTC()
+	if lease > 0 {
+		qry := `
+UPDATE engine.intents SET tokens_used = tokens_used + $3, turns_used = turns_used + $4, lease_until = $5
+WHERE id = $1 AND state = 'claimed' AND lease_owner = $2
+  AND (lease_until IS NULL OR lease_until > $6)`
+		res, err := q.db.ExecContext(ctx, qry, intentID, owner, tokens, turns, now.Add(lease), now)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrLeaseLost
+		}
+		return nil
+	}
+	qry := `
+UPDATE engine.intents SET tokens_used = tokens_used + $3, turns_used = turns_used + $4
+WHERE id = $1 AND state = 'claimed' AND lease_owner = $2
+  AND (lease_until IS NULL OR lease_until > $5)`
+	res, err := q.db.ExecContext(ctx, qry, intentID, owner, tokens, turns, now)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrLeaseLost
+	}
+	return nil
 }
 
 func (q *PostgresQueue) RequeueExpired(ctx context.Context, now time.Time) (int, error) {

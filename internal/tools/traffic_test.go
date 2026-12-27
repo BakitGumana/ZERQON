@@ -198,6 +198,63 @@ func TestBindFindingTrafficVerifiesQuote(t *testing.T) {
 	}
 }
 
+// TestBindFindingTrafficControlLane pins the negative-control half of the
+// bind tool (Phase 1.3): control:true binds the benign exchange, and the
+// summary reports the differential outcome - clean when the quote is
+// absent, static-reflection when the benign response echoes it too.
+func TestBindFindingTrafficControlLane(t *testing.T) {
+	ctx := context.Background()
+	evStore := evidence.NewMemoryStore()
+	st := traffic.NewMemoryStore()
+	putExchange(t, st, "ctl-0001", "GET", "https://t.example/search?q=benign", 200, nil,
+		wireResponse(200, "text/html", "a perfectly normal results page"))
+	putExchange(t, st, "ctl-0002", "GET", "https://t.example/static", 200, nil,
+		wireResponse(200, "text/html", "error: MARKER_XYZ on every page"))
+
+	fID, _, err := evStore.AddFinding(ctx, &evidence.Finding{
+		TaskID: "task-c", Title: "Reflected XSS in search", Severity: evidence.SevHigh,
+		URL: "https://t.example/search", Fingerprint: "fp-c",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The attack row (quote present in its own response).
+	attack := &traffic.Record{TaskID: "task-c", Method: "GET", URL: "https://t.example/search?q=<script>", Status: 200}
+	if err := st.Put(ctx, attack, []byte("GET /search?q=x HTTP/1.1\r\nHost: t.example\r\n\r\n"),
+		wireResponse(200, "text/html", "error: MARKER_XYZ")); err != nil {
+		t.Fatal(err)
+	}
+	v := evidence.NewVerifier(evStore, st, nil)
+	env := &Env{TaskID: "task-c", Traffic: st, Evidence: v}
+	if _, _, err := v.Bind(ctx, fID, attack.ID, "MARKER_XYZ", evidence.POEResponseBodyQuote, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Clean control: quote absent from the benign response.
+	res, err := (BindFindingTraffic{}).Run(ctx, env, json.RawMessage(
+		`{"finding_id":"`+fID+`","traffic_id":"ctl-0001","quote":"MARKER_XYZ","control":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Summary, "clean control") {
+		t.Fatalf("clean control summary: %s", res.Summary)
+	}
+	// ...and with the attack already bound, the differential completes.
+	if got, _ := evStore.GetFinding(ctx, fID); got.Verdict != evidence.VerdictVerified {
+		t.Fatalf("matched attack + clean control = %s, want verified", got.Verdict)
+	}
+
+	// Static reflection: the benign response also carries the quote.
+	res, err = (BindFindingTraffic{}).Run(ctx, env, json.RawMessage(
+		`{"finding_id":"`+fID+`","traffic_id":"ctl-0002","quote":"MARKER_XYZ","control":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Summary, "static reflection") {
+		t.Fatalf("static reflection summary: %s", res.Summary)
+	}
+}
+
 func TestWorkerTraceMemory(t *testing.T) {
 	ctx := context.Background()
 	g := graph.New(graph.NewMemoryStore())

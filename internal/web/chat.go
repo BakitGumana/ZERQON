@@ -422,6 +422,12 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		Rules:     policy.NewRules(append(rules, policy.DefaultAsklist()...), nil),
 		Approvals: deps.Approvals,
 		Boundary:  framer,
+		ToolRisk: func(name string) string {
+			if e, ok := reg.Get(name); ok && e.Tool != nil {
+				return string(e.Tool.Risk())
+			}
+			return ""
+		},
 	})
 	if err != nil {
 		return "", fmt.Errorf("policy pipeline: %w", err)

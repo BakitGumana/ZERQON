@@ -406,14 +406,20 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 		}
 		// evidenced_by: one proof node per bound evidence row with traffic,
 		// so the Surface links the exchange that proved the finding.
+		// Control rows (the benign exchange) label distinctly: the operator
+		// must see WHICH exchange is the attack and which is the baseline.
 		for _, ev := range evRows[f.ID] {
 			if ev.TrafficID == "" {
 				continue
 			}
 			proofID := "proof:" + ev.ID
+			label := "proof " + clipID(ev.TrafficID)
+			if ev.Control {
+				label = "control " + clipID(ev.TrafficID)
+			}
 			g.Nodes = append(g.Nodes, surfaceNode{
 				ID: proofID, Lane: laneVulnerabilities, Kind: "proof",
-				Label: "proof " + clipID(ev.TrafficID),
+				Label: label,
 				Quote: ev.Quote, VerifyStatus: string(ev.VerifyStatus),
 				Refs: &surfaceRefs{FindingID: f.ID, TrafficID: ev.TrafficID, EvidenceID: ev.ID},
 			})

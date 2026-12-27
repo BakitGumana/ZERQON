@@ -264,6 +264,7 @@ func (s evidenceSink) Report(ctx context.Context, in *core.Intent, r *FindingRep
 		TaskID: in.TaskID, IntentID: in.ID, Module: "worker-" + in.ID[:8],
 		Title: r.Title, Severity: sev, Detail: r.Detail, URL: r.URL,
 		TrafficID: r.TrafficID, Quote: r.Quote, POE: evidence.POE(r.POE),
+		ControlTrafficID: r.ControlTrafficID,
 	})
 	if err != nil {
 		return "", false, err
@@ -273,8 +274,10 @@ func (s evidenceSink) Report(ctx context.Context, in *core.Intent, r *FindingRep
 
 // TestFindingRequiresBoundEvidenceAndQuote is invariant 5: a worker may
 // report a candidate with any quote it likes, but only a bound request/
-// response whose DECODED body carries that quote verbatim earns verdict
-// "verified". Gzipped on purpose: the quote check must decode first.
+// response whose DECODED body carries that quote verbatim AND a clean
+// negative control (benign exchange without it) earns verdict "verified"
+// (Phase 1.3: the differential, never a single match). The attack response
+// is gzipped on purpose: the quote check must decode first.
 func TestFindingRequiresBoundEvidenceAndQuote(t *testing.T) {
 	ctx := context.Background()
 	ts := traffic.NewMemoryStore()
@@ -282,16 +285,23 @@ func TestFindingRequiresBoundEvidenceAndQuote(t *testing.T) {
 	verifier := evidence.NewVerifier(evStore, ts, graph.New(graph.NewMemoryStore()))
 
 	// The worker and its tool runner execute on the same goroutine, so a
-	// plain variable carries the traffic id between turns without a race.
-	var secretTrafficID string
+	// plain variable carries the traffic ids between turns without a race.
+	// Two exchanges: the attack response (gzipped, quote present) and the
+	// benign control (quote absent) - verified needs both (Phase 1.3).
+	var secretTrafficID, controlTrafficID string
 	tools := toolRunnerFunc(func(ctx context.Context, in *core.Intent, call *ToolCall) (*ToolResult, error) {
 		rec := &traffic.Record{TaskID: in.TaskID, Method: "GET", URL: "https://example.com/admin", Status: 200}
 		rawResp := []byte("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n" + string(gzipBytes(t, "admin panel: ADMIN_TOKEN_LEAKED")))
 		if err := ts.Put(ctx, rec, []byte("GET /admin HTTP/1.1\r\nHost: example.com\r\n\r\n"), rawResp); err != nil {
 			t.Fatal(err)
 		}
-		secretTrafficID = rec.ID
-		return &ToolResult{Summary: "fetched /admin", TrafficID: rec.ID}, nil
+		ctl := &traffic.Record{TaskID: in.TaskID, Method: "GET", URL: "https://example.com/admin?u=benign", Status: 200}
+		if err := ts.Put(ctx, ctl, []byte("GET /admin?u=benign HTTP/1.1\r\nHost: example.com\r\n\r\n"),
+			[]byte("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nWelcome to the admin panel")); err != nil {
+			t.Fatal(err)
+		}
+		secretTrafficID, controlTrafficID = rec.ID, ctl.ID
+		return &ToolResult{Summary: "fetched /admin (+ control)", TrafficID: rec.ID}, nil
 	})
 
 	var turns atomic.Int32
@@ -299,20 +309,21 @@ func TestFindingRequiresBoundEvidenceAndQuote(t *testing.T) {
 		switch turns.Add(1) {
 		case 1:
 			return Action{Kind: ActionTool, Name: "http"}, nil
-		case 2: // correct quote, bound to the tool's traffic -> verified
+		case 2: // correct quote + clean control, bound to the tool's traffic -> verified
 			return Action{Kind: ActionWrite, Write: &Write{
 				Kind: WriteFinding,
 				Finding: &FindingReport{
 					Title: "Admin token disclosed", Severity: "high", URL: "https://example.com/admin",
 					TrafficID: secretTrafficID, Quote: "ADMIN_TOKEN_LEAKED", POE: "response_body_quote",
+					ControlTrafficID: controlTrafficID,
 				},
 			}}, nil
-		case 3: // wrong quote on the same traffic -> suspected
+		case 3: // wrong quote on the same traffic -> suspected (even with a control)
 			return Action{Kind: ActionWrite, Write: &Write{
 				Kind: WriteFinding,
 				Finding: &FindingReport{
 					Title: "Admin token disclosed (typo)", Severity: "high", URL: "https://example.com/admin",
-					TrafficID: secretTrafficID, Quote: "NOT_IN_BODY",
+					TrafficID: secretTrafficID, Quote: "NOT_IN_BODY", ControlTrafficID: controlTrafficID,
 				},
 			}}, nil
 		default:
@@ -363,8 +374,18 @@ func TestFindingRequiresBoundEvidenceAndQuote(t *testing.T) {
 		case evidence.VerdictVerified:
 			verified++
 			rows, _ := evStore.ListEvidence(ctx, f.ID)
-			if len(rows) == 0 || rows[0].VerifyStatus != evidence.VerifyVerified {
-				t.Fatalf("verified finding lacks verified evidence: %+v", rows)
+			// The verified finding carries the full differential: a
+			// verified attack row AND a clean control row (Phase 1.3).
+			var attackOK, controlOK bool
+			for _, r := range rows {
+				if r.Control {
+					controlOK = r.VerifyStatus == evidence.VerifyVerified
+				} else {
+					attackOK = r.VerifyStatus == evidence.VerifyVerified
+				}
+			}
+			if !attackOK || !controlOK {
+				t.Fatalf("verified finding lacks the matched attack + clean control: %+v", rows)
 			}
 		case evidence.VerdictSuspected:
 			suspected++

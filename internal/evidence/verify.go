@@ -47,9 +47,22 @@ func QuotePresent(ctx context.Context, trafficStore traffic.Store, trafficID, qu
 	return strings.Contains(string(body), quote), nil
 }
 
-// Verify evaluates every evidence row of a finding and, only when at least
-// one row is a bound request/response whose decoded body carries the quote
-// verbatim, upgrades the verdict to verified. Anything else stays suspected.
+// Verify evaluates every evidence row of a finding. The verdict path to
+// verified is a DIFFERENTIAL (Phase 1.3, negative-control verification):
+//
+//   - at least one ATTACK row whose decoded response body carries the quote
+//     verbatim, AND
+//   - at least one CONTROL row (a benign exchange, same route) whose decoded
+//     body does NOT carry the quote.
+//
+// A single matched request proves nothing: a static page, a cached error or
+// a global footer echoes every marker, and a write-enabled campaign must not
+// act on that. Every supplied control row must be clean - one control that
+// also carries the quote marks the quote as unreliable on that route and the
+// finding stays suspected. Without any control row the quote match is still
+// recorded per-row, but the finding never upgrades (policy applies to new
+// reports; existing verified findings are never downgraded - Verify only
+// upgrades).
 func (v *Verifier) Verify(ctx context.Context, findingID string) (bool, error) {
 	f, err := v.store.GetFinding(ctx, findingID)
 	if err != nil {
@@ -59,8 +72,31 @@ func (v *Verifier) Verify(ctx context.Context, findingID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	verified := false
+	attackMatched := false
+	controlClean := false
 	for _, ev := range rows {
+		if ev.Control {
+			// Negative control: the quote must NOT survive in its response.
+			switch {
+			case ev.TrafficID == "" || strings.TrimSpace(ev.Quote) == "":
+				_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyUnverified, "control row without bound traffic or quote")
+			default:
+				ok, err := QuotePresent(ctx, v.traffic, ev.TrafficID, ev.Quote)
+				switch {
+				case err != nil:
+					_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyFailed, "control: "+err.Error())
+				case ok:
+					// The marker shows up on the benign route too: the
+					// quote is not a reliable anomaly signal.
+					_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyFailed,
+						"control response also contains the quote (static reflection): quote is not a reliable marker")
+				default:
+					_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyVerified, "negative control clean: quote absent from the benign response")
+					controlClean = true
+				}
+			}
+			continue
+		}
 		switch {
 		case ev.TrafficID == "" || strings.TrimSpace(ev.Quote) == "":
 			_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyUnverified, "no bound traffic or quote")
@@ -71,12 +107,13 @@ func (v *Verifier) Verify(ctx context.Context, findingID string) (bool, error) {
 				_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyFailed, err.Error())
 			case ok:
 				_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyVerified, "")
-				verified = true
+				attackMatched = true
 			default:
 				_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyFailed, "quote not present in decoded response")
 			}
 		}
 	}
+	verified := attackMatched && controlClean
 	if verified {
 		_ = v.store.SetFindingVerdict(ctx, findingID, VerdictVerified)
 	}
@@ -97,6 +134,34 @@ func (v *Verifier) Bind(ctx context.Context, findingID, trafficID, quote string,
 		TrafficID: trafficID,
 		Quote:     quote,
 		POE:       poe,
+		Note:      note,
+	}
+	if err := v.store.AddEvidence(ctx, ev); err != nil {
+		return "", false, err
+	}
+	ok, err := v.Verify(ctx, findingID)
+	if err != nil {
+		return ev.ID, false, err
+	}
+	return ev.ID, ok, nil
+}
+
+// BindControl attaches one NEGATIVE-CONTROL proof to a finding: the benign
+// exchange on the same route the attack row is diffed against. The quote is
+// the same marker; the control row verifies only when the marker is ABSENT
+// from its response.
+func (v *Verifier) BindControl(ctx context.Context, findingID, trafficID, quote, note string) (string, bool, error) {
+	f, err := v.store.GetFinding(ctx, findingID)
+	if err != nil {
+		return "", false, err
+	}
+	ev := &Evidence{
+		TaskID:    f.TaskID,
+		FindingID: findingID,
+		TrafficID: trafficID,
+		Quote:     quote,
+		POE:       POEControl,
+		Control:   true,
 		Note:      note,
 	}
 	if err := v.store.AddEvidence(ctx, ev); err != nil {
@@ -171,6 +236,12 @@ type ReportSpec struct {
 	TrafficID         string
 	Quote             string
 	POE               POE
+	// ControlTrafficID is the benign control exchange (same route, benign
+	// value). A finding verifies only when the attack exchange carries the
+	// quote AND this control exchange does not (Phase 1.3). Empty = no
+	// control: the candidate records and its attack row may verify per-row,
+	// but the finding's verdict stays suspected.
+	ControlTrafficID string
 }
 
 // Report is the agents' single entry point: it dedups by program-computed
@@ -221,6 +292,13 @@ func (v *Verifier) Report(ctx context.Context, spec *ReportSpec) (*Finding, bool
 	}
 	verified := false
 	if spec.TrafficID != "" && spec.Quote != "" {
+		// The control row binds first so a single Verify pass evaluates the
+		// complete differential - one atomic verdict decision, not two.
+		if spec.ControlTrafficID != "" {
+			if _, _, cerr := v.BindControl(ctx, id, spec.ControlTrafficID, spec.Quote, ""); cerr != nil {
+				log.Printf("evidence: bind control %s: %v", id, cerr)
+			}
+		}
 		if _, ok, err := v.Bind(ctx, id, spec.TrafficID, spec.Quote, spec.POE, ""); err != nil {
 			log.Printf("evidence: bind %s: %v", id, err)
 		} else {

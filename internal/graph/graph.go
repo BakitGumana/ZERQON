@@ -72,6 +72,15 @@ type Store interface {
 	UpsertCoverage(ctx context.Context, entry *core.CoverageEntry) error
 	ListCoverage(ctx context.Context, taskID string) ([]core.CoverageEntry, error)
 
+	// Mutation leases: per-host exclusivity for mutating intents.
+	AcquireMutationLease(ctx context.Context, lease *core.MutationLease, now time.Time) (bool, error)
+	ReleaseMutationLease(ctx context.Context, taskID, host, intentID, owner string) error
+	ListMutationLeases(ctx context.Context, taskID string, now time.Time) ([]core.MutationLease, error)
+
+	// Mutation audit log: durable state-changing executions, newest first.
+	AddMutation(ctx context.Context, m *core.MutationRecord) error
+	ListMutations(ctx context.Context, taskID string, limit int) ([]core.MutationRecord, error)
+
 	AddTrace(ctx context.Context, trace *core.Trace) error
 	ListTraces(ctx context.Context, taskID string, limit int) ([]core.Trace, error)
 	SearchTraces(ctx context.Context, taskID, query string, limit int) ([]core.Trace, error)
@@ -456,6 +465,93 @@ func (s *Service) MarkCoverage(ctx context.Context, taskID, assetID, intentID st
 // Coverage returns the task's coverage ledger.
 func (s *Service) Coverage(ctx context.Context, taskID string) ([]core.CoverageEntry, error) {
 	return s.store.ListCoverage(ctx, taskID)
+}
+
+// ---- mutation leases -----------------------------------------------------
+
+// AcquireMutationLease claims (or renews, for the same intent+owner) the
+// per-host mutation lease. It returns false when another live lease holds
+// the host. An expired lease is recycled atomically.
+func (s *Service) AcquireMutationLease(ctx context.Context, lease *core.MutationLease) (bool, error) {
+	if lease == nil || lease.TaskID == "" || lease.Host == "" || lease.IntentID == "" {
+		return false, errors.New("graph: mutation lease needs task, host and intent")
+	}
+	now := time.Now().UTC()
+	if lease.Acquired.IsZero() {
+		lease.Acquired = now
+	}
+	ok, err := s.store.AcquireMutationLease(ctx, lease, now)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		s.notify(lease.TaskID)
+	}
+	return ok, nil
+}
+
+// ReleaseMutationLease frees the host lease owned by (intentID, owner). A
+// stale owner (or an already-released/expired lease) is an idempotent no-op.
+func (s *Service) ReleaseMutationLease(ctx context.Context, taskID, host, intentID, owner string) error {
+	if taskID == "" || host == "" {
+		return nil
+	}
+	if err := s.store.ReleaseMutationLease(ctx, taskID, host, intentID, owner); err != nil {
+		return err
+	}
+	s.notify(taskID)
+	return nil
+}
+
+// MutationLeases returns the task's live (unexpired) mutation leases.
+func (s *Service) MutationLeases(ctx context.Context, taskID string) ([]core.MutationLease, error) {
+	return s.store.ListMutationLeases(ctx, taskID, time.Now().UTC())
+}
+
+// MutationLeaseHeldByOther reports whether another live lease holds host for
+// the task. Store errors fail open (same posture as the todolist claim gate).
+func (s *Service) MutationLeaseHeldByOther(ctx context.Context, taskID, host, intentID string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return false
+	}
+	leases, err := s.MutationLeases(ctx, taskID)
+	if err != nil {
+		return false
+	}
+	for _, l := range leases {
+		if strings.ToLower(strings.TrimSpace(l.Host)) == host && l.IntentID != intentID {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- mutation audit log --------------------------------------------------
+
+// RecordMutation appends one state-changing execution to the task's durable
+// mutation ledger. Like traces, mutations are observations for the operator,
+// report and next planner wake, so they do not wake the planner themselves:
+// a long mutating pass must not trigger competing planning mid-flight.
+func (s *Service) RecordMutation(ctx context.Context, m *core.MutationRecord) error {
+	if m == nil || m.TaskID == "" || m.Tool == "" {
+		return errors.New("graph: mutation needs task and tool")
+	}
+	if m.ID == "" {
+		m.ID = NewID()
+	}
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = time.Now().UTC()
+	} else {
+		m.CreatedAt = m.CreatedAt.UTC()
+	}
+	return s.store.AddMutation(ctx, m)
+}
+
+// Mutations returns the task's mutation ledger, newest first. limit <= 0
+// returns the whole ledger.
+func (s *Service) Mutations(ctx context.Context, taskID string, limit int) ([]core.MutationRecord, error) {
+	return s.store.ListMutations(ctx, taskID, limit)
 }
 
 // ---- traces + hypotheses -------------------------------------------------

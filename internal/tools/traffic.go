@@ -501,7 +501,7 @@ func (BindFindingTraffic) Name() string { return "bind_finding_traffic" }
 func (BindFindingTraffic) Risk() Risk   { return RiskWrite }
 
 func (BindFindingTraffic) Summary() string {
-	return "bind a captured exchange to a finding as its proof, with a verbatim quote from the response (verified server-side)"
+	return "bind a captured exchange to a finding as its proof, with a verbatim quote from the response (verified server-side); bind the benign control exchange of the same route with control:true - verified requires both"
 }
 
 func (BindFindingTraffic) Describe() json.RawMessage {
@@ -511,6 +511,7 @@ func (BindFindingTraffic) Describe() json.RawMessage {
     "finding_id": {"type": "string"},
     "traffic_id": {"type": "string"},
     "quote": {"type": "string", "description": "verbatim line(s) from the response body; must survive whitespace-normalized matching after decode"},
+    "control": {"type": "boolean", "description": "true when this exchange is the BENIGN CONTROL (same route, benign value). A finding verifies only when the attack response carries the quote and the control response does not"},
     "note": {"type": "string"}
   },
   "required": ["finding_id", "traffic_id", "quote"]
@@ -521,6 +522,7 @@ type bindFindingArgs struct {
 	FindingID string `json:"finding_id"`
 	TrafficID string `json:"traffic_id"`
 	Quote     string `json:"quote"`
+	Control   bool   `json:"control"`
 	Note      string `json:"note"`
 }
 
@@ -536,19 +538,29 @@ func (t BindFindingTraffic) Run(ctx context.Context, env *Env, raw json.RawMessa
 		return nil, fmt.Errorf("bind_finding_traffic: no evidence verifier wired in this tier")
 	}
 	// Check THIS quote against the bound response before binding: Bind's
-	// return reflects the finding's overall verification (any row), not
-	// the new row's quote.
+	// return reflects the finding's overall verification (the differential),
+	// not the new row's quote.
 	present, perr := evidence.QuotePresent(ctx, env.Traffic, a.TrafficID, a.Quote)
-	if _, _, berr := env.Evidence.Bind(ctx, a.FindingID, a.TrafficID, a.Quote, evidence.POEResponseBodyQuote, a.Note); berr != nil {
+	if a.Control {
+		if _, _, berr := env.Evidence.BindControl(ctx, a.FindingID, a.TrafficID, a.Quote, a.Note); berr != nil {
+			return nil, berr
+		}
+	} else if _, _, berr := env.Evidence.Bind(ctx, a.FindingID, a.TrafficID, a.Quote, evidence.POEResponseBodyQuote, a.Note); berr != nil {
 		return nil, berr
 	}
 	summary := "bound, quote verified verbatim in the bound response"
-	if perr != nil || !present {
+	if a.Control {
+		// A control row is clean when the quote is ABSENT from its response.
+		summary = "control bound, quote absent from the benign response (clean control)"
+		if perr == nil && present {
+			summary = "control bound, but the quote ALSO appears in the benign response (static reflection - the finding cannot verify against this control)"
+		}
+	} else if perr != nil || !present {
 		summary = "bound, quote NOT found in the bound response (stored unverified)"
 	}
 	return &Result{
 		Summary:   summary,
-		Output:    []byte(summary + "\nthe finding's verdict is decided by the program, not by this binding\n"),
+		Output:    []byte(summary + "\nthe finding's verdict is decided by the program (attack quote AND a clean control), not by this binding\n"),
 		TrafficID: a.TrafficID,
 	}, nil
 }

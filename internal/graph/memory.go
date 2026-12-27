@@ -25,21 +25,27 @@ type MemoryStore struct {
 	hypotheses  map[string][]*core.Hypothesis
 	events      map[string][]*core.TaskEvent
 	eventNextID int64
+	// mutationLeases maps task -> host -> lease.
+	mutationLeases map[string]map[string]*core.MutationLease
+	// mutations maps task -> mutation audit rows in append order.
+	mutations map[string][]*core.MutationRecord
 }
 
 // NewMemoryStore returns an empty in-memory store.
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		tasks:      map[string]*core.Task{},
-		goals:      map[string][]*core.Goal{},
-		nodes:      map[string][]*core.ExplorationNode{},
-		edges:      map[string][]*core.ExplorationEdge{},
-		assets:     map[string]*core.GraphAsset{},
-		anchors:    map[string]map[string]bool{},
-		coverage:   map[string]map[string]*core.CoverageEntry{},
-		traces:     map[string][]*core.Trace{},
-		hypotheses: map[string][]*core.Hypothesis{},
-		events:     map[string][]*core.TaskEvent{},
+		tasks:          map[string]*core.Task{},
+		goals:          map[string][]*core.Goal{},
+		nodes:          map[string][]*core.ExplorationNode{},
+		edges:          map[string][]*core.ExplorationEdge{},
+		assets:         map[string]*core.GraphAsset{},
+		anchors:        map[string]map[string]bool{},
+		coverage:       map[string]map[string]*core.CoverageEntry{},
+		traces:         map[string][]*core.Trace{},
+		hypotheses:     map[string][]*core.Hypothesis{},
+		events:         map[string][]*core.TaskEvent{},
+		mutationLeases: map[string]map[string]*core.MutationLease{},
+		mutations:      map[string][]*core.MutationRecord{},
 	}
 }
 
@@ -123,6 +129,8 @@ func (m *MemoryStore) DeleteTask(ctx context.Context, id string) error {
 	delete(m.traces, id)
 	delete(m.hypotheses, id)
 	delete(m.events, id)
+	delete(m.mutationLeases, id)
+	delete(m.mutations, id)
 	for _, n := range m.nodes[id] {
 		delete(m.anchors, n.ID)
 	}
@@ -337,6 +345,88 @@ func (m *MemoryStore) ListCoverage(ctx context.Context, taskID string) ([]core.C
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].AssetID < out[j].AssetID })
 	return out, nil
+}
+
+// ---- mutation leases -----------------------------------------------------
+
+func (m *MemoryStore) AcquireMutationLease(ctx context.Context, lease *core.MutationLease, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	byHost := m.mutationLeases[lease.TaskID]
+	if byHost == nil {
+		byHost = map[string]*core.MutationLease{}
+		m.mutationLeases[lease.TaskID] = byHost
+	}
+	if existing, ok := byHost[lease.Host]; ok && !existing.Expires.IsZero() && existing.Expires.After(now) {
+		// Only the same intent+owner may renew a live lease.
+		if existing.IntentID != lease.IntentID || existing.Owner != lease.Owner {
+			return false, nil
+		}
+	}
+	cp := *lease
+	byHost[lease.Host] = &cp
+	return true, nil
+}
+
+func (m *MemoryStore) ReleaseMutationLease(ctx context.Context, taskID, host, intentID, owner string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	byHost := m.mutationLeases[taskID]
+	if byHost == nil {
+		return nil
+	}
+	if existing, ok := byHost[host]; ok {
+		if existing.IntentID == intentID && (owner == "" || existing.Owner == owner) {
+			delete(byHost, host)
+		}
+	}
+	return nil
+}
+
+func (m *MemoryStore) ListMutationLeases(ctx context.Context, taskID string, now time.Time) ([]core.MutationLease, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	byHost := m.mutationLeases[taskID]
+	out := make([]core.MutationLease, 0, len(byHost))
+	for _, l := range byHost {
+		if !l.Expires.IsZero() && !l.Expires.After(now) {
+			continue // expired: not live
+		}
+		out = append(out, *l)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].Expires.Equal(out[j].Expires) {
+			return out[i].Expires.Before(out[j].Expires)
+		}
+		return out[i].Host < out[j].Host
+	})
+	return out, nil
+}
+
+// ---- mutation audit log --------------------------------------------------
+
+func (m *MemoryStore) AddMutation(ctx context.Context, mut *core.MutationRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *mut
+	m.mutations[mut.TaskID] = append(m.mutations[mut.TaskID], &cp)
+	return nil
+}
+
+func (m *MemoryStore) ListMutations(ctx context.Context, taskID string, limit int) ([]core.MutationRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	all := make([]core.MutationRecord, 0, len(m.mutations[taskID]))
+	for i := len(m.mutations[taskID]) - 1; i >= 0; i-- { // newest first (append order)
+		all = append(all, *m.mutations[taskID][i])
+	}
+	// Append order is the write order; if timestamps are present, a stable
+	// pass keeps ties deterministic and preserves the newest-first intent.
+	sort.SliceStable(all, func(i, j int) bool { return all[i].CreatedAt.After(all[j].CreatedAt) })
+	if limit > 0 && len(all) > limit {
+		all = all[:limit]
+	}
+	return all, nil
 }
 
 // ---- traces + hypotheses -------------------------------------------------

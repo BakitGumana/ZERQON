@@ -89,6 +89,15 @@ type Intent struct {
 	// approach is a genuinely new attempt. Empty = the planner gave no
 	// plan (deterministic recon kinds, the heuristic ladder).
 	Approach string
+	// Mutation marks an intent whose worker may change target state (a
+	// state-changing request, write, upload, patch or scanner). The planner
+	// declares it; the engine serializes mutating intents per host with a
+	// mutation lease so two workers never mutate one host at once.
+	Mutation bool
+	// Host is the hostname a mutating intent acts on. The planner sets it
+	// explicitly; the engine falls back to the task target's host when the
+	// planner leaves it empty.
+	Host     string
 	AssetIDs []string
 	// Requires lists goal ids that must be proved before this intent may
 	// run, in addition to the intent's own goal dependencies.

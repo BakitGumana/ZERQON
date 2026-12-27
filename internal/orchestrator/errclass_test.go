@@ -263,17 +263,23 @@ func TestEnvFailureRetryAndBreaker(t *testing.T) {
 func TestQueueRecent(t *testing.T) {
 	q := NewMemoryQueue()
 	ctx := context.Background()
-	a := &core.Intent{TaskID: "t", Objective: "[exploit] a", State: core.IntentPending}
-	b := &core.Intent{TaskID: "t", Objective: "[recon] b", State: core.IntentPending}
-	c := &core.Intent{TaskID: "t", Objective: "[audit] c", State: core.IntentPending}
+	a := &core.Intent{TaskID: "t", Objective: "[exploit] a", State: core.IntentPending, Priority: 3}
+	b := &core.Intent{TaskID: "t", Objective: "[recon] b", State: core.IntentPending, Priority: 2}
+	c := &core.Intent{TaskID: "t", Objective: "[audit] c", State: core.IntentPending, Priority: 1}
 	for _, in := range []*core.Intent{a, b, c} {
 		if err := q.Add(ctx, in); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_ = q.Complete(ctx, a.ID, core.IntentFailed, "[environment] docker down")
+	if _, err := q.Claim(ctx, "t", "worker-1", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	_ = q.Complete(ctx, a.ID, "worker-1", core.IntentFailed, "[environment] docker down")
 	time.Sleep(2 * time.Millisecond) // FinishedAt ordering
-	_ = q.Complete(ctx, b.ID, core.IntentDone, "mapped 3 hosts")
+	if _, err := q.Claim(ctx, "t", "worker-1", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	_ = q.Complete(ctx, b.ID, "worker-1", core.IntentDone, "mapped 3 hosts")
 
 	rq, ok := q.(RecentQueue)
 	if !ok {

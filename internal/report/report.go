@@ -28,6 +28,10 @@ type Data struct {
 	Mission      string                `json:"mission,omitempty"`        // brain mission (Session 7)
 	Coverage     []core.ModuleCoverage `json:"coverage,omitempty"`       // per-module outcome map (Session 8)
 	Assets       []storage.AssetRow    `json:"assets,omitempty"`         // recon assets: the attack-surface map (subdomains, tech, endpoints…)
+	// Mutations is the v2 campaign's state-changing call ledger (Phase 1.2):
+	// what the engine actually changed on the target, recorded at the policy
+	// boundary. Absent on v1-only scans and empty when nothing mutated.
+	Mutations []core.MutationRecord `json:"mutations,omitempty"`
 
 	// Analyses (phase 3) are the advisory local-model annotations, keyed by
 	// finding ID. Renderers must always label them as a second opinion;
@@ -465,6 +469,26 @@ func renderMarkdown(d *Data) string {
 		b.WriteString("\n")
 	}
 
+	// ---- mutation audit log (write-enabled campaigns) ----
+	if len(d.Mutations) > 0 {
+		b.WriteString("\n## Mutations (state-changing calls)\n\n")
+		fmt.Fprintf(&b, "The campaign executed %d state-changing tool call(s) against the target. This ledger is recorded by the policy boundary, not authored by the model.\n\n", len(d.Mutations))
+		b.WriteString("| Time (UTC) | Host | Tool | Risk | Summary | Evidence |\n|---|---|---|---|---|---|\n")
+		for _, m := range d.Mutations {
+			ts := ""
+			if !m.CreatedAt.IsZero() {
+				ts = m.CreatedAt.UTC().Format("2006-01-02 15:04:05")
+			}
+			ev := m.TrafficID
+			if ev == "" {
+				ev = "-"
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n",
+				ts, mdEscape(dashStr(m.Host)), mdEscape(m.Tool), mdEscape(m.Risk),
+				mdEscape(truncateStr(m.ArgvSummary, 200)), mdEscape(ev))
+		}
+	}
+
 	// ---- methodology appendix ----
 	b.WriteString("\n## Methodology\n\n")
 	b.WriteString("Every candidate finding passed a verification pipeline before reaching this report: ")
@@ -474,6 +498,26 @@ func renderMarkdown(d *Data) string {
 	b.WriteString("Adaptive probing profiled this target's filtering behavior and adjusted payloads accordingly. ")
 	b.WriteString("Findings marked *suspected* are strong signals awaiting manual confirmation; *inconclusive* means the target did not answer consistently enough to assert anything.\n")
 	return b.String()
+}
+
+// dashStr renders an empty ledger field as a dash (report tables).
+func dashStr(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
+}
+
+// truncateStr bounds a ledger summary in report output.
+func truncateStr(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if n <= 0 || len(s) <= n {
+		return s
+	}
+	if n <= 1 {
+		return s[:n]
+	}
+	return s[:n-1] + "…"
 }
 
 // postureSentence renders the human one-liner the executive summary ends on.
@@ -941,6 +985,25 @@ const htmlTmpl = `<!DOCTYPE html>
 <h2>Hunter's notebook</h2>
 <div class="card">
 {{range .Notes}}{{if not .Fingerprint}}<p>· {{.Body}}</p>{{end}}{{end}}
+</div>
+{{end}}
+
+{{if .Mutations}}
+<h2>Mutations (state-changing calls)</h2>
+<div class="card">
+  <p class="meta">The campaign executed {{len .Mutations}} state-changing tool call(s) against the target. Recorded by the policy boundary, not authored by the model.</p>
+  <table><tr><th>Time (UTC)</th><th>Host</th><th>Tool</th><th>Risk</th><th>Summary</th><th>Evidence</th></tr>
+  {{range .Mutations}}
+  <tr>
+    <td>{{if not .CreatedAt.IsZero}}{{.CreatedAt.UTC.Format "2006-01-02 15:04:05"}}{{end}}</td>
+    <td>{{if .Host}}{{.Host}}{{else}}-{{end}}</td>
+    <td>{{.Tool}}</td>
+    <td>{{if .Risk}}{{.Risk}}{{else}}-{{end}}</td>
+    <td>{{.ArgvSummary}}</td>
+    <td>{{if .TrafficID}}{{.TrafficID}}{{else}}-{{end}}</td>
+  </tr>
+  {{end}}
+  </table>
 </div>
 {{end}}
 

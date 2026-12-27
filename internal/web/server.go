@@ -546,7 +546,19 @@ func (s *Server) reportData(scanID string) (*report.Data, error) {
 	if deps := s.v2(); deps != nil {
 		ev = deps.Evidence
 	}
-	return report.BuildWithEvidence(s.Store, ev, scanID)
+	d, err := report.BuildWithEvidence(s.Store, ev, scanID)
+	if err != nil {
+		return nil, err
+	}
+	// The v2 mutation ledger rides into every export (md/html/json/docx):
+	// what the campaign changed is part of the operator report, read from
+	// the graph's durable ledger where the policy boundary wrote it.
+	if deps := s.v2(); deps != nil && deps.Graph != nil {
+		if muts, merr := deps.Graph.Mutations(context.Background(), scanID, 500); merr == nil {
+			d.Mutations = muts
+		}
+	}
+	return d, nil
 }
 
 // downloadReport serves a rendered scan report (md|html|json|sarif|docx)

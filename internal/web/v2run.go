@@ -55,8 +55,8 @@ type v2RunJob struct {
 	// AllowWrites echoes the run-form choice: the workers may propose
 	// risk:write/destructive tools (the pipeline still gates every call).
 	AllowWrites bool `json:"allow_writes,omitempty"`
-	// TurboOn is the live switch state (asks auto-accepted, operator deny
-	// rules overridden with an audit trail).
+	// TurboOn is the live switch state: ask rules are auto-accepted (attributed
+	// to turbo in the trace); deny rules still always refuse.
 	TurboOn bool               `json:"turbo_on,omitempty"`
 	cancel  context.CancelFunc `json:"-"`
 	// eng is the live engine, so the operator's pause decisions (resume)
@@ -782,6 +782,9 @@ func (a evidenceSinkAdapter) Report(ctx context.Context, in *core.Intent, r *orc
 		TaskID: in.TaskID, IntentID: in.ID, Module: "v2-worker-" + id,
 		Title: r.Title, Severity: severity, Detail: r.Detail,
 		URL: r.URL, TrafficID: r.TrafficID, Quote: r.Quote,
+		// The benign control exchange (Phase 1.3): verified requires the
+		// attack quote present AND this control's response clean.
+		ControlTrafficID: r.ControlTrafficID,
 	}
 	// Fix source: "ai" for agent reports unless the report carries a source
 	// (bridged tool findings arrive labeled "tool"). An empty fix falls back

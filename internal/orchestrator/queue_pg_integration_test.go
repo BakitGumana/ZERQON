@@ -77,8 +77,9 @@ func TestPostgresQueueRoundTrip(t *testing.T) {
 		t.Fatalf("asset_ids round trip = %v", in.AssetIDs)
 	}
 
-	// Progress persists spend on the claimed intent.
-	if err := q.Progress(ctx, in.ID, 500, 3); err != nil {
+	// Progress persists spend on the claimed intent (lease 0 keeps the
+	// original short lease intact for the expiry check below).
+	if err := q.Progress(ctx, in.ID, "worker-1", 500, 3, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -102,8 +103,13 @@ func TestPostgresQueueRoundTrip(t *testing.T) {
 		t.Fatalf("lease owner = %q", again.LeaseOwner)
 	}
 
+	// Stale owner cannot complete after takeover.
+	if err := q.Complete(ctx, again.ID, "worker-1", core.IntentFailed, "stale"); err != ErrLeaseLost {
+		t.Fatalf("stale complete error = %v, want ErrLeaseLost", err)
+	}
+
 	// Complete.
-	if err := q.Complete(ctx, again.ID, core.IntentDone, "ok"); err != nil {
+	if err := q.Complete(ctx, again.ID, "worker-2", core.IntentDone, "ok"); err != nil {
 		t.Fatal(err)
 	}
 	pending, claimed, err := q.Counts(ctx, taskID)
@@ -119,6 +125,90 @@ func TestPostgresQueueRoundTrip(t *testing.T) {
 	}
 	if len(list) != 2 || list[0].State != core.IntentPending {
 		t.Fatalf("pending list = %+v", list)
+	}
+}
+
+// TestPostgresMutationLeaseGateAndColumns checks the migration columns and
+// the SQL half of the per-host mutation lease gate: a mutating intent is
+// claimable only while no live lease for another intent holds its host, a
+// read-only intent is never gated, and a stale owner cannot release the lease.
+func TestPostgresMutationLeaseGateAndColumns(t *testing.T) {
+	ctx := context.Background()
+	q, taskID := openQueuePG(t)
+	defer q.Close()
+	gs := graph.New(graph.NewPostgresStore(q.db))
+
+	first := &core.Intent{TaskID: taskID, Objective: "reset password", Priority: 9,
+		Mutation: true, Host: "app.example"}
+	if err := q.Add(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	got, err := q.Claim(ctx, taskID, "worker-1", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Mutation || got.Host != "app.example" {
+		t.Fatalf("mutation/host round trip = %v/%q, want true/app.example", got.Mutation, got.Host)
+	}
+	ok, err := gs.AcquireMutationLease(ctx, &core.MutationLease{
+		TaskID: taskID, Host: "app.example", IntentID: got.ID, Owner: "worker-1",
+		Expires: time.Now().UTC().Add(time.Minute),
+	})
+	if err != nil || !ok {
+		t.Fatalf("acquire lease = %v, %v", ok, err)
+	}
+	if leases, err := gs.MutationLeases(ctx, taskID); err != nil || len(leases) != 1 {
+		t.Fatalf("leases = %+v, %v; want 1", leases, err)
+	}
+
+	second := &core.Intent{TaskID: taskID, Objective: "patch config", Priority: 8,
+		Mutation: true, Host: "app.example"}
+	readOnly := &core.Intent{TaskID: taskID, Objective: "read admin page", Priority: 1}
+	for _, in := range []*core.Intent{second, readOnly} {
+		if err := q.Add(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := q.Pending(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := map[string]bool{}
+	for _, in := range list {
+		blocked[in.Objective] = in.Blocked
+	}
+	if !blocked["patch config"] || blocked["read admin page"] {
+		t.Fatalf("blocked flags = %v, want mutating blocked and read-only free", blocked)
+	}
+	if pending, claimed, err := q.Counts(ctx, taskID); err != nil || pending != 1 || claimed != 1 {
+		t.Fatalf("counts = %d/%d, %v; want 1 pending / 1 claimed", pending, claimed, err)
+	}
+
+	next, err := q.Claim(ctx, taskID, "worker-2", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.ID != readOnly.ID {
+		t.Fatalf("claimed %q, want the read-only intent while the lease is held", next.Objective)
+	}
+	// A stale owner cannot free the lease; the real owner can.
+	if err := gs.ReleaseMutationLease(ctx, taskID, "app.example", got.ID, "stale-owner"); err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer cancel()
+	if _, err := q.Claim(waitCtx, taskID, "worker-3", time.Minute); err == nil {
+		t.Fatal("mutating intent claimed while the host lease is held")
+	}
+	if err := gs.ReleaseMutationLease(ctx, taskID, "app.example", got.ID, "worker-1"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := q.Claim(ctx, taskID, "worker-3", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ID != second.ID {
+		t.Fatalf("claimed %q, want the second mutating intent after release", after.Objective)
 	}
 }
 

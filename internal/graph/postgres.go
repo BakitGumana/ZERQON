@@ -468,6 +468,101 @@ FROM engine.coverage_ledger WHERE task_id = $1 ORDER BY asset_id`
 	return out, rows.Err()
 }
 
+// ---- mutation leases -----------------------------------------------------
+
+func (p *PostgresStore) AcquireMutationLease(ctx context.Context, lease *core.MutationLease, now time.Time) (bool, error) {
+	const q = `
+INSERT INTO engine.mutation_leases (task_id, host, intent_id, owner, acquired_at, expires_at)
+VALUES ($1,$2,$3,$4,$5,$6)
+ON CONFLICT (task_id, host) DO UPDATE SET
+	intent_id = EXCLUDED.intent_id,
+	owner = EXCLUDED.owner,
+	acquired_at = EXCLUDED.acquired_at,
+	expires_at = EXCLUDED.expires_at
+WHERE engine.mutation_leases.expires_at <= $5
+   OR (engine.mutation_leases.intent_id = EXCLUDED.intent_id
+       AND engine.mutation_leases.owner = EXCLUDED.owner)
+RETURNING intent_id`
+	var got string
+	err := p.db.QueryRowContext(ctx, q, lease.TaskID, lease.Host, lease.IntentID,
+		lease.Owner, now, lease.Expires).Scan(&got)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (p *PostgresStore) ReleaseMutationLease(ctx context.Context, taskID, host, intentID, owner string) error {
+	const q = `
+DELETE FROM engine.mutation_leases
+WHERE task_id = $1 AND host = $2 AND intent_id::text = $3
+  AND ($4 = '' OR owner = $4)`
+	_, err := p.db.ExecContext(ctx, q, taskID, host, intentID, owner)
+	return err
+}
+
+func (p *PostgresStore) ListMutationLeases(ctx context.Context, taskID string, now time.Time) ([]core.MutationLease, error) {
+	const q = `
+SELECT task_id, host, intent_id, owner, acquired_at, expires_at
+FROM engine.mutation_leases
+WHERE task_id = $1 AND expires_at > $2
+ORDER BY expires_at, host`
+	rows, err := p.db.QueryContext(ctx, q, taskID, now)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []core.MutationLease
+	for rows.Next() {
+		var l core.MutationLease
+		if err := rows.Scan(&l.TaskID, &l.Host, &l.IntentID, &l.Owner, &l.Acquired, &l.Expires); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// ---- mutation audit log --------------------------------------------------
+
+func (p *PostgresStore) AddMutation(ctx context.Context, m *core.MutationRecord) error {
+	const q = `
+INSERT INTO engine.mutations (id, task_id, intent_id, host, tool, argv_summary, risk, traffic_id, lease_id, created_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+ON CONFLICT (id) DO NOTHING`
+	_, err := p.db.ExecContext(ctx, q, m.ID, m.TaskID, textOrNull(m.IntentID),
+		m.Host, m.Tool, m.ArgvSummary, m.Risk, m.TrafficID, m.LeaseID, orNow(m.CreatedAt))
+	return err
+}
+
+func (p *PostgresStore) ListMutations(ctx context.Context, taskID string, limit int) ([]core.MutationRecord, error) {
+	q := `
+SELECT id, task_id, COALESCE(intent_id::text, ''), host, tool, argv_summary, risk, traffic_id, lease_id, created_at
+FROM engine.mutations WHERE task_id = $1
+ORDER BY created_at DESC, id DESC`
+	if limit > 0 {
+		q += fmt.Sprintf(" LIMIT %d", limit)
+	}
+	rows, err := p.db.QueryContext(ctx, q, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []core.MutationRecord
+	for rows.Next() {
+		var m core.MutationRecord
+		if err := rows.Scan(&m.ID, &m.TaskID, &m.IntentID, &m.Host, &m.Tool,
+			&m.ArgvSummary, &m.Risk, &m.TrafficID, &m.LeaseID, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // ---- traces + hypotheses -------------------------------------------------
 
 func (p *PostgresStore) AddTrace(ctx context.Context, trace *core.Trace) error {

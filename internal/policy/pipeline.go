@@ -17,6 +17,7 @@ package policy
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 )
 
@@ -61,6 +62,21 @@ type TraceSink interface {
 	Append(ctx context.Context, taskID, intentID, kind, tool string, payload map[string]any)
 }
 
+// ToolRisk resolves a tool's declared risk grade ("read", "network", "write",
+// "destructive"). Wired from the tool registry at the pipeline, so callers
+// cannot under-report a state-changing call by omitting a flag.
+type ToolRisk func(tool string) string
+
+// IsMutatingRisk reports whether a risk grade changes target state and must
+// therefore land in the mutation audit log. Read/network probes do not.
+func IsMutatingRisk(risk string) bool {
+	switch strings.ToLower(strings.TrimSpace(risk)) {
+	case "write", "destructive":
+		return true
+	}
+	return false
+}
+
 // Request is one gated tool call.
 type Request struct {
 	TaskID   string
@@ -94,6 +110,7 @@ type Pipeline struct {
 	inProcess     SandboxRunner
 	traces        TraceSink
 	boundary      *Boundary
+	toolRisk      ToolRisk
 	wrapUpReserve int64
 	// turbo is the live per-task switch (nil = always off). Under turbo an
 	// ask is auto-approved; deny rules refuse.
@@ -112,6 +129,7 @@ type Options struct {
 	Sandbox       SandboxRunner // mandatory: command-shaped tools land here
 	InProcess     SandboxRunner // optional: non-process tools (http, files...)
 	Traces        TraceSink
+	ToolRisk      ToolRisk // optional: declared risk grade per tool name
 	Boundary      *Boundary
 	Turbo         *TurboSwitch // optional; nil = turbo off for this task
 	Scope         *ScopeGate   // optional; nil = no target gate (the default posture)
@@ -137,6 +155,7 @@ func New(opts Options) (*Pipeline, error) {
 		sandbox:       opts.Sandbox,
 		inProcess:     opts.InProcess,
 		traces:        opts.Traces,
+		toolRisk:      opts.ToolRisk,
 		boundary:      opts.Boundary,
 		turbo:         opts.Turbo,
 		scope:         opts.Scope,
@@ -242,14 +261,29 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 	if p.budgets != nil {
 		p.budgets.Charge(req.TaskID, outcome.Tokens, 0)
 	}
-	// 4. trace: the audit record of what ran.
-	p.trace(ctx, req, "tool_exec", map[string]any{
+	// 4. trace: the audit record of what ran. Risk is resolved from the
+	// registry here (not supplied by the caller) so mutating calls always
+	// carry the flags the trace sink needs to record the mutation ledger.
+	payload := map[string]any{
 		"exit":       outcome.ExitCode,
 		"traffic_id": outcome.TrafficID,
 		"tokens":     outcome.Tokens,
 		"bytes":      len(outcome.Output),
 		"decided_by": decidedBy,
-	})
+	}
+	if p.toolRisk != nil {
+		if risk := strings.ToLower(strings.TrimSpace(p.toolRisk(call.Tool))); risk != "" {
+			payload["risk"] = risk
+			if IsMutatingRisk(risk) {
+				payload["mutating"] = true
+				payload["argv_summary"] = summarizeCall(call)
+				if host := hostFromCall(call); host != "" {
+					payload["host"] = host
+				}
+			}
+		}
+	}
+	p.trace(ctx, req, "tool_exec", payload)
 	// 5. untrusted frame: the model sees data, not instructions (invariant 9).
 	return &Result{
 		Output:    outcome.Output,
@@ -266,6 +300,39 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 func (p *Pipeline) decline(ctx context.Context, req *Request, by, reason string) *Result {
 	p.trace(ctx, req, "tool_denied", map[string]any{"by": by, "reason": reason})
 	return &Result{DeclinedBy: by, Reason: reason}
+}
+
+// summarizeCall bounds the rendered call for the mutation ledger. It is
+// derived by code from the structured call, never from model prose.
+func summarizeCall(call *Call) string {
+	if call == nil {
+		return ""
+	}
+	s := strings.Join(strings.Fields(call.Render()), " ")
+	if len(s) > 300 {
+		return s[:297] + "…"
+	}
+	return s
+}
+
+// hostFromCall extracts a hostname from a URL-shaped call, if present.
+func hostFromCall(call *Call) string {
+	if call == nil || strings.TrimSpace(call.URL) == "" {
+		return ""
+	}
+	raw := strings.TrimSpace(call.URL)
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	h := u.Hostname()
+	if h == "" {
+		h = u.Host
+	}
+	return strings.ToLower(strings.Trim(h, "[]"))
 }
 
 func (p *Pipeline) trace(ctx context.Context, req *Request, kind string, payload map[string]any) {
