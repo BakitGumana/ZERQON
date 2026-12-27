@@ -112,6 +112,13 @@ type RuntimeConfig struct {
 	// states) - the console bridges it to the operator's webhook. Nil = no
 	// notifications.
 	OnEvent func(core.TaskEvent)
+	// OOB (Phase 2.1): the campaign's out-of-band callback listener and
+	// canary domain. Worker passes generate per-pass canaries against the
+	// listener (briefing + in-pass polling, exactly like the agent tier)
+	// and register them with the engine, whose poll loop turns fresh hits
+	// into planner-waking facts. Nil = no OOB detection this campaign.
+	OOB       core.OOBRecorder
+	OOBDomain string
 }
 
 // V2LeaseDefault covers a full exploitation pass: the 2m phase-1 default
@@ -381,6 +388,8 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		AllowWrites: rc.AllowWrites,
 		Findings:    rc.Findings,
 		Graph:       campaignGraph,
+		OOB:         rc.OOB,
+		OOBDomain:   rc.OOBDomain,
 	}
 	// Dispatch by intent kind (stage 2): recon intents run the passive v1
 	// module ladder; exploit/audit intents delegate to the exploiter pass.
@@ -472,9 +481,25 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// Campaign notifications: loop pauses and terminal states ride out
 		// to the operator's webhook (wired by the console/CLI caller).
 		OnEvent: rc.OnEvent,
+		// OOB poll loop (Phase 2.1): the engine polls the canaries the
+		// passes register against this listener.
+		OOB: rc.OOB,
+		// Egress-denial feedback (Phase 2.2): the engine tails the task's
+		// egress audit file and turns fresh deny lines into per-host facts
+		// the planner reads as SSRF leads / refused injections. No
+		// boundary (open posture, not yet up) = no seam, no facts.
+		EgressDenials: egressDenialsFor(runner),
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	// Canary registration (Phase 2.1): every canary a pass generates is
+	// handed to the engine's poll loop under its intent id, so a callback
+	// that lands mid-campaign becomes a planner-waking fact. The worker is
+	// a pointer captured by the dispatcher, so wiring it after engine
+	// creation is safe: workers only run once Run starts.
+	if rc.OOB != nil {
+		exploitWorker.RegisterCanary = eng.registerOOBCanary
 	}
 	// Terminal-state teardown is the engine's job from here on.
 	boundaryOwnedByEngine = true
@@ -486,6 +511,20 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Status: core.TaskRunning,
 	}
 	return eng, task, nil
+}
+
+// egressDenialsFor wires the audit-tail seam when the task's egress
+// boundary is enforced (its audit file exists by then); nil when there is
+// no boundary to read - an open posture has nothing denied.
+func egressDenialsFor(runner *sandbox.PolicyRunner) func() []egress.AuditEntry {
+	if runner == nil {
+		return nil
+	}
+	path := runner.EgressAuditPath()
+	if path == "" {
+		return nil
+	}
+	return egressAuditTail(path)
 }
 
 // scanStatusForTask maps the engine's terminal status onto the scan row's

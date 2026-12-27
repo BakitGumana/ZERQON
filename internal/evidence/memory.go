@@ -115,6 +115,21 @@ func (m *MemoryStore) SetFindingVerdict(ctx context.Context, id string, verdict 
 	return nil
 }
 
+// SetFindingEvidenceNote replaces a program-owned counterevidence block
+// (Phase 2.3/2.4) in the description. Idempotent per kind via the labeled
+// prefix marker.
+func (m *MemoryStore) SetFindingEvidenceNote(ctx context.Context, id string, kind, note string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, ok := m.findings[id]
+	if !ok {
+		return ErrNotFound
+	}
+	f.Description = mergeNoteBlock(f.Description, notePrefix(kind), note)
+	f.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
 func (m *MemoryStore) SetFindingStatus(ctx context.Context, id string, status Status) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -159,6 +159,19 @@ func (p *PostgresStore) SetFindingVerdict(ctx context.Context, id string, verdic
 	return p.execFound(ctx, qry, id, string(verdict))
 }
 
+// SetFindingEvidenceNote replaces a program-owned counterevidence block
+// (Phase 2.3/2.4) in the description. Read-modify-write under one UPDATE;
+// the block is identified by its labeled prefix, so the write is
+// idempotent per kind.
+func (p *PostgresStore) SetFindingEvidenceNote(ctx context.Context, id string, kind, note string) error {
+	f, err := p.GetFinding(ctx, id)
+	if err != nil {
+		return err
+	}
+	qry := `UPDATE engine.findings SET description = $2, updated_at = now() WHERE id = $1`
+	return p.execFound(ctx, qry, id, mergeNoteBlock(f.Description, notePrefix(kind), note))
+}
+
 func (p *PostgresStore) SetFindingStatus(ctx context.Context, id string, status Status) error {
 	qry := `UPDATE engine.findings SET status = $2, updated_at = now() WHERE id = $1`
 	return p.execFound(ctx, qry, id, string(status))

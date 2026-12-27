@@ -293,6 +293,10 @@ export function AutonomousScreen() {
   // operator's webhook (same fire pattern as the agent tier).
   const [notifyWebhook, setNotifyWebhook] = useState("");
   const [notifyKind, setNotifyKind] = useState("generic");
+  // Out-of-band callbacks (Phase 2.1): the wildcard domain resolving to
+  // this machine. Passes expose canary URLs under it; a callback that
+  // lands mid-campaign becomes a planner-waking fact.
+  const [oobDomain, setOobDomain] = useState("");
   // Mid-run steering: a hint lands in the planner's case file; the goal
   // edit repoints the live campaign.
   const [steerHint, setSteerHint] = useState("");
@@ -493,6 +497,7 @@ export function AutonomousScreen() {
         scope_gate: scopeGate,
         ...(ws ? { workspace_id: ws } : {}),
         ...(notifyWebhook.trim() ? { notify_webhook: notifyWebhook.trim(), notify_kind: notifyKind } : {}),
+        ...(oobDomain.trim() ? { oob_domain: oobDomain.trim() } : {}),
         ...sessionBody(),
       });
       setScope(null);
@@ -1096,6 +1101,14 @@ export function AutonomousScreen() {
                 <option value="discord">discord</option>
                 <option value="slack">slack</option>
               </select>
+            </label>
+            <label className="set-card-label" title="Wildcard domain resolving to this machine: worker passes inject canary URLs under it, and a callback that lands mid-campaign wakes the planner as durable proof (blind SSRF/injection detection).">
+              <span>OOB canary domain <span className="muted">(blind-SSRF callbacks wake the planner)</span></span>
+              <input
+                value={oobDomain}
+                onChange={(e) => setOobDomain(e.target.value)}
+                placeholder="oob.example.com"
+              />
             </label>
             <label className="set-card-label">
               <span>Template <span className="muted">(prefills goal)</span></span>

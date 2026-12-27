@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/egress"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 )
 
@@ -52,6 +53,14 @@ type Config struct {
 	// many consecutive environment-class failures - the execution layer is
 	// down and no retry inside the run can fix it.
 	EnvFailLimit int
+	// OOBPollInterval is how often the engine's out-of-band poll loop
+	// checks the campaign's registered canaries (Phase 2.1). 0 = 10s.
+	// Tests shrink it to milliseconds.
+	OOBPollInterval time.Duration
+	// EgressPollInterval is how often the engine's egress-denial poll
+	// loop tails the task's audit file for fresh denied dials (Phase 2.2).
+	// 0 = 30s. Tests shrink it to milliseconds.
+	EgressPollInterval time.Duration
 }
 
 // DefaultConfig returns conservative Phase 1 defaults.
@@ -363,6 +372,17 @@ type Deps struct {
 	// operator-relevant campaign events (a loop-guard dead end, a terminal
 	// state) as they land. Async and best-effort - see fireOnEvent.
 	OnEvent func(core.TaskEvent)
+	// OOB (Phase 2.1) is the campaign's out-of-band callback listener.
+	// Worker passes register their canaries with the engine as they are
+	// generated; the engine's poll loop records fresh hits as facts that
+	// wake the planner - a mid-campaign blind-SSRF callback redirects the
+	// loop instead of evaporating between passes. Nil = no OOB detection.
+	OOB core.OOBRecorder
+	// EgressDenials (Phase 2.2) reports the deny entries appended to the
+	// task's egress audit since the previous call. The engine's poll loop
+	// aggregates them per host into facts the planner sees (SSRF lead or
+	// refused injected instruction). Nil = no denial feedback.
+	EgressDenials func() []egress.AuditEntry
 }
 
 // EgressControl is what the console needs to change a running campaign's
@@ -465,6 +485,14 @@ type Engine struct {
 	envStreak int
 	// envRetries counts retries per base objective (kind + objective).
 	envRetries map[string]int
+
+	// ---- out-of-band poll ledger (Phase 2.1) ----
+	// oobCanaries maps each registered canary to the intent whose pass
+	// generated it; oobSeen is the per-canary watermark of hits already
+	// recorded as facts. Guarded by mu; written by registerOOBCanary (a
+	// worker goroutine) and read/written by the poll loop.
+	oobCanaries map[string]string
+	oobSeen     map[string]int
 }
 
 // completedOutcome is the worker loop's report of one finished intent, read
@@ -725,6 +753,16 @@ func (e *Engine) Run(ctx context.Context, task *core.Task) error {
 	go e.plannerLoop(runCtx)
 	for i := 0; i < e.cfg.Workers; i++ {
 		go e.workerLoop(runCtx, fmt.Sprintf("worker-%d", i+1))
+	}
+	// OOB poll loop (Phase 2.1): registered canaries are polled on a
+	// ticker; every fresh hit becomes a fact that wakes the planner.
+	if e.deps.OOB != nil {
+		go e.oobLoop(runCtx)
+	}
+	// Egress-denial loop (Phase 2.2): fresh denied dials become per-host
+	// facts the planner reads as SSRF leads / refused injections.
+	if e.deps.EgressDenials != nil {
+		go e.egressLoop(runCtx)
 	}
 	e.wakePlanner()
 

@@ -8,7 +8,9 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/oob"
 	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
 	"github.com/IloveSinigang666/zerqon/internal/sandbox"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
@@ -32,6 +34,11 @@ func init() {
 	scanCmd.Flags().BoolVar(&v2Opts.turbo, "turbo", false, "v2: auto-accept interaction ask-rules (recorded as decided_by=turbo; deny rules still deny)")
 	scanCmd.Flags().BoolVar(&v2Opts.allowWrites, "v2-allow-writes", false, "v2: unlock risk:write/destructive tools (bash, sqli, xss_scan...) - the policy pipeline, approvals and sandbox still gate every call")
 	scanCmd.Flags().IntVar(&v2Opts.goalAttempts, "v2-goal-attempts", 0, "v2: stop after N consecutive goal-directed passes with no new findings (0 = default 5, -1 = unlimited)")
+	// OOB (Phase 2.1): the v1 --oob-domain flag also serves v2 campaigns -
+	// fresh callbacks become planner-waking facts mid-campaign.
+	if f := scanCmd.Flags().Lookup("oob-domain"); f != nil {
+		f.Usage += " (v1 scans AND v2 campaigns: v2 hits wake the planner)"
+	}
 }
 
 // v2Opts holds the v2-runtime flags (separate from scanOptions so the v1
@@ -81,6 +88,25 @@ func runEngineV2(target string, opts *scanOptions) error {
 		session = s
 	}
 
+	// Out-of-band listener for this campaign (Phase 2.1, same pattern as
+	// the v1 scan path): --oob-domain names the wildcard domain resolving
+	// to this machine; passes generate canaries, poll in-loop, and the
+	// engine's ticker records fresh hits as planner-waking facts. A port
+	// that will not bind degrades to no OOB - the campaign continues.
+	var oobRec core.OOBRecorder
+	if strings.TrimSpace(opts.oobDomain) != "" {
+		addr := opts.oobListen
+		if addr == "" {
+			addr = "127.0.0.1:8943"
+		}
+		ln := oob.New(addr)
+		ln.Domain = strings.TrimSpace(opts.oobDomain)
+		if err := ln.Start(); err == nil {
+			oobRec = ln
+			defer ln.Close()
+		}
+	}
+
 	eng, task, err := orchestrator.BuildRuntime(ctx, orchestrator.RuntimeConfig{
 		Target:       target,
 		Goal:         "assess " + target,
@@ -93,6 +119,9 @@ func runEngineV2(target string, opts *scanOptions) error {
 		Turbo:        v2Opts.turbo,
 		AllowWrites:  v2Opts.allowWrites,
 		GoalAttempts: v2Opts.goalAttempts,
+		// OOB (Phase 2.1): fresh callbacks wake the planner mid-campaign.
+		OOB:       oobRec,
+		OOBDomain: strings.TrimSpace(opts.oobDomain),
 	})
 	if err != nil {
 		return err

@@ -23,6 +23,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 	"github.com/IloveSinigang666/zerqon/internal/notify"
+	"github.com/IloveSinigang666/zerqon/internal/oob"
 	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/remediation"
@@ -89,6 +90,12 @@ type v2RunStartBody struct {
 	// to this webhook (same fire pattern as the agent tier).
 	NotifyWebhook string `json:"notify_webhook,omitempty"`
 	NotifyKind    string `json:"notify_kind,omitempty"` // generic|discord|slack
+	// Out-of-band callbacks (Phase 2.1): the wildcard domain resolving to
+	// this machine. Worker passes expose canary URLs under it, poll them
+	// in-pass, and the engine's poll loop turns fresh hits into
+	// planner-waking facts. Empty = no OOB detection this campaign.
+	OOBDomain string `json:"oob_domain,omitempty"`
+	OOBListen string `json:"oob_listen,omitempty"` // listen addr; default 127.0.0.1:8943
 }
 
 func (s *Server) registerV2Run(mux *http.ServeMux) {
@@ -324,6 +331,25 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		if session.Empty() {
 			session = nil
 		}
+		// Out-of-band listener for this campaign (Phase 2.1, same pattern
+		// as the agent tier): the operator supplies the canary domain;
+		// passes generate per-pass canaries, poll in-loop, and register
+		// them with the engine, whose ticker records fresh hits as facts
+		// that wake the planner. A port that will not bind degrades to no
+		// OOB detection - the campaign continues honestly.
+		var oobRec core.OOBRecorder
+		if domain := strings.TrimSpace(body.OOBDomain); domain != "" {
+			addr := body.OOBListen
+			if addr == "" {
+				addr = "127.0.0.1:8943"
+			}
+			ln := oob.New(addr)
+			ln.Domain = domain
+			if err := ln.Start(); err == nil {
+				oobRec = ln
+				defer ln.Close()
+			}
+		}
 		// Console wiring: the campaign writes intents/traces into the
 		// console's Postgres graph (the Autonomous screen reads the same
 		// store) and reports findings through the evidence verifier, so
@@ -373,6 +399,10 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			// Campaign notifications: loop pauses and terminal states fire
 			// the operator's webhook (best-effort, never fatal).
 			OnEvent: s.v2NotifyBridge(taskID, body.NotifyWebhook, body.NotifyKind),
+			// OOB (Phase 2.1): this run's callback listener + canary
+			// domain - fresh hits wake the planner mid-campaign.
+			OOB:       oobRec,
+			OOBDomain: strings.TrimSpace(body.OOBDomain),
 		})
 		if rerr != nil {
 			s.finishV2Run(job, "error", rerr.Error())

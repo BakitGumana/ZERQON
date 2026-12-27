@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/remediation"
@@ -19,6 +21,15 @@ type Verifier struct {
 	store   Store
 	traffic traffic.Store
 	graph   *graph.Service // optional: links findings to their URL asset
+
+	// decoy cache (Phase 2.4): per-task host suspicion memo, guarded by its
+	// own mutex because Verify calls can arrive from several workers at
+	// once. See cachedDecoyHosts.
+	decoyMu       sync.Mutex
+	decoyTaskID   string
+	decoyTrafficN int
+	decoyHosts    map[string]string
+	decoyAt       time.Time
 }
 
 // NewVerifier wires the verification path. graph may be nil (asset linking
@@ -114,6 +125,34 @@ func (v *Verifier) Verify(ctx context.Context, findingID string) (bool, error) {
 		}
 	}
 	verified := attackMatched && controlClean
+	// Impact oracle (Phase 2.3): judge the claimed CLASS against the cited
+	// exchanges before the upgrade stands. Refuse (every cited proof
+	// contradicts the claim) withdraws the upgrade - the finding records
+	// with the counterevidence note. Doubt records the note only: the
+	// observation may be real, the class interpretation is the reporter's
+	// to prove. Claims the oracle does not know, and reports without
+	// readable cited exchanges, are left alone.
+	if verdict, judged := v.checkImpact(ctx, f.Title, rows); judged {
+		remark := verdict.refuse
+		if remark == "" {
+			remark = verdict.doubt
+		}
+		_ = v.store.SetFindingEvidenceNote(ctx, findingID, "impact", remark) // "" clears a stale note
+		if verdict.refuse != "" && verified {
+			verified = false
+			_ = v.store.SetFindingVerdict(ctx, findingID, VerdictSuspected)
+		}
+	}
+	// Decoy hygiene (Phase 2.4): a suspicion label, never a demotion or a
+	// gate. When every cited PROOF exchange sits on a host whose traffic
+	// reads as an LLM honeypot, the finding carries the counterevidence
+	// note so no report reader closes a goal on it unwarned. A proof that
+	// stands on an unflagged host clears it.
+	if reason := v.decoyCheck(ctx, f.TaskID, rows); reason != "" {
+		_ = v.store.SetFindingEvidenceNote(ctx, findingID, "decoy", reason)
+	} else {
+		_ = v.store.SetFindingEvidenceNote(ctx, findingID, "decoy", "")
+	}
 	if verified {
 		_ = v.store.SetFindingVerdict(ctx, findingID, VerdictVerified)
 	}

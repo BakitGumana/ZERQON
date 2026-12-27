@@ -136,6 +136,11 @@ type Store interface {
 	ListFindings(ctx context.Context, taskID string, limit int) ([]Finding, error)
 	SetFindingVerdict(ctx context.Context, id string, verdict Verdict) error
 	SetFindingStatus(ctx context.Context, id string, status Status) error
+	// SetFindingEvidenceNote replaces a program-owned counterevidence
+	// block in the finding's description (kind: "impact" | "decoy"; empty
+	// note clears that kind's block). Idempotent: each block is identified
+	// by its labeled prefix, so the kinds never clobber each other.
+	SetFindingEvidenceNote(ctx context.Context, id string, kind, note string) error
 	LinkAsset(ctx context.Context, findingID, assetID string) error
 
 	AddEvidence(ctx context.Context, e *Evidence) error
