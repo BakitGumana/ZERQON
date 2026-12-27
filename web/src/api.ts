@@ -977,6 +977,16 @@ export type CoverageCell = {
 };
 export type CoverageLedger = { task_id: string; cells: CoverageCell[]; open: number; total: number };
 
+// Frontier matrix (Phase 5.3 / 3.3): the target-shaped coverage map.
+export type FrontierCell = {
+  host: string;
+  mechanism: string;
+  surface: string;
+  state: string; // open | covered | waived
+  outcome?: string;
+};
+export type FrontierLedger = { task_id: string; cells: FrontierCell[]; open: number; total: number };
+
 // OPT-IN target scope gate: the entries now approved for the run.
 export type ScopeResponse = { task_id: string; entry: string; scope: string[] };
 export type EgressView = {
@@ -1329,6 +1339,24 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ key }),
+    }),
+
+  // Frontier matrix (Phase 5.3 / 3.3): the target-shaped coverage map —
+  // host × mechanism × surface cells seeded by intents, closed by evidence,
+  // waivable by the operator (an open cell makes the planner's finish bounce).
+  taskFrontier: (taskID: string) => req<FrontierLedger>(`/api/v2/tasks/${taskID}/frontier`),
+  frontierWaive: (taskID: string, key: string) =>
+    req<FrontierLedger & { waived: string }>(`/api/v2/tasks/${taskID}/frontier/waive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key }),
+    }),
+
+  // Per-intent kill (Phase 4.6): retire a wedged RUNNING pass — the pass
+  // unwinds, completes failed (journaled), and the planner re-plans.
+  intentKill: (taskID: string, intentID: string) =>
+    req<{ task_id: string; killed: string }>(`/api/v2/tasks/${taskID}/intents/${intentID}/kill`, {
+      method: "POST",
     }),
 
   // OPT-IN target scope gate: grow a run's approved scope mid-campaign

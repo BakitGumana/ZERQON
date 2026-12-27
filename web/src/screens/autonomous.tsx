@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, authedURL, type Category, type CoverageLedger, type DumpPrefill, type DumpPrefillEntity, type EgressView, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
+import { api, authedURL, type Category, type CoverageLedger, type DumpPrefill, type DumpPrefillEntity, type EgressView, type FrontierLedger, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
 import { ReportDrawer } from "../components/report";
 
 // activeWorkspaceID reads the console's active workspace (same key the App
@@ -164,6 +164,7 @@ type Overview = {
     hypotheses: number;
   };
   goals?: Array<{ id: string; title: string; status: string }>;
+  intents?: Array<{ id: string; objective?: string; state: string }>;
 };
 
 type Trace = {
@@ -307,6 +308,9 @@ export function AutonomousScreen() {
   const [egressAllowlist, setEgressAllowlist] = useState<string[] | null>(null);
   // Coverage ledger: the run's commitments and their outcomes.
   const [coverage, setCoverage] = useState<CoverageLedger | null>(null);
+  // Frontier matrix (Phase 3.3/5.3): the target-shaped coverage map and the
+  // running passes the operator can kill (Phase 4.6).
+  const [frontier, setFrontier] = useState<FrontierLedger | null>(null);
   // Engagement layer (F): templates/categories for the run, relations,
   // egress posture, archive link.
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -522,6 +526,7 @@ export function AutonomousScreen() {
     // per task switch, refreshed by the actions below.
     setEgressAllowlist(null);
     loadCoverage(selected);
+    loadFrontier(selected);
     void api.taskLabels(selected).then((l) => {
       setCategoryID(l.category_id ?? "");
       setTemplateID(l.template_id ?? "");
@@ -622,6 +627,36 @@ export function AutonomousScreen() {
   // as it adds intents, so this is a snapshot, not a subscription).
   const loadCoverage = (id: string) => {
     void api.taskCoverage(id).then(setCoverage).catch(() => setCoverage(null));
+  };
+
+  // Frontier matrix: re-read for the selected task (target-shaped cells,
+  // closed by evidence, waivable by the operator).
+  const loadFrontier = (id: string) => {
+    void api.taskFrontier(id).then(setFrontier).catch(() => setFrontier(null));
+  };
+
+  // Waive a frontier cell: the operator's conscious skip — it neither
+  // blocks a finish nor counts as covered.
+  const waiveFrontierCell = async (id: string, key: string) => {
+    setError("");
+    try {
+      const res = await api.frontierWaive(id, key);
+      setFrontier(res);
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
+    }
+  };
+
+  // Kill a wedged RUNNING pass (Phase 4.6): the pass unwinds on its own
+  // context, completes failed (journaled), and the planner re-plans.
+  const killPass = async (id: string, intentID: string) => {
+    setError("");
+    try {
+      await api.intentKill(id, intentID);
+      await refresh();
+    } catch (e) {
+      setError(String(e).replace(/^\d+: /, ""));
+    }
   };
 
   // Waive a stuck cell: a named operator decision, never a silent skip.
@@ -1375,6 +1410,29 @@ export function AutonomousScreen() {
                     ⤓ Download archive (.zip)
                   </a>
                 </div>
+                {runActive && overview?.intents?.some((i) => i.state === "claimed") && (
+                  <div style={{ marginBottom: 8 }}>
+                    <b className="small">Running passes:</b>{" "}
+                    <span className="muted small">a killed pass unwinds, completes failed (journaled), and the planner re-plans</span>
+                    <div style={{ marginTop: 4 }}>
+                      {overview?.intents
+                        ?.filter((i) => i.state === "claimed")
+                        .map((i) => (
+                          <div key={i.id} className="muted small" style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+                            <span className="chip info">claimed</span>
+                            <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{i.objective || i.id}</span>
+                            <button
+                              className="btn-back small"
+                              title="Retire this wedged pass: it unwinds on its own context, completes failed (journaled), and the planner re-plans from the dead end"
+                              onClick={() => void killPass(selected, i.id)}
+                            >
+                              Kill
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
                 {coverage && coverage.cells.length > 0 && (
                   <div style={{ marginBottom: 8 }}>
                     <b className="small">Coverage:</b>{" "}
@@ -1399,6 +1457,39 @@ export function AutonomousScreen() {
                           )}
                         </div>
                       ))}
+                    </div>
+                  </div>
+                )}
+                {frontier && frontier.cells.length > 0 && (
+                  <div style={{ marginBottom: 8 }}>
+                    <b className="small">Frontier:</b>{" "}
+                    <span className="muted small">
+                      {frontier.open} open / {frontier.total}. Target-shaped cells (host × mechanism ×
+                      surface) seeded by intents, closed by evidence; a finish with open cells bounces
+                      once to the planner
+                    </span>
+                    <div style={{ marginTop: 4 }}>
+                      {frontier.cells.map((c) => {
+                        const key = `${c.host}|${c.mechanism}|${c.surface}`;
+                        return (
+                          <div key={key} className="muted small" style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+                            <span className={`chip ${c.state === "open" ? "warn" : c.state === "waived" ? "info" : "ok"}`}>{c.state}</span>
+                            <span className="mono" style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+                              {c.host} × {c.mechanism} × {c.surface}
+                            </span>
+                            {c.outcome && <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{c.outcome}</span>}
+                            {c.state === "open" && (
+                              <button
+                                className="btn-back small"
+                                title="Consciously skip this cell: it neither blocks a finish nor counts as covered (recorded as a named operator decision)"
+                                onClick={() => void waiveFrontierCell(selected, key)}
+                              >
+                                Waive
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
