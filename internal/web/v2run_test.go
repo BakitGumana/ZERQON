@@ -225,8 +225,9 @@ func TestV2RunResolvesTargetFromGraphTask(t *testing.T) {
 	}
 	id, _ := out["id"].(string)
 
-	// Empty body except the budget: the endpoint must find the target.
-	body, _ := json.Marshal(map[string]any{"budget": 1000})
+	// Empty body except the budget/writes toggle: the endpoint must find
+	// the target and echo the run-form choice on the job.
+	body, _ := json.Marshal(map[string]any{"budget": 1000, "allow_writes": true})
 	resp, err := http.Post(api.URL+"/api/v2/tasks/"+id+"/run", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -239,8 +240,9 @@ func TestV2RunResolvesTargetFromGraphTask(t *testing.T) {
 	// The job carries the resolved target; the campaign finishes fast on the
 	// tiny budget (the point here is resolution, not exploitation).
 	var job struct {
-		State  string `json:"state"`
-		Target string `json:"target"`
+		State       string `json:"state"`
+		Target      string `json:"target"`
+		AllowWrites bool   `json:"allow_writes"`
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
@@ -257,6 +259,9 @@ func TestV2RunResolvesTargetFromGraphTask(t *testing.T) {
 	}
 	if job.Target != target.URL {
 		t.Fatalf("resolved target = %q, want %q", job.Target, target.URL)
+	}
+	if !job.AllowWrites {
+		t.Fatal("run body allow_writes=true was not echoed on the job")
 	}
 	if job.State != "done" {
 		t.Fatalf("run state = %q, want done", job.State)

@@ -54,12 +54,17 @@ func TestRulesFromInterceptNilStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No store, no built-ins: nothing is invented and nothing is denied.
+	// No store: no operator rules are invented, and nothing is denied
+	// unconditionally (the retired denylist) - only the code-owned asklist
+	// still gates state-changing tools, exactly like the chat tier.
 	if m := rules.Match(&policy.Call{Tool: "bash", Command: []string{"dd", "if=/dev/zero", "of=/dev/sda"}}); m != nil {
 		t.Fatalf("nil store invented rules: %+v", m)
 	}
 	if m := rules.Match(&policy.Call{Tool: "bash", Command: []string{"curl", "-s", "https://example.com"}}); m != nil {
 		t.Fatalf("nil store invented rules: %+v", m)
+	}
+	if m := rules.Match(&policy.Call{Tool: "sqli", Command: []string{"sqlmap", "-u", "https://t.example/a", "--batch"}}); m == nil || m.Action != policy.ActionAsk {
+		t.Fatalf("code-owned asklist missing from campaign rules: %+v", m)
 	}
 }
 

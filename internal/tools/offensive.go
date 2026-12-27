@@ -96,6 +96,24 @@ func Offensive() (*Registry, error) {
 			return nil, err
 		}
 	}
+	// Tier 3 heavy (heavy.go): the same registration gate as ChatKit - the
+	// heavy toolkit enters the catalog only when the operator's worker image
+	// names the heavy tier, so the model never sees tools its sandbox cannot
+	// run. With the heavy image the campaign sees every tool the chat tier
+	// does (and with AllowWrites, the write/destructive ones reach the
+	// pipeline instead of stopping at the loop's read-only gate).
+	if HeavyImageSelected() {
+		for _, t := range heavyTools {
+			if err := r.Register(t, false); err != nil {
+				return nil, err
+			}
+		}
+	}
+	// Auto-fix leg: task-dir source edits via unified diff (in-process like
+	// files; RiskWrite, so the loop's AllowWrites gate governs it).
+	if err := r.Register(&Patch{}, true); err != nil {
+		return nil, err
+	}
 	// In-process offensive tools: the browser (its own scheme check) and
 	// the proxy (task-scoped replays of captured exchanges).
 	if err := r.Register(&Browser{}, true); err != nil {

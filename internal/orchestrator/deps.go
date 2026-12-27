@@ -70,7 +70,13 @@ type RuntimeConfig struct {
 	Budget        int64         // optional: task token budget (0 = default)
 	Lease         time.Duration // optional: intent lease (0 = 2h - a full pass outlives the 2m default)
 	NoSpawn       bool          // optional: refuse child agents in passes
-	Role          string        // optional: mission flavor for passes
+	// AllowWrites unlocks risk:write / risk:destructive tools in the workers'
+	// passes (bash, sqli, xss_scan, ...). Off = the exploiter loop refuses
+	// them before the pipeline; on = the loop passes them to the pipeline,
+	// where the operator's rules, approvals, turbo switch and sandbox still
+	// gate every call. Inherited by child agents, never widened.
+	AllowWrites bool
+	Role        string // optional: mission flavor for passes
 	// GoalAttempts caps consecutive unproductive goal-directed passes before
 	// the campaign closes with goal_blocked (0 = runtime default 5, negative
 	// = unlimited). An unreachable goal must end the campaign, not ride it
@@ -354,17 +360,18 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		}
 	}
 	exploitWorker := &ExploiterWorker{
-		Model:     rc.Model,
-		Exec:      &exploiter.PipelineExecutor{Pipe: pipe},
-		Registry:  reg,
-		Store:     rc.Store,
-		Target:    rc.Target,
-		Role:      exploiter.Role(strings.TrimSpace(rc.Role)),
-		OutputDir: taskDir,
-		Skills:    skillNames,
-		MaxSteps:  rc.MaxSteps,
-		Findings:  rc.Findings,
-		Graph:     campaignGraph,
+		Model:       rc.Model,
+		Exec:        &exploiter.PipelineExecutor{Pipe: pipe},
+		Registry:    reg,
+		Store:       rc.Store,
+		Target:      rc.Target,
+		Role:        exploiter.Role(strings.TrimSpace(rc.Role)),
+		OutputDir:   taskDir,
+		Skills:      skillNames,
+		MaxSteps:    rc.MaxSteps,
+		AllowWrites: rc.AllowWrites,
+		Findings:    rc.Findings,
+		Graph:       campaignGraph,
 	}
 	// Dispatch by intent kind (stage 2): recon intents run the passive v1
 	// module ladder; exploit/audit intents delegate to the exploiter pass.

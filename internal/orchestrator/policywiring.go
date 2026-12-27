@@ -71,26 +71,33 @@ var _ policy.TraceSink = GraphTraceSink{}
 //
 // A storage failure is returned, not swallowed - running a campaign without
 // the operator's deny rules would be a silent posture downgrade.
+//
+// The code-owned asklist rides AFTER the operator's rows (first match wins):
+// state-changing binaries (sqlmap, dalfox, the heavy tier) wait for approval
+// (or turbo's attributed auto-accept) in campaigns too, the same defaults
+// the chat tier carries. Nothing is invented for the operator's own rules -
+// their allow/deny decisions still outrank the defaults.
 func RulesFromIntercept(ctx context.Context, st storage.InterceptStore) (*policy.Rules, error) {
-	if st == nil {
-		return policy.NewRules(nil, nil), nil
-	}
-	rows, err := st.ListRules(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("orchestrator: load interception rules: %w", err)
-	}
-	rules := make([]policy.Rule, 0, len(rows))
-	for _, r := range rows {
-		if !r.Enabled {
-			continue
+	var rules []policy.Rule
+	if st != nil {
+		rows, err := st.ListRules(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("orchestrator: load interception rules: %w", err)
 		}
-		rules = append(rules, policy.Rule{
-			ID:      r.ID,
-			Kind:    policy.RuleKind(r.Kind),
-			Pattern: r.Pattern,
-			Action:  policy.RuleAction(r.Action),
-		})
+		rules = make([]policy.Rule, 0, len(rows)+8)
+		for _, r := range rows {
+			if !r.Enabled {
+				continue
+			}
+			rules = append(rules, policy.Rule{
+				ID:      r.ID,
+				Kind:    policy.RuleKind(r.Kind),
+				Pattern: r.Pattern,
+				Action:  policy.RuleAction(r.Action),
+			})
+		}
 	}
+	rules = append(rules, policy.DefaultAsklist()...)
 	return policy.NewRules(rules, nil), nil
 }
 

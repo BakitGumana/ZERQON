@@ -16,11 +16,18 @@ func TestOffensiveRegistryShape(t *testing.T) {
 	// standard set (11, web_search + the 5-tool intel tier included) +
 	// 7 passthrough offensive + 13 shaped recon/discovery (dns_enum,
 	// naabu_sweep, nse_scan + the chat tier's shaped wrappers) + 3 audit
-	// (waf_detect, tls_audit, cewl_wordlist) + browser + proxy +
+	// (waf_detect, tls_audit, cewl_wordlist) + patch + browser + proxy +
 	// 4 scratchpads + 10 traffic/evidence/trace/ingest tools + 7 ghidra
 	// sidecar tools + run_module
-	if reg.Count() != 58 {
-		t.Fatalf("registry has %d tools, want 58", reg.Count())
+	if reg.Count() != 59 {
+		t.Fatalf("registry has %d tools, want 59", reg.Count())
+	}
+	patch, ok := reg.Get("patch")
+	if !ok {
+		t.Fatal("patch missing from the offensive registry")
+	}
+	if !patch.InProcess || patch.Tool.Risk() != RiskWrite {
+		t.Fatalf("patch must be an in-process RiskWrite tool: %+v", patch)
 	}
 	for _, name := range []string{"port_scan", "vuln_scan", "sub_enum", "http_probe", "dir_fuzz", "sqli", "sast"} {
 		entry, ok := reg.Get(name)
@@ -107,6 +114,34 @@ func TestPassthroughRiskGradesStayHonest(t *testing.T) {
 	port, _ := reg.Get("port_scan")
 	if port.Tool.Risk() != RiskNetwork {
 		t.Fatal("port_scan must stay RiskNetwork")
+	}
+}
+
+// The campaign tier sees the heavy toolkit on the same image gate as chat:
+// hidden under the standard image (the sandbox cannot run it), present and
+// sandbox-shaped under the heavy image.
+func TestOffensiveHeavyToolsGatedByImage(t *testing.T) {
+	t.Setenv("ZERQON_WORKER_IMAGE", "zerqon-worker:dev")
+	reg, err := Offensive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reg.Get("msf_run"); ok {
+		t.Fatal("heavy tool registered under the standard image")
+	}
+	t.Setenv("ZERQON_WORKER_IMAGE", "zerqon-worker-heavy:dev")
+	reg2, err := Offensive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"msf_run", "msf_venom", "nxc_sweep", "impacket", "winrm_shell", "hydra_spray", "hash_lookup", "mitm_flow", "pivot", "responder", "ad_certipy", "ad_bloodhound"} {
+		entry, ok := reg2.Get(name)
+		if !ok {
+			t.Fatalf("heavy tool %s missing from the offensive registry under the heavy image", name)
+		}
+		if entry.InProcess {
+			t.Fatalf("heavy tool %s must be command-shaped (sandbox)", name)
+		}
 	}
 }
 

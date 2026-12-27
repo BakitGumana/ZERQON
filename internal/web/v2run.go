@@ -52,6 +52,9 @@ type v2RunJob struct {
 	// model's context window. Filled from the engine on each run poll.
 	TokensUsed   int64 `json:"tokens_used,omitempty"`
 	BudgetTokens int64 `json:"budget_tokens,omitempty"`
+	// AllowWrites echoes the run-form choice: the workers may propose
+	// risk:write/destructive tools (the pipeline still gates every call).
+	AllowWrites bool `json:"allow_writes,omitempty"`
 	// TurboOn is the live switch state (asks auto-accepted, operator deny
 	// rules overridden with an audit trail).
 	TurboOn bool               `json:"turbo_on,omitempty"`
@@ -74,6 +77,7 @@ type v2RunStartBody struct {
 	Budget         int64             `json:"budget,omitempty"`       // task token budget; 0 = v2 default
 	WorkspaceID    string            `json:"workspace_id,omitempty"` // workspace the scan row belongs to (Export is per-workspace)
 	Turbo          bool              `json:"turbo,omitempty"`        // auto-accept ask-rules (deny rules still deny)
+	AllowWrites    bool              `json:"allow_writes,omitempty"` // unlock risk:write/destructive tools (pipeline still gates every call)
 	ScopeGate      bool              `json:"scope_gate"`             // OPT-IN: out-of-scope targets ask first (default off)
 	SessionCookie  string            `json:"session_cookie"`         // memory-only
 	Bearer         string            `json:"bearer"`
@@ -255,8 +259,9 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	}
 	job := &v2RunJob{
 		TaskID: taskID, Target: target, State: "queued",
-		Workers:   orchestrator.CampaignWorkers, // fixed team size, shown not chosen
-		StartedAt: time.Now(), cancel: cancel, turbo: turboSwitch, scope: scopeGate,
+		Workers:     orchestrator.CampaignWorkers, // fixed team size, shown not chosen
+		AllowWrites: body.AllowWrites,
+		StartedAt:   time.Now(), cancel: cancel, turbo: turboSwitch, scope: scopeGate,
 	}
 	jobs[taskID] = job
 	s.analysisMu.Unlock()
@@ -338,6 +343,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			// error handling - an operator never selects it.
 			PlannerMode: "llm",
 			Budget:      body.Budget,
+			AllowWrites: body.AllowWrites,
 			Graph:       depsGraph(deps),
 			Findings:    findings,
 			// The console's traffic store: the workers' tool calls land in

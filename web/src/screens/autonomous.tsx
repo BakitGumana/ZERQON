@@ -216,6 +216,7 @@ type V2RunJob = {
   paused?: boolean; // operator pause: waiting on resume
   tokens_used?: number; // the campaign's own spend counter (live)
   budget_tokens?: number; // the spend cap from the run form (default 2M)
+  allow_writes?: boolean; // run-form choice: risk:write/destructive tools unlocked (pipeline still gates)
   turbo_on?: boolean; // live switch: asks auto-accepted, operator denies overridden
 };
 
@@ -276,6 +277,10 @@ export function AutonomousScreen() {
   const [target, setTarget] = useState("");
   const [goal, setGoal] = useState("");
   const [budget, setBudget] = useState("0");
+  // Allow write-risk / destructive tools in the workers' passes (bash,
+  // sqli, xss_scan...). Off by default = read-only loop gate; on = the
+  // pipeline still gates every call (rules, approvals, sandbox).
+  const [allowWrites, setAllowWrites] = useState(false);
   // Turbo auto-accepts ask-rules (deny rules still refuse, decisions
   // attributed "turbo"); off by default like every governed switch.
   const [turbo, setTurbo] = useState(false);
@@ -483,6 +488,7 @@ export function AutonomousScreen() {
         target: t.target,
         goal: t.goal,
         budget: budgetNum,
+        allow_writes: allowWrites,
         turbo,
         scope_gate: scopeGate,
         ...(ws ? { workspace_id: ws } : {}),
@@ -694,6 +700,7 @@ export function AutonomousScreen() {
       const ws = activeWorkspaceID();
       await v2Post<{ task_id: string }>(`tasks/${created.id}/run`, {
         budget: budgetNum,
+        allow_writes: allowWrites,
         ...(ws ? { workspace_id: ws } : {}),
         ...sessionBody(),
       });
@@ -878,6 +885,14 @@ export function AutonomousScreen() {
                   {Math.round(run.tokens_used ?? 0).toLocaleString()} / {run.budget_tokens.toLocaleString()} tokens
                 </span>
               ) : null}
+              {run.allow_writes && (
+                <span
+                  className="chip warn"
+                  title="Started write-enabled: the workers may call risk:write/destructive tools (bash, sqli, xss_scan...). Every call still passes the policy pipeline, approval rules and the sandbox."
+                >
+                  write tools on
+                </span>
+              )}
               {run.terminal && <span className="chip low mono">{run.terminal}</span>}
             </div>
           </div>
@@ -1040,6 +1055,20 @@ export function AutonomousScreen() {
                 value={budget}
                 onChange={(e) => setBudget(e.target.value)}
               />
+            </label>
+            <label
+              className="set-card-label"
+              title="Unlock risk:write + risk:destructive tools in the workers' passes (bash, sqli, xss_scan...). Off = read-only loop gate. On = every call still passes the policy pipeline, your rules, the built-in asklist (sqlmap, dalfox, heavy tier), approvals and the sandbox; pair with Turbo to auto-accept asks, or leave Turbo off to approve them by hand."
+            >
+              <span style={{ whiteSpace: "nowrap" }}>
+                <input
+                  type="checkbox"
+                  checked={allowWrites}
+                  onChange={(e) => setAllowWrites(e.target.checked)}
+                  style={{ marginRight: 6 }}
+                />
+                Allow write tools <span className="muted">(bash, sqli, xss_scan…)</span>
+              </span>
             </label>
             <label className="set-card-label" title="Auto-accept ask-rules; deny rules still refuse. Every decision is recorded as decided_by=turbo.">
               <span style={{ whiteSpace: "nowrap" }}>

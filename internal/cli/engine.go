@@ -30,6 +30,7 @@ func init() {
 	scanCmd.Flags().StringVar(&v2Opts.planner, "planner", "auto", "v2 engine planner: llm|auto (the campaign is AI-planned; there is no deterministic mode)")
 	scanCmd.Flags().Int64Var(&v2Opts.budget, "v2-budget", 0, "v2 task token budget (0 = 2M default; local models re-count prompts per turn, so raise this for long campaigns)")
 	scanCmd.Flags().BoolVar(&v2Opts.turbo, "turbo", false, "v2: auto-accept interaction ask-rules (recorded as decided_by=turbo; deny rules still deny)")
+	scanCmd.Flags().BoolVar(&v2Opts.allowWrites, "v2-allow-writes", false, "v2: unlock risk:write/destructive tools (bash, sqli, xss_scan...) - the policy pipeline, approvals and sandbox still gate every call")
 	scanCmd.Flags().IntVar(&v2Opts.goalAttempts, "v2-goal-attempts", 0, "v2: stop after N consecutive goal-directed passes with no new findings (0 = default 5, -1 = unlimited)")
 }
 
@@ -39,6 +40,7 @@ var v2Opts struct {
 	planner      string
 	budget       int64
 	turbo        bool
+	allowWrites  bool
 	goalAttempts int
 }
 
@@ -89,14 +91,15 @@ func runEngineV2(target string, opts *scanOptions) error {
 		PlannerMode:  strings.TrimSpace(v2Opts.planner),
 		Budget:       v2Opts.budget,
 		Turbo:        v2Opts.turbo,
+		AllowWrites:  v2Opts.allowWrites,
 		GoalAttempts: v2Opts.goalAttempts,
 	})
 	if err != nil {
 		return err
 	}
 
-	fmt.Printf("engine v2: task=%s target=%s planner=ai worker=exploiter net=%s turbo=%v\n",
-		task.ID, task.Target, sandbox.WorkerNetFromEnv(), v2Opts.turbo)
+	fmt.Printf("engine v2: task=%s target=%s planner=ai worker=exploiter net=%s turbo=%v allow_writes=%v\n",
+		task.ID, task.Target, sandbox.WorkerNetFromEnv(), v2Opts.turbo, v2Opts.allowWrites)
 	if err := eng.Run(ctx, task); err != nil {
 		return err
 	}

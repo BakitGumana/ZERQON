@@ -147,6 +147,14 @@ func (fakeExec) Execute(ctx context.Context, call *policy.Call) (*policy.Result,
 	return &policy.Result{Output: []byte("ok"), ExitCode: 0, Status: 200, Framed: "ok"}, nil
 }
 
+// recordingExec remembers every call that reached execution.
+type recordingExec struct{ calls []*policy.Call }
+
+func (r *recordingExec) Execute(_ context.Context, call *policy.Call) (*policy.Result, error) {
+	r.calls = append(r.calls, call)
+	return &policy.Result{Output: []byte("ok"), ExitCode: 0, Status: 200, Framed: "ok"}, nil
+}
+
 // v2TestRegistry builds the offensive registry for worker tests.
 func v2TestRegistry() *tools.Registry {
 	reg, err := tools.Offensive()
@@ -201,6 +209,92 @@ func TestExploiterWorkerDelegates(t *testing.T) {
 	}
 	if finds[0].Verdict != "suspected" {
 		t.Fatalf("verdict: %q", finds[0].Verdict)
+	}
+}
+
+// TestExploiterWorkerAllowWrites: the worker's write toggle reaches the
+// exploiter loop. Off = the loop gate refuses bash before the pipeline; on
+// = the call reaches the executor (the pipeline's own rules still gate it).
+func TestExploiterWorkerAllowWrites(t *testing.T) {
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "writes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateScan(&core.ScanResult{ID: "scan-writes", Target: "https://t.example", Mode: "v2", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		allow    bool
+		wantCall bool
+	}{
+		{"read-only default refuses bash", false, false},
+		{"allow writes runs bash", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &fatFakeModel{script: []llm.ChatReply{
+				{ToolCalls: []llm.ToolCall{{ID: "w1", Name: "bash",
+					Args: json.RawMessage(`{"command":["id"]}`)}}, FinishReason: llm.FinishToolCalls},
+				{ToolCalls: []llm.ToolCall{{ID: "w2", Name: "finish",
+					Args: json.RawMessage(`{"summary":"done"}`)}}, FinishReason: llm.FinishToolCalls},
+			}}
+			exec := &recordingExec{}
+			w := &ExploiterWorker{
+				Model: model, Exec: exec,
+				Registry: v2TestRegistry(), Store: st, Target: "https://t.example",
+				AllowWrites: tc.allow,
+			}
+			act, err := w.Act(context.Background(), &WorkContext{
+				Turn: 0,
+				Task: &core.Task{ID: "scan-writes", Target: "https://t.example"},
+				Intent: &core.Intent{TaskID: "scan-writes",
+					Objective: IntentObjective(IntentKindExploit, "prove impact")},
+			})
+			if err != nil {
+				t.Fatalf("act: %v", err)
+			}
+			if act.Kind != ActionFinish {
+				t.Fatalf("kind: %v", act.Kind)
+			}
+			ranBash := false
+			for _, c := range exec.calls {
+				if c.Tool == "bash" {
+					ranBash = true
+				}
+			}
+			if ranBash != tc.wantCall {
+				t.Fatalf("bash reached executor = %v, want %v (summary %q)", ranBash, tc.wantCall, act.Summary)
+			}
+		})
+	}
+}
+
+// TestBuildRuntimePropagatesAllowWrites pins the runtime knob: the run-form
+// choice must reach every exploiter-backed worker kind (exploit + audit).
+func TestBuildRuntimePropagatesAllowWrites(t *testing.T) {
+	t.Setenv("ZERQON_WORKER_NET", "open")
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "prop.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng, _, err := BuildRuntime(context.Background(), RuntimeConfig{
+		Target: "https://t.example", Mode: "v2", Store: st, Model: &fatFakeModel{},
+		AllowWrites: true,
+	})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	dw, ok := eng.deps.Workers[0].(*dispatchWorker)
+	if !ok {
+		t.Fatalf("worker shape: %T", eng.deps.Workers[0])
+	}
+	for _, kind := range []string{IntentKindExploit, IntentKindAudit} {
+		ew, ok := dw.byKind[kind].(*ExploiterWorker)
+		if !ok || !ew.AllowWrites {
+			t.Fatalf("%s worker did not inherit AllowWrites: %#v", kind, dw.byKind[kind])
+		}
 	}
 }
 
