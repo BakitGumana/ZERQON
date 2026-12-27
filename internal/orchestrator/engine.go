@@ -95,6 +95,11 @@ const (
 	// unwinds on its own context and completes FAILED, journaled - the
 	// planner re-plans from the dead end like any other.
 	DecisionKillWork DecisionKind = "kill_work"
+	// DecisionDropIntent (Phase 4.6) retracts a QUEUED intent the planner
+	// no longer wants (an extension it decides against, work superseded by
+	// new findings). Claimed passes need kill_work instead - the engine
+	// feeds that back as a correction.
+	DecisionDropIntent DecisionKind = "drop_intent"
 )
 
 // Decision is one planner turn. Workers never construct one. A batched
@@ -122,6 +127,10 @@ type Decision struct {
 	// retires. Only a pass that is actually running can be killed; the
 	// engine refuses anything else and the planner re-decides.
 	KillIntentID string
+	// DropIntentID (Phase 4.6, drop_intent) is the QUEUED intent the
+	// planner retracts. Only a pending intent can be dropped; a claimed
+	// pass needs kill_work, and the engine feeds that back.
+	DropIntentID string
 }
 
 // ExtendRequest is a delegated pass's request for one bounded follow-up
@@ -1411,6 +1420,38 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 				// The pass completes FAILED on its own unwind and wakes the
 				// planner; nothing more to do this wake.
 			} else {
+				e.noteStagnation()
+			}
+
+		case DecisionDropIntent:
+			// Phase 4.6: retract QUEUED work the planner no longer wants.
+			// The planner validated the intent against its view; the drop
+			// is re-judged here for the pending→claimed race only. The
+			// dropped intent's node is marked so the Surface shows the
+			// retracted work, and its frontier cell stays open (dropped
+			// work is not covered work).
+			id := strings.TrimSpace(decision.DropIntentID)
+			if id == "" {
+				e.noteStagnation()
+				break
+			}
+			dropped, refusal := e.dropIntent(ctx, view.Task.ID, id)
+			switch {
+			case dropped:
+				e.stagnant = 0
+				e.fireOnEvent(&core.TaskEvent{
+					TaskID: view.Task.ID, Kind: "intent_dropped",
+					Payload: map[string]any{"intent_id": id}, CreatedAt: time.Now().UTC(),
+				})
+			case refusal != "":
+				// Rare race (pending→claimed between Decide and Drop):
+				// trace it and let the planner re-decide on fresh state.
+				e.planTrace(ctx, "drop_refused", map[string]any{
+					"intent_id": id, "reason": refusal,
+				})
+				e.noteStagnation()
+				e.wakePlanner()
+			default:
 				e.noteStagnation()
 			}
 

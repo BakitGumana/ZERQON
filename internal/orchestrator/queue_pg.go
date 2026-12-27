@@ -238,6 +238,22 @@ WHERE id = $1 AND state = 'claimed' AND lease_owner = $2`
 	return err
 }
 
+// Drop retracts a PENDING intent (Phase 4.6, planner drop_intent): the row
+// is removed from engine.intents entirely — traces and the exploration node
+// remain (the history of the dropped work stays visible). Claimed passes
+// are refused — kill_work retires those; terminal intents are already done.
+func (q *PostgresQueue) Drop(ctx context.Context, intentID string) error {
+	res, err := q.db.ExecContext(ctx,
+		`DELETE FROM engine.intents WHERE id = $1 AND state = 'pending'`, intentID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotPending
+	}
+	return nil
+}
+
 // Progress persists an intent's spend so a reclaimed intent resumes with the
 // budget it already consumed, and renews the owner's live lease so a slow
 // pass is not reaped while it is still working. A stale owner (or an expired

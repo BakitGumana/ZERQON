@@ -16,6 +16,9 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"strings"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
 )
 
 // registerIntentPass wires a pass's cancelable context into the kill map.
@@ -103,4 +106,72 @@ func killSummary(summary string) string {
 		return killError
 	}
 	return fmt.Sprintf("%s (%s)", killError, summary)
+}
+
+// dropIntent retracts a QUEUED intent at the planner's decision (Phase
+// 4.6). Judged by code, decided by the model: only a PENDING intent drops
+// (returns dropped=true); a claimed pass needs kill_work and a claimed/
+// terminal refusal rides back as a correction (refusal text); an unknown
+// id drops nothing (default). The intent node is marked "dropped" so the
+// Surface shows the retracted work, and the frontier cell it seeded stays
+// open — dropped work is not covered work.
+func (e *Engine) dropIntent(ctx context.Context, taskID, intentID string) (dropped bool, refusal string) {
+	if e.deps.Queue == nil {
+		return false, ""
+	}
+	dq, ok := e.deps.Queue.(DroppableQueue)
+	if !ok {
+		return false, ""
+	}
+	// Find the intent to judge its state (and keep its objective for the
+	// node marking).
+	var target *core.Intent
+	intents, err := e.deps.Queue.Pending(ctx, taskID)
+	if err == nil {
+		for i := range intents {
+			if intents[i].ID == intentID {
+				target = &intents[i]
+				break
+			}
+		}
+	}
+	if target == nil {
+		// Not in the pending list: claimed or terminal. A claimed pass is
+		// kill_work's job — tell the model, never silently refuse.
+		if e.runningIntentID(intentID) {
+			return false, "intent " + shortID(intentID) + " is RUNNING - retire it with kill_work, not drop_intent"
+		}
+		return false, "" // unknown id: nothing to drop, the planner re-decides
+	}
+	if err := dq.Drop(ctx, intentID); err != nil {
+		if strings.Contains(err.Error(), "not pending") {
+			return false, "intent " + shortID(intentID) + " is already claimed - retire it with kill_work"
+		}
+		return false, ""
+	}
+	_ = e.deps.Graph.UpdateNodeStatus(ctx, taskID, intentID, "dropped")
+	return true, ""
+}
+
+// runningIntentID reports whether the id is a pass that is currently
+// claimed by a worker loop.
+func (e *Engine) runningIntentID(intentID string) bool {
+	_, claimed, _ := e.deps.Queue.Counts(context.Background(), e.taskID())
+	if claimed == 0 {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, live := e.intentCancels[intentID]
+	return live
+}
+
+// taskID returns the engine's current task id ("" before Run).
+func (e *Engine) taskID() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.task == nil {
+		return ""
+	}
+	return e.task.ID
 }

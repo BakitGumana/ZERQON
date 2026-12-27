@@ -14,6 +14,10 @@ import (
 // ErrNoIntent is returned by a non-blocking claim when the queue is empty.
 var ErrNoIntent = errors.New("orchestrator: no claimable intent")
 
+// ErrNotPending is returned by Drop when the intent is claimed or terminal
+// (a running pass needs kill_work; a terminal intent is already done).
+var ErrNotPending = errors.New("orchestrator: intent is not pending")
+
 // ErrLeaseLost is returned when a worker tries to finish or report progress
 // on an intent whose lease it no longer holds (reaped after expiry and
 // possibly re-claimed by another worker).
@@ -64,6 +68,15 @@ type SignalingQueue interface {
 // queue without history renders no journal.
 type RecentQueue interface {
 	Recent(ctx context.Context, taskID string, n int) ([]core.Intent, error)
+}
+
+// DroppableQueue is implemented by queues that can retract a PENDING
+// intent (Phase 4.6): the planner's drop_intent retires queued work it no
+// longer wants — an extension it decides against, or an intent superseded
+// by new findings. Claimed passes need kill_work instead; terminal intents
+// are already done. Optional: queues without it refuse the drop.
+type DroppableQueue interface {
+	Drop(ctx context.Context, intentID string) error
 }
 
 type memQueue struct {
@@ -248,6 +261,29 @@ func (q *memQueue) Release(ctx context.Context, intentID, owner string) error {
 	in.LeaseOwner = ""
 	in.LeaseUntil = time.Time{}
 	delete(q.claimAt, intentID)
+	q.signal()
+	return nil
+}
+
+// Drop retracts a PENDING intent (Phase 4.6, planner drop_intent): the
+// work is removed from the queue entirely. Claimed passes are refused —
+// kill_work retires those; terminal intents are already done.
+func (q *memQueue) Drop(ctx context.Context, intentID string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	in, ok := q.byID[intentID]
+	if !ok || in.State != core.IntentPending {
+		return ErrNotPending
+	}
+	delete(q.byID, intentID)
+	delete(q.claimAt, intentID)
+	byTask := q.byTask[in.TaskID]
+	for i, queued := range byTask {
+		if queued.ID == intentID {
+			q.byTask[in.TaskID] = append(byTask[:i], byTask[i+1:]...)
+			break
+		}
+	}
 	q.signal()
 	return nil
 }

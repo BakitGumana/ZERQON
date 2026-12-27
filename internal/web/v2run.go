@@ -798,16 +798,17 @@ func depsRewrites(deps *V2Deps) storage.RewriteStore {
 type evidenceSinkAdapter struct{ v *evidence.Verifier }
 
 func (a evidenceSinkAdapter) Report(ctx context.Context, in *core.Intent, r *orchestrator.FindingReport) (string, bool, error) {
-	id := in.ID
-	if len(id) > 8 {
-		id = id[:8]
-	}
 	severity := evidence.Severity(strings.TrimSpace(r.Severity))
 	if severity == "" {
 		severity = evidence.SevMedium
 	}
+	// The module is the dedup fingerprint's SOURCE half (Phase 5.3 fix):
+	// it must be STABLE across intents, or the same finding re-reported by
+	// a later pass lands under a different fingerprint and floods the
+	// console and Surface with duplicate cards. Intent attribution is not
+	// lost — spec.IntentID carries it (the Surface's yields edge reads it).
 	spec := &evidence.ReportSpec{
-		TaskID: in.TaskID, IntentID: in.ID, Module: "v2-worker-" + id,
+		TaskID: in.TaskID, IntentID: in.ID, Module: "v2-worker",
 		Title: r.Title, Severity: severity, Detail: r.Detail,
 		URL: r.URL, TrafficID: r.TrafficID, Quote: r.Quote,
 		// The benign control exchange (Phase 1.3): verified requires the

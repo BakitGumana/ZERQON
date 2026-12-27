@@ -381,6 +381,28 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 			return nil, nil, fmt.Errorf("campaigns are AI-planned: %q is not a planner mode (no model behind the model)", rc.PlannerMode)
 		}
 	}
+	// The planner's evidence view: findings from the evidence store (the
+	// engine's sink: exploiter report_finding + the reconn bridge) plus
+	// the relational scan findings (the module ladder's detections),
+	// merged and severity-ordered. The case file renders both, so "the
+	// goal is already satisfied" is decidable from recorded results
+	// instead of being re-asked with another blind pass.
+	findingsForPlanner := func(ctx context.Context, taskID string) []FindingBrief {
+		var evs []evidence.Finding
+		if rc.EvidenceStore != nil {
+			if list, err := rc.EvidenceStore.ListFindings(ctx, taskID, 12); err == nil {
+				evs = list
+			}
+		}
+		var sfs []storage.Finding
+		if rc.Store != nil {
+			if list, err := rc.Store.ListFindings(taskID); err == nil {
+				sfs = list
+			}
+		}
+		return plannerFindingsFrom(evs, sfs)
+	}
+
 	exploitWorker := &ExploiterWorker{
 		Model:       rc.Model,
 		Exec:        &exploiter.PipelineExecutor{Pipe: pipe},
@@ -393,9 +415,13 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		MaxSteps:    rc.MaxSteps,
 		AllowWrites: rc.AllowWrites,
 		Findings:    rc.Findings,
-		Graph:       campaignGraph,
-		OOB:         rc.OOB,
-		OOBDomain:   rc.OOBDomain,
+		// The pass brief grounds on the same merged findings view the
+		// planner reads (Phase 5.3 fix): no pass is blind to prior
+		// discoveries, so it extends the campaign instead of re-reporting.
+		FindingsContext: findingsForPlanner,
+		Graph:           campaignGraph,
+		OOB:             rc.OOB,
+		OOBDomain:       rc.OOBDomain,
 	}
 	// Dispatch by intent kind (stage 2): recon intents run the passive v1
 	// module ladder; exploit/audit intents delegate to the exploiter pass.
@@ -437,28 +463,6 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	enricher := enrich.New(campaignGraph, taskID)
 	go enricher.Run(ctx)
 	moduleWorker.Enrich = enricher
-
-	// The planner's evidence view: findings from the evidence store (the
-	// engine's sink: exploiter report_finding + the reconn bridge) plus
-	// the relational scan findings (the module ladder's detections),
-	// merged and severity-ordered. The case file renders both, so "the
-	// goal is already satisfied" is decidable from recorded results
-	// instead of being re-asked with another blind pass.
-	findingsForPlanner := func(ctx context.Context, taskID string) []FindingBrief {
-		var evs []evidence.Finding
-		if rc.EvidenceStore != nil {
-			if list, err := rc.EvidenceStore.ListFindings(ctx, taskID, 12); err == nil {
-				evs = list
-			}
-		}
-		var sfs []storage.Finding
-		if rc.Store != nil {
-			if list, err := rc.Store.ListFindings(taskID); err == nil {
-				sfs = list
-			}
-		}
-		return plannerFindingsFrom(evs, sfs)
-	}
 
 	eng, err := NewWithDeps(cfg, Deps{
 		Graph:    campaignGraph,

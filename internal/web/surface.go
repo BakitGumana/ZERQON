@@ -151,6 +151,12 @@ func (s *Server) v2Surface(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// Duplicate collapse (Phase 5.3 fix, defense in depth): rows written
+	// before the stable-module fix can share a fingerprint (module+url+
+	// title) — the same finding re-reported by another pass. The Surface
+	// renders one card per distinct finding; the earliest row (the one
+	// with the original pass's evidence) wins.
+	findings = dedupByFingerprint(findings)
 	// Worker attribution + pass timing come from the stored traces (the
 	// only durable record of which worker loop ran an intent). Fail-open:
 	// a trace read error leaves the chips/timestamps off, never a 500.
@@ -167,6 +173,36 @@ func (s *Server) v2Surface(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, buildSurface(ov, findings, evidenceRows(deps.Evidence, findings), traces, narrative))
+}
+
+// dedupByFingerprint collapses findings that share the module-independent
+// identity (url + title — the store's dedup identity without its source
+// half) into one row, keeping the EARLIEST: it carries the original pass's
+// evidence and intent link. Rows written before the stable-module fix
+// embedded the intent id in the module, so the same finding re-reported by
+// another pass landed under a different fingerprint; the Surface shows the
+// finding once. (New rows dedup at ingest — the stable module.)
+func dedupByFingerprint(findings []evidence.Finding) []evidence.Finding {
+	seen := map[string]bool{}
+	var out []evidence.Finding
+	for _, f := range findings {
+		key := f.Fingerprint
+		if f.URL != "" || f.Title != "" {
+			// Module-independent identity: same url+title from another
+			// pass is the same finding, whatever module string it carried.
+			key = evidence.Fingerprint("identity", f.URL, f.Title)
+		}
+		if key == "" {
+			out = append(out, f) // no identity: never dropped
+			continue
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, f)
+	}
+	return out
 }
 
 // evidenceRows fetches the proof rows for every finding (read-only helper;

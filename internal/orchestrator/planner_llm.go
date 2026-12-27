@@ -105,8 +105,10 @@ type plannerDecision struct {
 	// finish after a frontier rejection - "the listed open cells are
 	// consciously skipped". The engine accepts the skip.
 	Accept bool `json:"accept"`
-	// KillIntentID (kill_work, Phase 4.6): the RUNNING pass to retire.
-	KillIntentID flexString `json:"intent_id"`
+	// IntentID serves kill_work (the RUNNING pass to retire) and
+	// drop_intent (the QUEUED intent to retract) — the action name
+	// discriminates (Phase 4.6).
+	IntentID flexString `json:"intent_id"`
 }
 
 // flexString accepts a JSON string OR number. The prompt lets the model
@@ -247,6 +249,12 @@ Rules:
   going nowhere (a loop guard already dead-ended it, or its objective is
   proven unreachable); the pass completes FAILED and you re-plan from the
   dead end. Do not kill pending work - it has not had a chance yet.
+- action "drop_intent" retracts QUEUED work you no longer want
+  ("intent_id": the id from the INTENTS list, state pending) - an
+  extension you decided against, or an intent superseded by what later
+  passes found. The dropped intent's cell stays open: plan its replacement
+  or leave it uncovered deliberately. Claimed passes need kill_work
+  instead.
 - If the task goal is out of reach - the same approach keeps failing with no
   new findings, or the GOAL ATTEMPTS line shows the campaign nearing its
   stop - finish honestly with reason "unreachable". Stopping without the
@@ -297,11 +305,39 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		// kill by code (only a running pass cancels); a kill of an idle id
 		// comes back as a rejected-noop-style nudge and the model
 		// re-decides.
-		id := strings.TrimSpace(string(d.KillIntentID))
+		id := strings.TrimSpace(string(d.IntentID))
 		if id == "" {
 			return p.reject("kill_work without intent_id")
 		}
 		return Decision{Kind: DecisionKillWork, KillIntentID: id,
+			Hint: truncateStr(d.Reason, 120)}, nil
+
+	case "drop_intent":
+		// Phase 4.6: retract QUEUED work the planner no longer wants —
+		// an extension it decides against, or an intent superseded by new
+		// findings. Validated here against the view (the correction rides
+		// the next case file); the engine re-judges at drop time for the
+		// pending→claimed race.
+		id := strings.TrimSpace(string(d.IntentID))
+		if id == "" {
+			return p.reject("drop_intent without intent_id")
+		}
+		var target *core.Intent
+		for i := range view.Intents {
+			if view.Intents[i].ID == id {
+				target = &view.Intents[i]
+				break
+			}
+		}
+		switch {
+		case target == nil:
+			return p.reject("drop_intent named an unknown intent: " + truncateStr(id, 20))
+		case target.State == core.IntentClaimed:
+			return p.reject("intent " + shortID(id) + " is RUNNING - retire it with kill_work, not drop_intent")
+		case target.State != core.IntentPending:
+			return p.reject("intent " + shortID(id) + " is already " + string(target.State) + " - nothing to drop")
+		}
+		return Decision{Kind: DecisionDropIntent, DropIntentID: id,
 			Hint: truncateStr(d.Reason, 120)}, nil
 
 	case "noop":
@@ -1009,7 +1045,7 @@ func plannerCaseFile(view *PlanView) string {
 		}
 	}
 	b.WriteString("\nReply with exactly one JSON object: " +
-		`{"action":"add_goals|prove_goal|add_intents|finish|noop|kill_work",` +
+		`{"action":"add_goals|prove_goal|add_intents|finish|noop|kill_work|drop_intent",` +
 		`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
 		`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_ref":"...","gate_ref":"..."}],` +
 		`"intent_id":"...","accept":false,` +
