@@ -98,7 +98,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	existing, serr := ks.Snapshot(ctx, task.ID)
 	resuming := serr == nil && len(existing.Goals) > 0
 
-	// Goal decomposition (the reference-style, round 0): a one-shot splitter turns
+	// Goal decomposition (round 0): a one-shot splitter turns
 	// the task goal into its final-deliverable goals up front, so the split
 	// is visible on the Surface from minute one and the planner dispatches
 	// against ready goals instead of inventing one per turn. Fail-open after
