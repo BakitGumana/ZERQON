@@ -203,7 +203,10 @@ Rules:
   recon intents in one turn when the surfaces differ; the worker pool runs
   them in parallel. Workers write the campaign graph themselves
   (record_fact, insert_assets, add_relation), so everything a pass discovers
-  is on the map for the next turn. Read the RECON MAP first: plan INTO the
+  is on the map for the next turn, and verification is model-directed: the
+  probe instruments (batch_probe, verify_timing, verify_sqli, auth_matrix,
+  probe_body_contract) run comparison experiments and capture every exchange
+  as bindable proof. Read the RECON MAP first: plan INTO the
   gaps (hosts, endpoints, technologies not yet listed) instead of
   re-enumerating ground the campaign already recorded. After recon finishes,
   read its summary and plan exploit or audit intents from what was found.

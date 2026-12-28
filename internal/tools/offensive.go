@@ -155,5 +155,17 @@ func Offensive() (*Registry, error) {
 			return nil, err
 		}
 	}
+	// Probe suite (model-directed verification instruments): batch_probe,
+	// verify_timing, verify_sqli, auth_matrix, probe_body_contract. Every
+	// request is captured like the http tool's, so a conclusion binds the
+	// exact exchanges as proof. Instruments, not verdicts.
+	for _, t := range []Tool{
+		&batchProbeTool{}, &verifyTimingTool{}, &verifySQLiTool{},
+		&authMatrixTool{}, &probeBodyContractTool{},
+	} {
+		if err := r.Register(t, true); err != nil {
+			return nil, err
+		}
+	}
 	return r, nil
 }

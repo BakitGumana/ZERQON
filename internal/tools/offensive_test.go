@@ -18,10 +18,11 @@ func TestOffensiveRegistryShape(t *testing.T) {
 	// naabu_sweep, nse_scan + the chat tier's shaped wrappers) + 3 audit
 	// (waf_detect, tls_audit, cewl_wordlist) + patch + browser + proxy +
 	// 4 scratchpads + 10 traffic/evidence/trace/ingest tools + 7 ghidra
-	// sidecar tools + 5 campaign graph tools (no run_module: v2 runs
-	// v2-native tools only - the v1 modules live under --engine v1)
-	if reg.Count() != 63 {
-		t.Fatalf("registry has %d tools, want 63", reg.Count())
+	// sidecar tools + 5 campaign graph tools + 5 probe instruments
+	// (no run_module: v2 runs v2-native tools only - the v1 modules live
+	// under --engine v1)
+	if reg.Count() != 68 {
+		t.Fatalf("registry has %d tools, want 68", reg.Count())
 	}
 	patch, ok := reg.Get("patch")
 	if !ok {
