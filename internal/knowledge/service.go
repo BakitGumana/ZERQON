@@ -642,7 +642,7 @@ func (s *Service) linkEvidenceLocked(st *State, ev *Evidence, in EvidenceInput, 
 		}
 	}
 	if changed {
-		ev.RecordedSeq = ev.RecordedSeq // observation stays immutable; links changed only
+		// The observation itself stays immutable; only its links changed.
 		for _, f := range st.Findings {
 			s.refreshFindingLocked(st, f, now)
 		}

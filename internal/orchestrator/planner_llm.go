@@ -107,7 +107,7 @@ type plannerGoal struct {
 }
 
 type plannerDecision struct {
-	Action  string          `json:"action"` // add_goals | prove_goal | add_intents | finish | noop | kill_work
+	Action  string          `json:"action"` // add_goals | prove_goal | add_intents | finish | wait | inspect | noop | kill_work | drop_intent
 	Intents []plannerIntent `json:"intents"`
 	Goal    *plannerGoal    `json:"goal"`     // add_goals
 	GoalRef flexString      `json:"goal_ref"` // prove_goal: index or title
@@ -120,6 +120,16 @@ type plannerDecision struct {
 	// drop_intent (the QUEUED intent to retract) — the action name
 	// discriminates (Phase 4.6).
 	IntentID flexString `json:"intent_id"`
+	// Strict chassis decision fields: wait with a condition and deadline,
+	// or inspect the canonical graph.
+	WaitSeconds       int    `json:"wait_seconds"`
+	Condition         string `json:"condition"`
+	InspectTarget     string `json:"inspect_target"`
+	InspectEntity     string `json:"inspect_entity"`
+	InspectAttempt    string `json:"inspect_attempt"`
+	InspectHypothesis string `json:"inspect_hypothesis"`
+	InspectFinding    string `json:"inspect_finding"`
+	SinceSeq          int64  `json:"since_seq"`
 }
 
 // flexString accepts a JSON string OR number. The prompt lets the model
@@ -165,7 +175,11 @@ Rules:
 - action "add_intents": in STRICT LOOP mode (the case file says so) queue
   EXACTLY ONE next step, because the planner is invoked again after that
   attempt finishes and before any other work starts. Only the legacy
-  concurrent engine accepts a batch of up to 5. kind is
+  concurrent engine accepts a batch of up to 5. In STRICT LOOP mode you may
+  also include "goal" (same shape as add_goals) to create the goal this
+  attempt works toward in the same turn: the attempt attaches to it
+  (name it in the intent's "goal" field by its title, or leave the field
+  empty to attach to the new goal). kind is
   "recon" (deterministic mapping: DNS/subdomains/crawl/tech/secrets AND the
   reconn chain that finds app ids, exposed APIs and dumps sample data -
   cheap, no model needed) or "exploit" (an agent pass that probes and proves
@@ -201,7 +215,27 @@ Rules:
   already satisfies the task goal, finish - do NOT queue another intent to
   re-verify what finished intents already reported. Every turn you keep a
   proven goal open spends the operator's budget for nothing.
-- action "noop": wait for in-flight work.
+- action "wait": park until an asynchronous condition arrives (an OOB
+  callback, an operator hint, a scheduled wake). Give "condition" (what you
+  are waiting for) and "wait_seconds" (1-900; the chassis consults you again
+  when the deadline passes or a wake lands). Waiting dispatches no target
+  work. In STRICT LOOP mode nothing else is running, so do not wait for
+  your own attempt; use wait only for an external event you genuinely expect
+  and always bound it with wait_seconds.
+- action "inspect": ask the chassis for a bounded read of the canonical
+  assessment graph before deciding. Selectors: inspect_entity (id or
+  inspect_target substring), inspect_attempt (attempt id), inspect_hypothesis
+  (hypothesis id), inspect_finding (finding id), or since_seq (change feed
+  after a sequence number). You receive the INSPECT RESULT on your next
+  turn; inspection changes nothing and runs no target work.
+- Structured attempt signature: every intent carries surface, question,
+  technique, payload_family and auth_context in addition to objective and
+  approach (empty fields fall back to the campaign target, objective and
+  approach). The chassis keys repeats on this signature. Re-running the same
+  signature requires "changed_because" naming a NEW premise (new evidence,
+  new capability, fixed environment). Repeating a premise is refused.
+- action "noop": wait for in-flight work (legacy concurrent mode only; in
+  STRICT LOOP mode prefer "wait" with a deadline).
 - The TASK GOAL is the operator's contract, and your todolist is the plan
   for ACHIEVING it: when every goal is proved, the TASK GOAL should be
   achieved. Never replace an offensive goal (gain access, prove impact,
@@ -358,6 +392,42 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		return Decision{Kind: DecisionDropIntent, DropIntentID: id,
 			Hint: truncateStr(d.Reason, 120)}, nil
 
+	case "wait":
+		// Strict chassis: wait with a condition and a bounded deadline. The
+		// chassis dispatches no target work while waiting; the next planner
+		// turn runs as soon as a wake arrives or the deadline passes.
+		if !view.Strict {
+			// The legacy loop has in-flight workers and no wait deadline
+			// handling; swallowing the decision would be a silent fallback.
+			return p.reject(`"wait" is only available in the STRICT LOOP; use "noop" to wait for in-flight work or choose another action`)
+		}
+		if strings.TrimSpace(d.Condition) == "" {
+			return p.reject("wait requires a condition describing what you are waiting for")
+		}
+		if d.WaitSeconds <= 0 {
+			return p.reject("wait requires a positive wait_seconds deadline")
+		}
+		if d.WaitSeconds > 900 {
+			return p.reject("wait_seconds exceeds the 900 second maximum")
+		}
+		return Decision{Kind: DecisionWait, Wait: time.Duration(d.WaitSeconds) * time.Second,
+			WaitCondition: strings.TrimSpace(d.Condition)}, nil
+
+	case "inspect":
+		if !view.Strict {
+			return p.reject(`"inspect" is only available in the STRICT LOOP; the case file already carries the assessment graph`)
+		}
+		req := &InspectRequest{
+			Target: strings.TrimSpace(d.InspectTarget), EntityID: strings.TrimSpace(d.InspectEntity),
+			AttemptID: strings.TrimSpace(d.InspectAttempt), HypothesisID: strings.TrimSpace(d.InspectHypothesis),
+			FindingID: strings.TrimSpace(d.InspectFinding), SinceSeq: d.SinceSeq,
+		}
+		if req.Target == "" && req.EntityID == "" && req.AttemptID == "" &&
+			req.HypothesisID == "" && req.FindingID == "" && req.SinceSeq <= 0 {
+			return p.reject("inspect requires at least one selector: inspect_entity, inspect_attempt, inspect_hypothesis, inspect_finding, inspect_target or since_seq")
+		}
+		return Decision{Kind: DecisionInspect, Inspect: req}, nil
+
 	case "noop":
 		// The prompt's documented "wait for in-flight work". Honored when
 		// there is something to wait for; a wait with NOTHING to wait for
@@ -428,6 +498,29 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			return p.reject("STRICT LOOP accepts exactly ONE intent per turn; you returned " +
 				fmt.Sprintf("%d", len(d.Intents)) + ". Choose the single most informative next attempt; you will be asked again after it finishes.")
 		}
+		// Optional plan revision (strict loop): the turn may also create the
+		// goal this first attempt belongs to, so a new goal does not cost an
+		// extra planner round-trip. The engine creates the goal, then the
+		// attempt attaches to it.
+		var rideGoal *core.Goal
+		if view.Strict && d.Goal != nil && strings.TrimSpace(d.Goal.Title) != "" {
+			title := strings.TrimSpace(d.Goal.Title)
+			if goalTitleExists(planGoals(view), title) {
+				return p.reject("add_intents repeated an existing goal: " + truncateStr(title, 40))
+			}
+			var deps []string
+			for _, ref := range d.Goal.After {
+				id := resolveGoalRef(planGoals(view), string(ref))
+				if id == "" {
+					return p.reject("add_intents referenced an unknown goal: " + truncateStr(string(ref), 40))
+				}
+				deps = append(deps, id)
+			}
+			rideGoal = &core.Goal{
+				Title: title, Body: strings.TrimSpace(d.Goal.Body),
+				Status: core.GoalOpen, DependsOn: deps,
+			}
+		}
 		// Up to MaxPlannerIntents intents per wake: the model plans a small
 		// ordered batch, the queue's priority ordering runs it, and one
 		// planner call buys three queue entries (a real saving when every
@@ -456,10 +549,21 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			if ref := strings.TrimSpace(string(pi.Goal)); ref != "" {
 				goalID = resolveGoalRef(planGoals(view), ref)
 				if goalID == "" {
-					// An intent hung off an invented goal would sit
-					// unclaimable forever; skip it and let the model see
-					// the real todolist on the next wake.
-					continue
+					if rideGoal != nil && strings.EqualFold(ref, rideGoal.Title) {
+						// The intent attaches to the goal this same turn
+						// creates; the engine wires the id after creation.
+						goalID = ""
+					} else if view.Strict {
+						// Strict loop: an invented goal reference is a model
+						// error - refuse it with the reason instead of
+						// silently dropping the intent.
+						return p.reject("add_intents referenced an unknown goal: " + truncateStr(ref, 40))
+					} else {
+						// An intent hung off an invented goal would sit
+						// unclaimable forever; skip it and let the model see
+						// the real todolist on the next wake.
+						continue
+					}
 				}
 			}
 			// Hypothesis ledger (Phase 4.1): re-testing a REFUTED claim
@@ -510,7 +614,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		if len(batch) == 0 {
 			return p.reject("the model listed no usable intents: " + intentsSnippet(d.Intents))
 		}
-		return Decision{Kind: DecisionAddIntent, Intents: batch, Intent: batch[0]}, nil
+		return Decision{Kind: DecisionAddIntent, Intents: batch, Intent: batch[0], Goal: rideGoal}, nil
 
 	default:
 		return p.reject(fmt.Sprintf("unknown action %q", d.Action))
@@ -1087,10 +1191,11 @@ func plannerCaseFile(view *PlanView) string {
 	}
 	renderKnowledgeCaseFile(&b, view)
 	b.WriteString("\nReply with exactly one JSON object: " +
-		`{"action":"add_goals|prove_goal|add_intents|finish|noop|kill_work|drop_intent",` +
+		`{"action":"add_goals|prove_goal|add_intents|finish|wait|inspect|noop|kill_work|drop_intent",` +
 		`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
-		`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_ref":"...","gate_ref":"..."}],` +
+		`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","stop_condition":"...","changed_because":"..."}],` +
 		`"intent_id":"...","accept":false,` +
+		`"condition":"...","wait_seconds":0,"inspect_entity":"...","inspect_attempt":"...","inspect_hypothesis":"...","inspect_finding":"...","inspect_target":"...","since_seq":0,` +
 		`"reason":"..."}`)
 	return b.String()
 }

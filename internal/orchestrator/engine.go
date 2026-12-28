@@ -107,7 +107,28 @@ const (
 	// new findings). Claimed passes need kill_work instead - the engine
 	// feeds that back as a correction.
 	DecisionDropIntent DecisionKind = "drop_intent"
+	// DecisionWait parks the campaign until a condition arrives, a deadline
+	// passes, or another wake lands. Strict mode uses it instead of a bare
+	// noop so a planner can never sleep forever by accident.
+	DecisionWait DecisionKind = "wait"
+	// DecisionInspect asks the chassis for a bounded read of the canonical
+	// assessment graph (entity, attempt, hypothesis, finding or recent
+	// changes). Inspection never mutates the graph and never runs target
+	// work; the planner is called again immediately with the answer.
+	DecisionInspect DecisionKind = "inspect"
 )
+
+// InspectRequest selects the part of the assessment graph the planner wants
+// rendered. All selectors are optional except that at least one must be set.
+type InspectRequest struct {
+	Target       string // substring match on entity key/name
+	EntityID     string
+	AttemptID    string
+	HypothesisID string
+	FindingID    string
+	SinceSeq     int64
+	Limit        int
+}
 
 // Decision is one planner turn. Workers never construct one. A batched
 // decision (Intents) queues several intents in one wake - the queue applies
@@ -143,6 +164,12 @@ type Decision struct {
 	// the planner again immediately with the correction; the legacy loop
 	// keeps its wake-based behaviour.
 	Retry bool
+	// Inspect carries a DecisionInspect request.
+	Inspect *InspectRequest
+	// Wait / WaitCondition carry a DecisionWait: wait until Condition is
+	// observed, the deadline elapses, or another wake arrives.
+	Wait          time.Duration
+	WaitCondition string
 }
 
 // ExtendRequest is a delegated pass's request for one bounded follow-up

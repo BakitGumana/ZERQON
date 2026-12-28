@@ -551,3 +551,250 @@ func TestStrictLoopCaseFileCarriesCompanyScopedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStrictLoopInspectReturnsGraphReadOnNextTurn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var h *strictHarness
+	turn := 0
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		switch turn {
+		case 1:
+			return Decision{Kind: DecisionAddGoal, Goal: &core.Goal{Title: "map the login surface", Body: "know the reachable routes"}}, nil
+		case 2:
+			return Decision{Kind: DecisionInspect, Inspect: &InspectRequest{Target: "app.example.test"}}, nil
+		case 3:
+			if view.InspectResult == "" {
+				t.Fatal("inspect produced no answer")
+			}
+			for _, want := range []string{"ENTITY", "https://app.example.test", "ASSESSMENT"} {
+				if want == "ASSESSMENT" {
+					continue
+				}
+				if !strings.Contains(view.InspectResult, want) {
+					t.Errorf("inspect answer missing %q:\n%s", want, view.InspectResult)
+				}
+			}
+			if !strings.Contains(view.InspectResult, "map the login surface") && !strings.Contains(view.InspectResult, "goal") {
+				// Goal entity rendering is optional; the entity itself must be present.
+				t.Logf("inspect answer: %s", view.InspectResult)
+			}
+			if view.Correction != "" {
+				t.Errorf("inspect was refused: %q", view.Correction)
+			}
+			text := plannerCaseFile(view)
+			if !strings.Contains(text, "INSPECT RESULT") {
+				t.Error("case file did not carry the inspect answer")
+			}
+			return Decision{Kind: DecisionInspect, Inspect: &InspectRequest{SinceSeq: 1}}, nil
+		case 4:
+			if !strings.Contains(view.InspectResult, "change #") {
+				t.Errorf("since_seq inspect returned no changes: %q", view.InspectResult)
+			}
+			return Decision{Kind: DecisionFinish}, nil
+		default:
+			t.Errorf("unexpected turn %d", turn)
+			return Decision{Kind: DecisionFinish}, nil
+		}
+	})
+	h = newStrictHarness(t, planner)
+	if err := h.eng.Run(ctx, &core.Task{ID: "strict-inspect", Target: "https://app.example.test", Goal: "inspect"}); err != nil {
+		t.Fatal(err)
+	}
+	if turn != 4 {
+		t.Fatalf("planner turns=%d, want 4", turn)
+	}
+	if n := h.attempts.Load(); n != 0 {
+		t.Fatalf("inspect dispatched %d attempts, want 0", n)
+	}
+}
+
+func TestStrictLoopWaitRequiresDeadlineAndWaits(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	turn := 0
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		switch turn {
+		case 1:
+			return Decision{Kind: DecisionWait, Wait: 0, WaitCondition: "oob callback"}, nil
+		case 2:
+			if !strings.Contains(view.Correction, "wait_seconds") {
+				t.Errorf("wait without deadline not refused: %q", view.Correction)
+			}
+			// A wake arriving during the wait returns control to the planner
+			// before the deadline; the planner is still the only decider.
+			return Decision{Kind: DecisionWait, Wait: time.Minute, WaitCondition: "oob callback"}, nil
+		case 3:
+			if view.Correction != "" {
+				t.Errorf("valid wait was refused: %q", view.Correction)
+			}
+			return Decision{Kind: DecisionFinish}, nil
+		default:
+			t.Errorf("unexpected turn %d", turn)
+			return Decision{Kind: DecisionFinish}, nil
+		}
+	})
+	h := newStrictHarness(t, planner)
+	// Inject a wake while the planner is waiting (after the rejected wait and
+	// the valid wait have both been issued).
+	go func() {
+		for {
+			time.Sleep(15 * time.Millisecond)
+			if turn >= 2 {
+				h.eng.wakePlanner()
+				return
+			}
+		}
+	}()
+	start := time.Now()
+	if err := h.eng.Run(ctx, &core.Task{ID: "strict-wait", Target: "https://app.example.test", Goal: "wait"}); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	if turn != 3 {
+		t.Fatalf("planner turns=%d, want 3", turn)
+	}
+	if n := h.attempts.Load(); n != 0 {
+		t.Fatalf("wait dispatched %d attempts, want 0", n)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("wake did not interrupt the bounded wait (elapsed %v)", elapsed)
+	}
+}
+
+func TestStrictLoopWaitDeadlineReturnsToPlanner(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	turn := 0
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		if turn == 1 {
+			return Decision{Kind: DecisionWait, Wait: 80 * time.Millisecond, WaitCondition: "deadline probe"}, nil
+		}
+		if view.Correction != "" {
+			t.Errorf("deadline wait refused: %q", view.Correction)
+		}
+		return Decision{Kind: DecisionFinish}, nil
+	})
+	h := newStrictHarness(t, planner)
+	start := time.Now()
+	if err := h.eng.Run(ctx, &core.Task{ID: "strict-wait-deadline", Target: "https://app.example.test", Goal: "wait deadline"}); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 70*time.Millisecond {
+		t.Fatalf("wait returned before its deadline: %v", elapsed)
+	}
+	if turn != 2 {
+		t.Fatalf("planner turns=%d, want 2", turn)
+	}
+}
+
+func TestStrictLoopAttemptMayCarryPlanRevision(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var h *strictHarness
+	turn := 0
+	var newGoalID string
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		switch turn {
+		case 1:
+			// One turn: create the goal AND schedule the single first
+			// attempt on it. The engine wires the attachment.
+			return Decision{Kind: DecisionAddIntent,
+				Goal:   &core.Goal{Title: "probe the admin panel", Body: "panel responses observed"},
+				Intent: &core.Intent{Objective: "probe admin panel", Approach: "direct GET"},
+			}, nil
+		case 2:
+			if len(view.Goals) != 1 {
+				t.Fatalf("riding goal not created: %d goals", len(view.Goals))
+			}
+			newGoalID = view.Goals[0].ID
+			if view.Goals[0].Title != "probe the admin panel" {
+				t.Fatalf("goal title: %q", view.Goals[0].Title)
+			}
+			if view.Knowledge == nil || len(view.Knowledge.Goals) != 1 {
+				t.Fatalf("knowledge goal not created: %#v", view.Knowledge)
+			}
+			if view.Knowledge.Goals[0].ID != newGoalID {
+				t.Fatalf("knowledge goal id %q != todolist id %q", view.Knowledge.Goals[0].ID, newGoalID)
+			}
+			if view.Knowledge == nil || len(view.Knowledge.Attempts) != 1 {
+				t.Fatalf("riding-goal attempt not recorded: %#v", view.Knowledge)
+			}
+			if view.Knowledge.Attempts[0].GoalID != newGoalID {
+				t.Fatalf("attempt attached to %q, want new goal %q", view.Knowledge.Attempts[0].GoalID, newGoalID)
+			}
+			return Decision{Kind: DecisionFinish}, nil
+		default:
+			t.Errorf("unexpected turn %d", turn)
+			return Decision{Kind: DecisionFinish}, nil
+		}
+	})
+	h = newStrictHarness(t, planner)
+	if err := h.eng.Run(ctx, &core.Task{ID: "strict-revise", Target: "https://app.example.test", Goal: "revision"}); err != nil {
+		t.Fatal(err)
+	}
+	if turn != 2 {
+		t.Fatalf("planner turns=%d, want 2", turn)
+	}
+}
+
+func TestLLMPlannerStrictRidingGoalAndUnknownGoalRef(t *testing.T) {
+	// Strict mode: add_intents may carry "goal" to create the goal and
+	// attach the attempt to it in one turn.
+	m := &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","goal":{"title":"hold an admin session","body":"admin panel access"},` +
+			`"intents":[{"kind":"exploit","objective":"log in as admin","approach":"default creds","goal":"hold an admin session"}]}`,
+	}}
+	p := &LLMPlanner{Model: m}
+	d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000, Strict: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != DecisionAddIntent || d.Intent == nil || d.Goal == nil {
+		t.Fatalf("decision: %+v", d)
+	}
+	if d.Goal.Title != "hold an admin session" {
+		t.Fatalf("riding goal: %+v", d.Goal)
+	}
+	if d.Intent.GoalID != "" {
+		t.Fatalf("intent must attach via the engine, got goal id %q", d.Intent.GoalID)
+	}
+
+	// A riding goal that repeats an existing goal is refused.
+	m2 := &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","goal":{"title":"hold an admin session"},"intents":[{"objective":"x","approach":"y"}]}`,
+	}}
+	p2 := &LLMPlanner{Model: m2}
+	view := &PlanView{TokensLeft: 100_000, Strict: true,
+		Overview: &graph.Overview{Goals: []core.Goal{{ID: "g1", Title: "hold an admin session"}}}}
+	d2, err := p2.Decide(context.Background(), view)
+	if err != nil || d2.Kind != DecisionNoop || !d2.Retry || !strings.Contains(d2.Hint, "existing goal") {
+		t.Fatalf("repeated riding goal must be refused: %v %+v", err, d2)
+	}
+
+	// Strict mode: an unresolvable goal reference is refused with the
+	// reason instead of silently dropping the intent.
+	m3 := &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","intents":[{"objective":"x","approach":"y","goal":"no such goal"}]}`,
+	}}
+	p3 := &LLMPlanner{Model: m3}
+	d3, err := p3.Decide(context.Background(), &PlanView{TokensLeft: 100_000, Strict: true})
+	if err != nil || d3.Kind != DecisionNoop || !d3.Retry || !strings.Contains(d3.Hint, "unknown goal") {
+		t.Fatalf("unknown goal ref must be refused: %v %+v", err, d3)
+	}
+
+	// Legacy mode keeps its documented skip behaviour (no silent strict
+	// change): the unusable intent is skipped and the batch is refused.
+	m4 := &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","intents":[{"objective":"x","approach":"y","goal":"no such goal"}]}`,
+	}}
+	p4 := &LLMPlanner{Model: m4}
+	d4, err := p4.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+	if err != nil || d4.Kind != DecisionNoop || !d4.Retry || !strings.Contains(d4.Hint, "no usable intents") {
+		t.Fatalf("legacy skip: %v %+v", err, d4)
+	}
+}

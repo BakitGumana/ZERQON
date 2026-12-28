@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
@@ -471,5 +472,96 @@ func TestLLMPlannerAcceptsNumericGoalRefs(t *testing.T) {
 	}
 	if d.Kind != DecisionAddGoal || d.Goal == nil || len(d.Goal.DependsOn) != 1 || d.Goal.DependsOn[0] != "goal-a" {
 		t.Fatalf("numeric after: %+v (want depends on goal-a)", d)
+	}
+}
+
+func TestLLMPlannerStructuredIntentSignatureFields(t *testing.T) {
+	m := &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"test login","approach":"error-based quote probe",` +
+			`"surface":"https://app.example.test/login","question":"login is SQL injectable","technique":"error-based",` +
+			`"payload_family":"single-quote","auth_context":"anonymous","expected":"SQL error leak",` +
+			`"stop_condition":"error or two clean responses","changed_because":"new /login endpoint discovered"}]}`,
+	}}
+	p := &LLMPlanner{Model: m}
+	d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != DecisionAddIntent || d.Intent == nil {
+		t.Fatalf("decision: %+v", d)
+	}
+	in := d.Intent
+	if in.Surface != "https://app.example.test/login" || in.Question != "login is SQL injectable" ||
+		in.Technique != "error-based" || in.PayloadFamily != "single-quote" || in.AuthContext != "anonymous" ||
+		in.Expected != "SQL error leak" || in.StopCondition != "error or two clean responses" ||
+		in.ChangedBecause != "new /login endpoint discovered" {
+		t.Fatalf("structured fields not mapped: %+v", in)
+	}
+}
+
+func TestLLMPlannerWaitAndInspectDecisions(t *testing.T) {
+	// wait requires a condition and a bounded positive deadline. Outside the
+	// strict loop both wait and inspect are refused with a correction, never
+	// silently swallowed by the legacy loop.
+	p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"wait","condition":"OOB callback for canary 1","wait_seconds":30}`,
+		`{"action":"wait","condition":"OOB callback for canary 1","wait_seconds":30}`,
+		`{"action":"wait","wait_seconds":30}`,
+		`{"action":"wait","condition":"anything","wait_seconds":0}`,
+		`{"action":"wait","condition":"anything","wait_seconds":901}`,
+		`{"action":"inspect","inspect_attempt":"att_1"}`,
+	}}}
+	d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+	if err != nil || d.Kind != DecisionNoop || !d.Retry || !strings.Contains(d.Hint, "STRICT LOOP") {
+		t.Fatalf("legacy wait must be refused: %v %+v", err, d)
+	}
+	d, err = p.Decide(context.Background(), &PlanView{TokensLeft: 100_000, Strict: true})
+	if err != nil || d.Kind != DecisionWait || d.Wait != 30*time.Second || d.WaitCondition != "OOB callback for canary 1" {
+		t.Fatalf("valid wait: %v %+v", err, d)
+	}
+	for i, want := range []string{"condition", "wait_seconds", "900 second maximum"} {
+		d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000, Strict: true})
+		if err != nil || d.Kind != DecisionNoop || !d.Retry || !strings.Contains(d.Hint, want) {
+			t.Fatalf("wait rejection %d: want hint %q, got %v %+v", i, want, err, d)
+		}
+	}
+	// The queued inspect reply must also be refused in legacy mode.
+	d, err = p.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
+	if err != nil || d.Kind != DecisionNoop || !d.Retry || !strings.Contains(d.Hint, "STRICT LOOP") {
+		t.Fatalf("legacy inspect must be refused: %v %+v", err, d)
+	}
+
+	// inspect requires at least one selector and maps the selectors.
+	p2 := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"inspect","inspect_attempt":"att_123","since_seq":7}`,
+		`{"action":"inspect"}`,
+	}}}
+	d2, err := p2.Decide(context.Background(), &PlanView{TokensLeft: 100_000, Strict: true})
+	if err != nil || d2.Kind != DecisionInspect || d2.Inspect == nil ||
+		d2.Inspect.AttemptID != "att_123" || d2.Inspect.SinceSeq != 7 {
+		t.Fatalf("inspect: %v %+v", err, d2)
+	}
+	d3, err := p2.Decide(context.Background(), &PlanView{TokensLeft: 100_000, Strict: true})
+	if err != nil || d3.Kind != DecisionNoop || !d3.Retry || !strings.Contains(d3.Hint, "selector") {
+		t.Fatalf("inspect without selector must be rejected: %v %+v", err, d3)
+	}
+}
+func TestLLMPlannerStrictCaseFileAdvertisesActions(t *testing.T) {
+	p := &LLMPlanner{Model: &scriptedPlannerModel{}}
+	text := p.caseFile(&PlanView{TokensLeft: 100_000, Strict: true})
+	for _, want := range []string{`finish|wait|inspect`, `wait_seconds`, `changed_because`, `payload_family`, `STRICT LOOP`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("case file missing %q", want)
+		}
+	}
+	for _, want := range []string{`action "wait"`, `action "inspect"`, `changed_because`, `payload_family`, `auth_context`} {
+		if !strings.Contains(plannerSystemPrompt, want) {
+			t.Errorf("system prompt missing %q", want)
+		}
+	}
+	for _, want := range []string{`action "wait"`, `action "inspect"`, `changed_because`, `payload_family`, `auth_context`} {
+		if !strings.Contains(plannerSystemPrompt, want) {
+			t.Errorf("system prompt missing %q", want)
+		}
 	}
 }

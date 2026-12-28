@@ -75,6 +75,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 
 	owner := "strict-controller"
 	correction := ""
+	inspectResult := ""
 	rejects := 0
 	maxRejects := e.cfg.StagnationLimit
 	if maxRejects <= 0 {
@@ -115,6 +116,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		}
 		view.Strict = true
 		view.Correction = correction
+		view.InspectResult = inspectResult
 		decision, err := e.deps.Planner.Decide(ctx, view)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -126,6 +128,10 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		}
 		e.charge(0, 1)
 		e.planTrace(ctx, "plan", strictDecisionPayload(decision, view))
+		// The inspection answer and the previous correction are delivered
+		// once; a fresh decision does not keep seeing stale feedback.
+		inspectResult = ""
+		correction = ""
 
 		switch decision.Kind {
 		case DecisionAddGoal:
@@ -200,7 +206,34 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				break
 			}
 			normalizeAttemptFields(cand, task)
-			if bad := badGoalRef(view.Goals, cand.GoalID, cand.Requires); bad != "" {
+			// Optional plan revision: the planner may create the goal this
+			// attempt works toward in the same turn. The goal is a plan
+			// statement, not target work; creating it never runs anything.
+			// The attempt attaches to it when the model left the goal field
+			// empty or named the new goal's title; an explicit existing-goal
+			// reference wins.
+			if decision.Goal != nil {
+				decision.Goal.TaskID = task.ID
+				if err := e.addGoal(ctx, decision.Goal); err != nil {
+					e.finish(core.ReasonError, core.TaskFailed)
+					return
+				}
+				if _, kerr := ks.AddGoal(ctx, task.ID, knowledge.GoalInput{
+					ID: decision.Goal.ID, Title: decision.Goal.Title, Body: decision.Goal.Body,
+					DependsOn: decision.Goal.DependsOn,
+				}); kerr != nil {
+					log.Printf("orchestrator: strict knowledge add goal: %v", kerr)
+				}
+				e.tracePlanningStep(ctx, ks, task, "add_goal", decision.Goal.Title)
+				if strings.TrimSpace(cand.GoalID) == "" {
+					cand.GoalID = decision.Goal.ID
+				}
+			}
+			goalsForRef := view.Goals
+			if decision.Goal != nil {
+				goalsForRef = append(append([]core.Goal(nil), view.Goals...), *decision.Goal)
+			}
+			if bad := badGoalRef(goalsForRef, cand.GoalID, cand.Requires); bad != "" {
 				reject("intent references unknown goal " + shortID(bad))
 				break
 			}
@@ -305,6 +338,49 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			e.finish(reason, core.TaskDone)
 			return
 
+		case DecisionInspect:
+			if decision.Inspect == nil {
+				reject("inspect requires at least one selector (inspect_entity, inspect_attempt, inspect_hypothesis, inspect_finding, inspect_target or since_seq)")
+				break
+			}
+			text, ierr := e.inspectKnowledge(ctx, ks, task.ID, decision.Inspect)
+			if ierr != nil {
+				reject("inspect failed: " + ierr.Error())
+				break
+			}
+			inspectResult = text
+			correction, rejects = "", 0
+
+		case DecisionWait:
+			if decision.Wait <= 0 {
+				reject("wait requires a positive wait_seconds deadline")
+				break
+			}
+			if decision.Wait > 15*time.Minute {
+				reject("wait_seconds exceeds the 900 second maximum")
+				break
+			}
+			// A planner-chosen wait. No target work is dispatched and no
+			// attempt runs. Any wake (operator hint, OOB callback, egress
+			// fact) or the deadline returns to the top for a fresh planner
+			// turn; OOB has no special path.
+			timer := time.NewTimer(decision.Wait)
+			waitInterrupted := false
+			if e.takeWake() {
+				waitInterrupted = true
+			}
+			if !waitInterrupted {
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-e.wake:
+				case <-timer.C:
+				}
+			}
+			timer.Stop()
+			correction, rejects = "", 0
+
 		case DecisionNoop:
 			if decision.Retry {
 				reject(decision.Hint)
@@ -315,9 +391,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				}
 				continue
 			}
-			// A planner-chosen wait. No target work is dispatched. Any wake
-			// (operator hint, OOB callback, egress fact, timer signal) returns
-			// to the top for a fresh planner turn; OOB has no special path.
+			// Legacy noop in strict mode: wait for the next wake. The model
+			// is told to use wait with a deadline; a custom planner may still
+			// use noop to sleep until an asynchronous input arrives.
 			if e.takeWake() {
 				continue
 			}
@@ -347,6 +423,9 @@ func strictDecisionPayload(d Decision, view *PlanView) map[string]any {
 	if d.Intent != nil {
 		p["objective"] = d.Intent.Objective
 	}
+	if d.Goal != nil {
+		p["goal"] = d.Goal.Title
+	}
 	if len(d.Intents) > 0 {
 		objs := make([]string, 0, len(d.Intents))
 		for _, in := range d.Intents {
@@ -361,6 +440,29 @@ func strictDecisionPayload(d Decision, view *PlanView) map[string]any {
 	}
 	if d.Reason != "" {
 		p["reason"] = string(d.Reason)
+	}
+	if d.Wait > 0 {
+		p["wait_seconds"] = int(d.Wait.Seconds())
+		if d.WaitCondition != "" {
+			p["condition"] = d.WaitCondition
+		}
+	}
+	if d.Inspect != nil {
+		switch {
+		case d.Inspect.EntityID != "":
+			p["inspect_entity"] = d.Inspect.EntityID
+		case d.Inspect.AttemptID != "":
+			p["inspect_attempt"] = d.Inspect.AttemptID
+		case d.Inspect.HypothesisID != "":
+			p["inspect_hypothesis"] = d.Inspect.HypothesisID
+		case d.Inspect.FindingID != "":
+			p["inspect_finding"] = d.Inspect.FindingID
+		case d.Inspect.Target != "":
+			p["inspect_target"] = d.Inspect.Target
+		}
+		if d.Inspect.SinceSeq > 0 {
+			p["since_seq"] = d.Inspect.SinceSeq
+		}
 	}
 	return p
 }
