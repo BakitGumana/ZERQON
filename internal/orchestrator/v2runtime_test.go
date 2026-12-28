@@ -521,11 +521,19 @@ func (s *recordingSink) Report(_ context.Context, in *core.Intent, r *FindingRep
 	return "fid-" + r.Title, false, nil
 }
 
-// TestModuleWorkerBridgesExposuresToEvidence pins the dashboard fix: the
-// reconn chain's relational exposure findings are re-reported through the
-// engine's FindingSink (the v2 verifier in the console), so the Autonomous
-// screen's findings panel shows them. Non-scraper findings are not bridged.
-func TestModuleWorkerBridgesExposuresToEvidence(t *testing.T) {
+type evidenceAt struct {
+	sev string
+	url string
+}
+
+// TestModuleWorkerBridgesFindingsToEvidence pins the Surface wave fix: the
+// pass's relational findings - the module ladder's detections AND the
+// reconn chain's exposures - are re-reported through the engine's
+// FindingSink (the v2 verifier in the console), so the Surface renders
+// finding cards in the wave of the intent that found them and the next
+// planner decision opens the wave to the right. Without this the wave
+// layout starved: no finding nodes, no wave bumps, one vertical column.
+func TestModuleWorkerBridgesFindingsToEvidence(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><head><title>bridge</title></head><body>ok</body></html>`))
 	}))
@@ -563,16 +571,29 @@ func TestModuleWorkerBridgesExposuresToEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("act: %v", err)
 	}
-	if len(sink.got) != 2 {
-		t.Fatalf("bridged %d findings, want 2 (scraper exposures only): %+v", len(sink.got), sink.got)
+	// The two seeded reconn exposures AND the ladder's own detections must
+	// all be bridged: the Surface's finding cards come from this sink, and
+	// a ladder detection that never reaches it starves the wave layout.
+	titles := map[string]evidenceAt{}
+	for _, r := range sink.got {
+		titles[r.Title] = evidenceAt{sev: r.Severity, url: r.URL}
 	}
-	if sink.got[0].Title != "Anonymous data exposure: Student (200 records)" || sink.got[0].Severity != string(core.SevHigh) {
-		t.Fatalf("bridged report: %+v", sink.got[0])
+	for _, want := range []string{
+		"Anonymous data exposure: Student (200 records)",
+		"Anonymous data exposure: Program (5 records)",
+		"Content-Security-Policy missing", // a module-ladder detection
+	} {
+		got, ok := titles[want]
+		if !ok {
+			t.Fatalf("finding %q was not bridged to evidence (got %d): %+v", want, len(sink.got), sink.got)
+		}
+		if want == "Anonymous data exposure: Student (200 records)" {
+			if got.sev != string(core.SevHigh) || !strings.Contains(got.url, "/entities/Student") {
+				t.Fatalf("bridged exposure: %+v", got)
+			}
+		}
 	}
-	if !strings.Contains(sink.got[0].URL, "/entities/Student") {
-		t.Fatalf("bridged URL: %q", sink.got[0].URL)
-	}
-	if !strings.Contains(act.Summary, "2 exposure finding(s) reported to evidence") {
+	if !strings.Contains(act.Summary, "finding(s) reported to evidence") {
 		t.Fatalf("summary: %q", act.Summary)
 	}
 }

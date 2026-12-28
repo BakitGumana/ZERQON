@@ -51,10 +51,12 @@ type ModuleWorker struct {
 	// Injected so tests can stub the network-heavy stage.
 	Scrape func(ctx context.Context, st *storage.Store, target, workspaceID, scanID string, opts scraper.Options, ss *scraper.ScrapeSettings) (scraper.Status, error)
 	// Findings is the engine's evidence sink (the console wires the v2
-	// verifier here). When set, the reconn chain's exposure findings are
-	// ALSO reported through it, so they appear on the Autonomous screen's
-	// findings panel - not only in the relational scan the CLI reads.
-	// Nil (CLI runs) leaves them in the relational store only.
+	// verifier here). When set, the pass's findings - the module ladder's
+	// detections AND the reconn chain's exposures - are ALSO reported
+	// through it, so they appear on the Surface as finding cards in the
+	// wave of the intent that found them, not only in the relational scan
+	// the CLI reads. Nil (CLI runs) leaves them in the relational store
+	// only.
 	Findings FindingSink
 	// Enrich is the async DNS/HTTP enrichment pass (nil = off): every
 	// asset the ladder discovers is submitted for a fact-harvest that
@@ -235,11 +237,12 @@ func (w *ModuleWorker) Act(ctx context.Context, work *WorkContext) (Action, erro
 			summary += " · " + rs
 		}
 	}
-	// Bridge the reconn chain's exposure findings into the engine's
-	// evidence sink, so the campaign's dashboard shows them (the relational
-	// copy stays for the v1 report/History view).
-	if n := w.bridgeExposureFindings(ctx, work.Intent, scanID); n > 0 {
-		summary += fmt.Sprintf(" · %d exposure finding(s) reported to evidence", n)
+	// Bridge the pass's findings (the module ladder's detections AND the
+	// reconn chain's exposures) into the engine's evidence sink, so the
+	// campaign's Surface shows finding cards in the wave of the intent that
+	// found them (the relational copy stays for the v1 report/History view).
+	if n := w.bridgeScanFindings(ctx, work.Intent, scanID); n > 0 {
+		summary += fmt.Sprintf(" · %d finding(s) reported to evidence", n)
 		if w.Findings != nil {
 			w.trace(ctx, work, "exposure_bridge", "", map[string]any{"reported": n})
 		}
@@ -282,10 +285,14 @@ func findingDigest(finds []storage.Finding, limit int) string {
 	return strings.Join(parts, "; ")
 }
 
-// bridgeExposureFindings re-reports the relational scraper_exposure findings
-// through the engine's FindingSink. The verifier dedups by fingerprint, so
-// re-runs update instead of duplicate. Returns how many landed.
-func (w *ModuleWorker) bridgeExposureFindings(ctx context.Context, intent *core.Intent, scanID string) int {
+// bridgeScanFindings re-reports the pass's relational findings through the
+// engine's FindingSink. Every finding of the scan is bridged, not only the
+// reconn chain's exposures: the module ladder's detections are exactly what
+// the next planner wave reads on the Surface (finding cards feed the next
+// wave's planner decisions). The verifier dedups by fingerprint, so re-runs
+// update instead of duplicate, and the first reporting intent keeps
+// attribution (the yields edge). Returns how many landed.
+func (w *ModuleWorker) bridgeScanFindings(ctx context.Context, intent *core.Intent, scanID string) int {
 	if w.Findings == nil || intent == nil {
 		return 0
 	}
@@ -295,9 +302,6 @@ func (w *ModuleWorker) bridgeExposureFindings(ctx context.Context, intent *core.
 	}
 	reported := 0
 	for _, f := range finds {
-		if f.Module != "scraper_exposure" && f.Module != "scraper_secret" {
-			continue
-		}
 		_, _, err := w.Findings.Report(ctx, intent, &FindingReport{
 			Title:             f.Title,
 			Severity:          string(f.Severity),
