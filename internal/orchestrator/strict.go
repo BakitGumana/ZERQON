@@ -90,13 +90,23 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	e.strictTargetAsset = targetAsset.ID
 	e.mu.Unlock()
 
+	// Resume semantics: a relaunched task keeps its recorded plan. When the
+	// campaign already has goals (from the previous run's decomposition or
+	// the planner), round-0 decomposition is skipped - the planner
+	// continues from the recorded goals, intents and findings instead of
+	// duplicating the split.
+	existing, serr := ks.Snapshot(ctx, task.ID)
+	resuming := serr == nil && len(existing.Goals) > 0
+
 	// Goal decomposition (the reference-style, round 0): a one-shot splitter turns
 	// the task goal into its final-deliverable goals up front, so the split
 	// is visible on the Surface from minute one and the planner dispatches
 	// against ready goals instead of inventing one per turn. Fail-open after
 	// one retry: a decomposition failure is traced loudly and the planner
 	// plans against the raw task goal - it is never a silent fallback.
-	if e.deps.GoalSplitter != nil {
+	if resuming {
+		e.planTrace(ctx, "plan", map[string]any{"action": "resume", "goals": len(existing.Goals), "attempts": len(existing.Attempts)})
+	} else if e.deps.GoalSplitter != nil {
 		goals, derr := e.deps.GoalSplitter(ctx, task)
 		if derr != nil || len(goals) == 0 {
 			if ctx.Err() != nil {

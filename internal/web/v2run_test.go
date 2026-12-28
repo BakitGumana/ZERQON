@@ -398,15 +398,15 @@ func TestV2RunLoopDeadEndsReplanAutonomously(t *testing.T) {
 		}
 	}
 
-	// A running (or finished) campaign has nothing to resume: the pause is
-	// the operator's tool, not the loop guard's.
-	resp, err = http.Post(api.URL+"/api/v2/tasks/"+id+"/resume", "application/json", nil)
+	// Resume on a finished campaign CONTINUES it: a fresh launch on the
+	// same task, from the recorded goals/findings - not a 409 dead end.
+	resp, err = http.Post(api.URL+"/api/v2/tasks/"+id+"/resume", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("resume of an unpaused campaign = %d, want 409", resp.StatusCode)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("resume of a finished campaign = %d, want 202 (continue from recorded state)", resp.StatusCode)
 	}
 }
 

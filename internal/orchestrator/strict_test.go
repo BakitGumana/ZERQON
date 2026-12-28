@@ -879,3 +879,62 @@ func TestStrictLoopBudgetWrapUpBeforeHardStop(t *testing.T) {
 		t.Fatalf("terminal reason = %s, want the planner's honest model_finish (not budget_exhausted)", eng.TerminalReason())
 	}
 }
+
+func TestStrictLoopResumeSkipsDecomposition(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	ks := knowledge.New(knowledge.NewMemoryStore())
+	gs := graph.New(graph.NewMemoryStore())
+	// The campaign's previous run left a decomposed plan behind - goals in
+	// BOTH graphs (the engine mirrors every goal on creation).
+	if _, err := ks.OpenCampaign(ctx, knowledge.CampaignInput{CampaignID: "strict-resume", Target: "https://app.example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	resumeGoals := []struct{ title, body string }{
+		{"Prove SQL injection", "recorded evidence"},
+		{"Map the admin surface", "inventory"},
+	}
+	for _, g := range resumeGoals {
+		if _, err := ks.AddGoal(ctx, "strict-resume", knowledge.GoalInput{Title: g.title, Body: g.body}); err != nil {
+			t.Fatal(err)
+		}
+		if err := gs.AddGoal(ctx, &core.Goal{TaskID: "strict-resume", Title: g.title, Body: g.body, Status: core.GoalOpen}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	splitterCalled := false
+	turn := 0
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		if len(view.Goals) != 2 {
+			t.Errorf("resume planner turn %d sees %d goals, want the 2 recorded ones", turn, len(view.Goals))
+		}
+		return Decision{Kind: DecisionFinish, Reason: core.ReasonModelFinish}, nil
+	})
+	eng, err := NewWithDeps(Config{Workers: 1, Strict: true, TaskBudget: 1_000_000, TaskTurns: 100,
+		IntentBudget: 100_000, IntentTurns: 5, Lease: time.Minute, StagnationLimit: 3},
+		Deps{Graph: gs, Queue: NewMemoryQueue(), Planner: planner,
+			Workers: []Worker{WorkerFunc(func(ctx context.Context, w *WorkContext) (Action, error) {
+				return Action{Kind: ActionFinish, Summary: "done"}, nil
+			})}, Knowledge: ks,
+			GoalSplitter: func(ctx context.Context, task *core.Task) ([]*core.Goal, error) {
+				splitterCalled = true
+				return []*core.Goal{{Title: "DUPLICATE"}, {Title: "GOALS"}}, nil
+			}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Run(ctx, &core.Task{ID: "strict-resume", Target: "https://app.example.test", Goal: "resumed engagement"}); err != nil {
+		t.Fatal(err)
+	}
+	if splitterCalled {
+		t.Fatal("the decomposer ran on a resumed campaign - it would duplicate the recorded split")
+	}
+	snap, _ := ks.Snapshot(ctx, "strict-resume")
+	if len(snap.Goals) != 2 {
+		t.Fatalf("goals=%d, want the original 2 (no duplicates)", len(snap.Goals))
+	}
+	if turn < 1 {
+		t.Fatal("the planner never ran")
+	}
+}

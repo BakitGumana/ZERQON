@@ -590,19 +590,23 @@ func (s *Server) activeV2Engine(taskID string) *orchestrator.Engine {
 }
 
 // postV2RunResume releases an operator pause: the campaign continues. When
-// no engine is active (the console restarted since the task paused), the
-// pause context is gone - resume then means CONTINUE: a fresh launch from
-// the persisted goals and findings.
+// no engine is active the pause context is gone (console restarted, or the
+// campaign finished/was cancelled) - resume then means CONTINUE: a fresh
+// launch on the same task, which the strict chassis turns into a true
+// resume - the recorded goals, intents, findings and evidence are durable,
+// the decomposer is skipped, and the planner continues from the recorded
+// state instead of duplicating the split.
 func (s *Server) postV2RunResume(w http.ResponseWriter, r *http.Request) {
 	eng := s.activeV2Engine(r.PathValue("id"))
 	if eng == nil {
-		// A finished or cancelled task has nothing to continue.
-		t, terr := s.v2GraphTask(r.Context(), r.PathValue("id"))
-		if terr == nil && t != nil && (string(t.Status) == string(core.TaskDone) || string(t.Status) == string(core.TaskCancelled)) {
-			writeErr(w, http.StatusConflict, "this task already finished - start a new campaign instead")
-			return
+		// An optional body carries run options (turbo, allow_writes, ...)
+		// for the relaunched engagement; an empty body resumes with
+		// defaults.
+		var body v2RunStartBody
+		if r.Body != nil && r.ContentLength != 0 {
+			_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
 		}
-		job, lerr := s.launchV2Run(r.Context(), r.PathValue("id"), v2RunStartBody{})
+		job, lerr := s.launchV2Run(r.Context(), r.PathValue("id"), body)
 		if lerr != nil {
 			var aerr *analysisError
 			if errors.As(lerr, &aerr) {
