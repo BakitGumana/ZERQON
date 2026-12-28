@@ -238,27 +238,46 @@ func TestGoalProofRequiresEvidence(t *testing.T) {
 	}
 }
 
-func TestSingleRunningAttemptAndInterrupt(t *testing.T) {
+func TestParallelRunningAttemptsAndInterrupt(t *testing.T) {
 	s := testService()
 	ctx := context.Background()
 	setupCampaign(t, s, "camp-1", "co-1")
 	ep := addEndpoint(t, s, "camp-1", "/a")
+	ep2 := addEndpoint(t, s, "camp-1", "/b")
+	// Parallel workers: several attempts may run at once - the planner
+	// splits independent directions and the pool executes them together.
 	a, err := s.BeginAttempt(ctx, "camp-1", BeginAttemptInput{Objective: "a", Approach: "x", Surface: ep.ID, TargetIDs: []string{ep.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.BeginAttempt(ctx, "camp-1", BeginAttemptInput{Objective: "b", Approach: "y", Surface: ep.ID, TargetIDs: []string{ep.ID}}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("second concurrent attempt accepted: %v", err)
+	b, err := s.BeginAttempt(ctx, "camp-1", BeginAttemptInput{Objective: "b", Approach: "y", Surface: ep2.ID, TargetIDs: []string{ep2.ID}})
+	if err != nil {
+		t.Fatalf("parallel attempt refused: %v", err)
+	}
+	if a.ID == b.ID {
+		t.Fatal("parallel attempts share an id")
 	}
 	if _, err := s.InterruptAttempt(ctx, "camp-1", a.ID, "worker lost"); err != nil {
 		t.Fatal(err)
 	}
 	snap, _ := s.Snapshot(ctx, "camp-1")
-	if snap.Attempts[0].State != AttemptInterrupted || snap.Attempts[0].Valid {
-		t.Fatalf("interrupted attempt = %#v", snap.Attempts[0])
+	byID := map[string]Attempt{}
+	for _, att := range snap.Attempts {
+		byID[att.ID] = att
 	}
-	if snap.Coverage[0].State != CoverageInconclusive {
-		t.Fatalf("interrupted coverage = %s", snap.Coverage[0].State)
+	if byID[a.ID].State != AttemptInterrupted || byID[a.ID].Valid {
+		t.Fatalf("interrupted attempt = %#v", byID[a.ID])
+	}
+	if byID[b.ID].State != AttemptRunning {
+		t.Fatalf("sibling attempt disturbed by the interrupt: %#v", byID[b.ID])
+	}
+	for _, c := range snap.Coverage {
+		if c.Question == "a" && c.State != CoverageInconclusive {
+			t.Fatalf("interrupted coverage = %s", c.State)
+		}
+		if c.Question == "b" && c.State != CoverageInProgress {
+			t.Fatalf("sibling coverage disturbed: %s", c.State)
+		}
 	}
 }
 

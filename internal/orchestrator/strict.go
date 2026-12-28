@@ -27,6 +27,20 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 )
 
+// The closed-loop chassis's parallel-execution constants.
+const (
+	// strictMaxBatch is how many independent intents one planner turn may
+	// queue: the split the planner is allowed to fan out at once. Dependent
+	// steps belong in separate turns (they need the previous results).
+	strictMaxBatch = 4
+	// strictHeartbeat bounds every wait: a slow model call or a missed wake
+	// re-consults the loop instead of stranding the campaign.
+	strictHeartbeat = 90 * time.Second
+	// strictDrainWait bounds the finish drain: how long in-flight attempts
+	// may hold a finish open before it proceeds anyway.
+	strictDrainWait = 10 * time.Minute
+)
+
 func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -72,14 +86,60 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		e.finish(core.ReasonError, core.TaskFailed)
 		return
 	}
+	e.mu.Lock()
+	e.strictTargetAsset = targetAsset.ID
+	e.mu.Unlock()
 
-	owner := "strict-controller"
+	// Goal decomposition (the reference-style, round 0): a one-shot splitter turns
+	// the task goal into its final-deliverable goals up front, so the split
+	// is visible on the Surface from minute one and the planner dispatches
+	// against ready goals instead of inventing one per turn. Fail-open after
+	// one retry: a decomposition failure is traced loudly and the planner
+	// plans against the raw task goal - it is never a silent fallback.
+	if e.deps.GoalSplitter != nil {
+		goals, derr := e.deps.GoalSplitter(ctx, task)
+		if derr != nil || len(goals) == 0 {
+			if ctx.Err() != nil {
+				return
+			}
+			goals, derr = e.deps.GoalSplitter(ctx, task)
+		}
+		if derr != nil || len(goals) == 0 {
+			log.Printf("orchestrator: strict goal decomposition unavailable: %v", derr)
+			e.planTrace(ctx, "plan", map[string]any{"action": "goal_decomposition_failed", "reason": fmt.Sprint(derr)})
+		}
+		created := 0
+		for _, g := range goals {
+			if g == nil || strings.TrimSpace(g.Title) == "" {
+				continue
+			}
+			g.TaskID = task.ID
+			if err := e.addGoal(ctx, g); err != nil {
+				break
+			}
+			if _, kerr := ks.AddGoal(ctx, task.ID, knowledge.GoalInput{
+				ID: g.ID, Title: g.Title, Body: g.Body,
+			}); kerr != nil {
+				log.Printf("orchestrator: strict knowledge decomposed goal: %v", kerr)
+			}
+			e.tracePlanningStep(ctx, ks, task, "add_goal", g.Title)
+			created++
+		}
+		if created > 0 {
+			e.planTrace(ctx, "plan", map[string]any{"action": "goal_decomposition", "goals": created})
+		}
+	}
+
 	correction := ""
 	inspectResult := ""
 	rejects := 0
 	maxRejects := e.cfg.StagnationLimit
 	if maxRejects <= 0 {
 		maxRejects = 3
+	}
+	// Startup recovery is done: release the worker pool.
+	if e.strictReady != nil {
+		close(e.strictReady)
 	}
 	reject := func(why string) {
 		correction = why
@@ -196,28 +256,43 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			if len(batch) == 0 && decision.Intent != nil {
 				batch = []*core.Intent{decision.Intent}
 			}
-			if len(batch) != 1 {
-				reject(fmt.Sprintf("STRICT LOOP requires exactly one intent per planner turn, got %d", len(batch)))
+			if len(batch) > strictMaxBatch {
+				reject(fmt.Sprintf("the planner queues at most %d intents per turn - pick the %d highest-value independent directions; dependent steps wait for the results they need", strictMaxBatch, strictMaxBatch))
 				break
 			}
-			cand := batch[0]
-			if cand == nil || strings.TrimSpace(cand.Objective) == "" {
-				reject("intent has no objective")
+			if len(batch) == 0 {
+				reject("add_intents listed no intent")
 				break
 			}
-			if strings.TrimSpace(cand.Approach) == "" {
-				// The canonical attempt record keys on the approach: an
-				// intent without one cannot be recorded as a distinct test.
-				// Refuse the turn; the model decides the how.
-				reject("intent has no approach - say HOW the worker should pursue the objective; the attempt record keys on it")
-				break
+			// Validate the WHOLE batch before dispatching any of it: a
+			// partially-validated batch would silently drop the refused
+			// directions - the model re-decides with the full refusal
+			// instead. Independent directions in one batch run in parallel;
+			// dependent steps belong in separate turns.
+			normalized := make([]*core.Intent, 0, len(batch))
+			for _, cand := range batch {
+				if cand == nil || strings.TrimSpace(cand.Objective) == "" {
+					reject("an intent in the batch has no objective")
+					break
+				}
+				if strings.TrimSpace(cand.Approach) == "" {
+					// The canonical attempt record keys on the approach: an
+					// intent without one cannot be recorded as a distinct
+					// test. Refuse the turn; the model decides the how.
+					reject("an intent in the batch has no approach - say HOW the worker should pursue the objective; the attempt record keys on it")
+					break
+				}
+				normalizeAttemptFields(cand, task)
+				normalized = append(normalized, cand)
 			}
-			normalizeAttemptFields(cand, task)
+			if correction != "" {
+				break // a batch member was refused: the whole turn re-decides
+			}
 			// Optional plan revision: the planner may create the goal this
-			// attempt works toward in the same turn. The goal is a plan
+			// batch works toward in the same turn. The goal is a plan
 			// statement, not target work; creating it never runs anything.
-			// The attempt attaches to it when the model left the goal field
-			// empty or named the new goal's title; an explicit existing-goal
+			// Intents attach to it when they left the goal field empty or
+			// named the new goal's title; an explicit existing-goal
 			// reference wins.
 			if decision.Goal != nil {
 				decision.Goal.TaskID = task.ID
@@ -232,105 +307,72 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 					log.Printf("orchestrator: strict knowledge add goal: %v", kerr)
 				}
 				e.tracePlanningStep(ctx, ks, task, "add_goal", decision.Goal.Title)
-				if strings.TrimSpace(cand.GoalID) == "" {
-					cand.GoalID = decision.Goal.ID
+				for _, cand := range normalized {
+					if strings.TrimSpace(cand.GoalID) == "" {
+						cand.GoalID = decision.Goal.ID
+					}
 				}
 			}
 			goalsForRef := view.Goals
 			if decision.Goal != nil {
 				goalsForRef = append(append([]core.Goal(nil), view.Goals...), *decision.Goal)
 			}
-			if bad := badGoalRef(goalsForRef, cand.GoalID, cand.Requires); bad != "" {
-				reject("intent references unknown goal " + shortID(bad))
-				break
+			for _, cand := range normalized {
+				if bad := badGoalRef(goalsForRef, cand.GoalID, cand.Requires); bad != "" {
+					reject("an intent references unknown goal " + shortID(bad))
+					break
+				}
+				if why := e.allowStrictAttempt(ctx, ks, task.ID, cand, view); why != "" {
+					reject(why)
+					break
+				}
+				if !e.claimGate(ctx, task.ID, cand) {
+					reject("an intent's goal or dependency is not ready; prove the dependency first or choose ready work")
+					break
+				}
 			}
-			if why := e.allowStrictAttempt(ctx, ks, task.ID, cand, view); why != "" {
-				reject(why)
-				break
+			if correction != "" {
+				break // a batch member was refused: the whole turn re-decides
 			}
-			if !e.claimGate(ctx, task.ID, cand) {
-				reject("the intent's goal or dependency is not ready; prove the dependency first or choose ready work")
-				break
-			}
-			if err := e.addIntent(ctx, view, cand); err != nil {
-				e.finish(core.ReasonError, core.TaskFailed)
-				return
-			}
-			// One attempt, owned by this controller. No worker loop exists in
-			// strict mode, so nothing else can claim it.
-			in, err := e.deps.Queue.Claim(ctx, task.ID, owner, e.cfg.Lease)
-			if err != nil {
-				if ctx.Err() != nil {
+			dispatched := 0
+			for _, cand := range normalized {
+				if err := e.addIntent(ctx, view, cand); err != nil {
+					e.finish(core.ReasonError, core.TaskFailed)
 					return
 				}
-				log.Printf("orchestrator: strict claim: %v", err)
-				e.finish(core.ReasonError, core.TaskFailed)
-				return
+				dispatched++
 			}
-			if in == nil {
-				reject("the added intent could not be claimed (nothing claimable in the queue); check goal dependencies or choose ready work")
-				break
-			}
-			beforeFindings := 0
-			if e.deps.FindingsForPlanner != nil {
-				beforeFindings = len(e.deps.FindingsForPlanner(ctx, task.ID))
-			}
-			katt, kerr := e.beginKnowledgeAttempt(ctx, ks, task, targetAsset.ID, in)
-			if kerr != nil {
-				// Chassis state could not be recorded: do not run target work
-				// whose result cannot be attributed. Fail honestly.
-				_ = e.deps.Queue.Complete(ctx, in.ID, owner, core.IntentFailed, "chassis: "+kerr.Error())
-				log.Printf("orchestrator: strict begin attempt: %v", kerr)
-				e.finish(core.ReasonError, core.TaskFailed)
-				return
-			}
-			e.mu.Lock()
-			if e.attemptByIntent == nil {
-				e.attemptByIntent = map[string]string{}
-			}
-			e.attemptByIntent[in.ID] = katt.ID
-			e.mu.Unlock()
-			state, summary := e.runIntent(ctx, owner, in)
-			if ctx.Err() != nil {
-				// Shutdown mid-attempt: leave an explicit interrupted record,
-				// release the queue item and let Run close the campaign.
-				_, _ = ks.InterruptAttempt(context.Background(), task.ID, katt.ID, "campaign stopped during attempt")
-				if state == core.IntentPending {
-					_ = e.deps.Queue.Release(context.Background(), in.ID, owner)
-				}
-				return
-			}
-			class := classifyFailure(state, summary)
-			if class != "" {
-				summary = stampClass(class, summary)
-			}
-			completeErr := e.deps.Queue.Complete(ctx, in.ID, owner, state, summary)
-			if completeErr == nil {
-				_ = e.deps.Graph.UpdateNodeStatus(ctx, task.ID, in.ID, string(state))
-				if state == core.IntentDone {
-					_ = e.deps.Graph.SetStatus(ctx, task.ID, core.TaskRunning, "")
-				}
-			}
-			// Bookkeeping shared with the legacy worker loop: checkpoint,
-			// hypothesis ledger and loop-guard journal. No environment retry
-			// and no next-attempt scheduling: the next planner turn is next.
-			e.checkpointIntent(ctx, in, state, summary)
-			e.settleHypothesis(ctx, in, state, summary)
-			e.flushLoopPause(ctx)
-			afterFindings := beforeFindings
-			if e.deps.FindingsForPlanner != nil {
-				afterFindings = len(e.deps.FindingsForPlanner(ctx, task.ID))
-			}
-			if errors.Is(completeErr, ErrLeaseLost) {
-				_, _ = ks.InterruptAttempt(ctx, task.ID, katt.ID, "attempt lease lost before commit")
-			} else {
-				e.finishKnowledgeAttempt(ctx, ks, task.ID, katt, in, state, summary, class, beforeFindings, afterFindings)
-			}
+			e.planTrace(ctx, "plan", map[string]any{"action": "dispatched", "intents": dispatched})
 			correction, rejects = "", 0
-			// Do not wake/loop conditionally: control returns directly to
-			// the planner, which now sees the committed result.
+			// The worker pool claims and runs the batch in parallel; each
+			// completion wakes this loop for the next planner turn.
 
 		case DecisionFinish:
+			// In-flight attempts finish first: a finish that discarded
+			// running work would throw away the very evidence the workers
+			// were collecting. The planner is consulted as each lands; when
+			// the queue is quiet the finish proceeds (bounded - a wedged
+			// attempt cannot hold the campaign open forever).
+			deadline := time.Now().Add(strictDrainWait)
+			for {
+				pending, claimed, _ := e.deps.Queue.Counts(ctx, task.ID)
+				if pending == 0 && claimed == 0 {
+					break
+				}
+				if time.Now().After(deadline) || ctx.Err() != nil {
+					log.Printf("orchestrator: strict finish drained with work in flight (pending=%d claimed=%d)", pending, claimed)
+					break
+				}
+				heartbeat := time.NewTimer(strictHeartbeat)
+				select {
+				case <-ctx.Done():
+					heartbeat.Stop()
+					return
+				case <-e.wake:
+				case <-heartbeat.C:
+				}
+				heartbeat.Stop()
+			}
 			// Frontier feedback is a chassis refusal, not a replacement
 			// decision: the model is asked again and may cover the cells or
 			// consciously repeat finish with accept.
@@ -420,6 +462,153 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			e.finish(core.ReasonError, core.TaskFailed)
 			return
 		}
+
+		// Turn complete. When the planner's decision left work in flight
+		// (its own dispatch or earlier batches), wait for the worker pool:
+		// every attempt completion wakes this loop for the next planner
+		// turn, with a heartbeat so a slow model call or a missed wake can
+		// never strand the campaign. When nothing is in flight, consult the
+		// planner again immediately - it may need to dispatch against the
+		// goal it just created, and the budget guards bound the loop.
+		if pending, claimed, _ := e.deps.Queue.Counts(ctx, task.ID); pending > 0 || claimed > 0 {
+			// Drain this turn's own wake first: dispatching wrote to the
+			// graph, and that write's wake is not a completion. Without the
+			// drain the planner would re-consult while the workers are
+			// still picking the batch up.
+			e.takeWake()
+			heartbeat := time.NewTimer(strictHeartbeat)
+			select {
+			case <-ctx.Done():
+				heartbeat.Stop()
+				return
+			case <-e.wake:
+			case <-heartbeat.C:
+			}
+			heartbeat.Stop()
+		}
+	}
+}
+
+// strictWorkerLoop is one parallel executor of the closed-loop chassis: claim
+// a dispatched intent, record the attempt, run it, commit the outcome to the
+// queue and the canonical graph, then wake the planner. N loops run N
+// attempts at once; the planner stays the sole intent source.
+func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("orchestrator: %s panic: %v\n%s", owner, r, debug.Stack())
+			e.finish(core.ReasonError, core.TaskFailed)
+		}
+	}()
+	ks := e.deps.Knowledge
+	if ks == nil {
+		ks = knowledge.New(knowledge.NewMemoryStore())
+	}
+	taskID := e.task.ID
+	// Startup barrier: the planner loop's recovery (stale attempt interrupts
+	// + queue reconciliation) must land before any worker claims - a worker
+	// racing the recovery could execute the very work the recovery closes.
+	select {
+	case <-e.strictReady:
+	case <-ctx.Done():
+		return
+	}
+	for {
+		if !e.waitIfPaused(ctx) {
+			return
+		}
+		in, err := e.deps.Queue.Claim(ctx, taskID, owner, e.cfg.Lease)
+		if err != nil {
+			if errors.Is(err, ErrNoIntent) || in == nil {
+				// Memory queue: nothing claimable - wait for the next
+				// dispatch (the planner's addIntent signals the queue) or
+				// shutdown, then try again.
+				if ctx.Err() != nil {
+					return
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-e.wake:
+				}
+				continue
+			}
+			return
+		}
+		if in == nil {
+			continue
+		}
+		if e.campaignHeld() {
+			_ = e.deps.Queue.Release(ctx, in.ID, owner)
+			continue
+		}
+		if in.Mutation && !e.acquireMutationLease(ctx, in, owner) {
+			_ = e.deps.Queue.Release(ctx, in.ID, owner)
+			continue
+		}
+		e.mu.Lock()
+		targetAssetID := e.strictTargetAsset
+		e.mu.Unlock()
+		beforeFindings := 0
+		if e.deps.FindingsForPlanner != nil {
+			beforeFindings = len(e.deps.FindingsForPlanner(ctx, taskID))
+		}
+		katt, kerr := e.beginKnowledgeAttempt(ctx, ks, e.task, targetAssetID, in)
+		if kerr != nil {
+			// Chassis state could not be recorded: do not run target work
+			// whose result cannot be attributed. Fail honestly.
+			_ = e.deps.Queue.Complete(ctx, in.ID, owner, core.IntentFailed, "chassis: "+kerr.Error())
+			log.Printf("orchestrator: %s begin attempt: %v", owner, kerr)
+			e.finish(core.ReasonError, core.TaskFailed)
+			return
+		}
+		e.mu.Lock()
+		if e.attemptByIntent == nil {
+			e.attemptByIntent = map[string]string{}
+		}
+		e.attemptByIntent[in.ID] = katt.ID
+		e.mu.Unlock()
+		state, summary := e.runIntent(ctx, owner, in)
+		if ctx.Err() != nil {
+			// Shutdown mid-attempt: leave an explicit interrupted record,
+			// release the queue item and let Run close the campaign.
+			_, _ = ks.InterruptAttempt(context.Background(), taskID, katt.ID, "campaign stopped during attempt")
+			if state == core.IntentPending {
+				_ = e.deps.Queue.Release(context.Background(), in.ID, owner)
+			}
+			return
+		}
+		class := classifyFailure(state, summary)
+		if class != "" {
+			summary = stampClass(class, summary)
+		}
+		completeErr := e.deps.Queue.Complete(ctx, in.ID, owner, state, summary)
+		if completeErr == nil {
+			_ = e.deps.Graph.UpdateNodeStatus(ctx, taskID, in.ID, string(state))
+			if state == core.IntentDone {
+				_ = e.deps.Graph.SetStatus(ctx, taskID, core.TaskRunning, "")
+			}
+		}
+		// Bookkeeping shared with the legacy worker loop: checkpoint,
+		// hypothesis ledger and loop-guard journal. No environment retry and
+		// no next-attempt scheduling: completions wake the planner, which
+		// owns every next step.
+		e.checkpointIntent(ctx, in, state, summary)
+		e.settleHypothesis(ctx, in, state, summary)
+		e.flushLoopPause(ctx)
+		afterFindings := beforeFindings
+		if e.deps.FindingsForPlanner != nil {
+			afterFindings = len(e.deps.FindingsForPlanner(ctx, taskID))
+		}
+		if errors.Is(completeErr, ErrLeaseLost) {
+			_, _ = ks.InterruptAttempt(ctx, taskID, katt.ID, "attempt lease lost before commit")
+		} else {
+			e.finishKnowledgeAttempt(ctx, ks, taskID, katt, in, state, summary, class, beforeFindings, afterFindings)
+		}
+		e.releaseMutationLease(ctx, in, owner)
+		// The completion is the planner's wake: its next turn sees the
+		// committed result (queue state, knowledge attempt, findings).
+		e.wakePlanner()
 	}
 }
 

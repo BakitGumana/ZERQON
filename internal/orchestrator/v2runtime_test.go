@@ -135,7 +135,10 @@ func (f *fatFakeModel) Embed(ctx context.Context, texts []string) ([][]float32, 
 // then finish. This mirrors what the LLM planner is instructed to decide
 // for a fresh target - the planned sequence the deterministic ladder used
 // to hardcode.
+// planScript leads with the round-0 goal decomposition (the splitter runs
+// before the first planner turn and consumes one ChatJSON reply).
 var planScript = []string{
+	`{"goals":[{"title":"Map the attack surface","body":"the recon inventory is recorded with routes, technologies and input points"}]}`,
 	`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface","approach":"run the passive recon ladder"}],"reason":"first look"}`,
 	`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove impact on what recon found","approach":"probe the discovered routes for injection"}],"reason":"the map is ready"}`,
 	`{"action":"finish","reason":"goal proved"}`,

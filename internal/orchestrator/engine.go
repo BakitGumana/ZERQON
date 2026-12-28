@@ -497,6 +497,12 @@ type Deps struct {
 	Workers  []Worker
 	Tools    ToolRunner
 	Findings FindingSink
+	// GoalSplitter (optional, strict chassis): the round-0 goal decomposer.
+	// Called once at campaign start to split the task goal into its final
+	// deliverables (the goal decomposition stage), so the split is visible on
+	// the Surface from minute one and the planner dispatches against ready
+	// goals. Nil = the planner plans against the raw task goal.
+	GoalSplitter func(ctx context.Context, task *core.Task) ([]*core.Goal, error)
 	// FindingsForPlanner returns the task's recorded findings (the
 	// evidence store's and the relational scan's, merged) so the
 	// planner can judge whether the goal is already satisfied instead
@@ -698,6 +704,14 @@ type Engine struct {
 	// attempt id so asynchronous sensor observations (OOB callbacks) can be
 	// attached to the attempt that produced the canary. Guarded by mu.
 	attemptByIntent map[string]string
+	// strictTargetAsset is the campaign's target entity in the canonical
+	// graph, resolved once at startup so parallel workers can attribute
+	// their attempts without re-reading the store. Guarded by mu.
+	strictTargetAsset string
+	// strictReady closes when the strict planner loop finished its startup
+	// recovery (stale attempts + queue reconciliation); the worker pool
+	// waits on it so no worker claims work the recovery is about to close.
+	strictReady chan struct{}
 }
 
 // completedOutcome is the worker loop's report of one finished intent, read
@@ -956,8 +970,14 @@ func (e *Engine) Run(ctx context.Context, task *core.Task) error {
 	}
 
 	if e.cfg.Strict {
-		// Closed-loop chassis: one controller goroutine owns planning and
-		// execution. No worker loop can claim work behind the planner's back.
+		// Closed-loop chassis: the planner decides and dispatches; the
+		// worker pool claims and runs the dispatched attempts in parallel
+		// (the split the planner made executes concurrently), and every
+		// attempt completion wakes the planner for its next decision.
+		e.strictReady = make(chan struct{})
+		for i := 0; i < e.cfg.Workers; i++ {
+			go e.strictWorkerLoop(runCtx, fmt.Sprintf("worker-%d", i+1))
+		}
 		go e.strictPlannerLoop(runCtx)
 	} else {
 		go e.plannerLoop(runCtx)

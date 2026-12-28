@@ -172,14 +172,17 @@ Rules:
   states the evidence that would prove it. after lists the goals this one
   waits for, by index or exact title; a goal whose dependencies are not
   proved cannot start, so order multi-step chains this way.
-- action "add_intents": in STRICT LOOP mode (the case file says so) queue
-  EXACTLY ONE next step, because the planner is invoked again after that
-  attempt finishes and before any other work starts. Only the legacy
-  concurrent engine accepts a batch of up to 5. In STRICT LOOP mode you may
-  also include "goal" (same shape as add_goals) to create the goal this
-  attempt works toward in the same turn: the attempt attaches to it
-  (name it in the intent's "goal" field by its title, or leave the field
-  empty to attach to the new goal). kind is
+- action "add_intents": in STRICT LOOP mode (the case file says so) queue up
+  to 4 INDEPENDENT next steps per turn - the worker pool runs them in
+  PARALLEL, and you are consulted again as each attempt completes. Batch
+  only mutually independent directions (unrelated endpoints, distinct
+  vulnerability classes); strongly dependent serial chains (each step needs
+  the previous step's actual output) dispatch ONE step per turn and let the
+  results drive the next. Only the legacy concurrent engine accepts a batch
+  of up to 5. In STRICT LOOP mode you may also include "goal" (same shape as
+  add_goals) to create the goal this batch works toward in the same turn:
+  the intents attach to it (name it in each intent's "goal" field by its
+  title, or leave the field empty to attach to the new goal). kind is
   "recon" (deterministic mapping: DNS/subdomains/crawl/tech/secrets AND the
   reconn chain that finds app ids, exposed APIs and dumps sample data -
   cheap, no model needed) or "exploit" (an agent pass that probes and proves
@@ -491,12 +494,14 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		return Decision{Kind: DecisionProveGoal, GoalID: id}, nil
 
 	case "add_intents":
-		// Closed-loop chassis: one attempt per planner turn. A batch would
-		// let workers start the next step before the model has seen what the
-		// first step observed, so it is rejected and the model decides again.
-		if view.Strict && len(d.Intents) > 1 {
-			return p.reject("STRICT LOOP accepts exactly ONE intent per turn; you returned " +
-				fmt.Sprintf("%d", len(d.Intents)) + ". Choose the single most informative next attempt; you will be asked again after it finishes.")
+		// Closed-loop chassis: up to strictMaxBatch independent intents per
+		// turn - the split the planner fans out to the parallel worker
+		// pool. Dependent steps belong in separate turns: the planner is
+		// consulted again as each attempt completes, and only then sees the
+		// results a next step needs.
+		if view.Strict && len(d.Intents) > strictMaxBatch {
+			return p.reject(fmt.Sprintf("the planner queues at most %d intents per turn; you returned %d. Pick the %d highest-value independent directions; dependent steps wait for the results they need.",
+				strictMaxBatch, len(d.Intents), strictMaxBatch))
 		}
 		// Optional plan revision (strict loop): the turn may also create the
 		// goal this first attempt belongs to, so a new goal does not cost an
@@ -749,6 +754,54 @@ func (p *LLMPlanner) caseFile(view *PlanView) string {
 	return s
 }
 
+// goalDecomposePrompt is the round-0 splitter contract (goal decomposition): a
+// goal is a final deliverable / verifiable result - never recon, scanning,
+// verification or an attack step. 2-5 outcomes, no inventions.
+const goalDecomposePrompt = `You are a penetration-testing goal decomposer. Split the task goal into its FINAL DELIVERABLES: independently verifiable outcomes, each provable from recorded evidence.
+A goal is NOT: reconnaissance, scanning, endpoint enumeration, vulnerability verification steps, or attack mechanics - those are work, not goals.
+Rules: 2 to 5 goals; only outcomes the task goal actually states or directly implies; never invent targets or scope; one clear imperative sentence per goal; body states the evidence that would prove it.
+Reply with exactly one JSON object: {"goals":[{"title":"...","body":"..."}]}`
+
+// SplitGoal is the round-0 goal decomposer the strict chassis calls once at
+// campaign start (Deps.GoalSplitter): one LLM call that splits the task goal
+// into its final-deliverable goals. The chassis records them on both graphs
+// before the first planner turn, so the split is visible up front and the
+// planner dispatches against ready goals.
+func (p *LLMPlanner) SplitGoal(ctx context.Context, task *core.Task) ([]*core.Goal, error) {
+	if p.Model == nil {
+		return nil, errors.New("goal decomposer: no model")
+	}
+	goal := strings.TrimSpace(task.Goal)
+	if goal == "" {
+		return nil, errors.New("goal decomposer: empty task goal")
+	}
+	var out struct {
+		Goals []struct {
+			Title string `json:"title"`
+			Body  string `json:"body"`
+		} `json:"goals"`
+	}
+	if _, err := p.Model.ChatJSON(ctx, goalDecomposePrompt, "Task goal:\n"+goal, &out); err != nil {
+		return nil, fmt.Errorf("goal decomposer: %w", err)
+	}
+	seen := map[string]bool{}
+	var goals []*core.Goal
+	for _, g := range out.Goals {
+		title := strings.TrimSpace(g.Title)
+		if title == "" || seen[strings.ToLower(title)] {
+			continue
+		}
+		seen[strings.ToLower(title)] = true
+		goals = append(goals, &core.Goal{
+			Title: title, Body: strings.TrimSpace(g.Body), Status: core.GoalOpen,
+		})
+	}
+	if len(goals) == 0 {
+		return nil, errors.New("goal decomposer produced no usable goals")
+	}
+	return goals, nil
+}
+
 // snippetOf bounds an error's text for the decision hint.
 func snippetOf(err error) string {
 	s := strings.TrimSpace(err.Error())
@@ -838,8 +891,10 @@ func plannerCaseFile(view *PlanView) string {
 			"You decide the next move; the refusal does not choose one for you.\n")
 	}
 	if view.Strict {
-		b.WriteString("STRICT LOOP: return at most ONE intent, then you are consulted again after that attempt finishes. " +
-			"There is no other work running while you decide. A callback or hint that arrived during the last attempt is in the state below.\n")
+		b.WriteString("STRICT LOOP: queue up to 4 INDEPENDENT intents per turn - the worker pool runs them in PARALLEL, " +
+			"and you are consulted again as each attempt completes. Batch only mutually independent directions; " +
+			"serial steps (each needing the previous result) go one per turn. Worker outputs and findings that arrived " +
+			"since your last turn are in the state below.\n")
 	}
 	// STALLED (Phase 5.2): the campaign is one noop away from its
 	// stagnation stop - the reassessment CORRECTION rides now, so the

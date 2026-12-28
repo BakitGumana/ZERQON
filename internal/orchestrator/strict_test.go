@@ -175,8 +175,8 @@ drained:
 	}
 }
 
-func TestStrictLoopRejectsBatchAndWorkerExtension(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func TestStrictLoopRunsBatchInParallel(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var h *strictHarness
 	turn := 0
@@ -184,18 +184,45 @@ func TestStrictLoopRejectsBatchAndWorkerExtension(t *testing.T) {
 		turn++
 		switch turn {
 		case 1:
+			// Independent directions in one batch: the worker pool runs
+			// them in parallel - the split fans out.
 			return Decision{Kind: DecisionAddIntent, Intents: []*core.Intent{
 				{Objective: "first", Approach: "one"},
 				{Objective: "second", Approach: "two"},
 			}}, nil
 		case 2:
-			if !strings.Contains(view.Correction, "exactly one") {
-				t.Errorf("batch refusal not fed back to planner: %q", view.Correction)
+			// Both attempts completed before the planner is consulted.
+			if !h.isFinished("first") || !h.isFinished("second") {
+				t.Errorf("planner consulted before the batch finished (first=%t second=%t)", h.isFinished("first"), h.isFinished("second"))
 			}
-			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{Objective: "only one", Approach: "one"}}, nil
-		case 3:
+			// Parallelism is proven by the canonical record: the second
+			// attempt BEGAN before the first attempt FINISHED.
+			snap, err := h.ks.Snapshot(ctx, view.Task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var first, second *knowledge.Attempt
+			for i := range snap.Attempts {
+				switch {
+				case snap.Attempts[i].Objective == "first":
+					first = &snap.Attempts[i]
+				case snap.Attempts[i].Objective == "second":
+					second = &snap.Attempts[i]
+				}
+			}
+			if first == nil || second == nil {
+				t.Fatalf("batch attempts missing: %#v", snap.Attempts)
+			}
+			// Overlap-or-equal: the store serializes writes, so the second
+			// attempt beginning exactly when the first finished still proves
+			// the pool claimed both without waiting for the planner.
+			if second.StartedAt.After(first.FinishedAt) {
+				t.Errorf("batch attempts never overlapped: second began %v, first finished %v",
+					second.StartedAt, first.FinishedAt)
+			}
 			return Decision{Kind: DecisionFinish}, nil
 		default:
+			t.Errorf("unexpected planner turn %d", turn)
 			return Decision{Kind: DecisionFinish}, nil
 		}
 	})
@@ -203,31 +230,38 @@ func TestStrictLoopRejectsBatchAndWorkerExtension(t *testing.T) {
 	if err := h.eng.Run(ctx, &core.Task{ID: "strict-batch", Target: "https://app.example.test", Goal: "batch test"}); err != nil {
 		t.Fatal(err)
 	}
-	if turn != 3 {
-		t.Fatalf("planner turns=%d, want 3 (batch rejected, one attempt, finish)", turn)
+	if turn != 2 {
+		t.Fatalf("planner turns=%d, want 2 (batch dispatch, finish)", turn)
 	}
-	if h.tools.calls.Load() != 1 {
-		t.Fatalf("tool calls=%d, want 1 (only the single accepted attempt ran)", h.tools.calls.Load())
+	if h.tools.calls.Load() != 2 {
+		t.Fatalf("tool calls=%d, want 2 (both batch members ran)", h.tools.calls.Load())
 	}
-	// The attempt is persisted in the knowledge graph with tool evidence and
-	// derived coverage; the worker's summary is not evidence.
+	// Both attempts are persisted in the knowledge graph with tool evidence
+	// and derived coverage; the worker's summary is not evidence.
 	snap, err := h.ks.Snapshot(ctx, "strict-batch")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snap.Attempts) != 1 || snap.Attempts[0].State != knowledge.AttemptCompleted || !snap.Attempts[0].Valid {
-		t.Fatalf("attempts=%#v", snap.Attempts)
+	if len(snap.Attempts) != 2 {
+		t.Fatalf("attempts=%d, want 2 (both batch members)", len(snap.Attempts))
 	}
-	if got := snap.Attempts[0].Result; got != knowledge.ResultNoSignal {
-		t.Fatalf("attempt result=%s, want no_signal for a completed test with no finding", got)
+	for _, a := range snap.Attempts {
+		if a.State != knowledge.AttemptCompleted || !a.Valid || a.Result != knowledge.ResultNoSignal {
+			t.Fatalf("attempt %s: state=%s valid=%t result=%s", a.Objective, a.State, a.Valid, a.Result)
+		}
 	}
-	if len(snap.Evidence) != 1 || snap.Evidence[0].Kind != knowledge.EvidenceTool {
-		t.Fatalf("evidence=%#v, want one tool observation", snap.Evidence)
+	if len(snap.Evidence) != 2 {
+		t.Fatalf("evidence=%d, want one tool observation per attempt", len(snap.Evidence))
 	}
-	if strings.Contains(snap.Evidence[0].Summary, "observed 500 on probe") {
-		t.Fatal("worker prose leaked into evidence")
+	for _, ev := range snap.Evidence {
+		if ev.Kind != knowledge.EvidenceTool {
+			t.Fatalf("evidence kind=%s, want tool", ev.Kind)
+		}
+		if strings.Contains(ev.Summary, "observed 500 on probe") {
+			t.Fatal("worker prose leaked into evidence")
+		}
 	}
-	if len(snap.Coverage) != 1 || snap.Coverage[0].State != knowledge.CoverageNoSignal {
+	if len(snap.Coverage) != 2 || snap.Coverage[0].State != knowledge.CoverageNoSignal {
 		t.Fatalf("coverage=%#v", snap.Coverage)
 	}
 }

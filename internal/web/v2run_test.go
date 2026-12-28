@@ -102,6 +102,7 @@ func TestV2RunLifecycle(t *testing.T) {
 	// planner wakes mid-run, so there are no noop turns to script.
 	model := fakeOllamaV2(t,
 		[]string{
+			`{"goals":[{"title":"Map the attack surface","body":"the recon inventory is recorded"}]}`,
 			`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface","approach":"run the passive recon ladder"}],"reason":"start"}`,
 			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove impact","approach":"probe the discovered routes"}],"reason":"recon done"}`,
 			`{"action":"finish","reason":"goal proved"}`,
@@ -285,6 +286,7 @@ func TestV2RunLoopDeadEndsReplanAutonomously(t *testing.T) {
 
 	model := fakeOllamaV2(t,
 		[]string{
+			`{"goals":[{"title":"Prove exposure","body":"a verified finding proves it"}]}`,
 			// An exploit-kind intent reaches the exploiter worker (recon
 			// kinds ride the deterministic module ladder and never see the
 			// tool loop).

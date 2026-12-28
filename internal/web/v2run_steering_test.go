@@ -89,10 +89,11 @@ func TestV2RunSteeringEndpoints(t *testing.T) {
 
 	model := steeringFakeModel(t,
 		[]string{
-			// Wake 1 queues the pass; the wake after the pass finishes the
-			// campaign honestly (goal_proved). The pass itself is the
-			// steering window: hint + goal edit + pause + resume + drain
-			// all land while the slow dials run.
+			// Round 0 splits the goal; wake 1 queues the pass; the wake
+			// after the pass finishes the campaign honestly (goal_proved).
+			// The pass itself is the steering window: hint + goal edit +
+			// pause + resume + drain all land while the slow dials run.
+			`{"goals":[{"title":"Probe the slow endpoint","body":"the pass report proves it"}]}`,
 			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"probe the slow endpoint","approach":"http GET the root and /admin"}],"reason":"start"}`,
 			`{"action":"finish","reason":"goal proved"}`,
 		},

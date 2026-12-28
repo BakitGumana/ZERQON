@@ -804,11 +804,10 @@ func (s *Service) BeginAttempt(ctx context.Context, campaignID string, in BeginA
 	}
 	var out Attempt
 	_, err := s.mutate(ctx, campaignID, func(st *State, now time.Time) error {
-		for _, a := range st.Attempts {
-			if a.State == AttemptRunning {
-				return fmt.Errorf("%w: attempt %s is still running", ErrConflict, a.ID)
-			}
-		}
+		// Parallel workers: several attempts may run at once (the planner
+		// splits independent directions and the pool runs them together).
+		// The queue's lease already prevents the same intent running twice;
+		// the graph records each attempt as its own row.
 		if in.GoalID != "" && st.Goals[in.GoalID] == nil {
 			return invalid("goal %s does not exist", in.GoalID)
 		}

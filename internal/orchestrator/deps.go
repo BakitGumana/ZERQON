@@ -542,6 +542,16 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// hypotheses and derived coverage - the chassis's record of truth
 		// the planner reads and the read API serves.
 		Knowledge: knowledgeSvc,
+		// Round-0 goal decomposition (goal decomposition stage): the LLM
+		// planner splits the task goal into its final deliverables before
+		// the first planning turn, so the split fans out on the Surface and
+		// the worker pool runs independent directions in parallel.
+		GoalSplitter: func(ctx context.Context, task *core.Task) ([]*core.Goal, error) {
+			if lp, ok := planner.(*LLMPlanner); ok {
+				return lp.SplitGoal(ctx, task)
+			}
+			return nil, nil
+		},
 	})
 	if err != nil {
 		return nil, nil, err

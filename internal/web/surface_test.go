@@ -20,7 +20,7 @@ func TestV2SurfaceProjection(t *testing.T) {
 	ctx := context.Background()
 	srv, gs, ev, tf := newV2Server(t)
 
-	task := &core.Task{Target: "https://t.example", Goal: "prove impact on the login", Mode: "safe", Status: core.TaskRunning}
+	task := &core.Task{Target: "https://t.example", Goal: "prove impact on the login", Mode: "safe", Status: core.TaskDone}
 	if err := gs.CreateTask(ctx, task); err != nil {
 		t.Fatal(err)
 	}
@@ -56,12 +56,9 @@ func TestV2SurfaceProjection(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := gs.AddTrace(ctx, &core.Trace{
-		TaskID: task.ID, Role: "planner", Kind: "plan",
-		Payload: []byte(`{"action":"noop","reason":"waiting on the running pass"}`),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// The noop decision is seeded AFTER the findings below: in a real
+	// campaign the findings land between planner decisions, and the
+	// informed feedback line requires that order.
 
 	// Assets: the app host and an endpoint the finding lands on.
 	if _, _, err := gs.Observe(ctx, task.ID, "", "https://t.example"); err != nil {
@@ -118,6 +115,17 @@ func TestV2SurfaceProjection(t *testing.T) {
 		URL: "https://t.example/.git/HEAD", Fingerprint: "fp2", Remediation: "Remove the .git directory from the web root.",
 	}
 	if _, _, err := ev.AddFinding(ctx, f2); err != nil {
+		t.Fatal(err)
+	}
+
+	// The planner's next decision happens after the findings landed: the
+	// informed feedback line (finding -> this decision) is the wave
+	// layout's anchor, and in a real campaign findings land between
+	// planner decisions.
+	if err := gs.AddTrace(ctx, &core.Trace{
+		TaskID: task.ID, Role: "planner", Kind: "plan",
+		Payload: []byte(`{"action":"noop","reason":"waiting on the running pass"}`),
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -347,7 +355,10 @@ func TestV2SurfaceIntentStatusFollowsQueue(t *testing.T) {
 		t.Fatalf("surface = %d (%v)", res.StatusCode, out)
 	}
 	graph := decodeSurface(t, out)
-	// The intent node plus the always-present report end-cap.
+	// The intent node; the report end-cap is terminal-only (this task is
+	// still running - a pending placeholder would read as a finished
+	// report mid-campaign). The terminal case is pinned by
+	// TestV2SurfaceReportNodeFollowsNarrative.
 	var intent *surfaceNode
 	reports := 0
 	for i := range graph.Nodes {
@@ -362,8 +373,8 @@ func TestV2SurfaceIntentStatusFollowsQueue(t *testing.T) {
 	if intent == nil || intent.State != string(core.IntentDone) {
 		t.Fatalf("surface intent node = %+v, want state done", intent)
 	}
-	if reports != 1 {
-		t.Fatalf("report nodes = %d, want the one end-cap", reports)
+	if reports != 0 {
+		t.Fatalf("report nodes = %d, want none while the campaign is running", reports)
 	}
 }
 
