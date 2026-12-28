@@ -20,6 +20,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { api, type SurfaceEdge, type SurfaceGraph, type SurfaceNode, type V2TaskLite } from "../api";
+import { Icon } from "../components/nav/icons";
+import type { IconName } from "../navigation/sidebar";
 import { ReportDrawer } from "../components/report";
 
 // Session Surface: a workflow graph of what the AI did on one task and how
@@ -138,8 +140,8 @@ const CARD_W: Record<string, number> = {
 };
 const COL_GAP = 36; // air between columns: edge labels and arrowheads
 const MIN_COL_W = 200; // sparse columns still advance this far
-const ROW_H = 120; // vertical slot: card + air so stacked cards breathe
-const CARD_H = 70; // the card's own fixed height (content clips inside)
+const ROW_H = 150; // vertical slot: card + air so stacked cards breathe
+const CARD_H = 118; // the card's own fixed height (head + title + 3-line body)
 const PAD_Y = 16;
 
 type Placement = { x: number; y: number; w: number };
@@ -292,58 +294,69 @@ type SurfaceNodeData = {
 
 type SurfaceRFNode = RFNode<SurfaceNodeData, "surface">;
 
+// Card identity per kind: ZERQON's own icon vocabulary (the console's one
+// authored icon set), one glyph per lane.
+const KIND_META: Record<string, { label: string; icon: IconName }> = {
+  decision: { label: "planner", icon: "brain" },
+  goal: { label: "goal", icon: "shield" },
+  intent: { label: "intent", icon: "agents" },
+  finding: { label: "finding", icon: "findings" },
+  asset: { label: "asset", icon: "assets" },
+  proof: { label: "proof", icon: "traffic" },
+  report: { label: "report", icon: "export" },
+};
+
 function SurfaceCard({ data, selected }: NodeProps<SurfaceRFNode>) {
   const { n, dim, hasProof } = data;
+  const meta = KIND_META[n.kind] ?? KIND_META.asset;
   const isFinding = n.kind === "finding";
   const isLive = n.kind === "intent" && n.state === "claimed";
+  // layered card anatomy: icon-tile header with the kind label, a bold
+  // one-line title, a clamped body (the model's words are the story - they
+  // get three lines, not one), and a mono node id in the corner. The kind
+  // wash, severity/proof chips and fix lines stay ZERQON.
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
       <div
         className={`surface-card kind-${KIND_CLASS[n.kind] ?? "asset"}${selected ? " selected" : ""}${dim ? " dim" : ""}${isLive ? " live" : ""}`}
         aria-label={`${n.kind}: ${n.label}`}
       >
-        <div style={{ display: "flex", gap: 5, alignItems: "center", minWidth: 0 }}>
+        <div className="surface-card-head">
+          <span className={`surface-ico ico-${KIND_CLASS[n.kind] ?? "asset"}`} aria-hidden="true">
+            <Icon name={meta.icon} size={11} />
+          </span>
+          <span className="surface-kind">{meta.label}</span>
           {isFinding && n.severity && <span className={sevClass(n.severity)}>{n.severity}</span>}
-          {isFinding && hasProof === false && <span className="chip muted">no proof bound</span>}
-          {n.kind === "intent" && n.owner && <span className="chip info mono">{n.owner}</span>}
           {n.kind === "intent" && n.state && <span className="chip muted">{STATE_LABELS[n.state] ?? n.state}</span>}
-          {isLive && <span className="surface-live-dot" aria-hidden="true" />}
+          {n.kind === "intent" && n.owner && <span className="chip info mono">{n.owner}</span>}
+          {n.kind === "decision" && <span className="chip decision">{n.action ?? "decide"}</span>}
           {n.kind === "goal" && <span className="chip muted">{n.created_by === "engine" ? "start" : "goal"}</span>}
           {n.kind === "proof" && <span className="chip ok">proof</span>}
-          {n.kind === "decision" && <span className="chip decision">{n.action ?? "decide"}</span>}
+          {n.kind === "report" && <span className={`chip ${n.state === "written" ? "ok" : "muted"}`}>{n.state === "written" ? "written" : "pending"}</span>}
           {(n.objectives?.length ?? 0) > 0 && (
             <span className="chip muted">{n.objectives!.length} {n.objectives!.length === 1 ? "intent" : "intents"}</span>
           )}
-          {n.kind === "report" && <span className={`chip ${n.state === "written" ? "ok" : "muted"}`}>{n.state === "written" ? "report written" : "report pending"}</span>}
-          <b className="small" style={{ lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {oneLine(n.label)}
-          </b>
+          <span style={{ flex: 1 }} />
+          {isLive && <span className="surface-live-dot" aria-hidden="true" />}
+          <span className="surface-nid mono">#{n.id.replace(/^[a-z]+:/, "").slice(0, 8)}</span>
         </div>
+        <b className="surface-title" style={{ lineHeight: 1.25 }}>{oneLine(n.label)}</b>
         {isFinding ? (
-          <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          <div className="surface-body muted small">
             <span className={sourceClass(n.remediation_source)}>{SOURCE_LABELS[n.remediation_source ?? ""] ?? n.remediation_source}</span>{" "}
             {oneLine(n.remediation ?? "")}
+            {hasProof === false && <span className="chip muted" style={{ marginLeft: 6 }}>no proof bound</span>}
           </div>
         ) : n.kind === "asset" ? (
-          <div className="muted small mono" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {n.kind}
-          </div>
+          <div className="surface-body muted small mono">{n.kind}</div>
         ) : n.kind === "proof" && n.refs?.traffic_id ? (
-          <div className="muted small mono" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            traffic {n.refs.traffic_id.slice(0, 8)}
-          </div>
+          <div className="surface-body muted small mono">traffic {n.refs.traffic_id.slice(0, 8)}</div>
         ) : n.kind === "decision" && (n.objectives?.length ?? 0) > 0 ? (
-          <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {oneLine(n.objectives![0])}
-          </div>
+          <div className="surface-body muted small">{oneLine(n.objectives![0])}</div>
         ) : n.kind === "report" ? (
-          <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {n.state === "written" ? "auto-written on completion" : "written when the campaign completes"}
-          </div>
+          <div className="surface-body muted small">{n.state === "written" ? "auto-written on completion" : "written when the campaign completes"}</div>
         ) : n.detail ? (
-          <div className="muted small" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {oneLine(n.detail)}
-          </div>
+          <div className="surface-body muted small">{oneLine(n.detail)}</div>
         ) : null}
       </div>
       {/* Connection anchors on every side: cross-column edges leave right and
@@ -450,6 +463,11 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
         const kind = (e.kind in EDGE_LABELS ? e.kind : "spawns") as EdgeKind;
         const color = palette[kind] ?? PALETTE_FALLBACK.spawns;
         const dim = related ? !(related.has(e.from) && related.has(e.to)) : false;
+        // the live-path rule: only edges INTO a running intent animate,
+        // so the canvas shows exactly where the campaign is working instead
+        // of every line pulsing at once.
+        const target = nodes.find((n) => n.id === e.to);
+        const live = target?.kind === "intent" && target.state === "claimed";
         return {
           id: `e:${e.kind}:${e.from}->${e.to}:${i}`,
           source: e.from,
@@ -457,7 +475,7 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
           sourceHandle,
           targetHandle,
           type: "default",
-          animated: true, // every edge flows: the campaign always reads as live
+          animated: live,
           label: EDGE_LABELS[kind],
           labelShowBg: false,
           labelStyle: { fontSize: 10, fontWeight: 600, fill: color, opacity: dim ? 0.15 : 1 },
@@ -567,10 +585,24 @@ export function SurfaceScreen() {
     return () => { alive = false; };
   }, []);
 
+  // the poll guard: a signature of the render-affecting fields; an
+  // unchanged poll skips the state update entirely, so the canvas never
+  // rebuilds (and the operator's pan/zoom/selection never jitter) while the
+  // campaign idles between steps.
+  const graphSig = useRef("");
   const load = useCallback(async (id: string) => {
     if (!id) return;
     try {
-      setGraph(await api.taskSurface(id));
+      const g = await api.taskSurface(id);
+      const sig = JSON.stringify([
+        g.task?.status,
+        g.counts,
+        (g.nodes ?? []).map((n) => [n.id, n.kind, n.state, n.label, n.detail, n.severity, n.verdict]),
+        (g.edges ?? []).map((e) => [e.from, e.to, e.kind]),
+      ]);
+      if (sig === graphSig.current) return;
+      graphSig.current = sig;
+      setGraph(g);
       setError("");
     } catch (e) {
       if (String(e).includes("503")) setUnavailable(true);
@@ -579,6 +611,7 @@ export function SurfaceScreen() {
   }, []);
 
   useEffect(() => {
+    graphSig.current = ""; // task switch: force the next refresh
     setSelectedId("");
     setGraph(null);
     void load(taskId);

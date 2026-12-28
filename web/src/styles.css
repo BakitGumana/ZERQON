@@ -2898,6 +2898,33 @@ select:disabled {
 .surface-card:hover { border-color: color-mix(in srgb, var(--kind, var(--glass-border-strong)) 80%, var(--glass-border)); }
 .surface-card.selected { border-color: var(--kind, var(--edge-found-on)); box-shadow: var(--card-ring), var(--card-shadow); }
 .surface-card.dim { opacity: 0.3; }
+/* layered card anatomy: icon-tile header, bold title, clamped body, and
+   a mono node id. The tile takes the kind hue; the body clamps to three
+   lines so the model's words stay on the board without flooding the card. */
+.surface-card-head {
+  display: flex; gap: 5px; align-items: center; min-width: 0;
+}
+.surface-ico {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 6px;
+  background: color-mix(in srgb, var(--kind, var(--glass-border-strong)) 30%, transparent);
+  color: color-mix(in srgb, var(--kind, var(--text)) 72%, var(--text));
+}
+.surface-kind {
+  flex: none; font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase; color: color-mix(in srgb, var(--kind, var(--text)) 65%, var(--muted));
+}
+.surface-title {
+  font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.surface-body {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+  overflow: hidden; line-height: 1.35; overflow-wrap: anywhere;
+}
+.surface-nid {
+  flex: none; font-size: 9px; color: var(--muted); opacity: 0.75;
+}
+.surface-card .surface-live-dot { margin-left: 2px; }
 /* a running card breathes: a soft ring of its own hue pulses outward from
    the border, in step with the live dot and the flowing edges */
 .surface-card.live {
