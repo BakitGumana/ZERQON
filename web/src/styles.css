@@ -2918,8 +2918,8 @@ select:disabled {
   font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .surface-body {
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
-  overflow: hidden; line-height: 1.35; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; line-height: 1.3; overflow-wrap: anywhere;
 }
 .surface-nid {
   flex: none; font-size: 9px; color: var(--muted); opacity: 0.75;

@@ -139,9 +139,14 @@ const CARD_W: Record<string, number> = {
   asset: 240, // default for every asset kind
 };
 const COL_W = 300; // fixed column advance (depth-driven x: never shifts other columns)
-const ROW_H = 150; // vertical slot: card + air so stacked cards breathe
-const CARD_H = 118; // the card's own fixed height (head + title + 3-line body)
+const ROW_H = 122; // vertical slot: compact card + air
+const CARD_H = 96; // compact card: head + title + 2-line body
 const PAD_Y = 16;
+const MAX_PER_COL = 4; // wave cap: a column holds at most this many cards - overflow wraps RIGHT
+// The readable-zoom floor for the initial view: a big campaign cannot fit a
+// screen at readable zoom, so the first view frames the ACTIVE wave (the
+// right-most columns) instead of zooming out to a cramped overview.
+const ZOOM_FLOOR = 0.6;
 
 type Placement = { x: number; y: number; w: number };
 
@@ -150,101 +155,63 @@ function cardWidth(n: SurfaceNode): number {
 }
 
 function computeLayout(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, Placement> {
-  // Chronological decision spine (layout-only edges): consecutive planner
-  // decisions chain decision -> decision. Without it, every decision
-  // without an informed edge has longest-path depth 0 and the whole plan
-  // lane collapses into the origin column - a vertical flood. With it, the
-  // board reads as a timeline: the plan spine grows rightward and each
-  // decision's goals, workers and findings branch off at +1.
-  const chron = [...nodes].sort((a, b) => Date.parse(a.created_at ?? "") - Date.parse(b.created_at ?? ""));
-  const spine: SurfaceNode[] = [];
-  for (const n of chron) {
-    if (n.kind === "decision" || (n.kind === "goal" && n.created_by === "engine")) spine.push(n);
-  }
-  const layoutEdges: SurfaceEdge[] = [...edges];
-  for (let i = 1; i < spine.length; i++) {
-    layoutEdges.push({ from: spine[i - 1].id, to: spine[i].id, kind: "spawns" });
-  }
-
-  const idset = new Set(nodes.map((n) => n.id));
-  const valid = layoutEdges.filter((e) => idset.has(e.from) && idset.has(e.to) && e.from !== e.to);
-
-  // Adjacency + cycle-safe DFS: back edges (already-on-stack) are dropped so
-  // the informed edges (finding -> next decision) layer as forward progress
-  // even when the projection's edges form a cycle.
-  const out = new Map<string, string[]>();
-  for (const e of valid) {
-    const a = out.get(e.from);
-    if (a) a.push(e.to);
-    else out.set(e.from, [e.to]);
-  }
-  const seen = new Map<string, 0 | 1 | 2>();
-  const back = new Set<string>();
-  const key = (s: string, d: string) => `${s}->${d}`;
-  for (const root of nodes.map((n) => n.id)) {
-    if ((seen.get(root) ?? 0) !== 0) continue;
-    const stack: Array<{ u: string; i: number }> = [{ u: root, i: 0 }];
-    seen.set(root, 1);
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      const nbrs = out.get(top.u) ?? [];
-      if (top.i >= nbrs.length) {
-        seen.set(top.u, 2);
-        stack.pop();
-        continue;
-      }
-      const v = nbrs[top.i++];
-      const st = seen.get(v) ?? 0;
-      if (st === 1) back.add(key(top.u, v));
-      else if (st === 0) {
-        seen.set(v, 1);
-        stack.push({ u: v, i: 0 });
-      }
-    }
-  }
-
-  // Longest-path layering over the resulting DAG (Kahn's algorithm).
-  const dagSucc = new Map<string, string[]>();
-  const indeg = new Map<string, number>(nodes.map((n) => [n.id, 0]));
-  for (const e of valid) {
-    if (back.has(key(e.from, e.to))) continue;
-    const a = dagSucc.get(e.from);
-    if (a) a.push(e.to);
-    else dagSucc.set(e.from, [e.to]);
-    indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1);
-  }
-  const layer = new Map<string, number>(nodes.map((n) => [n.id, 0]));
-  const queue = nodes.map((n) => n.id).filter((id) => (indeg.get(id) ?? 0) === 0);
-  for (let qi = 0; qi < queue.length; qi++) {
-    const u = queue[qi];
-    for (const v of dagSucc.get(u) ?? []) {
-      layer.set(v, Math.max(layer.get(v) ?? 0, (layer.get(u) ?? 0) + 1));
-      const d = (indeg.get(v) ?? 0) - 1;
-      indeg.set(v, d);
-      if (d === 0) queue.push(v);
-    }
-  }
-
-  // The report end-cap has no edges: it layers past everything.
-  let maxLayer = 0;
-  layer.forEach((l) => {
-    if (l > maxLayer) maxLayer = l;
+  // Chronological greedy placement - the wave ALWAYS flows left to right:
+  //   - nodes are placed in creation order;
+  //   - a node lands after every node it depends on (its parents);
+  //   - a column holds at most MAX_PER_COL cards - overflow wraps into a
+  //     NEW column to the right instead of stacking into a vertical wall.
+  // Parallel batch work (4 intents from one decision) fans out horizontally;
+  // their findings follow them; the next wave's decisions open further
+  // columns. Appending a node never moves an existing one (parents are
+  // always placed before children - creation order is topological here).
+  const chron = [...nodes].sort((a, b) => {
+    const d = Date.parse(a.created_at ?? "") - Date.parse(b.created_at ?? "");
+    return d !== 0 ? d : (a.id < b.id ? -1 : 1);
   });
-  for (const n of nodes) {
-    if (n.kind === "report") layer.set(n.id, maxLayer + 1);
+  const idset = new Set(nodes.map((n) => n.id));
+  const parents = new Map<string, string[]>();
+  for (const e of edges) {
+    if (!idset.has(e.from) || !idset.has(e.to) || e.from === e.to) continue;
+    const a = parents.get(e.to);
+    if (a) a.push(e.from);
+    else parents.set(e.to, [e.from]);
   }
 
-  // Columns in stable chronological order. Within a column, a node's row is
-  // its creation order among same-layer nodes - append-stable: new nodes
-  // land after existing ones and nothing re-shuffles when the graph grows.
-  const order = [...nodes].sort((a, b) => Date.parse(a.created_at ?? "") - Date.parse(b.created_at ?? ""));
-  const maxCol = Math.max(0, ...[...layer.values()]);
-  const columns: SurfaceNode[][] = Array.from({ length: maxCol + 1 }, () => []);
-  for (const n of order) columns[layer.get(n.id) ?? 0].push(n);
+  const colOf = new Map<string, number>();
+  const colCount = new Map<number, number>();
+  const place = (n: SurfaceNode) => {
+    let desired = 0;
+    for (const p of parents.get(n.id) ?? []) {
+      const pc = colOf.get(p);
+      if (pc !== undefined && pc + 1 > desired) desired = pc + 1;
+    }
+    let c = desired;
+    while ((colCount.get(c) ?? 0) >= MAX_PER_COL) c++;
+    colOf.set(n.id, c);
+    colCount.set(c, (colCount.get(c) ?? 0) + 1);
+  };
+  // Main pass: spine decisions, goals, intents, findings (creation order).
+  // Assets, proofs and the report are deferred: their provenance parent
+  // (the finding) is often created AFTER the asset they land on, so
+  // placing them last keeps every edge pointing rightward.
+  for (const n of chron) {
+    if (n.kind !== "asset" && n.kind !== "proof" && n.kind !== "report") place(n);
+  }
+  for (const n of chron) {
+    if (n.kind === "asset" || n.kind === "proof") place(n);
+  }
+  let maxCol = 0;
+  colOf.forEach((c) => {
+    if (c > maxCol) maxCol = c;
+  });
+  for (const n of chron) {
+    if (n.kind === "report") colOf.set(n.id, maxCol + 1);
+  }
 
-  // Column x is purely depth-driven (fixed advance): a wider card in one
-  // column never shifts the other columns. Columns top-align at PAD_Y: no
-  // shared midline, so a growing column never moves the rest of the board.
+  // Positions: column x is fixed-advance; rows top-align in creation order.
+  const maxCol2 = Math.max(0, ...[...colOf.values()]);
+  const columns: SurfaceNode[][] = Array.from({ length: maxCol2 + 1 }, () => []);
+  for (const n of chron) columns[colOf.get(n.id) ?? 0].push(n);
   const pos = new Map<string, Placement>();
   columns.forEach((ids, c) => {
     ids.forEach((n, i) => {
@@ -344,22 +311,34 @@ function SurfaceCard({ data, selected }: NodeProps<SurfaceRFNode>) {
 
 const nodeTypes = { surface: SurfaceCard };
 
-// FitOnce frames the graph as soon as React Flow has measured the nodes
-// (nodes are fed after mount, so the fitView prop alone never sees them).
-// It lives inside ReactFlow so it remounts with the canvas when the task
-// changes; later polls keep the operator's pan/zoom.
+// FitOnce frames the canvas when React Flow has measured the nodes. A big
+// campaign cannot fit a screen at readable zoom (a batch column stacks 10+
+// cards and fit-view lands at ~0.4 - a cramped wall of tiny cards), so when
+// the full fit drops below ZOOM_FLOOR the first view frames the ACTIVE wave
+// (the two right-most columns) instead; the operator pans left for history
+// and the minimap covers the rest.
 function FitOnce() {
-  const { fitView } = useReactFlow();
+  const { fitView, getZoom, getNodes } = useReactFlow();
   const initialized = useNodesInitialized();
   const done = useRef(false);
   useEffect(() => {
     if (!initialized || done.current) return;
     done.current = true;
     const raf = requestAnimationFrame(() => {
-      void fitView({ padding: 0.08 });
+      void fitView({ padding: 0.08, duration: 300 }).then(() => {
+        if (getZoom() >= ZOOM_FLOOR) return;
+        const ns = getNodes();
+        if (ns.length === 0) return;
+        const maxX = Math.max(...ns.map((n) => n.position.x));
+        const wave = ns
+          .filter((n) => n.position.x >= maxX - 2 * COL_W)
+          .map((n) => ({ id: n.id }));
+        if (wave.length === 0) return;
+        void fitView({ padding: 0.12, nodes: wave, duration: 300 });
+      });
     });
     return () => cancelAnimationFrame(raf);
-  }, [initialized, fitView]);
+  }, [initialized, fitView, getZoom, getNodes]);
   return null;
 }
 
