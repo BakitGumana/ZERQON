@@ -138,8 +138,7 @@ const CARD_W: Record<string, number> = {
   decision: 230, goal: 264, intent: 264, finding: 264, proof: 190, report: 200,
   asset: 240, // default for every asset kind
 };
-const COL_GAP = 36; // air between columns: edge labels and arrowheads
-const MIN_COL_W = 200; // sparse columns still advance this far
+const COL_W = 300; // fixed column advance (depth-driven x: never shifts other columns)
 const ROW_H = 150; // vertical slot: card + air so stacked cards breathe
 const CARD_H = 118; // the card's own fixed height (head + title + 3-line body)
 const PAD_Y = 16;
@@ -235,67 +234,21 @@ function computeLayout(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, 
     if (n.kind === "report") layer.set(n.id, maxLayer + 1);
   }
 
-  // Columns with stable (chronological) initial order.
+  // Columns in stable chronological order. Within a column, a node's row is
+  // its creation order among same-layer nodes - append-stable: new nodes
+  // land after existing ones and nothing re-shuffles when the graph grows.
   const order = [...nodes].sort((a, b) => Date.parse(a.created_at ?? "") - Date.parse(b.created_at ?? ""));
   const maxCol = Math.max(0, ...[...layer.values()]);
   const columns: SurfaceNode[][] = Array.from({ length: maxCol + 1 }, () => []);
   for (const n of order) columns[layer.get(n.id) ?? 0].push(n);
 
-  // Barycenter sweeps: order each column by the average row of its
-  // neighbors in the adjacent columns, so connected cards sit adjacent and
-  // edges stay short and parallel.
-  const colIndexOf = new Map<string, number>();
-  columns.forEach((ids, c) => ids.forEach((n) => colIndexOf.set(n.id, c)));
-  const neighbors = new Map<string, string[]>();
-  for (const e of valid) {
-    const cs = colIndexOf.get(e.from);
-    const cd = colIndexOf.get(e.to);
-    if (cs === undefined || cd === undefined || Math.abs(cs - cd) !== 1) continue;
-    const a = neighbors.get(e.from);
-    if (a) a.push(e.to);
-    else neighbors.set(e.from, [e.to]);
-    const b = neighbors.get(e.to);
-    if (b) b.push(e.from);
-    else neighbors.set(e.to, [e.from]);
-  }
-  const sweep = (dir: 1 | -1) => {
-    const start = dir === 1 ? 1 : columns.length - 2;
-    const end = dir === 1 ? columns.length : -1;
-    for (let c = start; c !== end; c += dir) {
-      const refIndex = new Map(columns[c - dir].map((n, i) => [n.id, i]));
-      const scored = columns[c].map((n, i) => {
-        const ns = (neighbors.get(n.id) ?? [])
-          .map((nid) => refIndex.get(nid))
-          .filter((v): v is number => v !== undefined);
-        const bary = ns.length ? ns.reduce((a2, b2) => a2 + b2, 0) / ns.length : i;
-        return { n, bary, i };
-      });
-      scored.sort((a2, b2) => a2.bary - b2.bary || a2.i - b2.i);
-      columns[c] = scored.map((s2) => s2.n);
-    }
-  };
-  for (let iter = 0; iter < 4; iter++) {
-    sweep(1);
-    sweep(-1);
-  }
-
-  // Column x advances by the widest card in each preceding column; every
-  // column centers on the shared midline so the shape reads as a wave.
-  const colX: number[] = [];
-  let x = 0;
-  for (let c = 0; c < columns.length; c++) {
-    colX[c] = x;
-    const widest = Math.max(MIN_COL_W, ...columns[c].map((n) => cardWidth(n)));
-    x += widest + COL_GAP;
-  }
-  const maxCount = Math.max(1, ...columns.map((c) => c.length));
-  const midline = ((maxCount - 1) * ROW_H) / 2;
-
+  // Column x is purely depth-driven (fixed advance): a wider card in one
+  // column never shifts the other columns. Columns top-align at PAD_Y: no
+  // shared midline, so a growing column never moves the rest of the board.
   const pos = new Map<string, Placement>();
   columns.forEach((ids, c) => {
-    const startY = midline - ((ids.length - 1) * ROW_H) / 2;
     ids.forEach((n, i) => {
-      pos.set(n.id, { x: colX[c], y: PAD_Y + startY + i * ROW_H, w: cardWidth(n) });
+      pos.set(n.id, { x: c * COL_W, y: PAD_Y + i * ROW_H, w: cardWidth(n) });
     });
   });
   return pos;
