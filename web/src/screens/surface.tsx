@@ -294,6 +294,7 @@ type SurfaceNodeData = {
   n: SurfaceNode;
   dim: boolean;
   hasProof: boolean;
+  collapsed?: WaveSummary;
 };
 
 type SurfaceRFNode = RFNode<SurfaceNodeData, "surface">;
@@ -311,7 +312,7 @@ const KIND_META: Record<string, { label: string; icon: IconName }> = {
 };
 
 function SurfaceCard({ data, selected }: NodeProps<SurfaceRFNode>) {
-  const { n, dim, hasProof } = data;
+  const { n, dim, hasProof, collapsed } = data;
   const meta = KIND_META[n.kind] ?? KIND_META.asset;
   const isFinding = n.kind === "finding";
   const isLive = n.kind === "intent" && n.state === "claimed";
@@ -334,6 +335,12 @@ function SurfaceCard({ data, selected }: NodeProps<SurfaceRFNode>) {
           {n.kind === "intent" && n.state && <span className="chip muted">{STATE_LABELS[n.state] ?? n.state}</span>}
           {n.kind === "intent" && n.owner && <span className="chip info mono">{n.owner}</span>}
           {n.kind === "decision" && <span className="chip decision">{n.action ?? "decide"}</span>}
+          {collapsed && (
+            <span className="chip ok">
+              {collapsed.findings} {collapsed.findings === 1 ? "finding" : "findings"}
+              {collapsed.proofs > 0 && ` · ${collapsed.proofs} ${collapsed.proofs === 1 ? "proof" : "proofs"}`}
+            </span>
+          )}
           {n.kind === "goal" && <span className="chip muted">{n.created_by === "engine" ? "start" : "goal"}</span>}
           {n.kind === "proof" && <span className="chip ok">proof</span>}
           {n.kind === "report" && <span className={`chip ${n.state === "written" ? "ok" : "muted"}`}>{n.state === "written" ? "written" : "pending"}</span>}
@@ -410,6 +417,89 @@ function FitOnce() {
   return null;
 }
 
+// ---- finished-wave collapse ------------------------------------------------
+
+// A finished intent (done/failed) whose report is fully recorded - findings
+// and proofs all terminal - collapses into ONE summary card: the intent card
+// carrying "N findings · M proofs" chips. Running intents stay expanded, and
+// asset cards stay out (they are provenance hubs shared across findings).
+// The toggle in the header expands everything again.
+type WaveSummary = { findings: number; proofs: number };
+
+function buildCollapsedGraph(
+  g: SurfaceGraph,
+): { nodes: SurfaceNode[]; edges: SurfaceEdge[]; summaries: Map<string, WaveSummary> } {
+  const nodes = g.nodes ?? [];
+  const edges = g.edges ?? [];
+  const summaries = new Map<string, WaveSummary>();
+  const terminal = (s?: string) => s === "done" || s === "failed" || s === "dead";
+
+  // Structural children: yields (intent -> finding), evidenced_by (finding -> proof).
+  const kids = new Map<string, string[]>();
+  for (const e of edges) {
+    if (e.kind !== "yields" && e.kind !== "evidenced_by") continue;
+    if (!idSetOf(nodes).has(e.from) || !idSetOf(nodes).has(e.to)) continue;
+    const a = kids.get(e.from);
+    if (a) a.push(e.to);
+    else kids.set(e.from, [e.to]);
+  }
+
+  // Collapse roots: terminal intents with at least one recorded finding.
+  const memberOf = new Map<string, string>(); // member id -> intent id
+  for (const n of nodes) {
+    if (n.kind !== "intent" || !terminal(n.state)) continue;
+    const members: string[] = [];
+    const stack = [n.id];
+    while (stack.length) {
+      const id = stack.pop() as string;
+      for (const k of kids.get(id) ?? []) {
+        const kn = byIdOf(nodes, k);
+        if (!kn) continue;
+        if (kn.kind === "finding" || kn.kind === "proof") {
+          if (!memberOf.has(k)) {
+            memberOf.set(k, n.id);
+            members.push(k);
+            stack.push(k);
+          }
+        }
+      }
+    }
+    if (members.length === 0) continue;
+    const findings = members.filter((m) => byIdOf(nodes, m)?.kind === "finding").length;
+    const proofs = members.filter((m) => byIdOf(nodes, m)?.kind === "proof").length;
+    summaries.set(n.id, { findings, proofs });
+    for (const m of members) memberOf.set(m, n.id);
+  }
+  if (summaries.size === 0) return { nodes, edges, summaries };
+
+  // Rewrite: member endpoints re-point at their summary intent; internal
+  // member-to-member edges drop; duplicates dedupe.
+  const kept = new Set(nodes.filter((n) => !memberOf.has(n.id)).map((n) => n.id));
+  const newNodes = nodes.filter((n) => !memberOf.has(n.id));
+  const seen = new Set<string>();
+  const newEdges: SurfaceEdge[] = [];
+  for (const e of edges) {
+    const from = memberOf.get(e.from) ?? e.from;
+    const to = memberOf.get(e.to) ?? e.to;
+    if (from === to) continue; // internal to the collapsed wave
+    if (!kept.has(from) || !kept.has(to)) continue;
+    const dk = `${e.kind}|${from}|${to}`;
+    if (seen.has(dk)) continue;
+    seen.add(dk);
+    newEdges.push({ ...e, from, to });
+  }
+  return { nodes: newNodes, edges: newEdges, summaries };
+}
+
+let idSetCache: { src: SurfaceNode[]; set: Set<string> } | null = null;
+function idSetOf(nodes: SurfaceNode[]): Set<string> {
+  if (!idSetCache || idSetCache.src !== nodes) idSetCache = { src: nodes, set: new Set(nodes.map((n) => n.id)) };
+  return idSetCache.set;
+}
+function byIdOf(nodes: SurfaceNode[], id: string): SurfaceNode | undefined {
+  return idSetOf(nodes).has(id) ? nodes.find((n) => n.id === id) : undefined;
+}
+
 // ---- canvas ---------------------------------------------------------------
 
 type CanvasProps = {
@@ -420,13 +510,14 @@ type CanvasProps = {
   proven: Set<string>;
   related: Set<string> | null;
   palette: Palette;
+  summaries: Map<string, WaveSummary>;
 };
 
 // SurfaceCanvas owns the React Flow node/edge state. Only positions the
 // operator actually dragged are preserved across polls; every other node
 // snaps to the current layout - a sticky old position would collide with
 // fresh ones as columns shift while the campaign grows (overlapping cards).
-function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, palette }: CanvasProps) {
+function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, palette, summaries }: CanvasProps) {
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<SurfaceRFNode>([]);
   const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState<RFEdge>([]);
   const draggedIds = useRef(new Set<string>());
@@ -441,6 +532,7 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
         const position = draggedIds.current.has(n.id)
           ? (prevPos.get(n.id) ?? { x: slot?.x ?? 0, y: slot?.y ?? 0 })
           : { x: slot?.x ?? 0, y: slot?.y ?? 0 };
+        const sum = summaries.get(n.id);
         return {
           id: n.id,
           type: "surface" as const,
@@ -452,7 +544,8 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
           data: {
             n,
             dim: !!related && !related.has(n.id),
-            hasProof: proven.has(n.id),
+            hasProof: proven.has(n.id) || !!sum,
+            collapsed: sum,
           },
         } satisfies SurfaceRFNode;
       });
@@ -589,6 +682,7 @@ export function SurfaceScreen() {
   const [live, setLive] = useState(true);
   const [view, setView] = useState<"chart" | "table">("chart");
   const [reportOpen, setReportOpen] = useState(false);
+  const [compact, setCompact] = useState(true);
   const palette = usePalette();
 
   useEffect(() => {
@@ -656,8 +750,17 @@ export function SurfaceScreen() {
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId]);
 
-  const nodes = graph?.nodes ?? [];
-  const edges = graph?.edges ?? [];
+  // Finished-wave collapse: terminal intents fold into summary cards
+  // carrying their finding/proof counts. Running work stays expanded.
+  const shown = useMemo(() => {
+    if (!graph) return null;
+    if (!compact) return { nodes: graph.nodes, edges: graph.edges, summaries: new Map<string, WaveSummary>() };
+    return buildCollapsedGraph(graph);
+  }, [graph, compact]);
+
+  const nodes = shown?.nodes ?? [];
+  const edges = shown?.edges ?? [];
+  const summaries = shown?.summaries ?? new Map<string, WaveSummary>();
   const byId = useMemo(() => {
     const m = new Map<string, SurfaceNode>();
     nodes.forEach((n) => m.set(n.id, n));
@@ -739,6 +842,15 @@ export function SurfaceScreen() {
           <button className="btn-back" onClick={() => setView(view === "chart" ? "table" : "chart")}>
             {view === "chart" ? "Table view" : "Graph view"}
           </button>
+          {view === "chart" && (
+            <button
+              className={`btn-back${compact ? " active" : ""}`}
+              title="Finished intents fold into summary cards carrying their finding and proof counts"
+              onClick={() => setCompact((v) => !v)}
+            >
+              {compact ? "Compact: on" : "Compact: off"}
+            </button>
+          )}
           <button className="btn-back" onClick={() => void load(taskId)}>Refresh</button>
         </div>
       </header>
@@ -792,6 +904,7 @@ export function SurfaceScreen() {
                 proven={proven}
                 related={related}
                 palette={palette}
+                summaries={summaries}
               />
             </ReactFlowProvider>
           )}
