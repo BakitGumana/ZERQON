@@ -201,10 +201,12 @@ Rules:
   endpoints of the main app", "probe the discovered hosts' headers and
   tech") - never one vague "map everything". Queue SEVERAL independent
   recon intents in one turn when the surfaces differ; the worker pool runs
-  them in parallel. Read the RECON MAP first: plan INTO the gaps (hosts,
-  endpoints, technologies not yet listed) instead of re-enumerating ground
-  the campaign already recorded. After recon finishes, read its summary and
-  plan exploit or audit intents from what was found.
+  them in parallel. Workers write the campaign graph themselves
+  (record_fact, insert_assets, add_relation), so everything a pass discovers
+  is on the map for the next turn. Read the RECON MAP first: plan INTO the
+  gaps (hosts, endpoints, technologies not yet listed) instead of
+  re-enumerating ground the campaign already recorded. After recon finishes,
+  read its summary and plan exploit or audit intents from what was found.
 - Mutation safety: set "mutation": true for any intent whose worker may
   CHANGE target state (state-changing requests - POST/PUT/PATCH/DELETE -
   password/account changes, uploads, file patches, and state-changing

@@ -146,5 +146,14 @@ func Offensive() (*Registry, error) {
 			return nil, err
 		}
 	}
+	// Graph-as-tools (campaign knowledge graph): record_fact, insert_assets,
+	// add_relation, graph_overview, get_node. Registered UNWIRED - the
+	// campaign's runtime assigns the knowledge service after assembly, so
+	// every write is attributed to the campaign it belongs to.
+	for _, t := range CampaignGraphTools() {
+		if err := r.Register(t, true); err != nil {
+			return nil, err
+		}
+	}
 	return r, nil
 }
