@@ -167,5 +167,13 @@ func Offensive() (*Registry, error) {
 			return nil, err
 		}
 	}
+	// Coverage tools (the model maintains the denominator): record_coverage,
+	// list_untested_assets, add_task_scope. Scope expansion rides the
+	// operator's approval inside the tool.
+	for _, t := range CoverageTools() {
+		if err := r.Register(t, true); err != nil {
+			return nil, err
+		}
+	}
 	return r, nil
 }

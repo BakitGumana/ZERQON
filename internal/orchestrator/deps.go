@@ -460,8 +460,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// is the AI's brain with code skeleton - every dispatch is a model pass.
 	reconWorker := NewReconWorker(exploitWorker)
 	reconWorker.Knowledge = knowledgeSvc
-	// Graph-as-tools: hand the passes the campaign's knowledge graph. Every
-	// write is attributed to this campaign; every read is a bounded view.
+	// Graph-as-tools + coverage: hand the passes the campaign's knowledge
+	// graph and scope gate. Every write is attributed to this campaign; the
+	// scope gate only widens through the operator's approval inside the tool.
 	for _, name := range reg.Names() {
 		entry, ok := reg.Get(name)
 		if !ok {
@@ -469,6 +470,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		}
 		if w, can := entry.Tool.(interface{ SetKnowledge(*knowledge.Service) }); can {
 			w.SetKnowledge(knowledgeSvc)
+		}
+		if w, can := entry.Tool.(interface{ SetScope(*policy.ScopeGate) }); can {
+			w.SetScope(rc.Scope)
 		}
 	}
 	worker := &dispatchWorker{byKind: map[string]Worker{
