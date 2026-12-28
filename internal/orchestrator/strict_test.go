@@ -832,3 +832,50 @@ func TestLLMPlannerStrictRidingGoalAndUnknownGoalRef(t *testing.T) {
 		t.Fatalf("legacy skip: %v %+v", err, d4)
 	}
 }
+
+func TestStrictLoopBudgetWrapUpBeforeHardStop(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	turn := 0
+	wrapUpSeen := false
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		if view.WrapUp {
+			wrapUpSeen = true
+			text := plannerCaseFile(view)
+			if !strings.Contains(text, "BUDGET WRAP-UP") {
+				t.Errorf("wrap-up banner missing from the case file")
+			}
+			// The honest wrap-up: finish instead of exploring on fumes.
+			return Decision{Kind: DecisionFinish, Reason: core.ReasonModelFinish}, nil
+		}
+		if turn == 1 {
+			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{Objective: "burn budget", Approach: "probe"}}, nil
+		}
+		return Decision{Kind: DecisionFinish, Reason: core.ReasonModelFinish}, nil
+	})
+	// Budget tuned so the soft window (budget/10) opens exactly after the
+	// first attempt's spend: 2 tool turns x 10 tokens = 20 used; soft fires
+	// at used + 2 >= 22; the hard stop lands at used + 0 >= 22.
+	eng, err := NewWithDeps(Config{Workers: 2, Strict: true, TaskBudget: 22, WrapUpReserve: 0,
+		TaskTurns: 100, IntentBudget: 100_000, IntentTurns: 5, Lease: time.Minute, StagnationLimit: 3},
+		Deps{Graph: graph.New(graph.NewMemoryStore()), Queue: NewMemoryQueue(), Planner: planner,
+			Workers: []Worker{WorkerFunc(func(ctx context.Context, w *WorkContext) (Action, error) {
+				if w.Turn == 0 {
+					return Action{Kind: ActionTool, Name: "http_probe", Args: json.RawMessage(`{}`), Tokens: 20}, nil
+				}
+				return Action{Kind: ActionFinish, Summary: "done"}, nil
+			})}, Knowledge: knowledge.New(knowledge.NewMemoryStore())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Run(ctx, &core.Task{ID: "strict-wrapup", Target: "https://app.example.test", Goal: "wrap-up"}); err != nil {
+		t.Fatal(err)
+	}
+	if !wrapUpSeen {
+		t.Fatal("the planner never got its wrap-up turn before the hard stop")
+	}
+	if eng.TerminalReason() != core.ReasonModelFinish {
+		t.Fatalf("terminal reason = %s, want the planner's honest model_finish (not budget_exhausted)", eng.TerminalReason())
+	}
+}

@@ -922,6 +922,12 @@ func plannerCaseFile(view *PlanView) string {
 			"Re-read the TASK GOAL above. Reply finish ONLY if your proved goals genuinely achieve it; " +
 			"otherwise plan the next goal toward it now - this is your last decision before the campaign closes.\n")
 	}
+	if view.WrapUp {
+		b.WriteString("BUDGET WRAP-UP: the token budget is nearly exhausted - this is your final stretch. " +
+			"Do NOT start new exploration. Consolidate: prove_goal what your workers actually proved, " +
+			"dispatch nothing new, and reply finish with an honest reason (what was proven, what remains open). " +
+			"If you keep dispatching, the chassis will cut the campaign with work in flight.\n")
+	}
 	if view.Overview != nil {
 		fmt.Fprintf(&b, "CAMPAIGN COUNTS: goals=%d assets=%d nodes=%d\n",
 			view.Overview.Counts.Goals, view.Overview.Counts.Assets, view.Overview.Counts.Nodes)

@@ -229,9 +229,11 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// v2 budget defaults sized for LOCAL model accounting: Ollama counts
 	// the re-sent transcript as prompt tokens on every turn, so one
 	// exploitation pass legitimately reports hundreds of thousands of
-	// "tokens" - the v1-derived 500k default truncated campaigns mid-pass
-	// (budget_exhausted with zero findings).
-	cfg.TaskBudget = 2_000_000
+	// "tokens" and a real multi-wave engagement burns millions - the
+	// v1-derived 500k default truncated campaigns mid-pass and the 2M
+	// first guess still died mid-investigation (budget_exhausted with
+	// claimed intents and the planner never consulted about wrapping up).
+	cfg.TaskBudget = 8_000_000
 	cfg.IntentBudget = 600_000
 	cfg.WrapUpReserve = 50_000
 	if rc.Budget > 0 {

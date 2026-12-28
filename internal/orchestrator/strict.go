@@ -147,6 +147,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		e.planTrace(ctx, "plan", map[string]any{"action": "refused", "reason": why})
 	}
 
+	wrapUp := false
 	for {
 		if ctx.Err() != nil {
 			return
@@ -155,15 +156,21 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			return
 		}
 		if e.currentStatus() == core.TaskDraining {
-			// Operator drain: there is no in-flight work in the strict loop,
-			// so the drain closes immediately.
+			// Operator drain: let in-flight attempts finish (they may be
+			// collecting the very evidence the campaign reports), then
+			// close. Bounded - a wedged attempt cannot hold it forever.
+			e.drainInFlight(ctx, task.ID)
 			e.finish(core.ReasonOperator, core.TaskDone)
 			return
 		}
 		if reason, done := e.budgetExhausted(); done {
+			// Hard stop: drain in-flight attempts so nothing hangs claimed,
+			// then close honestly.
+			e.drainInFlight(ctx, task.ID)
 			e.finish(reason, core.TaskDone)
 			return
 		}
+		wrapUp = e.budgetWrapUp()
 		// Everything written before this turn's snapshot is already visible
 		// in the view. Clearing the wake here means a later Noop only sees
 		// wakes that arrived while the planner was thinking.
@@ -177,6 +184,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		view.Strict = true
 		view.Correction = correction
 		view.InspectResult = inspectResult
+		view.WrapUp = wrapUp
 		decision, err := e.deps.Planner.Decide(ctx, view)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -353,26 +361,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// were collecting. The planner is consulted as each lands; when
 			// the queue is quiet the finish proceeds (bounded - a wedged
 			// attempt cannot hold the campaign open forever).
-			deadline := time.Now().Add(strictDrainWait)
-			for {
-				pending, claimed, _ := e.deps.Queue.Counts(ctx, task.ID)
-				if pending == 0 && claimed == 0 {
-					break
-				}
-				if time.Now().After(deadline) || ctx.Err() != nil {
-					log.Printf("orchestrator: strict finish drained with work in flight (pending=%d claimed=%d)", pending, claimed)
-					break
-				}
-				heartbeat := time.NewTimer(strictHeartbeat)
-				select {
-				case <-ctx.Done():
-					heartbeat.Stop()
-					return
-				case <-e.wake:
-				case <-heartbeat.C:
-				}
-				heartbeat.Stop()
-			}
+			e.drainInFlight(ctx, task.ID)
 			// Frontier feedback is a chassis refusal, not a replacement
 			// decision: the model is asked again and may cover the cells or
 			// consciously repeat finish with accept.
@@ -486,6 +475,33 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			}
 			heartbeat.Stop()
 		}
+	}
+}
+
+// drainInFlight waits (bounded) for dispatched attempts to finish: the
+// planner is woken as each lands, and when the queue is quiet - or the
+// deadline passed - the caller proceeds. A wedged attempt cannot hold a
+// terminal path open forever.
+func (e *Engine) drainInFlight(ctx context.Context, taskID string) {
+	deadline := time.Now().Add(strictDrainWait)
+	for {
+		pending, claimed, _ := e.deps.Queue.Counts(ctx, taskID)
+		if pending == 0 && claimed == 0 {
+			return
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			log.Printf("orchestrator: strict drained with work in flight (pending=%d claimed=%d)", pending, claimed)
+			return
+		}
+		heartbeat := time.NewTimer(strictHeartbeat)
+		select {
+		case <-ctx.Done():
+			heartbeat.Stop()
+			return
+		case <-e.wake:
+		case <-heartbeat.C:
+		}
+		heartbeat.Stop()
 	}
 }
 

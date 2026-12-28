@@ -303,6 +303,9 @@ type PlanView struct {
 	// graph-inspection request. Empty when the previous decision was not an
 	// inspection.
 	InspectResult string
+	// WrapUp marks the round before budget exhaustion: the planner should
+	// stop exploring and finish honestly (prove what is proven, or finish).
+	WrapUp bool
 	// Knowledge is the canonical assessment graph snapshot for this campaign.
 	// It is the strict chassis's source of truth for attempts, evidence,
 	// hypotheses, findings and coverage.
@@ -2439,6 +2442,37 @@ func (e *Engine) budgetExhausted() (core.TerminalReason, bool) {
 		return core.ReasonBudget, true
 	}
 	return "", false
+}
+
+// budgetWrapUp reports that the token budget is NEARLY spent: the planner
+// gets a final wrap-up turn (case-file banner) to prove what is proven and
+// finish honestly, instead of the hard stop cutting the campaign mid-
+// investigation with intents still claimed. The hard exhausted check stays
+// as the last-resort stop for a planner that ignores the banner.
+func (e *Engine) budgetWrapUp() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.task
+	if t == nil || t.BudgetTokens <= 0 {
+		return false
+	}
+	if reason, done := func() (core.TerminalReason, bool) {
+		if t.BudgetTokens > 0 && t.TokensUsed+t.WrapUpReserve >= t.BudgetTokens {
+			return core.ReasonBudget, true
+		}
+		if t.BudgetTurns > 0 && t.TurnsUsed >= t.BudgetTurns {
+			return core.ReasonBudget, true
+		}
+		return "", false
+	}(); done {
+		_ = reason
+		return false // hard stop owns it from here
+	}
+	window := t.WrapUpReserve
+	if w := t.BudgetTokens / 10; w > window {
+		window = w
+	}
+	return t.TokensUsed+window >= t.BudgetTokens
 }
 
 func (e *Engine) intentBudgetExhausted(in *core.Intent) bool {
