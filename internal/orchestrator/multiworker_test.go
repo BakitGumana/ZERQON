@@ -1,17 +1,14 @@
 package orchestrator
 
 // Multi-worker campaign tests: N worker loops claim intents from one leased
-// queue, each intent executes exactly once, a failing pass does not kill the
-// campaign, and the shared ModuleWorker never mutates its session between
-// concurrent passes.
+// queue, each intent executes exactly once, and a failing pass does not
+// kill the campaign.
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,7 +17,6 @@ import (
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/scraper"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
 func TestMultiWorkerCampaignClaimsOnceAndSurvivesFailure(t *testing.T) {
@@ -304,72 +300,4 @@ func (cookieBrowser) Fetch(_ context.Context, rawURL string, _ map[string]string
 		},
 		FinalURL: rawURL,
 	}, nil
-}
-
-// TestModuleWorkerConcurrentActsKeepSessionLocal pins the shared-worker
-// session fix: two concurrent Act calls on the same ModuleWorker (which is
-// what N worker loops do) both hand the warmed session to the reconn scrape
-// without mutating w.Session. Run under -race this fails if the browser
-// warm-up writes the shared field again.
-func TestModuleWorkerConcurrentActsKeepSessionLocal(t *testing.T) {
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`<html><head><title>conc</title></head><body>ok</body></html>`))
-	}))
-	defer target.Close()
-
-	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "conc.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if err := st.CreateScan(&core.ScanResult{ID: "scan-conc", Target: target.URL, Mode: "v2", Status: "running"}); err != nil {
-		t.Fatal(err)
-	}
-
-	var mu sync.Mutex
-	gotCookies := map[string]string{}
-	w := &ModuleWorker{
-		Store:   st,
-		Browser: cookieBrowser{},
-		Scrape: func(ctx context.Context, s *storage.Store, tgt, ws, scanID string, opts scraper.Options, ss *scraper.ScrapeSettings) (scraper.Status, error) {
-			mu.Lock()
-			gotCookies[scanID] = ss.Cookie
-			mu.Unlock()
-			return scraper.Status{Status: "finished", PagesDone: 1}, nil
-		},
-	}
-
-	var wg sync.WaitGroup
-	errs := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			_, err := w.Act(context.Background(), &WorkContext{
-				Turn: 0,
-				Task: &core.Task{ID: "scan-conc", Target: target.URL, Mode: "safe"},
-				Intent: &core.Intent{
-					ID:        fmt.Sprintf("intent-conc-%d", i),
-					TaskID:    "scan-conc",
-					Objective: IntentObjective(IntentKindRecon, "map"),
-				},
-			})
-			if err != nil {
-				errs <- err
-			}
-		}(i)
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Fatalf("concurrent Act: %v", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if gotCookies["scan-conc"] != "sid=abc" {
-		t.Fatalf("reconn scrape cookie = %q, want the warmed session", gotCookies["scan-conc"])
-	}
-	if w.Session != nil {
-		t.Fatalf("ModuleWorker.Session was mutated (%+v); the warmed session must stay local", w.Session)
-	}
 }

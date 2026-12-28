@@ -2,18 +2,15 @@ package orchestrator
 
 // The recon worker (AI-planned recon): a recon intent is an AGENTIC mapping
 // pass - the model decides the discovery steps (http probes, browser reads,
-// run_module enumerations) instead of one fixed ladder running the same
-// sweep regardless of the objective. Mapping was the one corner of the
-// campaign the planner could not aim; now a recon intent is a mission with
-// its own objective ("enumerate the api surface", "map the auth endpoints")
-// and the worker pool runs several in parallel.
+// endpoint extraction) instead of one fixed ladder running the same sweep
+// regardless of the objective. Mapping was the one corner of the campaign
+// the planner could not aim; now a recon intent is a mission with its own
+// objective ("enumerate the api surface", "map the auth endpoints") and the
+// worker pool runs several in parallel.
 //
-// The deterministic v1 ladder does not disappear, it demotes:
-//   - inside the pass, the heavy enumerators stay reachable as TOOLS via
-//     run_module (mode ceiling + per-campaign cap enforced by the trigger);
-//   - with RuntimeConfig.ReconBaseline the FIRST recon intent runs the
-//     ladder once - the operator's insurance against a model that cannot
-//     plan discovery. Every later recon intent is agentic.
+// There is no deterministic worker in v2: the v1 ladder and its run_module
+// bridge were removed - the campaign's brain is the model, the code is the
+// skeleton and the hands.
 //
 // Discipline (inherited and forced):
 //   - the pass runs with writes REFUSED (recon never changes target state)
@@ -54,12 +51,7 @@ type ReconWorker struct {
 	// fact harvest fills the RECON MAP no matter who discovered the host.
 	// Nil = no enrichment.
 	Enrich interface{ Submit(host string) }
-	// Ladder is the deterministic v1 module worker (the ReconBaseline
-	// insurance): the FIRST recon intent runs the ladder once, every later
-	// recon intent is agentic. Nil = always agentic.
-	Ladder Worker
 
-	baselineOnce sync.Once
 	// enrichMu guards enrichSeen (the pass runs on worker goroutines).
 	enrichMu   sync.Mutex
 	enrichSeen map[string]bool
@@ -72,15 +64,8 @@ func NewReconWorker(pass *ExploiterWorker) *ReconWorker {
 	return w
 }
 
-// Act implements Worker: optional ladder baseline once, then agentic passes.
+// Act implements Worker: one agentic mapping pass per intent.
 func (w *ReconWorker) Act(ctx context.Context, work *WorkContext) (Action, error) {
-	if w.Ladder != nil {
-		run := false
-		w.baselineOnce.Do(func() { run = true })
-		if run {
-			return w.Ladder.Act(ctx, work)
-		}
-	}
 	action, err := w.ExploiterWorker.Act(ctx, work)
 	w.enrichFromFindings(ctx, work)
 	return action, err

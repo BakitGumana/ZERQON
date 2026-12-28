@@ -150,7 +150,7 @@ func RunCampaignCase(ctx context.Context, c Case, opts CampaignOptions, model ll
 	rep.PlannerCalls = countPlannerTraces(gs, task.ID)
 	scoreFindings(rep, c, coreFinds)
 	// Recon coverage: the asset rows the recon layer recorded (the same
-	// store the module trigger's run_module writes to).
+	// store - the campaign's shared record).
 	if assets, aerr := st.ListAssets(task.ID); aerr == nil {
 		rep.Assets = len(assets)
 		for _, a := range assets {

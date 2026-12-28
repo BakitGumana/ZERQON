@@ -21,64 +21,6 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
 
-// countingLadder records how many times the baseline ladder ran.
-type countingLadder struct {
-	runs int
-}
-
-func (c *countingLadder) Act(ctx context.Context, work *WorkContext) (Action, error) {
-	c.runs++
-	return Action{Kind: ActionFinish, Summary: "ladder ran"}, nil
-}
-
-// TestReconBaselineRunsLadderOnce pins the ReconBaseline insurance: the
-// FIRST recon intent runs the deterministic ladder, every later recon
-// intent is agentic - even across concurrent dispatch (the once-guard is
-// the contract, not a per-intent check).
-func TestReconBaselineRunsLadderOnce(t *testing.T) {
-	ladder := &countingLadder{}
-	w := NewReconWorker(&ExploiterWorker{
-		Model: &fatFakeModel{}, Exec: fakeExec{}, Registry: v2TestRegistry(),
-	})
-	w.Ladder = ladder
-	for i := 0; i < 3; i++ {
-		action, err := w.Act(context.Background(), &WorkContext{
-			Task:   &core.Task{ID: "t-recon-baseline"},
-			Intent: &core.Intent{ID: "r1", TaskID: "t-recon-baseline"},
-		})
-		if err != nil {
-			t.Fatalf("act %d: %v", i, err)
-		}
-		if action.Kind != ActionFinish {
-			t.Fatalf("act %d: want finish, got %v", i, action.Kind)
-		}
-	}
-	if ladder.runs != 1 {
-		t.Fatalf("baseline ladder must run exactly once, ran %d times", ladder.runs)
-	}
-}
-
-// TestReconWithoutBaselineIsAlwaysAgentic pins the default: no ladder is
-// wired, so every recon intent - including the first - is an agentic pass.
-func TestReconWithoutBaselineIsAlwaysAgentic(t *testing.T) {
-	ladder := &countingLadder{}
-	w := NewReconWorker(&ExploiterWorker{
-		Model: &fatFakeModel{}, Exec: fakeExec{}, Registry: v2TestRegistry(),
-	})
-	_ = ladder // never wired: a nil Ladder must never run
-	for i := 0; i < 2; i++ {
-		if _, err := w.Act(context.Background(), &WorkContext{
-			Task:   &core.Task{ID: "t-recon-agentic"},
-			Intent: &core.Intent{ID: "r2", TaskID: "t-recon-agentic"},
-		}); err != nil {
-			t.Fatalf("act %d: %v", i, err)
-		}
-	}
-	if ladder.runs != 0 {
-		t.Fatalf("unwired ladder ran %d times", ladder.runs)
-	}
-}
-
 // TestReconPassNeverWrites pins the discipline: whatever the run allows, a
 // recon pass's write unlock is false - mapping must not change target state.
 func TestReconPassNeverWrites(t *testing.T) {

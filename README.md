@@ -153,12 +153,12 @@ Every tool call the autonomous engine makes passes through one gate sequence - t
 - Honest verdicts with confidence, proof and reproducibility - re-send any finding's captured exchange with `retest`.
 
 ### Autonomous campaigns (`--engine v2`)
-- AI-planned everything: the model plans goals into intents AND plans the recon - each recon intent is its own agentic mapping pass (the model decides which http probes, crawls and heavy enumerators to run), several independent ones dispatch in parallel.
+- The AI is the brain: the model plans goals into intents AND plans the recon - each recon intent is its own agentic mapping pass (the model decides which http probes, browser reads and endpoint extractions to run), several independent ones dispatch in parallel. There is no deterministic worker in v2 - no module ladder, no run_module bridge; the classic 59-module scanner lives under `--engine v1`.
+- Findings are the model's verdict, evidence-bound: every finding carries the captured exchange or probe measurement that proves it - no evidence, refused at the tool.
 - Planner, leased intent queue, five workers; batch validation refuses vague or approach-less intents before they cost anything.
 - RECON MAP: the campaign's recorded entities (assets, endpoints, technologies, identities) render into every planner turn and every recon pass briefing, so planning aims at the gaps instead of re-enumerating known ground. Recon passes never write and never spawn.
-- `--v2-recon-baseline` runs the classic deterministic ladder once for the first recon intent (insurance; the ladder's heavy modules stay reachable as `run_module` tools inside every pass either way).
 - Coverage ledger: one cell per intent, auto-closed with its recorded outcome, operator waiver for stuck ones.
-- Async enrichment: every discovered host - agentic pass or baseline ladder - gets a DNS + light-HTTP fact harvest off the critical path.
+- Async enrichment: every discovered host gets a DNS + light-HTTP fact harvest off the critical path.
 - Multi-provider model chains: active profile first, failover, rotation across intents.
 - Findings flow into the evidence store with bound proof.
 
@@ -170,9 +170,9 @@ flowchart TD
   Q --> R[recon passes<br>agentic mapping<br>never writes, never spawns]
   Q --> X[exploit passes<br>prove impact]
   Q --> A[audit passes<br>sweep completeness]
-  R -.->|run_module| L[scanner modules<br>subdomains · crawl · tech · secrets]
-  X -.->|run_module| L
-  A -.->|run_module| L
+  R --> T[v2 tools<br>http · browser · probes · traffic]
+  X --> T
+  A --> T
   R --> K[(knowledge graph<br>+ evidence store)]
   X --> K
   A --> K

@@ -14,12 +14,10 @@ import (
 	"testing"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/graph"
 	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/remediation"
-	"github.com/IloveSinigang666/zerqon/internal/scraper"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
 )
@@ -321,10 +319,13 @@ func TestEngineV2EndToEnd(t *testing.T) {
 	}
 	defer st.Close()
 
-	// Model script (stage 2+): the RECON pass is the ModuleWorker - no
-	// model calls - so the script serves only the EXPLOIT pass:
-	// report one finding, then finish.
+	// Model script (stage 2+): the RECON pass is also agentic now - it
+	// maps and finishes first - so the script serves BOTH passes: the recon
+	// pass finishes on its first turn, the exploit pass reports one finding
+	// then finishes.
 	model := &fatFakeModel{script: []llm.ChatReply{
+		{ToolCalls: []llm.ToolCall{{ID: "r1", Name: "finish",
+			Args: json.RawMessage(`{"summary":"mapped the target: one page, no linked routes"}`)}}, FinishReason: llm.FinishToolCalls},
 		{ToolCalls: []llm.ToolCall{{ID: "e1", Name: "report_finding",
 			Args: json.RawMessage(`{"title":"SQLi on /api/items","severity":"critical","description":"union-based"}`)}}, FinishReason: llm.FinishToolCalls},
 		{ToolCalls: []llm.ToolCall{{ID: "e2", Name: "finish",
@@ -375,144 +376,6 @@ func TestEngineV2EndToEnd(t *testing.T) {
 	}
 }
 
-func TestModuleWorkerRunsPassiveLadder(t *testing.T) {
-	// A live target: the passive recon ladder runs REAL modules against it
-	// (crawl, tech, secrets) and assets land in the shared store.
-	var hits int
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits++
-		_, _ = w.Write([]byte(`<html><head><title>v2 recon</title></head><body>hello</body></html>`))
-	}))
-	defer target.Close()
-
-	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "mod.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if err := st.CreateScan(&core.ScanResult{ID: "scan-mod", Target: target.URL, Mode: "v2", Status: "running"}); err != nil {
-		t.Fatal(err)
-	}
-
-	w := &ModuleWorker{Store: st}
-	act, err := w.Act(context.Background(), &WorkContext{
-		Turn: 0,
-		Task: &core.Task{ID: "scan-mod", Target: target.URL},
-		Intent: &core.Intent{TaskID: "scan-mod",
-			Objective: IntentObjective(IntentKindRecon, "map the attack surface")},
-	})
-	if err != nil {
-		t.Fatalf("act: %v", err)
-	}
-	if act.Kind != ActionFinish {
-		t.Fatalf("kind: %v", act.Kind)
-	}
-	if hits == 0 {
-		t.Fatal("the module ladder never touched the target")
-	}
-	assets, aerr := st.ListAssets("scan-mod")
-	if aerr != nil || len(assets) == 0 {
-		t.Fatalf("no assets recorded: %v %d", aerr, len(assets))
-	}
-}
-
-// TestModuleWorkerRunsReconnChain pins the campaign integration: a recon
-// intent runs the reconn/scraper chain with the campaign scan id and reports
-// its output in the intent summary.
-func TestModuleWorkerRunsReconnChain(t *testing.T) {
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`<html><head><title>reconn</title></head><body>ok</body></html>`))
-	}))
-	defer target.Close()
-
-	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "reconn-intent.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if err := st.CreateScan(&core.ScanResult{ID: "scan-reconn", Target: target.URL, Mode: "v2", Status: "running"}); err != nil {
-		t.Fatal(err)
-	}
-
-	var called bool
-	var gotScan, gotTarget, gotWS, statusDuringReconn string
-	var gotOpts scraper.Options
-	gs := graph.New(graph.NewMemoryStore())
-	const intentID = "intent-reconn"
-	w := &ModuleWorker{
-		Store: st,
-		Graph: gs,
-		Scrape: func(ctx context.Context, s *storage.Store, tgt, ws, scanID string, opts scraper.Options, ss *scraper.ScrapeSettings) (scraper.Status, error) {
-			called = true
-			gotScan, gotTarget, gotWS, gotOpts = scanID, tgt, ws, opts
-			if row, err := s.GetScan(scanID); err == nil && row != nil {
-				statusDuringReconn = row.Status
-			}
-			return scraper.Status{Status: "finished", PagesDone: 3, BundlesDone: 1, APIPathsDone: 7, RowsDumped: 42}, nil
-		},
-	}
-	act, err := w.Act(context.Background(), &WorkContext{
-		Turn:   0,
-		Task:   &core.Task{ID: "scan-reconn", Target: target.URL},
-		Intent: &core.Intent{ID: intentID, TaskID: "scan-reconn", Objective: IntentObjective(IntentKindRecon, "map")},
-	})
-	if err != nil {
-		t.Fatalf("act: %v", err)
-	}
-	if !called {
-		t.Fatal("reconn chain was not invoked by the recon worker")
-	}
-	if gotScan != "scan-reconn" {
-		t.Fatalf("scrape findings scan id = %q, want scan-reconn", gotScan)
-	}
-	if gotTarget != target.URL {
-		t.Fatalf("scrape target = %q, want %q", gotTarget, target.URL)
-	}
-	if gotWS == "" {
-		t.Fatal("campaign scrape must inherit the scan's workspace")
-	}
-	// reconn writes its findings while the scan is still running, so
-	// finished_at can never predate the evidence it cites.
-	if statusDuringReconn != "running" {
-		t.Fatalf("scan status during reconn = %q, want running", statusDuringReconn)
-	}
-	// The scan row's status is the engine's terminal hook now (OnTerminal):
-	// a direct worker Act leaves it "running" until the campaign ends.
-	if row, _ := st.GetScan("scan-reconn"); row == nil || row.Status != "running" {
-		t.Fatalf("scan status after direct worker Act = %+v, want running (engine owns completion)", row)
-	}
-	if gotOpts.DumpCap != 200 || gotOpts.MaxPages != 15 {
-		t.Fatalf("campaign scrape caps not applied: %+v", gotOpts)
-	}
-	for _, want := range []string{"reconn:", "rows=42", "api_paths=7"} {
-		if !strings.Contains(act.Summary, want) {
-			t.Fatalf("summary %q missing %q", act.Summary, want)
-		}
-	}
-	// The worker's stage traces are real, intent-scoped records of what it
-	// ran - not an empty or post-flush burst.
-	traces, err := gs.Traces(context.Background(), "scan-reconn", 50)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := map[string]bool{}
-	for _, tr := range traces {
-		if tr.Role != "module" || tr.TaskID != "scan-reconn" || tr.IntentID != intentID {
-			t.Fatalf("module trace has wrong identity: %+v", tr)
-		}
-		if tr.CreatedAt.IsZero() {
-			t.Fatalf("module trace missing event time: %+v", tr)
-		}
-		seen[tr.Kind] = true
-	}
-	for _, want := range []string{"ladder_start", "ladder_done", "reconn_done"} {
-		if !seen[want] {
-			t.Fatalf("missing module stage trace %q among %+v", want, traces)
-		}
-	}
-}
-
-// recordingSink captures FindingReports for the bridge test.
 type recordingSink struct {
 	got     []FindingReport
 	intents []*core.Intent
@@ -522,83 +385,6 @@ func (s *recordingSink) Report(_ context.Context, in *core.Intent, r *FindingRep
 	s.got = append(s.got, *r)
 	s.intents = append(s.intents, in)
 	return "fid-" + r.Title, false, nil
-}
-
-type evidenceAt struct {
-	sev string
-	url string
-}
-
-// TestModuleWorkerBridgesFindingsToEvidence pins the Surface wave fix: the
-// pass's relational findings - the module ladder's detections AND the
-// reconn chain's exposures - are re-reported through the engine's
-// FindingSink (the v2 verifier in the console), so the Surface renders
-// finding cards in the wave of the intent that found them and the next
-// planner decision opens the wave to the right. Without this the wave
-// layout starved: no finding nodes, no wave bumps, one vertical column.
-func TestModuleWorkerBridgesFindingsToEvidence(t *testing.T) {
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`<html><head><title>bridge</title></head><body>ok</body></html>`))
-	}))
-	defer target.Close()
-
-	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "bridge.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	const scan = "scan-bridge"
-	if err := st.CreateScan(&core.ScanResult{ID: scan, Target: target.URL, Mode: "v2", Status: "running"}); err != nil {
-		t.Fatal(err)
-	}
-	// What the reconn chain leaves behind: two exposures + one unrelated.
-	for _, f := range []*core.Finding{
-		{ID: "e1", ScanID: scan, Title: "Anonymous data exposure: Student (200 records)", Severity: core.SevHigh, Module: "scraper_exposure", Asset: target.URL + "/api/apps/x/entities/Student", Description: "200 Student records served anonymously"},
-		{ID: "e2", ScanID: scan, Title: "Anonymous data exposure: Program (5 records)", Severity: core.SevHigh, Module: "scraper_exposure", Asset: target.URL + "/api/apps/x/entities/Program", Description: "5 Program records served anonymously"},
-		{ID: "o1", ScanID: scan, Title: "Unrelated module finding", Severity: core.SevLow, Module: "tech", Asset: target.URL},
-	} {
-		if err := st.AddFinding(f); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	sink := &recordingSink{}
-	// Scrape stub nil → the reconn chain itself is skipped; the bridge must
-	// still report what earlier stages (or a previous run) left behind.
-	w := &ModuleWorker{Store: st, Findings: sink}
-	act, err := w.Act(context.Background(), &WorkContext{
-		Turn:   0,
-		Task:   &core.Task{ID: scan, Target: target.URL},
-		Intent: &core.Intent{TaskID: scan, Objective: IntentObjective(IntentKindRecon, "map")},
-	})
-	if err != nil {
-		t.Fatalf("act: %v", err)
-	}
-	// The two seeded reconn exposures AND the ladder's own detections must
-	// all be bridged: the Surface's finding cards come from this sink, and
-	// a ladder detection that never reaches it starves the wave layout.
-	titles := map[string]evidenceAt{}
-	for _, r := range sink.got {
-		titles[r.Title] = evidenceAt{sev: r.Severity, url: r.URL}
-	}
-	for _, want := range []string{
-		"Anonymous data exposure: Student (200 records)",
-		"Anonymous data exposure: Program (5 records)",
-		"Content-Security-Policy missing", // a module-ladder detection
-	} {
-		got, ok := titles[want]
-		if !ok {
-			t.Fatalf("finding %q was not bridged to evidence (got %d): %+v", want, len(sink.got), sink.got)
-		}
-		if want == "Anonymous data exposure: Student (200 records)" {
-			if got.sev != string(core.SevHigh) || !strings.Contains(got.url, "/entities/Student") {
-				t.Fatalf("bridged exposure: %+v", got)
-			}
-		}
-	}
-	if !strings.Contains(act.Summary, "finding(s) reported to evidence") {
-		t.Fatalf("summary: %q", act.Summary)
-	}
 }
 
 // TestExploiterWorkerBridgesFindingsToEvidence pins the Surface fix: the
@@ -682,78 +468,11 @@ func TestDispatchRoutesByKind(t *testing.T) {
 	}
 }
 
-func TestEngineV2ModuleThenExploit(t *testing.T) {
-	// Unit tests carry no docker daemon: the dev posture is named
-	// explicitly (see TestEngineV2EndToEnd).
-	t.Setenv("ZERQON_WORKER_NET", "open")
-	// The full stage-2 story WITH the ReconBaseline insurance: the planner
-	// adds a recon intent → the FIRST recon intent runs the deterministic
-	// ladder → the planner adds the exploit intent → the exploiter pass
-	// reports a finding → finish. (Without the baseline the recon intent is
-	// an agentic pass - TestEngineV2AgenticRecon pins that story.)
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`<html><head><title>e2e</title></head><body>ok</body></html>`))
-	}))
-	defer target.Close()
-
-	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "stage2.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	model := &fatFakeModel{script: []llm.ChatReply{
-		// The exploit pass (the recon intent rides the baseline ladder - no
-		// model calls).
-		{ToolCalls: []llm.ToolCall{{ID: "e1", Name: "report_finding",
-			Args: json.RawMessage(`{"title":"Login form without lockout","severity":"low","description":"recon found /login"}`)}}, FinishReason: llm.FinishToolCalls},
-		{ToolCalls: []llm.ToolCall{{ID: "e2", Name: "finish",
-			Args: json.RawMessage(`{"summary":"exploit pass done"}`)}}, FinishReason: llm.FinishToolCalls},
-		// Guard: if the planner ever adds a THIRD intent, the model finishes it.
-		{Content: "(no more work)", FinishReason: llm.FinishStop},
-	}}
-
-	// The AI planner decides the sequence (planScript: recon, then
-	// exploit); the exploit pass's own finding is what this test pins.
-	model.planJSON = planScript
-	eng, task, err := BuildRuntime(context.Background(), RuntimeConfig{
-		Target: target.URL, Mode: "v2", Store: st, Model: model, ReconBaseline: true,
-	})
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
-	if err := eng.Run(context.Background(), task); err != nil {
-		t.Fatalf("engine run: %v", err)
-	}
-
-	// Both passes ran under one task id: module assets + an agent finding.
-	// The module ladder's own findings vary with the fixture (its
-	// MinMode(Safe) checks run since the mode-gate fix); the exploiter's
-	// finding is what this test pins.
-	assets, aerr := st.ListAssets(task.ID)
-	if aerr != nil || len(assets) == 0 {
-		t.Fatalf("recon pass left no assets: %v %d", aerr, len(assets))
-	}
-	finds, ferr := st.ListFindings(task.ID)
-	if ferr != nil || len(finds) == 0 {
-		t.Fatalf("findings: %v %d", ferr, len(finds))
-	}
-	var exploiterFinding bool
-	for _, f := range finds {
-		if f.Module == "exploiter" {
-			exploiterFinding = true
-		}
-	}
-	if !exploiterFinding {
-		t.Fatalf("exploiter finding missing among %d: %+v", len(finds), finds)
-	}
-}
-
-// TestEngineV2AgenticRecon pins the DEFAULT recon story (no baseline): the
-// recon intent is an AGENTIC mapping pass whose model decides the discovery
-// steps - here it invokes the scanner's crawl enumerator via run_module -
-// and the pass briefs on the RECON MAP. The exploit pass that follows
-// reports a finding, all under one task id.
+// TestEngineV2AgenticRecon pins the ONLY recon story: the recon intent is
+// an AGENTIC mapping pass whose model decides the discovery steps with the
+// v2-native tools (http probe, browser read) - there is no deterministic
+// ladder and no run_module bridge in v2. The pass briefs on the RECON MAP
+// and the exploit pass that follows reports a finding, all under one task id.
 func TestEngineV2AgenticRecon(t *testing.T) {
 	t.Setenv("ZERQON_WORKER_NET", "open")
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -768,9 +487,10 @@ func TestEngineV2AgenticRecon(t *testing.T) {
 	defer st.Close()
 
 	model := &fatFakeModel{script: []llm.ChatReply{
-		// The recon pass: the model CHOOSES the crawl enumerator, then maps.
-		{ToolCalls: []llm.ToolCall{{ID: "r1", Name: "run_module",
-			Args: json.RawMessage(`{"module":"crawl"}`)}}, FinishReason: llm.FinishToolCalls},
+		// The recon pass: the model CHOOSES the discovery step - an active
+		// http probe of the target - then maps what it saw.
+		{ToolCalls: []llm.ToolCall{{ID: "r1", Name: "http",
+			Args: json.RawMessage(`{"method":"GET","url":"TARGET"}`)}}, FinishReason: llm.FinishToolCalls},
 		{ToolCalls: []llm.ToolCall{{ID: "r2", Name: "finish",
 			Args: json.RawMessage(`{"summary":"mapped the target: one page, no linked routes"}`)}}, FinishReason: llm.FinishToolCalls},
 		// The exploit pass reports what the map pointed at.
@@ -808,17 +528,10 @@ func TestEngineV2AgenticRecon(t *testing.T) {
 		t.Fatalf("round-0 recon map must list the engine-seeded target asset:\n%s", reconBrief)
 	}
 
-	// The AI-driven module invocation landed its results in the shared
-	// store (one id rule), and the exploit finding followed.
-	if _, ferr := st.ListFindings(task.ID); ferr != nil {
-		t.Fatalf("findings: %v", ferr)
-	}
-	assets, aerr := st.ListAssets(task.ID)
-	if aerr != nil {
-		t.Fatalf("assets: %v", aerr)
-	}
-	if len(assets) == 0 {
-		t.Fatalf("the agentic recon pass (run_module crawl) left no assets")
+	// The exploit finding followed, in the shared store (one id rule).
+	finds, ferr := st.ListFindings(task.ID)
+	if ferr != nil || len(finds) == 0 {
+		t.Fatalf("findings: %v %d", ferr, len(finds))
 	}
 }
 

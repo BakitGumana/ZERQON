@@ -184,9 +184,8 @@ Rules:
   the intents attach to it (name it in each intent's "goal" field by its
   title, or leave the field empty to attach to the new goal). kind is
   "recon" (an AGENTIC mapping pass: the worker decides its own discovery
-  steps - active http probes, browser reads, crawler runs - and can invoke
-  the scanner's heavy enumerators via run_module: subdomains, crawl, tech,
-  secrets. It CANNOT change target state and never exploits) or "exploit"
+  steps - active http probes, browser reads, endpoint and technology
+  extraction. It CANNOT change target state and never exploits) or "exploit"
   (an agent pass that probes and proves impact) or "audit" (an agent pass
   sweeping for completeness). Give each a specific, self-contained
   objective: the worker will not see this conversation. approach is the

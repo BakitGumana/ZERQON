@@ -28,7 +28,6 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/sandbox"
-	"github.com/IloveSinigang666/zerqon/internal/scraper"
 	"github.com/IloveSinigang666/zerqon/internal/skills"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/tools"
@@ -83,12 +82,6 @@ type RuntimeConfig struct {
 	// = unlimited). An unreachable goal must end the campaign, not ride it
 	// to the token floor.
 	GoalAttempts int
-	// ReconBaseline (AI-planned recon, optional): run the deterministic v1
-	// ladder ONCE for the campaign's first recon intent - insurance against
-	// a model that cannot plan discovery. Default off: recon is AI-planned
-	// end to end, with the ladder's heavy modules still reachable as tools
-	// inside every pass (run_module).
-	ReconBaseline bool
 
 	// Governance (gap-closure A1). Rules come from the console's
 	// interception store when Intercept is wired; Approvals overrides the
@@ -207,7 +200,6 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	if abs, aerr := filepath.Abs(taskDir); aerr == nil {
 		taskDir = filepath.ToSlash(abs)
 	}
-	var moduleBrowser scraper.BrowserFetcher
 	env := &tools.Env{
 		TaskID: taskID, TaskDir: taskDir, Traffic: trafficStore,
 		Session:       rc.Session,
@@ -464,54 +456,20 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// mapping passes (the model decides the discovery steps); exploit/audit
 	// intents delegate to the exploiter pass. The engine round-robins
 	// workers WITHIN one intent, so a single dispatch worker is the honest
-	// selection point.
-	moduleWorker := &ModuleWorker{Store: rc.Store, Session: rc.Session, Scrape: scraper.RunOnce, Findings: rc.Findings, Graph: campaignGraph}
-	// The browser fallback is best-effort: no installed Chrome/Edge means
-	// the campaign still runs HTTP-only and reports the wall honestly.
-	if bf, berr := browserfetch.New(); berr == nil {
-		moduleWorker.Browser = bf
-		// The module trigger shares the ladder's browser handle.
-		moduleBrowser = bf
-	}
-	// run_module: the exploiter's bridge to the deterministic v1 modules.
-	// The tool is already registered (unwired) in the offensive set; the
-	// campaign's runner is assigned here, where the mode ceiling, the
-	// per-campaign cap and the finding sinks live.
-	moduleTrigger := &campaignModuleRunner{
-		store:   rc.Store,
-		taskID:  taskID,
-		target:  rc.Target,
-		mode:    rc.Mode,
-		session: rc.Session,
-		browser: moduleBrowser,
-	}
-	if entry, ok := reg.Get("run_module"); ok {
-		if t, tok := entry.Tool.(*tools.RunModuleTool); tok {
-			t.Runner = moduleTrigger
-		}
-	}
-	// AI-planned recon: the recon worker delegates to agentic mapping
-	// passes. With ReconBaseline the FIRST recon intent runs the
-	// deterministic ladder once - the operator's insurance against a model
-	// that cannot plan discovery. The ladder's heavy modules stay reachable
-	// either way, as TOOLS inside every pass (run_module).
+	// selection point. There is NO deterministic worker in v2: the campaign
+	// is the AI's brain with code skeleton - every dispatch is a model pass.
 	reconWorker := NewReconWorker(exploitWorker)
 	reconWorker.Knowledge = knowledgeSvc
-	if rc.ReconBaseline {
-		reconWorker.Ladder = moduleWorker
-	}
 	worker := &dispatchWorker{byKind: map[string]Worker{
 		IntentKindRecon:   reconWorker,
 		IntentKindExploit: exploitWorker,
 		IntentKindAudit:   exploitWorker,
 	}, fallback: exploitWorker}
-	// Async enrichment (roadmap v2): every host the recon layer discovers -
-	// agentic pass or baseline ladder - gets a DNS + light-HTTP fact
-	// harvest off the critical path. The campaign context ends the drain -
-	// nothing writes after teardown.
+	// Async enrichment (roadmap v2): every host the recon passes discover
+	// gets a DNS + light-HTTP fact harvest off the critical path. The
+	// campaign context ends the drain - nothing writes after teardown.
 	enricher := enrich.New(campaignGraph, taskID)
 	go enricher.Run(ctx)
-	moduleWorker.Enrich = enricher
 	reconWorker.Enrich = enricher
 
 	eng, err := NewWithDeps(cfg, Deps{
