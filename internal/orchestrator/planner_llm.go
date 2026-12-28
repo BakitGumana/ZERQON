@@ -165,6 +165,11 @@ Rules:
   priority (0-10, optional) orders the queue: higher runs first - use it
   when one step clearly matters more. Intents whose goal's dependencies are
   unfinished wait in the queue; that is correct, queue the chain.
+  RECON IS TARGET-WIDE: every recon intent runs the SAME deterministic
+  ladder + reconn chain over the whole target (it ignores the objective text),
+  so a second recon intent repeats the identical scrape and finds nothing
+  new. Queue ONE recon intent per campaign phase; after it finishes read its
+  summary/findings and plan exploit or audit intents from what it found.
 - Mutation safety: set "mutation": true for any intent whose worker may
   CHANGE target state (state-changing requests - POST/PUT/PATCH/DELETE -
   password/account changes, uploads, file patches, and state-changing

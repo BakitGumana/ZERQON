@@ -24,6 +24,35 @@ const (
 	fixationShallowObjs = 4  // one-shot objectives before the warning
 )
 
+// renderRefutedBrief renders the REFUTED claims for a worker pass brief:
+// what earlier passes falsified and the evidence that settled it, so a
+// pass does not waste its turns re-testing a dead claim the same way.
+func renderRefutedBrief(hs []core.Hypothesis) string {
+	var refuted []core.Hypothesis
+	for _, h := range hs {
+		if h.Status == core.HypothesisRefuted {
+			refuted = append(refuted, h)
+		}
+	}
+	if len(refuted) == 0 {
+		return ""
+	}
+	const briefLimit = 8
+	var b strings.Builder
+	b.WriteString("REFUTED CLAIMS (already falsified by earlier passes - do not re-test the same way; if you must revisit, use a NEW approach):\n")
+	written := 0
+	for i := len(refuted) - 1; i >= 0 && written < briefLimit; i-- {
+		h := refuted[i]
+		line := "  - " + truncateStr(h.Statement, 140)
+		if h.Evidence != "" {
+			line += " | evidence: " + truncateStr(h.Evidence, 140)
+		}
+		b.WriteString(line + "\n")
+		written++
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
 // renderHypotheses renders the ledger for the case file: OPEN claims (the
 // live search space), then REFUTED ones (with their falsification
 // evidence - never re-test the same way), then supported.

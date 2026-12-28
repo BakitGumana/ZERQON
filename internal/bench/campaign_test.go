@@ -68,6 +68,9 @@ func TestRunCampaignCaseScoresTheCampaign(t *testing.T) {
 	model := &campaignFakeModel{
 		planner: []string{
 			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"probe the fixture and report"}],"reason":"start"}`,
+			// The campaign ends the way the AI planner is instructed to:
+			// once the pass reported its finding, finish the task.
+			`{"action":"finish","reason":"goal proved"}`,
 		},
 		chat: []llm.ChatReply{
 			{ToolCalls: []llm.ToolCall{{ID: "e1", Name: "report_finding",

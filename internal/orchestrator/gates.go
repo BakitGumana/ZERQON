@@ -154,6 +154,23 @@ func targetHostOf(view *PlanView) string {
 	return normalizeHost(view.Overview.Task.Target)
 }
 
+// renderGatesBrief renders the gate constants for a worker pass brief: the
+// routes an earlier pass hit a gate on, so this pass does not waste steps
+// re-probing them without a concrete plan around the gate.
+func renderGatesBrief(nodes []core.ExplorationNode) string {
+	gates := gatesOf(nodes, 8)
+	if len(gates) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("GATED ROUTES (immutable route facts recorded by earlier passes - do not waste steps re-probing these unless you have a concrete plan around the gate):\n")
+	for _, cg := range gates {
+		fmt.Fprintf(&b, "  - %s%s | %s\n",
+			orDash(cg.Gate.Host), cg.Gate.Path, truncateStr(cg.Gate.Reason, 120))
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
 // renderGates renders the gate constants for the case file: the routes a
 // planner intent cannot target without citing the gate's fact id.
 func renderGates(nodes []core.ExplorationNode) string {

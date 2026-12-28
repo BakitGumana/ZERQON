@@ -446,6 +446,7 @@ func (r *Run) raiseExposureFindings() {
 			Confidence:  0.9,
 			Asset:       truncate(endpoint, 200),
 			Module:      "scraper_exposure",
+			Fingerprint: core.FindingFingerprint("scraper_exposure", truncate(endpoint, 200), truncate(title, 160)),
 			Description: fmt.Sprintf("The endpoint %s served %d %s records to an anonymous client (no session). Exposed fields include: %s. The login wall is UI-only for this API surface.", path, int64(rows), entity, strings.Join(fields, ", ")),
 			Tags:        []string{"scraper", "exposure", "anon-access"},
 			Evidence: []core.Evidence{
@@ -488,15 +489,19 @@ func (r *Run) raiseSecretFindings() {
 		// the provenance window can contain the raw value: scrub it before
 		// it becomes evidence.
 		safeCtx := truncate(strings.ReplaceAll(context, value, masked), 300)
+		title := truncate(fmt.Sprintf("%s exposed in client asset - %s", note, truncate(source, 90)), 160)
 		f := &core.Finding{
 			ID:         uuid.NewString(),
 			ScanID:     r.findingScanID,
-			Title:      truncate(fmt.Sprintf("%s exposed in client asset - %s", note, truncate(source, 90)), 160),
+			Title:      title,
 			Severity:   sev,
 			Verdict:    core.VerdictVulnerable,
 			Confidence: 0.95,
 			Asset:      truncate(source, 200),
 			Module:     "scraper_secret",
+			// Identity includes the masked value so distinct secrets on one
+			// asset stay distinct while re-scrapes merge into the same row.
+			Fingerprint: core.FindingFingerprint("scraper_secret", truncate(source, 200), title+"|"+masked),
 			Description: fmt.Sprintf("The client-side asset %s embeds what matches a %s (%s). Anyone who can load the page can read it. The value is masked in findings; the console-only scrape record keeps the full context.",
 				truncate(source, 120), note, masked),
 			Tags: []string{"scraper", "secret", "client-side"},

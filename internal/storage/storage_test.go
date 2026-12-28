@@ -77,6 +77,82 @@ func TestScanRoundtrip(t *testing.T) {
 	}
 }
 
+// TestAddFindingDedupsByScanFingerprint pins the v1 table dedup: a second
+// report with the same (scan, fingerprint) merges its evidence into the
+// existing row instead of piling up duplicates; distinct fingerprints and
+// fingerprint-less rows still insert separately.
+func TestAddFindingDedupsByScanFingerprint(t *testing.T) {
+	s := openTest(t)
+	const scan = "scan-v1-dedup"
+	if err := s.CreateScan(&core.ScanResult{ID: scan, Target: "https://t.example", Mode: "v2", Status: "running", StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	fp := core.FindingFingerprint("scraper_secret", "https://t.example/app.js", "jwt token|secret-1")
+	first := &core.Finding{
+		ID: "f-first", ScanID: scan, Title: "jwt token exposed - /app.js",
+		Severity: core.SevMedium, Verdict: core.VerdictSuspected, Confidence: 0.5,
+		Asset: "https://t.example/app.js", Module: "scraper_secret",
+		Fingerprint: fp,
+		Evidence:    []core.Evidence{{Kind: "note", Content: "pass 1"}},
+	}
+	if err := s.AddFinding(first); err != nil {
+		t.Fatal(err)
+	}
+	second := &core.Finding{
+		ID: "f-second", ScanID: scan, Title: "jwt token exposed - /app.js",
+		Severity: core.SevMedium, Verdict: core.VerdictVulnerable, Confidence: 0.95,
+		Asset: "https://t.example/app.js", Module: "scraper_secret",
+		Fingerprint: fp,
+		Evidence:    []core.Evidence{{Kind: "note", Content: "pass 2"}},
+	}
+	if err := s.AddFinding(second); err != nil {
+		t.Fatal(err)
+	}
+	if second.ID != first.ID {
+		t.Fatalf("merged finding id = %q, want existing %q", second.ID, first.ID)
+	}
+	// A distinct fingerprint on the same asset stays its own row.
+	other := &core.Finding{
+		ID: "f-other", ScanID: scan, Title: "api key exposed - /app.js",
+		Severity: core.SevHigh, Verdict: core.VerdictVulnerable, Confidence: 0.95,
+		Asset: "https://t.example/app.js", Module: "scraper_secret",
+		Fingerprint: core.FindingFingerprint("scraper_secret", "https://t.example/app.js", "api key|secret-2"),
+	}
+	if err := s.AddFinding(other); err != nil {
+		t.Fatal(err)
+	}
+	// Fingerprint-less rows keep the legacy insert path (two rows).
+	for _, id := range []string{"f-nofp-1", "f-nofp-2"} {
+		if err := s.AddFinding(&core.Finding{ID: id, ScanID: scan, Title: "legacy " + id,
+			Severity: core.SevInfo, Module: "legacy"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	findings, err := s.ListFindings(scan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 4 {
+		t.Fatalf("findings = %d, want 4 (2 deduped + 1 distinct + 2 fingerprint-less)", len(findings))
+	}
+	var merged *Finding
+	for i := range findings {
+		if findings[i].ID == "f-first" {
+			merged = &findings[i]
+		}
+	}
+	if merged == nil {
+		t.Fatal("merged finding missing")
+	}
+	if merged.Verdict != core.VerdictVulnerable || merged.Confidence != 0.95 {
+		t.Fatalf("merged row not upgraded: verdict=%s conf=%v", merged.Verdict, merged.Confidence)
+	}
+	if len(merged.EvidenceRows) != 2 {
+		t.Fatalf("merged row evidence rows = %d, want 2", len(merged.EvidenceRows))
+	}
+}
+
 func TestTriageMemory(t *testing.T) {
 	s := openTest(t)
 	fp := "module|asset|kind"

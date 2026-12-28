@@ -108,6 +108,17 @@ func Family(module string) string {
 	return module
 }
 
+// FindingFingerprint is the stable v1 finding identity for paths outside
+// the detection pipeline (reconn exposures/secrets, exploiter reports):
+// module + asset + a caller-supplied identity (usually the title). The
+// storage layer dedups by (scan_id, fingerprint), so re-runs and repeated
+// passes merge instead of piling up duplicate rows.
+func FindingFingerprint(module, asset, identity string) string {
+	h := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(module)) + "|" +
+		strings.TrimSpace(asset) + "|" + strings.ToLower(strings.TrimSpace(identity))))
+	return hex.EncodeToString(h[:])[:24]
+}
+
 // DedupeKey is the cross-module identity: family|asset|kind. Two modules in
 // one family reporting the same class on the same asset collide here and
 // merge into one finding with two evidence sources.

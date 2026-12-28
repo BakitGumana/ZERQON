@@ -187,8 +187,26 @@ func (s *Store) GetFinding(findingID string) (*Finding, error) {
 	return &f, evRows.Err()
 }
 
-// AddFinding inserts a finding plus its evidence rows.
+// AddFinding inserts a finding plus its evidence rows. Findings that carry
+// a fingerprint dedupe by (scan_id, fingerprint): a re-report (a second
+// recon pass re-running the same ladder modules, a repeated exploiter
+// claim) merges its evidence into the existing row and upgrades the
+// observation when it is stronger, instead of piling up duplicate v1 rows.
+// Fingerprint-less rows insert as before.
 func (s *Store) AddFinding(f *core.Finding) error {
+	if f.Fingerprint != "" {
+		var existingID string
+		err := s.db.QueryRow(
+			`SELECT id FROM findings WHERE scan_id = ? AND fingerprint = ? LIMIT 1`,
+			f.ScanID, f.Fingerprint,
+		).Scan(&existingID)
+		switch {
+		case err == nil:
+			return s.mergeIntoExisting(f, existingID)
+		case err != sql.ErrNoRows:
+			return fmt.Errorf("storage: finding dedup: %w", err)
+		}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -335,32 +353,46 @@ func (s *Store) CountFindings(scanID string) (map[string]int, error) {
 // finding's fingerprint (the row to merge into).
 func (s *Store) MergeFinding(f *core.Finding, target string) (merged bool, err error) {
 	var existingID string
-	var existingConf float64
-	var existingVerdict string
 	err = s.db.QueryRow(
-		`SELECT id, confidence, verdict FROM findings WHERE scan_id = ? AND fingerprint = ? LIMIT 1`,
+		`SELECT id FROM findings WHERE scan_id = ? AND fingerprint = ? LIMIT 1`,
 		f.ScanID, target,
-	).Scan(&existingID, &existingConf, &existingVerdict)
+	).Scan(&existingID)
 	if err == sql.ErrNoRows {
 		return false, s.AddFinding(f)
 	}
 	if err != nil {
 		return false, err
 	}
+	if err := s.mergeIntoExisting(f, existingID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
+// mergeIntoExisting appends f's evidence to existingID and upgrades the
+// row when the new observation is stronger; f.ID becomes existingID so
+// callers reference the surviving row.
+func (s *Store) mergeIntoExisting(f *core.Finding, existingID string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // read-only after commit
 
+	var existingConf float64
+	var existingVerdict string
+	if err := tx.QueryRow(
+		`SELECT confidence, verdict FROM findings WHERE id = ?`, existingID,
+	).Scan(&existingConf, &existingVerdict); err != nil {
+		return err
+	}
 	for _, ev := range f.Evidence {
 		meta, _ := json.Marshal(ev.Metadata)
 		if _, err := tx.Exec(
 			`INSERT INTO evidence (finding_id, kind, content, metadata) VALUES (?, ?, ?, ?)`,
 			existingID, ev.Kind, ev.Content, string(meta),
 		); err != nil {
-			return false, fmt.Errorf("storage: merge evidence: %w", err)
+			return fmt.Errorf("storage: merge evidence: %w", err)
 		}
 	}
 	// stronger observation wins: higher confidence, or a vulnerable over a
@@ -372,11 +404,11 @@ func (s *Store) MergeFinding(f *core.Finding, target string) (merged bool, err e
 			`UPDATE findings SET confidence = ?, verdict = ?, title = ? WHERE id = ?`,
 			f.Confidence, string(f.Verdict), f.Title, existingID,
 		); err != nil {
-			return false, fmt.Errorf("storage: merge update: %w", err)
+			return fmt.Errorf("storage: merge update: %w", err)
 		}
 	}
 	f.ID = existingID // the merged-into row's id, so callers reference it
-	return true, tx.Commit()
+	return tx.Commit()
 }
 
 // Triage records a human decision on a finding fingerprint (triage memory).
