@@ -422,12 +422,14 @@ type CanvasProps = {
   palette: Palette;
 };
 
-// SurfaceCanvas owns the React Flow node/edge state. Positions are preserved
-// across graph polls (a live campaign adding intents never makes the canvas
-// jump); new nodes land at their computed layout position.
+// SurfaceCanvas owns the React Flow node/edge state. Only positions the
+// operator actually dragged are preserved across polls; every other node
+// snaps to the current layout - a sticky old position would collide with
+// fresh ones as columns shift while the campaign grows (overlapping cards).
 function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, palette }: CanvasProps) {
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<SurfaceRFNode>([]);
   const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState<RFEdge>([]);
+  const draggedIds = useRef(new Set<string>());
 
   const layout = useMemo(() => computeLayout(nodes, edges), [nodes, edges]);
 
@@ -436,7 +438,9 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
       const prevPos = new Map(prev.map((p) => [p.id, p.position]));
       return nodes.map((n) => {
         const slot = layout.get(n.id);
-        const position = prevPos.get(n.id) ?? { x: slot?.x ?? 0, y: slot?.y ?? 0 };
+        const position = draggedIds.current.has(n.id)
+          ? (prevPos.get(n.id) ?? { x: slot?.x ?? 0, y: slot?.y ?? 0 })
+          : { x: slot?.x ?? 0, y: slot?.y ?? 0 };
         return {
           id: n.id,
           type: "surface" as const,
@@ -510,6 +514,7 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onNodeClick={(_, node) => onSelect(node.id)}
+      onNodeDragStop={(_, node) => draggedIds.current.add(node.id)}
       onPaneClick={() => onSelect("")}
       nodesConnectable={false}
       deleteKeyCode={null}
