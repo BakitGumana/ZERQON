@@ -142,7 +142,6 @@ const COL_W = 300; // fixed column advance (depth-driven x: never shifts other c
 const ROW_H = 122; // vertical slot: compact card + air
 const CARD_H = 96; // compact card: head + title + 2-line body
 const PAD_Y = 16;
-const MAX_PER_COL = 4; // wave cap: a column holds at most this many cards - overflow wraps RIGHT
 // The readable-zoom floor for the initial view: a big campaign cannot fit a
 // screen at readable zoom, so the first view frames the ACTIVE wave (the
 // right-most columns) instead of zooming out to a cramped overview.
