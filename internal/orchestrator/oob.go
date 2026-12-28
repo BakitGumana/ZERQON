@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 )
 
 // oobFactTitle is the title the poller stamps on every OOB fact. It is the
@@ -131,6 +132,24 @@ func (e *Engine) recordOOBHit(ctx context.Context, taskID, intentID, canary stri
 	}
 	if _, err := e.deps.Graph.RecordFact(ctx, taskID, intentID, oobFactTitle, body, "engine"); err != nil {
 		log.Printf("orchestrator: record oob hit task=%s canary=%s: %v", taskID, canary, err)
+	}
+	// The canonical graph records the callback as immutable sensor evidence.
+	// This is an observation only: the planner reads it on its next turn; the
+	// sensor never schedules or interrupts an attempt.
+	if ks := e.deps.Knowledge; ks != nil {
+		e.mu.Lock()
+		attemptID := e.attemptByIntent[intentID]
+		e.mu.Unlock()
+		if attemptID != "" {
+			if _, _, kerr := ks.RecordEvidence(ctx, taskID, knowledge.EvidenceInput{
+				Kind: knowledge.EvidenceOOBCallback, Source: "sensor:oob", Summary: body,
+				AttemptID: attemptID, Correlation: canary, Polarity: "supports",
+				ObservedAt: h.At,
+				Attributes: map[string]any{"canary": canary, "source": h.Source, "detail": h.Detail},
+			}); kerr != nil {
+				log.Printf("orchestrator: record oob knowledge evidence task=%s canary=%s: %v", taskID, canary, kerr)
+			}
+		}
 	}
 	// Console visibility: the fact feeds the planner; the trace feeds the
 	// traces panel. AddTrace deliberately does not re-wake the planner.

@@ -56,6 +56,14 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	// recorded as running. Its outcome is unknown; mark it interrupted and
 	// let the planner decide what to do next. Never auto-retry it.
 	e.recoverRunningAttempt(ctx, ks, task.ID)
+	// Queue recovery: close any intents left active by a dead controller so
+	// the new planner starts from a clean slate and nothing runs behind its
+	// back. The planner sees these refused attempts in the journal.
+	if rq, ok := e.deps.Queue.(ReconcileQueue); ok {
+		if _, rerr := rq.ReconcileTask(ctx, task.ID, "controller restarted before the attempt was committed; outcome unknown"); rerr != nil {
+			log.Printf("orchestrator: strict reconcile queue: %v", rerr)
+		}
+	}
 	targetAsset, err := ks.AddEntity(ctx, task.ID, knowledge.EntityInput{
 		Kind: knowledge.EntityAsset, Key: task.Target, Name: task.Target, Producer: "engine",
 	})
@@ -134,6 +142,12 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				e.finish(core.ReasonError, core.TaskFailed)
 				return
 			}
+			if _, kerr := ks.AddGoal(ctx, task.ID, knowledge.GoalInput{
+				ID: decision.Goal.ID, Title: decision.Goal.Title, Body: decision.Goal.Body,
+				DependsOn: decision.Goal.DependsOn,
+			}); kerr != nil {
+				log.Printf("orchestrator: strict knowledge add goal: %v", kerr)
+			}
 			correction, rejects = "", 0
 			e.tracePlanningStep(ctx, ks, task, "add_goal", decision.Goal.Title)
 
@@ -142,9 +156,30 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				reject("prove_goal referenced an unknown goal")
 				break
 			}
+			// Evidence gate: a goal is never proved by model prose. The
+			// canonical graph must hold at least one valid observation; the
+			// proof links those evidence ids to the goal.
+			snap, serr := ks.Snapshot(ctx, task.ID)
+			if serr != nil {
+				reject("knowledge graph unavailable; cannot prove the goal without evidence")
+				break
+			}
+			evidenceIDs := make([]string, 0, len(snap.Evidence))
+			for _, ev := range snap.Evidence {
+				if ev.Trust == "tool" || ev.Trust == "sensor" || ev.Trust == "imported" || ev.Trust == "observation" {
+					evidenceIDs = append(evidenceIDs, ev.ID)
+				}
+			}
+			if len(evidenceIDs) == 0 {
+				reject("prove_goal refused: no valid evidence has been recorded yet. Run a test that produces tool or sensor evidence first; model assertions cannot prove a goal")
+				break
+			}
 			if err := e.deps.Graph.ProveGoal(ctx, task.ID, decision.GoalID); err != nil {
 				e.finish(core.ReasonError, core.TaskFailed)
 				return
+			}
+			if _, kerr := ks.SetGoalStatus(ctx, task.ID, decision.GoalID, "proved", evidenceIDs); kerr != nil {
+				log.Printf("orchestrator: strict knowledge prove goal: %v", kerr)
 			}
 			e.signalQueue()
 			correction, rejects = "", 0
@@ -164,12 +199,13 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				reject("intent has no objective")
 				break
 			}
+			normalizeAttemptFields(cand, task)
 			if bad := badGoalRef(view.Goals, cand.GoalID, cand.Requires); bad != "" {
 				reject("intent references unknown goal " + shortID(bad))
 				break
 			}
-			if !e.gate.allow(task.ID, cand.Objective, cand.Approach) {
-				reject("that objective+approach already exists; choose new work or a genuinely different approach")
+			if why := e.allowStrictAttempt(ctx, ks, task.ID, cand, view); why != "" {
+				reject(why)
 				break
 			}
 			if !e.claimGate(ctx, task.ID, cand) {
@@ -191,6 +227,10 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				e.finish(core.ReasonError, core.TaskFailed)
 				return
 			}
+			if in == nil {
+				reject("the added intent could not be claimed (nothing claimable in the queue); check goal dependencies or choose ready work")
+				break
+			}
 			beforeFindings := 0
 			if e.deps.FindingsForPlanner != nil {
 				beforeFindings = len(e.deps.FindingsForPlanner(ctx, task.ID))
@@ -204,6 +244,12 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				e.finish(core.ReasonError, core.TaskFailed)
 				return
 			}
+			e.mu.Lock()
+			if e.attemptByIntent == nil {
+				e.attemptByIntent = map[string]string{}
+			}
+			e.attemptByIntent[in.ID] = katt.ID
+			e.mu.Unlock()
 			state, summary := e.runIntent(ctx, owner, in)
 			if ctx.Err() != nil {
 				// Shutdown mid-attempt: leave an explicit interrupted record,
@@ -331,6 +377,70 @@ func (e *Engine) recoverRunningAttempt(ctx context.Context, ks *knowledge.Servic
 	}
 }
 
+// normalizeAttemptFields fills the structured signature dimensions from the
+// campaign target, objective and approach when the planner omitted them. The
+// signature stays deterministic: structured fields never stay empty because
+// the planner gave prose instead.
+func normalizeAttemptFields(in *core.Intent, task *core.Task) {
+	if in == nil {
+		return
+	}
+	trim := func(s string) string { return strings.TrimSpace(s) }
+	if trim(in.Question) == "" {
+		in.Question = trim(in.Objective)
+	}
+	if trim(in.Technique) == "" {
+		in.Technique = trim(in.Approach)
+	}
+	if trim(in.Surface) == "" {
+		if trim(in.Host) != "" {
+			in.Surface = trim(in.Host)
+		} else if task != nil {
+			in.Surface = trim(task.Target)
+		}
+	}
+	if trim(in.AuthContext) == "" {
+		in.AuthContext = "default"
+	}
+}
+
+// allowStrictAttempt enforces the approach-signature rule. The same
+// structured approach in the same campaign is a repeat unless the planner
+// names a changed premise; the changed premise must be new to the campaign
+// (repeating a previous justification is not a change). Returns "" when the
+// attempt may run, otherwise the refusal text for the model.
+func (e *Engine) allowStrictAttempt(ctx context.Context, ks *knowledge.Service, campaignID string,
+	cand *core.Intent, view *PlanView) string {
+	sig := knowledge.SignatureOf(cand.Surface, cand.Question, cand.Technique, cand.PayloadFamily, cand.AuthContext)
+	prior, err := ks.AttemptsBySignature(ctx, campaignID, sig)
+	if err != nil {
+		return "knowledge graph unavailable; cannot verify the approach is new"
+	}
+	if len(prior) == 0 {
+		// Also refuse duplicating an intent that was queued but never began
+		// (e.g. the previous turn was interrupted between add and claim).
+		for _, in := range view.Intents {
+			if in.State == core.IntentPending || in.State == core.IntentClaimed {
+				candSig := knowledge.SignatureOf(in.Surface, in.Question, in.Technique, in.PayloadFamily, in.AuthContext)
+				if candSig == sig {
+					return "that structured approach is already in flight; wait for it or choose a genuinely different approach"
+				}
+			}
+		}
+		return ""
+	}
+	premise := strings.TrimSpace(cand.ChangedBecause)
+	if premise == "" {
+		return "this structured approach signature was already tried in this campaign; repeating it requires \"changed_because\" naming what changed since the last attempt (new evidence, new capability, fixed environment...)"
+	}
+	for _, p := range prior {
+		if strings.EqualFold(strings.TrimSpace(p.ChangedBecause), premise) {
+			return "changed_because repeats the premise of an earlier attempt (" + truncateStr(premise, 60) + "); name what is NEW since the last attempt"
+		}
+	}
+	return ""
+}
+
 func (e *Engine) beginKnowledgeAttempt(ctx context.Context, ks *knowledge.Service, task *core.Task,
 	targetAssetID string, in *core.Intent) (knowledge.Attempt, error) {
 	hypID := ""
@@ -352,14 +462,13 @@ func (e *Engine) beginKnowledgeAttempt(ctx context.Context, ks *knowledge.Servic
 		}
 		hypID = h.ID
 	}
-	surface := task.Target
-	if strings.TrimSpace(in.Host) != "" {
-		surface = in.Host
-	}
 	return ks.BeginAttempt(ctx, task.ID, knowledge.BeginAttemptInput{
 		GoalID: in.GoalID, Objective: in.Objective, Approach: in.Approach,
-		Surface: surface, Question: in.Objective, Technique: in.Approach,
-		TargetIDs: []string{targetAssetID}, HypothesisID: hypID,
+		Surface: in.Surface, Question: in.Question, Technique: in.Technique,
+		PayloadFamily: in.PayloadFamily, AuthContext: in.AuthContext,
+		TargetIDs: []string{targetAssetID}, Technologies: nil,
+		Expected: in.Expected, StopCondition: in.StopCondition,
+		ChangedBecause: in.ChangedBecause, HypothesisID: hypID,
 		Mutation: in.Mutation, Host: in.Host,
 	})
 }
@@ -380,8 +489,10 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 			if tr.IntentID != in.ID {
 				continue
 			}
-			switch tr.Kind {
-			case "tool", "write", "error", "tool_denied", "loop_pause", "kill_work":
+			// Only actual tool executions that returned a result are
+			// observations. Errors, denials, loop pauses and worker prose
+			// are failure information, never target evidence.
+			if tr.Kind == "tool" {
 				matched = append(matched, tr)
 			}
 			if len(matched) >= 12 {
@@ -412,10 +523,16 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 	switch state {
 	case core.IntentDone:
 		// A budget/turn-truncated pass did not complete a valid test.
-		if strings.Contains(strings.ToLower(summary), "max turns reached") ||
-			strings.Contains(strings.ToLower(summary), "intent budget exhausted") {
+		lower := strings.ToLower(summary)
+		switch {
+		case strings.Contains(lower, "max turns reached") || strings.Contains(lower, "intent budget exhausted"):
 			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledge.FailureUnknown
-		} else {
+		case class != "":
+			// The worker reported an error as an honest summary ("exploiter
+			// error: ...") although the intent technically completed. That
+			// is not a negative security result.
+			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledgeFailure(class)
+		default:
 			input.Result, input.Valid = knowledge.ResultNoSignal, true
 			if afterFindings > beforeFindings {
 				input.Result = knowledge.ResultSignal

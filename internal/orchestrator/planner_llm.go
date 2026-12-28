@@ -87,6 +87,17 @@ type plannerIntent struct {
 	Host     string     `json:"host"`
 	Goal     flexString `json:"goal"`     // goal index or title; empty = unassigned
 	Priority int        `json:"priority"` // 0-10, higher runs first; 0 = planner default
+	// Structured attempt signature (strict chassis): the chassis keys repeats
+	// on these dimensions, not on prose. Empty fields fall back to the
+	// campaign target, objective and approach.
+	Surface        string `json:"surface,omitempty"`
+	Question       string `json:"question,omitempty"`
+	Technique      string `json:"technique,omitempty"`
+	PayloadFamily  string `json:"payload_family,omitempty"`
+	AuthContext    string `json:"auth_context,omitempty"`
+	Expected       string `json:"expected,omitempty"`
+	StopCondition  string `json:"stop_condition,omitempty"`
+	ChangedBecause string `json:"changed_because,omitempty"`
 }
 
 type plannerGoal struct {
@@ -302,7 +313,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			return Decision{}, fmt.Errorf("planner model unavailable after %d attempts: %s",
 				p.failStreak, snippetOf(rawErr))
 		}
-		return Decision{Kind: DecisionNoop, Hint: "model call failed (retrying): " + snippetOf(rawErr), Retry: true}, nil
+		return Decision{Kind: DecisionNoop, Hint: "model call failed (retrying next wake): " + snippetOf(rawErr), Retry: true}, nil
 	}
 	p.failStreak = 0
 
@@ -476,16 +487,24 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			}
 			seen[key] = true
 			batch = append(batch, &core.Intent{
-				Objective:     IntentObjective(kind, objective),
-				Approach:      approach,
-				Mutation:      pi.Mutation,
-				Host:          normalizeHost(pi.Host),
-				GoalID:        goalID,
-				MaxTurns:      1,
-				Priority:      clampPriority(pi.Priority),
-				Hypothesis:    strings.TrimSpace(pi.Hypothesis),
-				HypothesisRef: strings.TrimSpace(pi.HypothesisRef),
-				GateRef:       strings.TrimSpace(pi.GateRef),
+				Objective:      IntentObjective(kind, objective),
+				Approach:       approach,
+				Mutation:       pi.Mutation,
+				Host:           normalizeHost(pi.Host),
+				GoalID:         goalID,
+				MaxTurns:       1,
+				Priority:       clampPriority(pi.Priority),
+				Hypothesis:     strings.TrimSpace(pi.Hypothesis),
+				HypothesisRef:  strings.TrimSpace(pi.HypothesisRef),
+				GateRef:        strings.TrimSpace(pi.GateRef),
+				Surface:        strings.TrimSpace(pi.Surface),
+				Question:       strings.TrimSpace(pi.Question),
+				Technique:      strings.TrimSpace(pi.Technique),
+				PayloadFamily:  strings.TrimSpace(pi.PayloadFamily),
+				AuthContext:    strings.TrimSpace(pi.AuthContext),
+				Expected:       strings.TrimSpace(pi.Expected),
+				StopCondition:  strings.TrimSpace(pi.StopCondition),
+				ChangedBecause: strings.TrimSpace(pi.ChangedBecause),
 			})
 		}
 		if len(batch) == 0 {
@@ -1066,6 +1085,7 @@ func plannerCaseFile(view *PlanView) string {
 			b.WriteString(renderColdDigest(d) + "\n")
 		}
 	}
+	renderKnowledgeCaseFile(&b, view)
 	b.WriteString("\nReply with exactly one JSON object: " +
 		`{"action":"add_goals|prove_goal|add_intents|finish|noop|kill_work|drop_intent",` +
 		`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
@@ -1073,6 +1093,133 @@ func plannerCaseFile(view *PlanView) string {
 		`"intent_id":"...","accept":false,` +
 		`"reason":"..."}`)
 	return b.String()
+}
+
+// renderKnowledgeCaseFile renders the canonical assessment graph sections of
+// the case file: the chassis-recorded attempts, tool/sensor evidence, derived
+// coverage, hypotheses, findings, open gaps and company-scoped history. The
+// sections are bounded so each planner turn stays small even on long campaigns.
+func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
+	if view.InspectResult != "" {
+		b.WriteString("INSPECT RESULT (answer to your previous inspect request):\n" + view.InspectResult + "\n")
+	}
+	if view.Knowledge != nil {
+		snap := view.Knowledge
+		fmt.Fprintf(b, "ASSESSMENT GRAPH (canonical chassis record, seq=%d): entities=%d relations=%d attempts=%d evidence=%d findings=%d coverage=%d\n",
+			snap.Seq, len(snap.Entities), len(snap.Relations), len(snap.Attempts), len(snap.Evidence),
+			len(snap.Findings), len(snap.Coverage))
+		if len(snap.Attempts) > 0 {
+			b.WriteString("APPROACH LEDGER (every attempt is a structured signature - repeating one needs changed_because):\n")
+			attempts := snap.Attempts
+			if len(attempts) > 12 {
+				attempts = attempts[len(attempts)-12:]
+			}
+			for _, a := range attempts {
+				line := fmt.Sprintf("  - [%s] %s | result=%s valid=%t", a.State, truncateStr(a.Objective, 80), orDash(string(a.Result)), a.Valid)
+				if a.Failure != "" {
+					line += " failure=" + string(a.Failure)
+				}
+				if a.ChangedBecause != "" {
+					line += " changed_because=" + truncateStr(a.ChangedBecause, 60)
+				}
+				line += "\n      signature: " + truncateStr(a.Signature(), 160)
+				b.WriteString(line + "\n")
+			}
+		}
+		if len(snap.Findings) > 0 {
+			b.WriteString("GRAPH FINDINGS (derived from evidence policy - proposed findings are NOT confirmed):\n")
+			for _, f := range snap.Findings {
+				line := fmt.Sprintf("  - [%s/%s] %s", f.Status, orFindingSev(f.Severity), truncateStr(f.Title, 90))
+				if len(f.RequiredEvidenceKinds) > 0 {
+					line += " | requires:"
+					for _, k := range f.RequiredEvidenceKinds {
+						line += " " + string(k)
+					}
+				}
+				if len(f.EvidenceIDs) > 0 {
+					line += " | evidence=" + strings.Join(shortIDs(f.EvidenceIDs), ",")
+				}
+				b.WriteString(line + "\n")
+			}
+		}
+		if len(snap.Hypotheses) > 0 {
+			b.WriteString("GRAPH HYPOTHESES (derived status; invalid tests never refute):\n")
+			for _, h := range snap.Hypotheses {
+				line := fmt.Sprintf("  - [%s] %s", h.Status, truncateStr(h.Statement, 120))
+				if len(h.Supporting) > 0 {
+					line += " | support=" + strings.Join(shortIDs(h.Supporting), ",")
+				}
+				if len(h.Contradicting) > 0 {
+					line += " | against=" + strings.Join(shortIDs(h.Contradicting), ",")
+				}
+				b.WriteString(line + "\n")
+			}
+		}
+		if len(snap.Coverage) > 0 {
+			b.WriteString("GRAPH COVERAGE (derived from valid attempts; method- and auth-specific):\n")
+			cells := snap.Coverage
+			if len(cells) > 16 {
+				cells = cells[:16]
+			}
+			for _, c := range cells {
+				line := fmt.Sprintf("  - [%s] %s | method=%s auth=%s valid=%d/%d",
+					c.State, truncateStr(c.Question, 80), orDash(c.Method), orDash(c.AuthContext),
+					c.ValidAttempts, c.TotalAttempts)
+				if c.LastReason != "" {
+					line += " | " + truncateStr(c.LastReason, 80)
+				}
+				b.WriteString(line + "\n")
+			}
+		}
+		if len(snap.Evidence) > 0 {
+			b.WriteString("RECENT EVIDENCE (immutable observations from tools/sensors; summaries only):\n")
+			evs := snap.Evidence
+			if len(evs) > 10 {
+				evs = evs[len(evs)-10:]
+			}
+			for _, ev := range evs {
+				line := fmt.Sprintf("  - %s %s [%s] %s", ev.ID, string(ev.Kind), ev.Trust, truncateStr(ev.Summary, 160))
+				if ev.AttemptID != "" {
+					line += " (attempt " + shortID(ev.AttemptID) + ")"
+				}
+				b.WriteString(line + "\n")
+			}
+		}
+	}
+	if view.KnowledgeGaps != nil {
+		if len(view.KnowledgeGaps.AwaitingEvidence) > 0 {
+			b.WriteString("AWAITING EVIDENCE (signal observed, finding policy not yet satisfied):\n")
+			for _, c := range view.KnowledgeGaps.AwaitingEvidence {
+				fmt.Fprintf(b, "  - %s | method=%s | %s\n", truncateStr(c.Question, 80), orDash(c.Method), c.LastReason)
+			}
+		}
+		if len(view.KnowledgeGaps.Coverage) > 0 {
+			b.WriteString("GRAPH GAPS (inconclusive/blocked/untested cells - errors are not negative results):\n")
+			for _, c := range view.KnowledgeGaps.Coverage {
+				fmt.Fprintf(b, "  - [%s] %s | method=%s auth=%s\n",
+					c.State, truncateStr(c.Question, 80), orDash(c.Method), orDash(c.AuthContext))
+			}
+		}
+	}
+	if len(view.History) > 0 {
+		b.WriteString("PRIOR CAMPAIGNS IN THIS COMPANY (decision context only - never evidence about this target):\n")
+		for _, h := range view.History {
+			line := fmt.Sprintf("  - [%s] %s | %s result=%s valid=%t",
+				orDash(h.CampaignID), truncateStr(h.Objective, 80), h.Signature, orDash(string(h.Result)), h.Valid)
+			if h.Summary != "" {
+				line += " | " + truncateStr(h.Summary, 100)
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+}
+
+func shortIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, shortID(id))
+	}
+	return out
 }
 
 // splitDebrief separates a summary's labeled debrief section (Phase 4.5)

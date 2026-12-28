@@ -114,6 +114,22 @@ type Intent struct {
 	// around: targeting a gated route without citing its id is refused by
 	// the planner's validation.
 	GateRef string
+	// Structured attempt fields (strict chassis). The approach signature is
+	// built from structured dimensions instead of free-form prose so the
+	// chassis can recognise a repeat deterministically: what surface, which
+	// question, which technique, which payload family, which auth context.
+	// Empty dimensions fall back to the scenario's target/question/approach.
+	Surface       string
+	Question      string
+	Technique     string
+	PayloadFamily string
+	AuthContext   string
+	Expected      string
+	StopCondition string
+	// ChangedBecause (transient) is the named premise that changed since a
+	// prior attempt with the same signature. A repeat without one is refused;
+	// the planner must explain what is different now.
+	ChangedBecause string
 	// ExtendOf (transient, Phase 5.3) marks this intent as the ONE bounded
 	// extension of a delegated pass: the pass finished with a concrete next
 	// step (extend_with) and the engine queued it as its own intent.

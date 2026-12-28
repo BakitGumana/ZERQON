@@ -254,6 +254,21 @@ func (q *PostgresQueue) Drop(ctx context.Context, intentID string) error {
 	return nil
 }
 
+// ReconcileTask marks every still-active intent of the task failed. Used by
+// the strict chassis at startup so a crashed controller's in-flight work is
+// never claimed or replayed behind the planner's back.
+func (q *PostgresQueue) ReconcileTask(ctx context.Context, taskID, summary string) (int, error) {
+	res, err := q.db.ExecContext(ctx, `
+UPDATE engine.intents SET state='failed', result_summary=$2,
+	lease_owner=NULL, lease_until=NULL, finished_at=COALESCE(finished_at, now())
+WHERE task_id=$1 AND state IN ('pending','claimed')`, taskID, textOrNull(summary))
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
 // Progress persists an intent's spend so a reclaimed intent resumes with the
 // budget it already consumed, and renews the owner's live lease so a slow
 // pass is not reaped while it is still working. A stale owner (or an expired

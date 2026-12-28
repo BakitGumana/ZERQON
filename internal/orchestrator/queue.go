@@ -79,6 +79,39 @@ type DroppableQueue interface {
 	Drop(ctx context.Context, intentID string) error
 }
 
+// ReconcileQueue is implemented by queues that can close work left active by
+// a crashed controller. The strict chassis calls it at startup: an attempt in
+// flight when the process died cannot be committed, and queued work from the
+// dead controller must never run behind the new planner's back. Both are
+// marked failed with an explicit summary; the planner then decides fresh.
+type ReconcileQueue interface {
+	ReconcileTask(ctx context.Context, taskID, summary string) (int, error)
+}
+
+// ReconcileTask marks every still-active intent of the task as failed.
+func (q *memQueue) ReconcileTask(ctx context.Context, taskID, summary string) (int, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	n := 0
+	now := time.Now().UTC()
+	for _, in := range q.byTask[taskID] {
+		if in.State != core.IntentPending && in.State != core.IntentClaimed {
+			continue
+		}
+		in.State = core.IntentFailed
+		in.ResultSummary = summary
+		in.LeaseOwner = ""
+		in.LeaseUntil = time.Time{}
+		in.FinishedAt = now
+		delete(q.claimAt, in.ID)
+		n++
+	}
+	if n > 0 {
+		q.signal()
+	}
+	return n, nil
+}
+
 type memQueue struct {
 	mu      sync.Mutex
 	byTask  map[string][]*core.Intent

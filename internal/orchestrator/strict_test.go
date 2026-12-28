@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -275,5 +276,278 @@ func TestStrictLoopWorkerExtensionDoesNotCreateWork(t *testing.T) {
 	snap, _ := h.ks.Snapshot(ctx, "strict-extend")
 	if len(snap.Attempts) != 1 {
 		t.Fatalf("worker extension created extra work: %d attempts", len(snap.Attempts))
+	}
+}
+
+func TestStrictLoopProveGoalRequiresEvidence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var h *strictHarness
+	turn := 0
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		switch turn {
+		case 1:
+			return Decision{Kind: DecisionAddGoal, Goal: &core.Goal{Title: "prove admin access", Body: "hold an admin session"}}, nil
+		case 2:
+			// No evidence exists yet: the proof must be refused with a correction.
+			return Decision{Kind: DecisionProveGoal, GoalID: view.Goals[0].ID}, nil
+		case 3:
+			if !strings.Contains(view.Correction, "no valid evidence") {
+				t.Errorf("prove_goal refusal missing evidence correction: %q", view.Correction)
+			}
+			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{Objective: "exercise login", Approach: "probe login form"}}, nil
+		case 4:
+			if view.Knowledge == nil || len(view.Knowledge.Evidence) == 0 {
+				t.Errorf("planner view has no knowledge evidence after a tool attempt")
+			}
+			text := plannerCaseFile(view)
+			for _, want := range []string{"ASSESSMENT GRAPH", "APPROACH LEDGER", "RECENT EVIDENCE", "GRAPH COVERAGE"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("case file missing %s section", want)
+				}
+			}
+			return Decision{Kind: DecisionProveGoal, GoalID: view.Goals[0].ID}, nil
+		case 5:
+			if view.Correction != "" {
+				t.Errorf("prove_goal with evidence was refused: %q", view.Correction)
+			}
+			return Decision{Kind: DecisionFinish}, nil
+		default:
+			t.Errorf("unexpected turn %d", turn)
+			return Decision{Kind: DecisionFinish}, nil
+		}
+	})
+	h = newStrictHarness(t, planner)
+	if err := h.eng.Run(ctx, &core.Task{ID: "strict-prove", Target: "https://app.example.test",
+		Goal: "test proof gate", CompanyID: "co-prove"}); err != nil {
+		t.Fatal(err)
+	}
+	if turn != 5 {
+		t.Fatalf("planner turns=%d, want 5", turn)
+	}
+	snap, _ := h.ks.Snapshot(ctx, "strict-prove")
+	if len(snap.Goals) != 1 || snap.Goals[0].Status != "proved" || len(snap.Goals[0].EvidenceIDs) == 0 {
+		t.Fatalf("goal not proved with evidence: %#v", snap.Goals)
+	}
+}
+
+func TestStrictLoopRepeatApproachRequiresChangedPremise(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var h *strictHarness
+	turn := 0
+	same := func(changed string) Decision {
+		return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
+			Objective: "test login parameter", Approach: "error-based quote probe",
+			Surface: "https://app.example.test/login", Question: "login is SQL injectable",
+			Technique: "error-based", PayloadFamily: "quote", AuthContext: "anonymous",
+			ChangedBecause: changed,
+		}}
+	}
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		switch turn {
+		case 1:
+			return same(""), nil
+		case 2:
+			// Same structured signature with no changed premise: refused.
+			// The refusal rides the NEXT planner turn.
+			return same(""), nil
+		case 3:
+			if !strings.Contains(view.Correction, "changed_because") {
+				t.Errorf("repeat without changed premise not refused: %q", view.Correction)
+			}
+			if view.Knowledge == nil || len(view.Knowledge.Attempts) != 1 {
+				t.Fatalf("first attempt not recorded: %#v", view.Knowledge)
+			}
+			return same("new error page revealed a different query parameter"), nil
+		case 4:
+			if view.Correction != "" {
+				t.Errorf("repeat with new premise was refused: %q", view.Correction)
+			}
+			if view.Knowledge == nil || len(view.Knowledge.Attempts) != 2 {
+				t.Fatalf("second attempt not recorded: %#v", view.Knowledge)
+			}
+			return same("new error page revealed a different query parameter"), nil
+		case 5:
+			if !strings.Contains(view.Correction, "repeats the premise") {
+				t.Errorf("reused premise not refused: %q", view.Correction)
+			}
+			return Decision{Kind: DecisionFinish}, nil
+		default:
+			t.Errorf("unexpected turn %d", turn)
+			return Decision{Kind: DecisionFinish}, nil
+		}
+	})
+	h = newStrictHarness(t, planner)
+	if err := h.eng.Run(ctx, &core.Task{ID: "strict-repeat", Target: "https://app.example.test", Goal: "repeat guard"}); err != nil {
+		t.Fatal(err)
+	}
+	if turn != 5 {
+		t.Fatalf("planner turns=%d, want 5", turn)
+	}
+	snap, _ := h.ks.Snapshot(ctx, "strict-repeat")
+	if len(snap.Attempts) != 2 {
+		t.Fatalf("attempts=%d, want 2", len(snap.Attempts))
+	}
+}
+
+func TestStrictLoopErrorAttemptIsInconclusiveNotNegative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ks := knowledge.New(knowledge.NewMemoryStore())
+	graphSvc := graph.New(graph.NewMemoryStore())
+	queue := NewMemoryQueue()
+	worker := WorkerFunc(func(ctx context.Context, w *WorkContext) (Action, error) {
+		return Action{}, errors.New("connection refused by target")
+	})
+	turn := 0
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		switch turn {
+		case 1:
+			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{Objective: "test login", Approach: "probe"}}, nil
+		case 2:
+			if view.Knowledge == nil || len(view.Knowledge.Attempts) != 1 {
+				t.Fatal("error attempt not committed")
+			}
+			a := view.Knowledge.Attempts[0]
+			if a.Valid || a.Result != knowledge.ResultInconclusive || a.Failure != knowledge.FailureEnvironment {
+				t.Errorf("error attempt classified valid=%t result=%s failure=%s, want invalid inconclusive environment", a.Valid, a.Result, a.Failure)
+			}
+			if view.KnowledgeGaps == nil || len(view.KnowledgeGaps.Coverage) != 1 {
+				t.Errorf("failed test vanished from gaps: %#v", view.KnowledgeGaps)
+			}
+			// The failed test not being a negative result means the same
+			// approach may be retried with a changed premise.
+			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
+				Objective: "test login", Approach: "probe", ChangedBecause: "daemon recovered after environment failure",
+			}}, nil
+		case 3:
+			if view.Correction != "" {
+				t.Errorf("retry of failed attempt refused: %q", view.Correction)
+			}
+			return Decision{Kind: DecisionFinish}, nil
+		default:
+			return Decision{Kind: DecisionFinish}, nil
+		}
+	})
+	eng, err := NewWithDeps(Config{Workers: 1, Strict: true, TaskBudget: 1_000_000, TaskTurns: 100,
+		IntentBudget: 100_000, IntentTurns: 5, Lease: time.Minute, StagnationLimit: 3},
+		Deps{Graph: graphSvc, Queue: queue, Planner: planner, Workers: []Worker{worker}, Knowledge: ks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Run(ctx, &core.Task{ID: "strict-error", Target: "https://app.example.test", Goal: "error class"}); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := ks.Snapshot(ctx, "strict-error")
+	if len(snap.Attempts) != 2 {
+		t.Fatalf("attempts=%d, want 2", len(snap.Attempts))
+	}
+	if len(snap.Attempts[0].EvidenceIDs) != 0 {
+		t.Fatal("worker error prose was recorded as evidence")
+	}
+}
+
+func TestStrictLoopRecoversCrashedAttemptAndStaleQueue(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ks := knowledge.New(knowledge.NewMemoryStore())
+	if _, err := ks.OpenCampaign(ctx, knowledge.CampaignInput{CampaignID: "strict-crash", Target: "https://app.example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	ent, _ := ks.AddEntity(ctx, "strict-crash", knowledge.EntityInput{Kind: knowledge.EntityAsset, Key: "https://app.example.test"})
+	att, err := ks.BeginAttempt(ctx, "strict-crash", knowledge.BeginAttemptInput{
+		Objective: "in-flight work", Approach: "probe", Surface: "https://app.example.test",
+		Question: "in-flight work", Technique: "probe", TargetIDs: []string{ent.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphSvc := graph.New(graph.NewMemoryStore())
+	queue := NewMemoryQueue()
+	stale := &core.Intent{ID: "stale-intent", TaskID: "strict-crash", Objective: "stale", Approach: "probe",
+		State: core.IntentPending}
+	if err := queue.Add(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Claim(ctx, "strict-crash", "dead-owner", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	worker := WorkerFunc(func(ctx context.Context, w *WorkContext) (Action, error) {
+		return Action{Kind: ActionFinish, Summary: "done"}, nil
+	})
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		if p, c, _ := queue.Counts(ctx, view.Task.ID); p != 0 || c != 0 {
+			t.Errorf("stale queue work survived recovery: pending=%d claimed=%d", p, c)
+		}
+		if view.Knowledge == nil || len(view.Knowledge.Attempts) != 1 {
+			t.Fatalf("missing recovered attempt: %#v", view.Knowledge)
+		}
+		got := view.Knowledge.Attempts[0]
+		if got.ID != att.ID || got.State != knowledge.AttemptInterrupted || got.Valid {
+			t.Errorf("recovered attempt = %#v, want interrupted invalid", got)
+		}
+		return Decision{Kind: DecisionFinish}, nil
+	})
+	eng, err := NewWithDeps(Config{Workers: 1, Strict: true, TaskBudget: 1_000_000, TaskTurns: 100,
+		IntentBudget: 100_000, IntentTurns: 5, Lease: time.Minute, StagnationLimit: 3},
+		Deps{Graph: graphSvc, Queue: queue, Planner: planner, Workers: []Worker{worker}, Knowledge: ks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Run(ctx, &core.Task{ID: "strict-crash", Target: "https://app.example.test", Goal: "recovery"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStrictLoopCaseFileCarriesCompanyScopedHistory(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h := &strictHarness{
+		t: t, ks: knowledge.New(knowledge.NewMemoryStore()),
+		attempts: new(atomic.Int32), overlaps: new(atomic.Int32),
+		workEvents: make(chan string, 32), finished: map[string]bool{},
+	}
+	h.graph = graph.New(graph.NewMemoryStore())
+	h.queue = NewMemoryQueue()
+	// Prior campaign in the same company, plus one in another company.
+	for _, seed := range []struct{ id, company string }{{"prev-same", "co-hist"}, {"prev-other", "co-other"}} {
+		_, _ = h.ks.OpenCampaign(ctx, knowledge.CampaignInput{CampaignID: seed.id, CompanyID: seed.company, Target: "https://old.example.test"})
+		e, _ := h.ks.AddEntity(ctx, seed.id, knowledge.EntityInput{Kind: knowledge.EntityAsset, Key: "https://old.example.test"})
+		a, _ := h.ks.BeginAttempt(ctx, seed.id, knowledge.BeginAttemptInput{
+			Objective: "probe old login", Approach: "quote probe", Surface: e.ID,
+			Question: "old login injectable", Technique: "error-based", TargetIDs: []string{e.ID},
+		})
+		_, _ = h.ks.FinishAttempt(ctx, seed.id, knowledge.FinishAttemptInput{
+			AttemptID: a.ID, Result: knowledge.ResultNoSignal, Valid: true, Summary: "clean old login",
+		})
+	}
+	worker := WorkerFunc(func(ctx context.Context, w *WorkContext) (Action, error) {
+		return Action{Kind: ActionFinish, Summary: "done"}, nil
+	})
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		if len(view.History) != 1 || view.History[0].CampaignID != "prev-same" {
+			t.Errorf("history scope = %#v, want only prev-same", view.History)
+		}
+		text := plannerCaseFile(view)
+		if !strings.Contains(text, "PRIOR CAMPAIGNS IN THIS COMPANY") || !strings.Contains(text, "prev-same") {
+			t.Error("case file missing prior-campaign history")
+		}
+		if strings.Contains(text, "prev-other") {
+			t.Error("cross-company history leaked into case file")
+		}
+		return Decision{Kind: DecisionFinish}, nil
+	})
+	eng, err := NewWithDeps(Config{Workers: 1, Strict: true, TaskBudget: 1_000_000, TaskTurns: 100,
+		IntentBudget: 100_000, IntentTurns: 5, Lease: time.Minute, StagnationLimit: 3},
+		Deps{Graph: h.graph, Queue: h.queue, Planner: planner, Workers: []Worker{worker}, Knowledge: h.ks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Run(ctx, &core.Task{ID: "hist-run", Target: "https://app.example.test", Goal: "history", CompanyID: "co-hist"}); err != nil {
+		t.Fatal(err)
 	}
 }

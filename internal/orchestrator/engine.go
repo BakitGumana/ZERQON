@@ -272,6 +272,21 @@ type PlanView struct {
 	// rendered at the top of the next case file. A correction never selects
 	// a replacement strategy; the model decides what to do with the refusal.
 	Correction string
+	// InspectResult is the chassis-rendered answer to the planner's previous
+	// graph-inspection request. Empty when the previous decision was not an
+	// inspection.
+	InspectResult string
+	// Knowledge is the canonical assessment graph snapshot for this campaign.
+	// It is the strict chassis's source of truth for attempts, evidence,
+	// hypotheses, findings and coverage.
+	Knowledge *knowledge.Snapshot
+	// KnowledgeGaps lists unresolved coverage cells and open hypotheses from
+	// the canonical graph.
+	KnowledgeGaps *knowledge.Gaps
+	// History holds terminal attempts from earlier campaigns in the same
+	// company scope. Prior attempts are decision context, never current
+	// evidence.
+	History []knowledge.HistoryEntry
 }
 
 // ActionKind is what a worker does with one turn.
@@ -650,6 +665,12 @@ type Engine struct {
 	// worker goroutine) and read/written by the poll loop.
 	oobCanaries map[string]string
 	oobSeen     map[string]int
+
+	// ---- strict chassis attempt correlation ----
+	// attemptByIntent maps the legacy queue intent id to the knowledge
+	// attempt id so asynchronous sensor observations (OOB callbacks) can be
+	// attached to the attempt that produced the canary. Guarded by mu.
+	attemptByIntent map[string]string
 }
 
 // completedOutcome is the worker loop's report of one finished intent, read
@@ -2272,6 +2293,7 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	e.mu.Unlock()
 	view.Checkpoints = e.checkpointView(ctx)
 	view.Fixations = fixationWarnings(view.Recent, view.Intents)
+	e.attachKnowledgeView(ctx, &task, view)
 	// The campaign journal: the newest terminal intents, for the case file's
 	// JOURNAL section (hot window), with the older ones rolled into the
 	// COLD MEMORY digests (Phase 3.5). Optional - a queue that cannot look
@@ -2299,6 +2321,29 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 		}
 	}
 	return view, nil
+}
+
+// attachKnowledgeView loads the canonical assessment graph into the planner
+// read model. A missing campaign (legacy runs or a graph error) simply leaves
+// the knowledge sections absent; it never invents data.
+func (e *Engine) attachKnowledgeView(ctx context.Context, task *core.Task, view *PlanView) {
+	ks := e.deps.Knowledge
+	if ks == nil || task == nil {
+		return
+	}
+	if snap, err := ks.Snapshot(ctx, task.ID); err == nil {
+		view.Knowledge = snap
+	}
+	if gaps, err := ks.Gaps(ctx, task.ID); err == nil {
+		view.KnowledgeGaps = gaps
+	}
+	if strings.TrimSpace(task.CompanyID) != "" {
+		if hist, err := ks.History(ctx, knowledge.HistoryFilter{
+			CompanyID: task.CompanyID, ExcludeCampaignID: task.ID, Limit: 12,
+		}); err == nil {
+			view.History = hist
+		}
+	}
 }
 
 // journalDepth is how many terminal intents the case file's journal renders.

@@ -55,6 +55,9 @@ type RelationInput struct {
 }
 
 type GoalInput struct {
+	// ID lets callers align a goal with the orchestrator's todolist id. An
+	// empty ID gets a fresh one.
+	ID          string
 	Title       string
 	Body        string
 	DependsOn   []string
@@ -341,7 +344,14 @@ func (s *Service) AddGoal(ctx context.Context, campaignID string, in GoalInput) 
 			}
 		}
 		seq := st.next(now)
-		g := &Goal{ID: newID("goal"), CampaignID: campaignID, Title: in.Title,
+		gid := in.ID
+		if gid == "" {
+			gid = newID("goal")
+		}
+		if st.Goals[gid] != nil {
+			return fmt.Errorf("%w: goal %s already exists", ErrConflict, gid)
+		}
+		g := &Goal{ID: gid, CampaignID: campaignID, Title: in.Title,
 			Body: in.Body, Status: "open", DependsOn: append([]string(nil), in.DependsOn...),
 			EvidenceIDs: append([]string(nil), in.EvidenceIDs...), Seq: seq,
 			CreatedAt: now, UpdatedAt: now}

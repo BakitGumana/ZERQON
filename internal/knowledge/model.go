@@ -7,6 +7,7 @@
 package knowledge
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -473,6 +474,13 @@ func tokenHash(parts ...string) string {
 }
 
 func newID(prefix string) string {
+	// Random ids: time-based ids collide on platforms with coarse clocks when
+	// two records are created in the same tick (and identical ids overwrite
+	// each other in the graph maps).
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return prefix + "_" + hex.EncodeToString(b[:])
+	}
 	return prefix + "_" + tokenHash(fmt.Sprintf("%s|%d", prefix, time.Now().UnixNano()))[:20]
 }
 
