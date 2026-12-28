@@ -498,12 +498,14 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 	}
 
 	// ---- report lane: the story's end -------------------------------------
-	// The end-cap is always present so the whiteboard reads as one arc:
-	// written when the auto-generated narrative exists, pending until then
-	// (still running, no model configured, feature off - or a campaign
-	// that ended without completing, where Generate still works by hand).
-	// The state chip carries the honesty; the node never claims more.
-	if ov.Task != nil {
+	// The end-cap renders only once the campaign is terminal: a running
+	// campaign has no story end yet, and a pending placeholder read as
+	// "report exists" while workers were still mid-pass. A finished
+	// campaign shows it pending until the auto-narrative is written (no
+	// model configured, feature off - or a campaign that ended without
+	// completing, where Generate still works by hand). The state chip
+	// carries the honesty; the node never claims more.
+	if ov.Task != nil && taskTerminal(ov.Task.Status) {
 		state := "pending"
 		if narrative {
 			state = "written"
@@ -532,6 +534,16 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 		}
 	}
 	return g
+}
+
+// taskTerminal reports whether the campaign reached a state that can have a
+// story end: only terminal tasks carry the report end-cap on the Surface.
+func taskTerminal(s core.TaskStatus) bool {
+	switch s {
+	case core.TaskDone, core.TaskFailed, core.TaskCancelled, core.TaskDraining:
+		return true
+	}
+	return false
 }
 
 // matchAsset resolves a finding URL to the most specific stored asset:

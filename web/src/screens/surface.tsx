@@ -122,143 +122,166 @@ function usePalette(): Palette {
   return palette;
 }
 
-// ---- wave layout ------------------------------------------------------------
-// The whiteboard reads as a campaign timeline: each wave is one planning
-// cycle - plan > goal > workers > findings > assets - laid left to right.
-// A wave's findings feed the NEXT wave's plan (the informed edges the
-// projection draws), so the story grows rightward wave by wave instead of
-// stacking everything into shared columns.
+// ---- layered layout (lineage tidy-tree placement) -------
+// The whiteboard reads left-to-right by DEPENDENCY DEPTH, not by arrival
+// time: each node's column is its longest-path distance from the origin
+// (cycle-safe DFS breaks back-edges), so a finding sits right of the intent
+// that yielded it, and a planner decision informed by those findings sits
+// right of them - the next wave opens rightward naturally. Within a column,
+// barycenter sweeps order nodes to minimize edge crossings, and every column
+// is centered on the shared midline, so the graph reads as a lens/wave that
+// grows and narrows instead of one vertical stack.
 
-type WaveColumnKey = "plan" | "goal" | "intent" | "finding" | "asset" | "proof";
-
-const WAVE_COLUMNS: Record<WaveColumnKey, { x: number; w: number }> = {
-  plan: { x: 0, w: 230 },
-  goal: { x: 290, w: 264 },
-  intent: { x: 610, w: 264 },
-  finding: { x: 930, w: 264 },
-  asset: { x: 1250, w: 240 },
-  proof: { x: 1560, w: 190 },
+const CARD_W: Record<string, number> = {
+  decision: 230, goal: 264, intent: 264, finding: 264, proof: 190, report: 200,
+  asset: 240, // default for every asset kind
 };
-// ~60px between columns: edge labels and arrowheads need clear air so an
-// edge's start and end card are readable at a glance.
-const WAVE_STRIDE = 1810;
-const REPORT_GAP = 70;
-
-const NODE_H = 112; // layout slot: card (70) + 42px of air so stacked cards never blur together
+const COL_GAP = 36; // air between columns: edge labels and arrowheads
+const MIN_COL_W = 200; // sparse columns still advance this far
+const ROW_H = 120; // vertical slot: card + air so stacked cards breathe
 const CARD_H = 70; // the card's own fixed height (content clips inside)
 const PAD_Y = 16;
-const REPORT_W = 200;
-
-function ts(s?: string): number {
-  return s ? Date.parse(s) : 0;
-}
-
-function waveColumn(n: SurfaceNode): WaveColumnKey {
-  if (n.kind === "decision") return "plan";
-  if (n.kind === "goal") return "goal";
-  if (n.kind === "intent") return "intent";
-  if (n.kind === "finding") return "finding";
-  if (n.kind === "proof") return "proof";
-  return "asset"; // every asset kind
-}
 
 type Placement = { x: number; y: number; w: number };
 
-// layoutNodes assigns each node a wave and stacks it chronologically inside
-// its (wave, column) slot:
-//   - decisions: a decision that follows NEW findings (the informed edges)
-//     opens the next wave - that is the feedback moment the story shows.
-//   - goals/intents: the wave of the decision that created them (by time).
-//   - findings: the wave of the intent that reported them, so a wave keeps
-//     everything its workers found together.
-//   - assets/proofs: the wave of the finding they belong to.
-//   - the report end-cap sits past the last wave's proof column.
-function layoutNodes(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, Placement> {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const decisions = nodes
-    .filter((n) => n.kind === "decision")
-    .sort((a, b) => ts(a.created_at) - ts(b.created_at));
-  const findings = nodes.filter((n) => n.kind === "finding");
-
-  // Decision waves: fed decisions (new findings arrived since the previous
-  // decision) bump the wave counter - the timeline's chapters.
-  const decisionWave = new Map<string, number>();
-  let prev = 0;
-  let wave = 0;
-  for (const d of decisions) {
-    const t = ts(d.created_at);
-    if (findings.some((f) => {
-      const ft = ts(f.created_at);
-      return ft > prev && ft <= t;
-    })) {
-      wave++;
-    }
-    decisionWave.set(d.id, wave);
-    prev = t;
-  }
-  const waveAtTime = (t: number): number => {
-    let w = 0;
-    for (const d of decisions) {
-      if (ts(d.created_at) <= t) w = decisionWave.get(d.id) ?? 0;
-      else break;
-    }
-    return w;
-  };
-
-  const nodeWave = new Map<string, number>();
-  const setWaveFromSource = (n: SurfaceNode, srcId?: string) => {
-    const src = srcId ? byId.get(srcId) : undefined;
-    nodeWave.set(n.id, src ? nodeWave.get(src.id) ?? 0 : 0);
-  };
-  for (const n of nodes) {
-    switch (n.kind) {
-      case "decision":
-        nodeWave.set(n.id, decisionWave.get(n.id) ?? 0);
-        break;
-      case "goal":
-      case "intent":
-        nodeWave.set(n.id, waveAtTime(ts(n.created_at)));
-        break;
-      // findings/assets/proofs resolve in later passes (their source node
-      // must already have a wave).
-    }
-  }
-  for (const n of findings) {
-    setWaveFromSource(n, n.refs?.intent_id);
-    if (!n.refs?.intent_id) nodeWave.set(n.id, waveAtTime(ts(n.created_at)));
-  }
-  for (const n of nodes) {
-    if (n.kind !== "asset" && n.kind !== "proof") continue;
-    const e = edges.find((e2) => e2.to === n.id && (e2.kind === "found_on" || e2.kind === "evidenced_by"));
-    setWaveFromSource(n, e?.from);
-  }
-
-  let maxWave = 0;
-  nodeWave.forEach((w) => {
-    if (w > maxWave) maxWave = w;
-  });
-
-  // Stack each (wave, column) chronologically, then place.
-  const stacks = new Map<string, number>();
-  const pos = new Map<string, Placement>();
-  const order = [...nodes].sort((a, b) => ts(a.created_at) - ts(b.created_at));
-  for (const n of order) {
-    if (n.kind === "report") {
-      const px = maxWave * WAVE_STRIDE + WAVE_COLUMNS.proof.x + WAVE_COLUMNS.proof.w + REPORT_GAP;
-      pos.set(n.id, { x: px, y: PAD_Y, w: REPORT_W });
-      continue;
-    }
-    const col = waveColumn(n);
-    const w = nodeWave.get(n.id) ?? 0;
-    const key = `${w}:${col}`;
-    const i = stacks.get(key) ?? 0;
-    stacks.set(key, i + 1);
-    const base = WAVE_COLUMNS[col];
-    pos.set(n.id, { x: w * WAVE_STRIDE + base.x, y: PAD_Y + i * NODE_H, w: base.w });
-  }
-  return pos;
+function cardWidth(n: SurfaceNode): number {
+  return CARD_W[n.kind] ?? CARD_W.asset;
 }
 
+function computeLayout(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, Placement> {
+  const idset = new Set(nodes.map((n) => n.id));
+  const valid = edges.filter((e) => idset.has(e.from) && idset.has(e.to) && e.from !== e.to);
+
+  // Adjacency + cycle-safe DFS: back edges (already-on-stack) are dropped so
+  // the informed edges (finding -> next decision) layer as forward progress
+  // even when the projection's edges form a cycle.
+  const out = new Map<string, string[]>();
+  for (const e of valid) {
+    const a = out.get(e.from);
+    if (a) a.push(e.to);
+    else out.set(e.from, [e.to]);
+  }
+  const seen = new Map<string, 0 | 1 | 2>();
+  const back = new Set<string>();
+  const key = (s: string, d: string) => `${s}->${d}`;
+  for (const root of nodes.map((n) => n.id)) {
+    if ((seen.get(root) ?? 0) !== 0) continue;
+    const stack: Array<{ u: string; i: number }> = [{ u: root, i: 0 }];
+    seen.set(root, 1);
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      const nbrs = out.get(top.u) ?? [];
+      if (top.i >= nbrs.length) {
+        seen.set(top.u, 2);
+        stack.pop();
+        continue;
+      }
+      const v = nbrs[top.i++];
+      const st = seen.get(v) ?? 0;
+      if (st === 1) back.add(key(top.u, v));
+      else if (st === 0) {
+        seen.set(v, 1);
+        stack.push({ u: v, i: 0 });
+      }
+    }
+  }
+
+  // Longest-path layering over the resulting DAG (Kahn's algorithm).
+  const dagSucc = new Map<string, string[]>();
+  const indeg = new Map<string, number>(nodes.map((n) => [n.id, 0]));
+  for (const e of valid) {
+    if (back.has(key(e.from, e.to))) continue;
+    const a = dagSucc.get(e.from);
+    if (a) a.push(e.to);
+    else dagSucc.set(e.from, [e.to]);
+    indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1);
+  }
+  const layer = new Map<string, number>(nodes.map((n) => [n.id, 0]));
+  const queue = nodes.map((n) => n.id).filter((id) => (indeg.get(id) ?? 0) === 0);
+  for (let qi = 0; qi < queue.length; qi++) {
+    const u = queue[qi];
+    for (const v of dagSucc.get(u) ?? []) {
+      layer.set(v, Math.max(layer.get(v) ?? 0, (layer.get(u) ?? 0) + 1));
+      const d = (indeg.get(v) ?? 0) - 1;
+      indeg.set(v, d);
+      if (d === 0) queue.push(v);
+    }
+  }
+
+  // The report end-cap has no edges: it layers past everything.
+  let maxLayer = 0;
+  layer.forEach((l) => {
+    if (l > maxLayer) maxLayer = l;
+  });
+  for (const n of nodes) {
+    if (n.kind === "report") layer.set(n.id, maxLayer + 1);
+  }
+
+  // Columns with stable (chronological) initial order.
+  const order = [...nodes].sort((a, b) => Date.parse(a.created_at ?? "") - Date.parse(b.created_at ?? ""));
+  const maxCol = Math.max(0, ...[...layer.values()]);
+  const columns: SurfaceNode[][] = Array.from({ length: maxCol + 1 }, () => []);
+  for (const n of order) columns[layer.get(n.id) ?? 0].push(n);
+
+  // Barycenter sweeps: order each column by the average row of its
+  // neighbors in the adjacent columns, so connected cards sit adjacent and
+  // edges stay short and parallel.
+  const colIndexOf = new Map<string, number>();
+  columns.forEach((ids, c) => ids.forEach((n) => colIndexOf.set(n.id, c)));
+  const neighbors = new Map<string, string[]>();
+  for (const e of valid) {
+    const cs = colIndexOf.get(e.from);
+    const cd = colIndexOf.get(e.to);
+    if (cs === undefined || cd === undefined || Math.abs(cs - cd) !== 1) continue;
+    const a = neighbors.get(e.from);
+    if (a) a.push(e.to);
+    else neighbors.set(e.from, [e.to]);
+    const b = neighbors.get(e.to);
+    if (b) b.push(e.from);
+    else neighbors.set(e.to, [e.from]);
+  }
+  const sweep = (dir: 1 | -1) => {
+    const start = dir === 1 ? 1 : columns.length - 2;
+    const end = dir === 1 ? columns.length : -1;
+    for (let c = start; c !== end; c += dir) {
+      const refIndex = new Map(columns[c - dir].map((n, i) => [n.id, i]));
+      const scored = columns[c].map((n, i) => {
+        const ns = (neighbors.get(n.id) ?? [])
+          .map((nid) => refIndex.get(nid))
+          .filter((v): v is number => v !== undefined);
+        const bary = ns.length ? ns.reduce((a2, b2) => a2 + b2, 0) / ns.length : i;
+        return { n, bary, i };
+      });
+      scored.sort((a2, b2) => a2.bary - b2.bary || a2.i - b2.i);
+      columns[c] = scored.map((s2) => s2.n);
+    }
+  };
+  for (let iter = 0; iter < 4; iter++) {
+    sweep(1);
+    sweep(-1);
+  }
+
+  // Column x advances by the widest card in each preceding column; every
+  // column centers on the shared midline so the shape reads as a wave.
+  const colX: number[] = [];
+  let x = 0;
+  for (let c = 0; c < columns.length; c++) {
+    colX[c] = x;
+    const widest = Math.max(MIN_COL_W, ...columns[c].map((n) => cardWidth(n)));
+    x += widest + COL_GAP;
+  }
+  const maxCount = Math.max(1, ...columns.map((c) => c.length));
+  const midline = ((maxCount - 1) * ROW_H) / 2;
+
+  const pos = new Map<string, Placement>();
+  columns.forEach((ids, c) => {
+    const startY = midline - ((ids.length - 1) * ROW_H) / 2;
+    ids.forEach((n, i) => {
+      pos.set(n.id, { x: colX[c], y: PAD_Y + startY + i * ROW_H, w: cardWidth(n) });
+    });
+  });
+  return pos;
+}
 // ---- React Flow node card -------------------------------------------------
 
 type SurfaceNodeData = {
@@ -377,7 +400,7 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<SurfaceRFNode>([]);
   const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState<RFEdge>([]);
 
-  const layout = useMemo(() => layoutNodes(nodes, edges), [nodes, edges]);
+  const layout = useMemo(() => computeLayout(nodes, edges), [nodes, edges]);
 
   useEffect(() => {
     setRfNodes((prev) => {

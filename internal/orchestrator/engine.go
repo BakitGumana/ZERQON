@@ -1710,10 +1710,16 @@ func (e *Engine) addIntent(ctx context.Context, view *PlanView, in *core.Intent)
 	// And its target-shaped frontier cell (Phase 3.3): host × mechanism ×
 	// objective, closed only by evidence.
 	e.seedFrontier(in)
+	// The queue row first: the hypothesis ledger's intent_id references
+	// engine.intents (Postgres FK) - recording the hypothesis before the
+	// intent row exists violated the constraint on every durable campaign.
+	if err := e.deps.Queue.Add(ctx, in); err != nil {
+		return err
+	}
 	// Hypothesis ledger (Phase 4.1): the intent's declared claim lands as
 	// an open ledger entry linked to this intent; completion settles it.
 	e.recordHypothesis(ctx, in)
-	return e.deps.Queue.Add(ctx, in)
+	return nil
 }
 
 func (e *Engine) noteStagnation() {
