@@ -151,8 +151,24 @@ function cardWidth(n: SurfaceNode): number {
 }
 
 function computeLayout(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, Placement> {
+  // Chronological decision spine (layout-only edges): consecutive planner
+  // decisions chain decision -> decision. Without it, every decision
+  // without an informed edge has longest-path depth 0 and the whole plan
+  // lane collapses into the origin column - a vertical flood. With it, the
+  // board reads as a timeline: the plan spine grows rightward and each
+  // decision's goals, workers and findings branch off at +1.
+  const chron = [...nodes].sort((a, b) => Date.parse(a.created_at ?? "") - Date.parse(b.created_at ?? ""));
+  const spine: SurfaceNode[] = [];
+  for (const n of chron) {
+    if (n.kind === "decision" || (n.kind === "goal" && n.created_by === "engine")) spine.push(n);
+  }
+  const layoutEdges: SurfaceEdge[] = [...edges];
+  for (let i = 1; i < spine.length; i++) {
+    layoutEdges.push({ from: spine[i - 1].id, to: spine[i].id, kind: "spawns" });
+  }
+
   const idset = new Set(nodes.map((n) => n.id));
-  const valid = edges.filter((e) => idset.has(e.from) && idset.has(e.to) && e.from !== e.to);
+  const valid = layoutEdges.filter((e) => idset.has(e.from) && idset.has(e.to) && e.from !== e.to);
 
   // Adjacency + cycle-safe DFS: back edges (already-on-stack) are dropped so
   // the informed edges (finding -> next decision) layer as forward progress
