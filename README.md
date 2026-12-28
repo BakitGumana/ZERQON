@@ -155,11 +155,15 @@ Every tool call the autonomous engine makes passes through one gate sequence - t
 ### Autonomous campaigns (`--engine v2`)
 - The AI is the brain: the model plans goals into intents AND plans the recon - each recon intent is its own agentic mapping pass (the model decides which http probes, browser reads and endpoint extractions to run), several independent ones dispatch in parallel. There is no deterministic worker in v2 - no module ladder, no run_module bridge; the classic 59-module scanner lives under `--engine v1`.
 - Findings are the model's verdict, evidence-bound: every finding carries the captured exchange or probe measurement that proves it - no evidence, refused at the tool.
+- Verification is model-directed: the probe instruments (`batch_probe`, `verify_timing`, `verify_sqli`, `auth_matrix`, `probe_body_contract`) run comparison experiments, capture every exchange, and return measured deltas - never verdicts.
+- The workers write and read the campaign graph as tools: `record_fact` (evidence-cited, observation trust), `insert_assets` (chassis-canonicalized), `add_relation` (model-writable causal edges), `graph_overview`, `get_node`.
+- Mid-run control: the planner `steer_work`s a RUNNING pass (course-correction at the next step boundary, nothing killed) and workers `wait_for_lease` on per-host mutation locks instead of failing into busy hosts.
+- The model maintains the coverage denominator: `record_coverage` (evidence-cited declarations and waivers), `list_untested_assets`, `add_task_scope` - scope expansion only through the operator's approval.
 - Planner, leased intent queue, five workers; batch validation refuses vague or approach-less intents before they cost anything.
 - RECON MAP: the campaign's recorded entities (assets, endpoints, technologies, identities) render into every planner turn and every recon pass briefing, so planning aims at the gaps instead of re-enumerating known ground. Recon passes never write and never spawn.
 - Coverage ledger: one cell per intent, auto-closed with its recorded outcome, operator waiver for stuck ones.
 - Async enrichment: every discovered host gets a DNS + light-HTTP fact harvest off the critical path.
-- Multi-provider model chains: active profile first, failover, rotation across intents.
+- Multi-provider model chains: active profile first, failover, rotation across intents; MCP servers extend the catalog under the same policy pipeline.
 - Findings flow into the evidence store with bound proof.
 
 ```mermaid
@@ -197,6 +201,25 @@ flowchart TD
 - Local Ollama or hosted OpenAI/Anthropic-compatible providers are opt-in; per-task profile chains with failover and rotation.
 - Advisory AI never overrides the engine's verdicts.
 - API keys are sealed at rest with AES-256-GCM (`keys/secret.key`, or `ZERQON_SECRET_KEY` for headless hosts) and never returned to the client; `zerqon secrets rotate` re-seals everything under a fresh key.
+
+### MCP servers
+Autonomous campaigns can attach your own MCP servers: stdio (command + args) or HTTP (`url` + headers), configured in `~/.zerqon/mcp-servers.json` or the file named by `ZERQON_MCP_CONFIG`:
+
+```json
+[
+  {
+    "name": "my-recon",
+    "transport": "http",
+    "url": "http://127.0.0.1:9300/mcp",
+    "allowed_tools": ["dns_lookup", "crt_sh"],
+    "risk": "network"
+  }
+]
+```
+
+- Tools register namespaced (`<server>_<tool>`) into the campaign's catalog, and every call passes the same policy pipeline (scope, budget, approvals, untrusted-output framing) as built-in tools.
+- `allowed_tools` filters what the campaign sees; `risk` grades the whole server (`read` | `network` | `write` - default network, and write-grade tools stay gated behind `--v2-allow-writes` like every built-in).
+- A broken server degrades to a logged warning - the campaign runs with the tools it has.
 
 ### Platform
 - PostgreSQL as the default system of record, SQLite as the local escape hatch.
