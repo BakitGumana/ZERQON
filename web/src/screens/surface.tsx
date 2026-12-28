@@ -155,69 +155,138 @@ function cardWidth(n: SurfaceNode): number {
 }
 
 function computeLayout(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, Placement> {
-  // Chronological greedy placement - the wave ALWAYS flows left to right:
-  //   - nodes are placed in creation order;
-  //   - a node lands after every node it depends on (its parents);
-  //   - a column holds at most MAX_PER_COL cards - overflow wraps into a
-  //     NEW column to the right instead of stacking into a vertical wall.
-  // Parallel batch work (4 intents from one decision) fans out horizontally;
-  // their findings follow them; the next wave's decisions open further
-  // columns. Appending a node never moves an existing one (parents are
-  // always placed before children - creation order is topological here).
+  // Tidy-tree layout (rotated sideways): the board is organized by LINEAGE -
+  // who started what. Each planner decision owns a contiguous vertical band
+  // holding everything it created: its goal, the intents it dispatched, the
+  // findings those intents reported, the proofs and assets behind them. The
+  // decision spine flows left to right through the bands; children sit one
+  // column right of their parent; siblings stack in creation order.
+  //
+  // Structural parents (first match wins, parent must not be younger than
+  // the child - creation order makes the structure acyclic):
+  //   decision -> previous decision (the spine; first one under the root)
+  //   goal     -> the add_goal decision that created it
+  //   intent   -> the add_intent decision that dispatched it, else its goal
+  //   finding  -> the intent that reported it
+  //   proof    -> its finding
+  //   asset    -> the first finding that landed on it
+  // Feedback lines (informed) and duplicate provenance stay drawn but never
+  // influence positions.
+  const byId = new Map(nodes.map((n) => [n.id, n]));
   const chron = [...nodes].sort((a, b) => {
     const d = Date.parse(a.created_at ?? "") - Date.parse(b.created_at ?? "");
     return d !== 0 ? d : (a.id < b.id ? -1 : 1);
   });
+  const rank = new Map(chron.map((n, i) => [n.id, i]));
   const idset = new Set(nodes.map((n) => n.id));
-  const parents = new Map<string, string[]>();
+  const incoming = new Map<string, string[]>();
   for (const e of edges) {
     if (!idset.has(e.from) || !idset.has(e.to) || e.from === e.to) continue;
-    const a = parents.get(e.to);
+    const a = incoming.get(e.to);
     if (a) a.push(e.from);
-    else parents.set(e.to, [e.from]);
+    else incoming.set(e.to, [e.from]);
   }
 
-  const colOf = new Map<string, number>();
-  const colCount = new Map<number, number>();
-  const place = (n: SurfaceNode) => {
-    let desired = 0;
-    for (const p of parents.get(n.id) ?? []) {
-      const pc = colOf.get(p);
-      if (pc !== undefined && pc + 1 > desired) desired = pc + 1;
-    }
-    let c = desired;
-    while ((colCount.get(c) ?? 0) >= MAX_PER_COL) c++;
-    colOf.set(n.id, c);
-    colCount.set(c, (colCount.get(c) ?? 0) + 1);
+  const parent = new Map<string, string>();
+  const hasParent = new Set<string>();
+  const setParent = (child: string, cand?: string) => {
+    if (!cand || hasParent.has(child) || cand === child) return;
+    const pi = rank.get(cand) ?? Infinity;
+    const ci = rank.get(child) ?? 0;
+    if (pi > ci) return; // a parent cannot be younger than its child
+    parent.set(child, cand);
+    hasParent.add(child);
   };
-  // Main pass: spine decisions, goals, intents, findings (creation order).
-  // Assets, proofs and the report are deferred: their provenance parent
-  // (the finding) is often created AFTER the asset they land on, so
-  // placing them last keeps every edge pointing rightward.
+  const earliestOf = (cands: string[], filter?: (id: string) => boolean) =>
+    cands
+      .filter((p) => idset.has(p) && (!filter || filter(p)))
+      .sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))[0];
+  const isPlan = (id: string) => id.startsWith("plan:");
+  const isGoal = (id: string) => byId.get(id)?.kind === "goal";
+  const isIntent = (id: string) => byId.get(id)?.kind === "intent";
+  const isFinding = (id: string) => byId.get(id)?.kind === "finding";
+
+  const root = chron.find((n) => n.kind === "goal" && n.created_by === "engine")?.id;
+  let prevDecision: string | undefined;
   for (const n of chron) {
-    if (n.kind !== "asset" && n.kind !== "proof" && n.kind !== "report") place(n);
+    if (n.kind !== "decision") continue;
+    setParent(n.id, prevDecision ?? root);
+    prevDecision = n.id;
   }
   for (const n of chron) {
-    if (n.kind === "asset" || n.kind === "proof") place(n);
+    if (n.kind !== "goal" || hasParent.has(n.id)) continue;
+    setParent(n.id, earliestOf(incoming.get(n.id) ?? [], isPlan));
   }
-  let maxCol = 0;
-  colOf.forEach((c) => {
-    if (c > maxCol) maxCol = c;
-  });
   for (const n of chron) {
-    if (n.kind === "report") colOf.set(n.id, maxCol + 1);
+    if (n.kind !== "intent" || hasParent.has(n.id)) continue;
+    const inc = incoming.get(n.id) ?? [];
+    setParent(n.id, earliestOf(inc, isPlan));
+    if (!hasParent.has(n.id)) setParent(n.id, earliestOf(inc, isGoal));
+  }
+  for (const n of chron) {
+    if (n.kind !== "finding" || hasParent.has(n.id)) continue;
+    const viaRef = n.refs?.intent_id && idset.has(n.refs.intent_id) ? n.refs.intent_id : undefined;
+    setParent(n.id, viaRef ?? earliestOf(incoming.get(n.id) ?? [], isIntent));
+  }
+  for (const n of chron) {
+    const inc = incoming.get(n.id) ?? [];
+    if (n.kind === "proof" && !hasParent.has(n.id)) setParent(n.id, earliestOf(inc, isFinding));
+    if (n.kind === "asset" && !hasParent.has(n.id)) setParent(n.id, earliestOf(inc, isFinding));
   }
 
-  // Positions: column x is fixed-advance; rows top-align in creation order.
-  const maxCol2 = Math.max(0, ...[...colOf.values()]);
-  const columns: SurfaceNode[][] = Array.from({ length: maxCol2 + 1 }, () => []);
-  for (const n of chron) columns[colOf.get(n.id) ?? 0].push(n);
+  // Children lists in creation order; roots = nodes without a parent.
+  const children = new Map<string, string[]>();
+  for (const n of chron) {
+    const p = parent.get(n.id);
+    if (!p || p === n.id) continue;
+    const a = children.get(p);
+    if (a) a.push(n.id);
+    else children.set(p, [n.id]);
+  }
+
+  // Tidy assignment: depth-first over the forest. A leaf takes the next
+  // free row; a parent takes its FIRST child's row (top-aligned over its
+  // band) - subtrees stay contiguous and the wave cascades diagonally.
+  const rowOf = new Map<string, number>();
+  const depthOf = new Map<string, number>();
+  let cursor = 0;
+  const walk = (id: string, depth: number): number => {
+    if (rowOf.has(id)) return rowOf.get(id) as number; // defensive: cycle guard
+    depthOf.set(id, depth);
+    const kids = children.get(id) ?? [];
+    if (kids.length === 0) {
+      const r = cursor++;
+      rowOf.set(id, r);
+      return r;
+    }
+    let first = -1;
+    for (const k of kids) {
+      const r = walk(k, depth + 1);
+      if (first < 0) first = r;
+    }
+    rowOf.set(id, first);
+    return first;
+  };
+  for (const n of chron) {
+    if (!hasParent.has(n.id)) walk(n.id, 0);
+  }
+  for (const n of chron) {
+    if (rowOf.has(n.id)) continue;
+    // Unreached (defensive): park after everything at its parent's depth+1.
+    const r = cursor++;
+    rowOf.set(n.id, r);
+    depthOf.set(n.id, (depthOf.get(parent.get(n.id) ?? "") ?? -1) + 1);
+  }
+
+  // Positions: column = lineage depth (fixed advance), row = tidy assignment.
   const pos = new Map<string, Placement>();
-  columns.forEach((ids, c) => {
-    ids.forEach((n, i) => {
-      pos.set(n.id, { x: c * COL_W, y: PAD_Y + i * ROW_H, w: cardWidth(n) });
+  for (const n of nodes) {
+    pos.set(n.id, {
+      x: (depthOf.get(n.id) ?? 0) * COL_W,
+      y: PAD_Y + (rowOf.get(n.id) ?? 0) * ROW_H,
+      w: cardWidth(n),
     });
-  });
+  }
   return pos;
 }
 // ---- React Flow node card -------------------------------------------------
