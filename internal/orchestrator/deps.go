@@ -83,6 +83,12 @@ type RuntimeConfig struct {
 	// = unlimited). An unreachable goal must end the campaign, not ride it
 	// to the token floor.
 	GoalAttempts int
+	// ReconBaseline (AI-planned recon, optional): run the deterministic v1
+	// ladder ONCE for the campaign's first recon intent - insurance against
+	// a model that cannot plan discovery. Default off: recon is AI-planned
+	// end to end, with the ladder's heavy modules still reachable as tools
+	// inside every pass (run_module).
+	ReconBaseline bool
 
 	// Governance (gap-closure A1). Rules come from the console's
 	// interception store when Intercept is wired; Approvals overrides the
@@ -454,10 +460,11 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		OOB:             rc.OOB,
 		OOBDomain:       rc.OOBDomain,
 	}
-	// Dispatch by intent kind (stage 2): recon intents run the passive v1
-	// module ladder; exploit/audit intents delegate to the exploiter pass.
-	// The engine round-robins workers WITHIN one intent, so a single
-	// dispatch worker is the honest selection point.
+	// Dispatch by intent kind (stage 2): recon intents run AI-planned
+	// mapping passes (the model decides the discovery steps); exploit/audit
+	// intents delegate to the exploiter pass. The engine round-robins
+	// workers WITHIN one intent, so a single dispatch worker is the honest
+	// selection point.
 	moduleWorker := &ModuleWorker{Store: rc.Store, Session: rc.Session, Scrape: scraper.RunOnce, Findings: rc.Findings, Graph: campaignGraph}
 	// The browser fallback is best-effort: no installed Chrome/Edge means
 	// the campaign still runs HTTP-only and reports the wall honestly.
@@ -483,17 +490,29 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 			t.Runner = moduleTrigger
 		}
 	}
+	// AI-planned recon: the recon worker delegates to agentic mapping
+	// passes. With ReconBaseline the FIRST recon intent runs the
+	// deterministic ladder once - the operator's insurance against a model
+	// that cannot plan discovery. The ladder's heavy modules stay reachable
+	// either way, as TOOLS inside every pass (run_module).
+	reconWorker := NewReconWorker(exploitWorker)
+	reconWorker.Knowledge = knowledgeSvc
+	if rc.ReconBaseline {
+		reconWorker.Ladder = moduleWorker
+	}
 	worker := &dispatchWorker{byKind: map[string]Worker{
-		IntentKindRecon:   moduleWorker,
+		IntentKindRecon:   reconWorker,
 		IntentKindExploit: exploitWorker,
 		IntentKindAudit:   exploitWorker,
 	}, fallback: exploitWorker}
-	// Async enrichment (roadmap v2): every host the recon ladder discovers
-	// gets a DNS + light-HTTP fact harvest off the critical path. The
-	// campaign context ends the drain - nothing writes after teardown.
+	// Async enrichment (roadmap v2): every host the recon layer discovers -
+	// agentic pass or baseline ladder - gets a DNS + light-HTTP fact
+	// harvest off the critical path. The campaign context ends the drain -
+	// nothing writes after teardown.
 	enricher := enrich.New(campaignGraph, taskID)
 	go enricher.Run(ctx)
 	moduleWorker.Enrich = enricher
+	reconWorker.Enrich = enricher
 
 	eng, err := NewWithDeps(cfg, Deps{
 		Graph:    campaignGraph,

@@ -183,23 +183,29 @@ Rules:
   add_goals) to create the goal this batch works toward in the same turn:
   the intents attach to it (name it in each intent's "goal" field by its
   title, or leave the field empty to attach to the new goal). kind is
-  "recon" (deterministic mapping: DNS/subdomains/crawl/tech/secrets AND the
-  reconn chain that finds app ids, exposed APIs and dumps sample data -
-  cheap, no model needed) or "exploit" (an agent pass that probes and proves
-  impact) or "audit" (an agent pass sweeping for completeness). Give each a
-  specific, self-contained objective: the worker will not see this
-  conversation. approach is the concrete plan for HOW the worker should
-  pursue the objective (which parameter, endpoint or technique to try) -
-  the worker's briefing carries it verbatim, so make it actionable. goal
-  names the todolist item the intent works on (index or exact title).
-  priority (0-10, optional) orders the queue: higher runs first - use it
-  when one step clearly matters more. Intents whose goal's dependencies are
-  unfinished wait in the queue; that is correct, queue the chain.
-  RECON IS TARGET-WIDE: every recon intent runs the SAME deterministic
-  ladder + reconn chain over the whole target (it ignores the objective text),
-  so a second recon intent repeats the identical scrape and finds nothing
-  new. Queue ONE recon intent per campaign phase; after it finishes read its
-  summary/findings and plan exploit or audit intents from what it found.
+  "recon" (an AGENTIC mapping pass: the worker decides its own discovery
+  steps - active http probes, browser reads, crawler runs - and can invoke
+  the scanner's heavy enumerators via run_module: subdomains, crawl, tech,
+  secrets. It CANNOT change target state and never exploits) or "exploit"
+  (an agent pass that probes and proves impact) or "audit" (an agent pass
+  sweeping for completeness). Give each a specific, self-contained
+  objective: the worker will not see this conversation. approach is the
+  concrete plan for HOW the worker should pursue the objective (which
+  parameter, endpoint or technique to try) - the worker's briefing carries
+  it verbatim, so make it actionable. goal names the todolist item the
+  intent works on (index or exact title). priority (0-10, optional) orders
+  the queue: higher runs first - use it when one step clearly matters
+  more. Intents whose goal's dependencies are unfinished wait in the queue;
+  that is correct, queue the chain.
+  RECON IS PLANNED: each recon intent is its own discovery mission with a
+  specific objective ("enumerate the api subdomain surface", "map the auth
+  endpoints of the main app", "probe the discovered hosts' headers and
+  tech") - never one vague "map everything". Queue SEVERAL independent
+  recon intents in one turn when the surfaces differ; the worker pool runs
+  them in parallel. Read the RECON MAP first: plan INTO the gaps (hosts,
+  endpoints, technologies not yet listed) instead of re-enumerating ground
+  the campaign already recorded. After recon finishes, read its summary and
+  plan exploit or audit intents from what was found.
 - Mutation safety: set "mutation": true for any intent whose worker may
   CHANGE target state (state-changing requests - POST/PUT/PATCH/DELETE -
   password/account changes, uploads, file patches, and state-changing
@@ -758,7 +764,7 @@ func (p *LLMPlanner) caseFile(view *PlanView) string {
 // goal is a final deliverable / verifiable result - never recon, scanning,
 // verification or an attack step. 2-5 outcomes, no inventions.
 const goalDecomposePrompt = `You are a penetration-testing goal decomposer. Split the task goal into its FINAL DELIVERABLES: independently verifiable outcomes, each provable from recorded evidence.
-A goal is NOT: reconnaissance, scanning, endpoint enumeration, vulnerability verification steps, or attack mechanics - those are work, not goals.
+A goal is a DELIVERABLE. When the task goal itself is a mapping deliverable ("find exposed endpoints", "map the attack surface"), those ARE goals. Otherwise reconnaissance, scanning, endpoint enumeration, vulnerability verification steps and attack mechanics are WORK, not goals - never replace an offensive deliverable (gain access, prove impact, extract data) with a mapping step.
 Rules: 2 to 5 goals; only outcomes the task goal actually states or directly implies; never invent targets or scope; one clear imperative sentence per goal; body states the evidence that would prove it.
 Reply with exactly one JSON object: {"goals":[{"title":"...","body":"..."}]}`
 
@@ -1280,6 +1286,9 @@ func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
 		fmt.Fprintf(b, "ASSESSMENT GRAPH (canonical chassis record, seq=%d): entities=%d relations=%d attempts=%d evidence=%d findings=%d coverage=%d\n",
 			snap.Seq, len(snap.Entities), len(snap.Relations), len(snap.Attempts), len(snap.Evidence),
 			len(snap.Findings), len(snap.Coverage))
+		// RECON MAP (AI-planned recon): the recorded entity inventory - what
+		// is already mapped, so recon intents aim at the gaps.
+		writeReconMap(b, snap.Entities)
 		if len(snap.Attempts) > 0 {
 			b.WriteString("APPROACH LEDGER (every attempt is a structured signature - repeating one needs changed_because):\n")
 			attempts := snap.Attempts

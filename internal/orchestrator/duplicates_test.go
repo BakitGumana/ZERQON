@@ -115,11 +115,12 @@ func TestExploiterWorkerBriefCarriesRefutedAndGatedContext(t *testing.T) {
 	}
 }
 
-// TestPlannerPromptStatesReconIsTargetWide pins the follow-up prompt rule:
-// the planner is told recon is target-wide so it queues ONE recon intent
-// per campaign phase instead of repeating the identical ladder.
-func TestPlannerPromptStatesReconIsTargetWide(t *testing.T) {
-	for _, want := range []string{"RECON IS TARGET-WIDE", "ONE recon intent"} {
+// TestPlannerPromptStatesReconIsPlanned pins the AI-planned recon rule: the
+// planner is told each recon intent is its own discovery mission (several
+// independent ones per turn, aimed at RECON MAP gaps) instead of one
+// target-wide deterministic ladder.
+func TestPlannerPromptStatesReconIsPlanned(t *testing.T) {
+	for _, want := range []string{"RECON IS PLANNED", "SEVERAL independent", "RECON MAP"} {
 		if !strings.Contains(plannerSystemPrompt, want) {
 			t.Fatalf("planner prompt missing %q", want)
 		}

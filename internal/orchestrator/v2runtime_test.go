@@ -686,9 +686,11 @@ func TestEngineV2ModuleThenExploit(t *testing.T) {
 	// Unit tests carry no docker daemon: the dev posture is named
 	// explicitly (see TestEngineV2EndToEnd).
 	t.Setenv("ZERQON_WORKER_NET", "open")
-	// The full stage-2 story: heuristic planner adds a recon intent →
-	// ModuleWorker runs the real passive ladder → planner adds the exploit
-	// intent (seeded) → exploiter pass reports a finding → finish.
+	// The full stage-2 story WITH the ReconBaseline insurance: the planner
+	// adds a recon intent → the FIRST recon intent runs the deterministic
+	// ladder → the planner adds the exploit intent → the exploiter pass
+	// reports a finding → finish. (Without the baseline the recon intent is
+	// an agentic pass - TestEngineV2AgenticRecon pins that story.)
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><head><title>e2e</title></head><body>ok</body></html>`))
 	}))
@@ -701,7 +703,8 @@ func TestEngineV2ModuleThenExploit(t *testing.T) {
 	defer st.Close()
 
 	model := &fatFakeModel{script: []llm.ChatReply{
-		// The exploit pass (the recon pass is a ModuleWorker - no model calls).
+		// The exploit pass (the recon intent rides the baseline ladder - no
+		// model calls).
 		{ToolCalls: []llm.ToolCall{{ID: "e1", Name: "report_finding",
 			Args: json.RawMessage(`{"title":"Login form without lockout","severity":"low","description":"recon found /login"}`)}}, FinishReason: llm.FinishToolCalls},
 		{ToolCalls: []llm.ToolCall{{ID: "e2", Name: "finish",
@@ -714,7 +717,7 @@ func TestEngineV2ModuleThenExploit(t *testing.T) {
 	// exploit); the exploit pass's own finding is what this test pins.
 	model.planJSON = planScript
 	eng, task, err := BuildRuntime(context.Background(), RuntimeConfig{
-		Target: target.URL, Mode: "v2", Store: st, Model: model,
+		Target: target.URL, Mode: "v2", Store: st, Model: model, ReconBaseline: true,
 	})
 	if err != nil {
 		t.Fatalf("build: %v", err)
@@ -743,6 +746,79 @@ func TestEngineV2ModuleThenExploit(t *testing.T) {
 	}
 	if !exploiterFinding {
 		t.Fatalf("exploiter finding missing among %d: %+v", len(finds), finds)
+	}
+}
+
+// TestEngineV2AgenticRecon pins the DEFAULT recon story (no baseline): the
+// recon intent is an AGENTIC mapping pass whose model decides the discovery
+// steps - here it invokes the scanner's crawl enumerator via run_module -
+// and the pass briefs on the RECON MAP. The exploit pass that follows
+// reports a finding, all under one task id.
+func TestEngineV2AgenticRecon(t *testing.T) {
+	t.Setenv("ZERQON_WORKER_NET", "open")
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><head><title>agentic</title></head><body>ok</body></html>`))
+	}))
+	defer target.Close()
+
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "agentic-recon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	model := &fatFakeModel{script: []llm.ChatReply{
+		// The recon pass: the model CHOOSES the crawl enumerator, then maps.
+		{ToolCalls: []llm.ToolCall{{ID: "r1", Name: "run_module",
+			Args: json.RawMessage(`{"module":"crawl"}`)}}, FinishReason: llm.FinishToolCalls},
+		{ToolCalls: []llm.ToolCall{{ID: "r2", Name: "finish",
+			Args: json.RawMessage(`{"summary":"mapped the target: one page, no linked routes"}`)}}, FinishReason: llm.FinishToolCalls},
+		// The exploit pass reports what the map pointed at.
+		{ToolCalls: []llm.ToolCall{{ID: "e1", Name: "report_finding",
+			Args: json.RawMessage(`{"title":"Login form without lockout","severity":"low","description":"recon found /login"}`)}}, FinishReason: llm.FinishToolCalls},
+		{ToolCalls: []llm.ToolCall{{ID: "e2", Name: "finish",
+			Args: json.RawMessage(`{"summary":"exploit pass done"}`)}}, FinishReason: llm.FinishToolCalls},
+		// Guard: any further intent finishes immediately.
+		{Content: "(no more work)", FinishReason: llm.FinishStop},
+	}}
+	model.planJSON = planScript
+	eng, task, err := BuildRuntime(context.Background(), RuntimeConfig{
+		Target: target.URL, Mode: "v2", Store: st, Model: model,
+	})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if err := eng.Run(context.Background(), task); err != nil {
+		t.Fatalf("engine run: %v", err)
+	}
+
+	// The recon pass ran agentic: its model saw the RECON MAP briefing. At
+	// round 0 the map holds the engine-recorded target asset - the chassis
+	// seeds it - and nothing else yet.
+	var reconBrief string
+	for _, req := range model.requests {
+		if strings.Contains(req.Messages[1].Content, "RECON MAP") {
+			reconBrief = req.Messages[1].Content
+		}
+	}
+	if reconBrief == "" {
+		t.Fatalf("no recon pass received the RECON MAP briefing (%d model calls)", len(model.requests))
+	}
+	if !strings.Contains(reconBrief, "assets (1):") {
+		t.Fatalf("round-0 recon map must list the engine-seeded target asset:\n%s", reconBrief)
+	}
+
+	// The AI-driven module invocation landed its results in the shared
+	// store (one id rule), and the exploit finding followed.
+	if _, ferr := st.ListFindings(task.ID); ferr != nil {
+		t.Fatalf("findings: %v", ferr)
+	}
+	assets, aerr := st.ListAssets(task.ID)
+	if aerr != nil {
+		t.Fatalf("assets: %v", aerr)
+	}
+	if len(assets) == 0 {
+		t.Fatalf("the agentic recon pass (run_module crawl) left no assets")
 	}
 }
 

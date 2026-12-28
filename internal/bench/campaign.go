@@ -47,22 +47,28 @@ type CampaignOptions struct {
 
 // CampaignReport scores one campaign against its case's labels.
 type CampaignReport struct {
-	Case         string              `json:"case"`
-	Target       string              `json:"target"`
-	Goal         string              `json:"goal"`
-	Planner      string              `json:"planner"`
-	Terminal     string              `json:"terminal"`
-	DurationSec  float64             `json:"duration_seconds"`
-	Tokens       int64               `json:"tokens"`
-	Turns        int                 `json:"turns"`
-	Intents      int                 `json:"intents"`
-	PlannerCalls int                 `json:"planner_decisions"`
-	Findings     int                 `json:"findings"`
-	Recall       float64             `json:"recall"`
-	Precision    float64             `json:"precision"`
-	Classes      []ClassScore        `json:"classes"`
-	FN           []Planted           `json:"fn_work_order"`
-	FPFindings   []map[string]string `json:"fp_findings"`
+	Case         string  `json:"case"`
+	Target       string  `json:"target"`
+	Goal         string  `json:"goal"`
+	Planner      string  `json:"planner"`
+	Terminal     string  `json:"terminal"`
+	DurationSec  float64 `json:"duration_seconds"`
+	Tokens       int64   `json:"tokens"`
+	Turns        int     `json:"turns"`
+	Intents      int     `json:"intents"`
+	PlannerCalls int     `json:"planner_decisions"`
+	Findings     int     `json:"findings"`
+	// Recon coverage (AI-planned recon): what the campaign MAPPED, not
+	// just what it proved. Assets are the relational store's rows - the
+	// recon layer's own record, agentic pass or baseline ladder alike;
+	// Endpoints is the endpoint-typed slice of those.
+	Assets     int                 `json:"assets"`
+	Endpoints  int                 `json:"endpoints"`
+	Recall     float64             `json:"recall"`
+	Precision  float64             `json:"precision"`
+	Classes    []ClassScore        `json:"classes"`
+	FN         []Planted           `json:"fn_work_order"`
+	FPFindings []map[string]string `json:"fp_findings"`
 }
 
 // RunCampaignCase drives ONE v2 campaign against the case's target and
@@ -143,6 +149,16 @@ func RunCampaignCase(ctx context.Context, c Case, opts CampaignOptions, model ll
 	rep.Intents = countIntents(gs, task.ID)
 	rep.PlannerCalls = countPlannerTraces(gs, task.ID)
 	scoreFindings(rep, c, coreFinds)
+	// Recon coverage: the asset rows the recon layer recorded (the same
+	// store the module trigger's run_module writes to).
+	if assets, aerr := st.ListAssets(task.ID); aerr == nil {
+		rep.Assets = len(assets)
+		for _, a := range assets {
+			if a.AssetType == string(core.AssetEndpoint) {
+				rep.Endpoints++
+			}
+		}
+	}
 	return rep, nil
 }
 

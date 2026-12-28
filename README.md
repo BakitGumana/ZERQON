@@ -119,7 +119,7 @@ ZERQON runs in three layers:
 
 1. **Scan.** 59 modules (9 recon + 50 vulnerability checks) run in waves. The brain profiles the target between waves so probes adapt to its noise, parameters and stack.
 2. **Verify.** Candidates pass through baseline diffing, soft-404 suppression, WAF honesty and re-send reproducibility before they become findings - `vulnerable`, `suspected`, `inconclusive` or `filtered`, each with its evidence attached.
-3. **Act.** The autonomous engine plans goals into intents, claims them through a leased queue, runs tools through one governance pipeline, and writes evidence-bound findings back. Every intent is a coverage cell; the chat tier and advisory local AI sit on the same evidence, never above it.
+3. **Act.** The autonomous engine plans goals into intents - including the recon: each recon intent is an agentic mapping pass the model aims at the uncovered ground. Intents claim through a leased queue, run tools through one governance pipeline, and write evidence-bound findings back. Every intent is a coverage cell; the chat tier and advisory local AI sit on the same evidence, never above it.
 
 ```mermaid
 flowchart LR
@@ -153,11 +153,32 @@ Every tool call the autonomous engine makes passes through one gate sequence - t
 - Honest verdicts with confidence, proof and reproducibility - re-send any finding's captured exchange with `retest`.
 
 ### Autonomous campaigns (`--engine v2`)
-- Planner (heuristic ladder + LLM with fail-closed fallback), leased intent queue, N workers.
+- AI-planned everything: the model plans goals into intents AND plans the recon - each recon intent is its own agentic mapping pass (the model decides which http probes, crawls and heavy enumerators to run), several independent ones dispatch in parallel.
+- Planner, leased intent queue, five workers; batch validation refuses vague or approach-less intents before they cost anything.
+- RECON MAP: the campaign's recorded entities (assets, endpoints, technologies, identities) render into every planner turn and every recon pass briefing, so planning aims at the gaps instead of re-enumerating known ground. Recon passes never write and never spawn.
+- `--v2-recon-baseline` runs the classic deterministic ladder once for the first recon intent (insurance; the ladder's heavy modules stay reachable as `run_module` tools inside every pass either way).
 - Coverage ledger: one cell per intent, auto-closed with its recorded outcome, operator waiver for stuck ones.
-- Async enrichment: every discovered host gets a DNS + light-HTTP fact harvest off the critical path.
+- Async enrichment: every discovered host - agentic pass or baseline ladder - gets a DNS + light-HTTP fact harvest off the critical path.
 - Multi-provider model chains: active profile first, failover, rotation across intents.
 - Findings flow into the evidence store with bound proof.
+
+```mermaid
+flowchart TD
+  G[task goal] --> D[round-0 decomposer<br>final-deliverable goals]
+  D --> P[AI planner<br>one decision per wake]
+  P -->|"up to 4 independent<br>intents per turn"| Q[leased queue]
+  Q --> R[recon passes<br>agentic mapping<br>never writes, never spawns]
+  Q --> X[exploit passes<br>prove impact]
+  Q --> A[audit passes<br>sweep completeness]
+  R -.->|run_module| L[scanner modules<br>subdomains · crawl · tech · secrets]
+  X -.->|run_module| L
+  A -.->|run_module| L
+  R --> K[(knowledge graph<br>+ evidence store)]
+  X --> K
+  A --> K
+  K -->|"RECON MAP · findings · coverage<br>journal · budget"| P
+  K --> F[findings with bound proof<br>Surface board · report]
+```
 
 ### Governance (every tier)
 - Sandbox execution boundary: Docker (default) or Kubernetes backend, `ZERQON_SANDBOX=off` is a loud dev escape hatch.

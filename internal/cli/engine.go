@@ -37,6 +37,7 @@ func init() {
 	scanCmd.Flags().BoolVar(&v2Opts.turbo, "turbo", false, "v2: auto-accept interaction ask-rules (recorded as decided_by=turbo; deny rules still deny)")
 	scanCmd.Flags().BoolVar(&v2Opts.allowWrites, "v2-allow-writes", false, "v2: unlock risk:write/destructive tools (bash, sqli, xss_scan...) - the policy pipeline, approvals and sandbox still gate every call")
 	scanCmd.Flags().IntVar(&v2Opts.goalAttempts, "v2-goal-attempts", 0, "v2: stop after N consecutive goal-directed passes with no new findings (0 = default 5, -1 = unlimited)")
+	scanCmd.Flags().BoolVar(&v2Opts.reconBaseline, "v2-recon-baseline", false, "v2: run the deterministic recon ladder once for the first recon intent (insurance; recon is AI-planned either way, heavy modules stay reachable via run_module)")
 	// OOB (Phase 2.1): the v1 --oob-domain flag also serves v2 campaigns -
 	// fresh callbacks become planner-waking facts mid-campaign.
 	if f := scanCmd.Flags().Lookup("oob-domain"); f != nil {
@@ -47,11 +48,12 @@ func init() {
 // v2Opts holds the v2-runtime flags (separate from scanOptions so the v1
 // flag set stays untouched).
 var v2Opts struct {
-	planner      string
-	budget       int64
-	turbo        bool
-	allowWrites  bool
-	goalAttempts int
+	planner       string
+	budget        int64
+	turbo         bool
+	allowWrites   bool
+	goalAttempts  int
+	reconBaseline bool
 }
 
 // runEngineV2 runs one autonomous campaign through the orchestrator.
@@ -134,17 +136,18 @@ func runEngineV2(target string, opts *scanOptions) error {
 	}
 
 	eng, task, err := orchestrator.BuildRuntime(ctx, orchestrator.RuntimeConfig{
-		Target:       target,
-		Goal:         "assess " + target,
-		Mode:         opts.mode,
-		Store:        st,
-		Model:        model,
-		Session:      session,
-		PlannerMode:  strings.TrimSpace(v2Opts.planner),
-		Budget:       v2Opts.budget,
-		Turbo:        v2Opts.turbo,
-		AllowWrites:  v2Opts.allowWrites,
-		GoalAttempts: v2Opts.goalAttempts,
+		Target:        target,
+		Goal:          "assess " + target,
+		Mode:          opts.mode,
+		Store:         st,
+		Model:         model,
+		Session:       session,
+		PlannerMode:   strings.TrimSpace(v2Opts.planner),
+		Budget:        v2Opts.budget,
+		Turbo:         v2Opts.turbo,
+		AllowWrites:   v2Opts.allowWrites,
+		GoalAttempts:  v2Opts.goalAttempts,
+		ReconBaseline: v2Opts.reconBaseline,
 		// OOB (Phase 2.1): fresh callbacks wake the planner mid-campaign.
 		OOB:       oobRec,
 		OOBDomain: strings.TrimSpace(opts.oobDomain),
