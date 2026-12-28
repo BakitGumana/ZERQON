@@ -151,8 +151,10 @@ Rules:
   states the evidence that would prove it. after lists the goals this one
   waits for, by index or exact title; a goal whose dependencies are not
   proved cannot start, so order multi-step chains this way.
-- action "add_intents": queue up to 5 next steps in ONE reply (the team is
-  5 parallel workers - a full batch keeps them all working at once). kind is
+- action "add_intents": in STRICT LOOP mode (the case file says so) queue
+  EXACTLY ONE next step, because the planner is invoked again after that
+  attempt finishes and before any other work starts. Only the legacy
+  concurrent engine accepts a batch of up to 5. kind is
   "recon" (deterministic mapping: DNS/subdomains/crawl/tech/secrets AND the
   reconn chain that finds app ids, exposed APIs and dumps sample data -
   cheap, no model needed) or "exploit" (an agent pass that probes and proves
@@ -300,7 +302,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			return Decision{}, fmt.Errorf("planner model unavailable after %d attempts: %s",
 				p.failStreak, snippetOf(rawErr))
 		}
-		return Decision{Kind: DecisionNoop, Hint: "model call failed (retrying next wake): " + snippetOf(rawErr)}, nil
+		return Decision{Kind: DecisionNoop, Hint: "model call failed (retrying): " + snippetOf(rawErr), Retry: true}, nil
 	}
 	p.failStreak = 0
 
@@ -408,6 +410,13 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		return Decision{Kind: DecisionProveGoal, GoalID: id}, nil
 
 	case "add_intents":
+		// Closed-loop chassis: one attempt per planner turn. A batch would
+		// let workers start the next step before the model has seen what the
+		// first step observed, so it is rejected and the model decides again.
+		if view.Strict && len(d.Intents) > 1 {
+			return p.reject("STRICT LOOP accepts exactly ONE intent per turn; you returned " +
+				fmt.Sprintf("%d", len(d.Intents)) + ". Choose the single most informative next attempt; you will be asked again after it finishes.")
+		}
 		// Up to MaxPlannerIntents intents per wake: the model plans a small
 		// ordered batch, the queue's priority ordering runs it, and one
 		// planner call buys three queue entries (a real saving when every
@@ -596,7 +605,7 @@ func clampPriority(n int) int {
 // decides instead of the model.
 func (p *LLMPlanner) reject(why string) (Decision, error) {
 	p.correction = why
-	return Decision{Kind: DecisionNoop, Hint: why}, nil
+	return Decision{Kind: DecisionNoop, Hint: why, Retry: true}, nil
 }
 
 // caseFile renders the model's input, prepending any pending correction
@@ -695,6 +704,14 @@ func plannerCaseFile(view *PlanView) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "TASK GOAL: %s\n", goalOf(view))
 	fmt.Fprintf(&b, "TASK BUDGET: %d tokens left\n", view.TokensLeft)
+	if view.Correction != "" {
+		b.WriteString("CORRECTION - your previous decision was refused by the chassis: " + view.Correction + "\n" +
+			"You decide the next move; the refusal does not choose one for you.\n")
+	}
+	if view.Strict {
+		b.WriteString("STRICT LOOP: return at most ONE intent, then you are consulted again after that attempt finishes. " +
+			"There is no other work running while you decide. A callback or hint that arrived during the last attempt is in the state below.\n")
+	}
 	// STALLED (Phase 5.2): the campaign is one noop away from its
 	// stagnation stop - the reassessment CORRECTION rides now, so the
 	// model's last decision is made with that knowledge.

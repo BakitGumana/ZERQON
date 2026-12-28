@@ -23,6 +23,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/egress"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 )
 
 // ErrNotWired is returned when Run is called without dependencies.
@@ -53,6 +54,12 @@ type Config struct {
 	// many consecutive environment-class failures - the execution layer is
 	// down and no retry inside the run can fix it.
 	EnvFailLimit int
+	// Strict enables the closed-loop chassis: one planner turn, at most one
+	// bounded attempt, a committed result, then immediately back to the
+	// planner. No parallel claims, worker extensions, automatic retries or
+	// automatic "the goal is unreachable" closes run in this mode. Every
+	// attempt returns control to the model.
+	Strict bool
 	// OOBPollInterval is how often the engine's out-of-band poll loop
 	// checks the campaign's registered canaries (Phase 2.1). 0 = 10s.
 	// Tests shrink it to milliseconds.
@@ -131,6 +138,11 @@ type Decision struct {
 	// planner retracts. Only a pending intent can be dropped; a claimed
 	// pass needs kill_work, and the engine feeds that back.
 	DropIntentID string
+	// Retry marks a Noop that is chassis feedback (malformed/rejected reply
+	// or failed model call), not a decision to wait. The strict loop asks
+	// the planner again immediately with the correction; the legacy loop
+	// keeps its wake-based behaviour.
+	Retry bool
 }
 
 // ExtendRequest is a delegated pass's request for one bounded follow-up
@@ -251,6 +263,15 @@ type PlanView struct {
 	// case file renders the reassessment CORRECTION so the model's last
 	// noop-decision turn is an informed one.
 	Stalled bool
+	// Strict marks the closed-loop chassis: one attempt per planner turn,
+	// and no queued parallel work. The case file states the contract so the
+	// model returns at most one intent.
+	Strict bool
+	// Correction is chassis feedback for the planner's previous decision
+	// (invalid reference, unclaimable work, repeated approach, ...). It is
+	// rendered at the top of the next case file. A correction never selects
+	// a replacement strategy; the model decides what to do with the refusal.
+	Correction string
 }
 
 // ActionKind is what a worker does with one turn.
@@ -478,6 +499,10 @@ type Deps struct {
 	// aggregates them per host into facts the planner sees (SSRF lead or
 	// refused injected instruction). Nil = no denial feedback.
 	EgressDenials func() []egress.AuditEntry
+	// Knowledge is the unified assessment graph. The strict loop records
+	// every attempt and its tool evidence there and reads company-scoped
+	// attempt history into the planner case file. Nil = in-memory graph.
+	Knowledge *knowledge.Service
 }
 
 // EgressControl is what the console needs to change a running campaign's
@@ -882,9 +907,15 @@ func (e *Engine) Run(ctx context.Context, task *core.Task) error {
 		return err
 	}
 
-	go e.plannerLoop(runCtx)
-	for i := 0; i < e.cfg.Workers; i++ {
-		go e.workerLoop(runCtx, fmt.Sprintf("worker-%d", i+1))
+	if e.cfg.Strict {
+		// Closed-loop chassis: one controller goroutine owns planning and
+		// execution. No worker loop can claim work behind the planner's back.
+		go e.strictPlannerLoop(runCtx)
+	} else {
+		go e.plannerLoop(runCtx)
+		for i := 0; i < e.cfg.Workers; i++ {
+			go e.workerLoop(runCtx, fmt.Sprintf("worker-%d", i+1))
+		}
 	}
 	// OOB poll loop (Phase 2.1): registered canaries are polled on a
 	// ticker; every fresh hit becomes a fact that wakes the planner.
@@ -1944,7 +1975,11 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 			// code - at most one extension per objective chain - and the
 			// follow-up is its own intent (journaled, seeded, planned like
 			// any other). The deliberate 1-turn delegation stays default.
-			if action.Extend != nil && strings.TrimSpace(action.Extend.NextStep) != "" {
+			// In the closed-loop chassis a worker may not create its own
+			// follow-up work: the result goes back to the planner, which
+			// decides whether a follow-up attempt is warranted. The legacy
+			// concurrent engine keeps the old extension path.
+			if !e.cfg.Strict && action.Extend != nil && strings.TrimSpace(action.Extend.NextStep) != "" {
 				e.grantExtend(ctx, in, owner, action.Extend.NextStep)
 			}
 			_ = e.appendTrace(ctx, in, step, owner, "finish", "", map[string]any{"summary": summary})
