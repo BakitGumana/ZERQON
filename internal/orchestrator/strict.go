@@ -205,6 +205,13 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				reject("intent has no objective")
 				break
 			}
+			if strings.TrimSpace(cand.Approach) == "" {
+				// The canonical attempt record keys on the approach: an
+				// intent without one cannot be recorded as a distinct test.
+				// Refuse the turn; the model decides the how.
+				reject("intent has no approach - say HOW the worker should pursue the objective; the attempt record keys on it")
+				break
+			}
 			normalizeAttemptFields(cand, task)
 			// Optional plan revision: the planner may create the goal this
 			// attempt works toward in the same turn. The goal is a plan

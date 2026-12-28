@@ -20,6 +20,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/llmpool"
 	"github.com/IloveSinigang666/zerqon/internal/notify"
@@ -95,6 +96,9 @@ type v2RunStartBody struct {
 	// planner-waking facts. Empty = no OOB detection this campaign.
 	OOBDomain string `json:"oob_domain,omitempty"`
 	OOBListen string `json:"oob_listen,omitempty"` // listen addr; default 127.0.0.1:8943
+	// CompanyID scopes the campaign for cross-campaign history (prior
+	// attempts as decision context). Empty = standalone campaign.
+	CompanyID string `json:"company_id,omitempty"`
 }
 
 func (s *Server) registerV2Run(mux *http.ServeMux) {
@@ -250,6 +254,15 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			workspaceID = scan.WorkspaceID
 		}
 	}
+	// Company scope for cross-campaign history: the run body first, then
+	// the existing engine task row (a task imported into a company keeps
+	// its scope when re-run). Empty = the campaign stands alone.
+	companyID := strings.TrimSpace(body.CompanyID)
+	if companyID == "" {
+		if t, terr := s.v2GraphTask(ctx, taskID); terr == nil && t != nil {
+			companyID = strings.TrimSpace(t.CompanyID)
+		}
+	}
 	// Lock ordering: agentState() takes analysisMu itself, so it must run
 	// OUTSIDE this function's critical section (sync.Mutex is not
 	// reentrant - nesting them here deadlocked the duplicate-start check).
@@ -401,6 +414,12 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			// domain - fresh hits wake the planner mid-campaign.
 			OOB:       oobRec,
 			OOBDomain: strings.TrimSpace(body.OOBDomain),
+			// Cross-campaign scope: prior attempts in this company are
+			// decision context for the planner (never current evidence).
+			CompanyID: companyID,
+			// The console's canonical assessment graph store: the campaign
+			// and the read API share one set of rows.
+			Knowledge: depsKnowledge(deps),
 		})
 		if rerr != nil {
 			s.finishV2Run(job, "error", rerr.Error())
@@ -745,6 +764,17 @@ func depsGraph(deps *V2Deps) *graph.Service {
 		return nil
 	}
 	return deps.Graph
+}
+
+// depsKnowledge exposes the console's canonical assessment graph (autonomous
+// v2) so the campaign records attempts/evidence/coverage into the same rows
+// the console reads. Nil (SQLite installs, unwired tests) = the runtime
+// builds a correctly-backed service itself.
+func depsKnowledge(deps *V2Deps) *knowledge.Service {
+	if deps == nil {
+		return nil
+	}
+	return deps.Knowledge
 }
 
 // depsIntercept exposes the console's interception rows to the campaign

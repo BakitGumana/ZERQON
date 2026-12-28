@@ -15,6 +15,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
@@ -31,6 +32,10 @@ type V2Deps struct {
 	Graph    *graph.Service
 	Evidence evidence.Store
 	Traffic  traffic.Store
+	// Knowledge is the canonical assessment graph service (autonomous
+	// v2): the same store the campaign engine writes attempts, evidence
+	// and coverage into, served read-only to the console.
+	Knowledge *knowledge.Service
 	// Intercept holds the interception-rules CRUD + pending-approval queue
 	// (G1.1); Approvals is the pipeline-side approver sharing the same queue.
 	Intercept storage.InterceptStore
@@ -67,6 +72,7 @@ func (s *Server) registerV2(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/traffic/prune", s.v2TrafficPrune)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/events", s.v2Events)
 	s.registerGraphRoutes(mux)
+	s.registerKnowledgeRoutes(mux)
 	s.registerChat(mux)
 	s.registerCompanies(mux)
 	s.registerApprovals(mux)

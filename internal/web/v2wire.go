@@ -11,6 +11,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/auth"
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
 	"github.com/IloveSinigang666/zerqon/internal/traffic"
@@ -48,9 +49,13 @@ func (s *Server) AttachV2(st *storage.Store, blobDir string) {
 	}
 
 	s.V2 = &V2Deps{
-		Graph:     graph.New(graph.NewPostgresStore(db)),
-		Evidence:  evidence.NewPostgresStore(db),
-		Traffic:   traffic.NewPostgresStore(db, traffic.NewBlobStore(blobDir)),
+		Graph:    graph.New(graph.NewPostgresStore(db)),
+		Evidence: evidence.NewPostgresStore(db),
+		Traffic:  traffic.NewPostgresStore(db, traffic.NewBlobStore(blobDir)),
+		// The canonical assessment graph (autonomous v2): campaigns run
+		// strict and record attempts/evidence/coverage here; the read API
+		// below serves the same rows.
+		Knowledge: knowledge.New(knowledge.NewPostgresStore(db)),
 		Intercept: interceptStore,
 		Approvals: policy.NewConsoleApprovals(approvalsSink{interceptStore}, approvalTimeout()),
 		Rewrites:  storage.NewRewritePostgresStore(db),

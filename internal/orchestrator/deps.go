@@ -24,6 +24,7 @@ import (
 	"github.com/IloveSinigang666/zerqon/internal/evidence"
 	"github.com/IloveSinigang666/zerqon/internal/exploiter"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/sandbox"
@@ -119,6 +120,14 @@ type RuntimeConfig struct {
 	// into planner-waking facts. Nil = no OOB detection this campaign.
 	OOB       core.OOBRecorder
 	OOBDomain string
+	// CompanyID scopes the campaign for cross-campaign history: prior
+	// attempts against the same company are decision context, never
+	// evidence. Empty = this campaign stands alone (no history read).
+	CompanyID string
+	// Knowledge is the canonical assessment graph service. Nil = one is
+	// built here: durable (Postgres) when the campaign graph is
+	// PostgreSQL-backed, in-memory otherwise.
+	Knowledge *knowledge.Service
 }
 
 // V2LeaseDefault covers a full exploitation pass: the 2m phase-1 default
@@ -206,7 +215,15 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// queue's claim is atomic, so N loops run N independent intents in
 	// parallel. Fixed at CampaignWorkers for every campaign (the operator
 	// decision): the team shape is the engine's, not a per-run knob.
+	// In strict mode the worker loops do not exist - the closed-loop chassis
+	// runs the single attempt itself - but the pool must still be non-empty
+	// (the dispatch worker is the attempt's executor).
 	cfg.Workers = CampaignWorkers
+	// Production cutover (autonomous v2): every runtime campaign runs the
+	// closed-loop chassis - planner decides one bounded attempt, the chassis
+	// executes and commits it, the planner is consulted again. The legacy
+	// concurrent planner stays only for the direct NewWithDeps test surface.
+	cfg.Strict = true
 	cfg.Lease = orDur(rc.Lease, V2LeaseDefault)
 	cfg.IntentTurns = 1 // a delegated pass completes in one turn
 	// v2 budget defaults sized for LOCAL model accounting: Ollama counts
@@ -239,6 +256,18 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	var queue Queue = NewMemoryQueue()
 	if db := campaignGraph.PostgresDB(); db != nil {
 		queue = NewPostgresQueue(db)
+	}
+	// The canonical assessment graph pairs with the same database, exactly
+	// like the queue: durable campaigns on Postgres, offline runs in memory.
+	// The console passes its own service so the read API and the engine
+	// share one store; a nil here gets the correctly-backed default.
+	knowledgeSvc := rc.Knowledge
+	if knowledgeSvc == nil {
+		if db := campaignGraph.PostgresDB(); db != nil {
+			knowledgeSvc = knowledge.New(knowledge.NewPostgresStore(db))
+		} else {
+			knowledgeSvc = knowledge.New(knowledge.NewMemoryStore())
+		}
 	}
 	// The frontier matrix (Phase 3.3) is built here so the terminal hook
 	// can distill its mechanism vocabulary into the campaign's skill pack.
@@ -509,6 +538,10 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// the planner reads as SSRF leads / refused injections. No
 		// boundary (open posture, not yet up) = no seam, no facts.
 		EgressDenials: egressDenialsFor(runner),
+		// The canonical assessment graph: attempts, evidence, findings,
+		// hypotheses and derived coverage - the chassis's record of truth
+		// the planner reads and the read API serves.
+		Knowledge: knowledgeSvc,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -526,9 +559,10 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 
 	task := &core.Task{
 		ID: taskID, Target: rc.Target,
-		Goal:   orDefault(rc.Goal, "assess "+rc.Target),
-		Mode:   orDefault(rc.Mode, "v2"),
-		Status: core.TaskRunning,
+		Goal:      orDefault(rc.Goal, "assess "+rc.Target),
+		Mode:      orDefault(rc.Mode, "v2"),
+		Status:    core.TaskRunning,
+		CompanyID: strings.TrimSpace(rc.CompanyID),
 	}
 	return eng, task, nil
 }

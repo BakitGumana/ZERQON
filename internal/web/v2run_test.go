@@ -102,8 +102,8 @@ func TestV2RunLifecycle(t *testing.T) {
 	// planner wakes mid-run, so there are no noop turns to script.
 	model := fakeOllamaV2(t,
 		[]string{
-			`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface"}],"reason":"start"}`,
-			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove impact"}],"reason":"recon done"}`,
+			`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface","approach":"run the passive recon ladder"}],"reason":"start"}`,
+			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove impact","approach":"probe the discovered routes"}],"reason":"recon done"}`,
 			`{"action":"finish","reason":"goal proved"}`,
 		},
 		[]llm.ChatReply{
@@ -150,8 +150,10 @@ func TestV2RunLifecycle(t *testing.T) {
 		t.Fatalf("duplicate start should 409, got %d", resp.StatusCode)
 	}
 
-	// Wait for the run to finish (bounded).
-	deadline := time.Now().Add(90 * time.Second)
+	// Wait for the run to finish (bounded): the recon ladder alone makes
+	// ~140 requests against the local fixture, which takes over 100s on a
+	// loaded dev machine - the deadline must cover it.
+	deadline := time.Now().Add(240 * time.Second)
 	for time.Now().Before(deadline) {
 		resp, err = http.Get(api.URL + "/api/v2/tasks/task-v2run/run")
 		if err != nil {
@@ -290,7 +292,11 @@ func TestV2RunLoopDeadEndsReplanAutonomously(t *testing.T) {
 			// The AI-only replan: same objective, NEW approach - the dedupe
 			// contract's whole point. A repeat would be dropped.
 			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure","approach":"pivot through the api"}],"reason":"the first approach dead-ended"}`,
+			// The first finish is bounced (open frontier cells from the two
+			// dead-ended passes); the model consciously repeats it with
+			// accept - the documented contract.
 			`{"action":"finish","reason":"unreachable"}`,
+			`{"action":"finish","reason":"unreachable","accept":true}`,
 		},
 		[]llm.ChatReply{
 			// The same identical probe every turn: five entries cover pass 1

@@ -15,6 +15,7 @@ import (
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/policy"
 	"github.com/IloveSinigang666/zerqon/internal/remediation"
@@ -135,8 +136,8 @@ func (f *fatFakeModel) Embed(ctx context.Context, texts []string) ([][]float32, 
 // for a fresh target - the planned sequence the deterministic ladder used
 // to hardcode.
 var planScript = []string{
-	`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface"}],"reason":"first look"}`,
-	`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove impact on what recon found"}],"reason":"the map is ready"}`,
+	`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface","approach":"run the passive recon ladder"}],"reason":"first look"}`,
+	`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove impact on what recon found","approach":"probe the discovered routes for injection"}],"reason":"the map is ready"}`,
 	`{"action":"finish","reason":"goal proved"}`,
 }
 
@@ -718,5 +719,46 @@ func TestEngineV2ModuleThenExploit(t *testing.T) {
 	}
 	if !exploiterFinding {
 		t.Fatalf("exploiter finding missing among %d: %+v", len(finds), finds)
+	}
+}
+
+// The production cutover (autonomous v2): every runtime campaign runs the
+// closed-loop chassis with the canonical assessment graph wired, and the
+// company scope rides the task.
+func TestBuildRuntimeStrictCutover(t *testing.T) {
+	t.Setenv("ZERQON_WORKER_NET", "open")
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "cutover.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ks := knowledge.New(knowledge.NewMemoryStore())
+	eng, task, err := BuildRuntime(context.Background(), RuntimeConfig{
+		Target: "https://t.example", Mode: "v2", Store: st, Model: &fatFakeModel{},
+		CompanyID: "co-cutover", Knowledge: ks,
+	})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !eng.cfg.Strict {
+		t.Fatal("runtime campaigns must run the strict closed-loop chassis")
+	}
+	if eng.deps.Knowledge != ks {
+		t.Fatal("the caller's knowledge service was not wired")
+	}
+	if task.CompanyID != "co-cutover" {
+		t.Fatalf("company scope lost: %q", task.CompanyID)
+	}
+	// Without an explicit service the runtime builds its own, correctly
+	// backed by the campaign graph's store tier (memory graph = memory
+	// knowledge).
+	eng2, _, err := BuildRuntime(context.Background(), RuntimeConfig{
+		Target: "https://t.example", Mode: "v2", Store: st, Model: &fatFakeModel{},
+	})
+	if err != nil {
+		t.Fatalf("build2: %v", err)
+	}
+	if eng2.deps.Knowledge == nil {
+		t.Fatal("runtime built no knowledge service")
 	}
 }

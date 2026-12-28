@@ -541,6 +541,12 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 				continue
 			}
 			approach := strings.TrimSpace(pi.Approach)
+			if view.Strict && approach == "" {
+				// The canonical attempt record keys on the approach; an
+				// intent without one cannot be recorded honestly. Refuse
+				// the turn and let the model decide the how.
+				return p.reject("intent " + truncateStr(objective, 40) + " has no approach - say HOW the worker should pursue it")
+			}
 			key := plannerKey(kind, objective, approach)
 			if existing[key] || seen[key] {
 				continue
