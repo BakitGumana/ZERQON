@@ -117,7 +117,8 @@ type plannerDecision struct {
 	// consciously skipped". The engine accepts the skip.
 	Accept bool `json:"accept"`
 	// IntentID serves kill_work (the RUNNING pass to retire) and
-	// drop_intent (the QUEUED intent to retract) — the action name
+	// drop_intent (the QUEUED intent to retract) and steer_work (the
+	// RUNNING pass to course-correct) — the action name
 	// discriminates (Phase 4.6).
 	IntentID flexString `json:"intent_id"`
 	// Strict chassis decision fields: wait with a condition and deadline,
@@ -130,6 +131,9 @@ type plannerDecision struct {
 	InspectHypothesis string `json:"inspect_hypothesis"`
 	InspectFinding    string `json:"inspect_finding"`
 	SinceSeq          int64  `json:"since_seq"`
+	// SteerMessage (steer_work) is the course-correction text delivered to
+	// the running pass at its next step boundary.
+	SteerMessage string `json:"message,omitempty"`
 }
 
 // flexString accepts a JSON string OR number. The prompt lets the model
@@ -320,6 +324,12 @@ Rules:
   passes found. The dropped intent's cell stays open: plan its replacement
   or leave it uncovered deliberately. Claimed passes need kill_work
   instead.
+- action "steer_work" course-corrects a RUNNING pass without killing it
+  ("intent_id": the id from the INTENTS list, state claimed; "message":
+  what to stop and what to turn to, one clear instruction). The worker
+  receives it at its next step and re-plans, keeping everything it
+  gathered. Use it when the direction is right but the emphasis is wrong;
+  use kill_work when the whole direction is wrong.
 - If the task goal is out of reach - the same approach keeps failing with no
   new findings, or the GOAL ATTEMPTS line shows the campaign nearing its
   stop - finish honestly with reason "unreachable". Stopping without the
@@ -376,6 +386,36 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		}
 		return Decision{Kind: DecisionKillWork, KillIntentID: id,
 			Hint: truncateStr(d.Reason, 120)}, nil
+
+	case "steer_work":
+		// Mid-run control: inject a course-correction into a RUNNING pass.
+		// Validated here against the view (unknown ids and non-running
+		// passes refuse with a correction); the engine delivers at the
+		// pass's next step boundary.
+		id := strings.TrimSpace(string(d.IntentID))
+		msg := strings.TrimSpace(d.SteerMessage)
+		if id == "" {
+			return p.reject("steer_work without intent_id")
+		}
+		if msg == "" {
+			return p.reject("steer_work without message - say what to stop and what to turn to")
+		}
+		var target *core.Intent
+		for i := range view.Intents {
+			if view.Intents[i].ID == id {
+				target = &view.Intents[i]
+				break
+			}
+		}
+		switch {
+		case target == nil:
+			return p.reject("steer_work named an unknown intent: " + truncateStr(id, 20))
+		case target.State != core.IntentClaimed:
+			return p.reject("intent " + shortID(id) + " is not running (state " + string(target.State) + ") - only a running pass can be steered")
+		}
+		return Decision{Kind: DecisionSteer, SteerIntentID: id,
+			SteerMessage: truncateStr(msg, 600),
+			Hint:         truncateStr(d.Reason, 120)}, nil
 
 	case "drop_intent":
 		// Phase 4.6: retract QUEUED work the planner no longer wants —

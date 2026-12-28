@@ -175,5 +175,10 @@ func Offensive() (*Registry, error) {
 			return nil, err
 		}
 	}
+	// wait_for_lease: bounded, sleep-free waiting on the per-host mutation
+	// lease - the lock itself stays code-enforced at claim time.
+	if err := r.Register(&waitForLeaseTool{}, true); err != nil {
+		return nil, err
+	}
 	return r, nil
 }

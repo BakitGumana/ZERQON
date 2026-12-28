@@ -205,6 +205,8 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Session:       rc.Session,
 		SharedBrowser: rc.SharedBrowser,
 	}
+	// campaignGraph lands after its construction below; the tools that read
+	// the campaign's own state (wait_for_lease) get it there.
 
 	// Campaign shape comes first: the pipeline's budget gate and audit sink
 	// are seeded from it, and both are constructed before the pipeline is.
@@ -460,6 +462,10 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// is the AI's brain with code skeleton - every dispatch is a model pass.
 	reconWorker := NewReconWorker(exploitWorker)
 	reconWorker.Knowledge = knowledgeSvc
+	// Mid-run control: the planner's steer_work lands in this inbox and
+	// reaches the running pass at its next step boundary.
+	steers := NewSteerInbox()
+	exploitWorker.Steers = steers
 	// Graph-as-tools + coverage: hand the passes the campaign's knowledge
 	// graph and scope gate. Every write is attributed to this campaign; the
 	// scope gate only widens through the operator's approval inside the tool.
@@ -492,6 +498,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Queue:    queue,
 		Planner:  planner,
 		Workers:  []Worker{worker},
+		Steers:   steers,
 		Findings: rc.Findings,
 		// The planner reads findings; without this it plans blind and a
 		// satisfied goal never stops the run.

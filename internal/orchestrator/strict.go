@@ -429,6 +429,26 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			timer.Stop()
 			correction, rejects = "", 0
 
+		case DecisionSteer:
+			// Mid-run control: deliver the planner's course-correction to
+			// the RUNNING pass at its next step boundary. The pass keeps
+			// everything it gathered - kill_work remains the tool for
+			// wrong directions. Validated by the planner against the view;
+			// the engine re-judges here for the claimed->done race (a
+			// steer for a finished intent dies unread, which is correct).
+			id := strings.TrimSpace(decision.SteerIntentID)
+			if id == "" || strings.TrimSpace(decision.SteerMessage) == "" {
+				reject("steer_work needs an intent id and a message")
+				break
+			}
+			if e.deps.Steers != nil {
+				e.deps.Steers.Push(id, decision.SteerMessage)
+			}
+			e.stagnant = 0
+			_ = e.appendTrace(ctx, &core.Intent{ID: id, TaskID: view.Task.ID}, 0, "planner",
+				"steer_work", "", map[string]any{"intent_id": id, "message": decision.SteerMessage})
+			correction, rejects = "", 0
+
 		case DecisionNoop:
 			if decision.Retry {
 				reject(decision.Hint)

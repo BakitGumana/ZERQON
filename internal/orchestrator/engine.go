@@ -107,6 +107,11 @@ const (
 	// new findings). Claimed passes need kill_work instead - the engine
 	// feeds that back as a correction.
 	DecisionDropIntent DecisionKind = "drop_intent"
+	// DecisionSteer (mid-run control) injects a course-correction into a
+	// RUNNING pass without killing it: the message reaches the worker at
+	// its next step boundary and it re-plans, keeping what it gathered.
+	// kill_work stays the tool for wrong directions.
+	DecisionSteer DecisionKind = "steer_work"
 	// DecisionWait parks the campaign until a condition arrives, a deadline
 	// passes, or another wake lands. Strict mode uses it instead of a bare
 	// noop so a planner can never sleep forever by accident.
@@ -155,6 +160,11 @@ type Decision struct {
 	// retires. Only a pass that is actually running can be killed; the
 	// engine refuses anything else and the planner re-decides.
 	KillIntentID string
+	// SteerIntentID + SteerMessage (mid-run control, steer_work) carry the
+	// course-correction the planner injects into a RUNNING pass: delivered
+	// at the pass's next step boundary, the conversation continues.
+	SteerIntentID string
+	SteerMessage  string
 	// DropIntentID (Phase 4.6, drop_intent) is the QUEUED intent the
 	// planner retracts. Only a pending intent can be dropped; a claimed
 	// pass needs kill_work, and the engine feeds that back.
@@ -506,6 +516,10 @@ type Deps struct {
 	// the Surface from minute one and the planner dispatches against ready
 	// goals. Nil = the planner plans against the raw task goal.
 	GoalSplitter func(ctx context.Context, task *core.Task) ([]*core.Goal, error)
+	// Steers (mid-run control) carries the planner's pending
+	// course-corrections to the running passes. Nil = steer_work is
+	// accepted by the planner and dies unread - honest, harmless.
+	Steers *SteerInbox
 	// FindingsForPlanner returns the task's recorded findings (the
 	// evidence store's and the relational scan's, merged) so the
 	// planner can judge whether the goal is already satisfied instead
@@ -1521,6 +1535,18 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 				})
 				// The pass completes FAILED on its own unwind and wakes the
 				// planner; nothing more to do this wake.
+			} else {
+				e.noteStagnation()
+			}
+
+		case DecisionSteer:
+			// Mid-run control: the course-correction lands in the running
+			// pass's inbox; the pass reads it at its next step boundary.
+			if id := strings.TrimSpace(decision.SteerIntentID); id != "" && e.deps.Steers != nil {
+				e.deps.Steers.Push(id, decision.SteerMessage)
+				e.stagnant = 0
+				_ = e.appendTrace(ctx, &core.Intent{ID: id, TaskID: view.Task.ID}, 0, "planner",
+					"steer_work", "", map[string]any{"intent_id": id, "message": decision.SteerMessage})
 			} else {
 				e.noteStagnation()
 			}
