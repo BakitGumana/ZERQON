@@ -270,17 +270,29 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 			decisions = append(decisions, tr)
 		}
 	}
+	// decisionRefs keeps what each decision claims to have created, so the
+	// plan lane can link the planner's card to the goal/intent it produced.
+	type decisionRef struct {
+		id         string
+		action     string
+		goal       string
+		objectives []string
+		at         time.Time
+	}
+	decisionRefs := make([]decisionRef, 0, len(decisions))
 	for i := len(decisions) - 1; i >= 0; i-- {
 		tr := decisions[i]
 		node := surfaceNode{
 			ID: "plan:" + tr.ID, Lane: lanePlan, Kind: "decision",
 			Label: "decide", CreatedAt: formatSurfaceTime(tr.CreatedAt),
 		}
+		ref := decisionRef{id: node.ID, at: tr.CreatedAt}
 		var payload map[string]any
 		_ = json.Unmarshal(tr.Payload, &payload)
 		if action, ok := payload["action"].(string); ok && action != "" {
 			node.Action = action
 			node.Label = action
+			ref.action = action
 		}
 		if reason, ok := payload["reason"].(string); ok {
 			node.Reason = reason
@@ -288,25 +300,58 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 		if hint, ok := payload["hint"].(string); ok {
 			node.Hint = hint
 		}
+		if goal, ok := payload["goal"].(string); ok && goal != "" {
+			ref.goal = goal
+		} else if node.Action == "add_goal" {
+			// The riding-goal trace (tracePlanningStep) records the goal
+			// title in "detail": one planner turn created the goal and its
+			// first attempt together.
+			if detail, ok := payload["detail"].(string); ok {
+				ref.goal = detail
+			}
+		}
 		if raw, ok := payload["objectives"].([]any); ok {
 			node.Objectives = make([]string, 0, len(raw))
 			for _, o := range raw {
 				if s, ok := o.(string); ok && s != "" {
 					node.Objectives = append(node.Objectives, s)
+					ref.objectives = append(ref.objectives, s)
 				}
 			}
 		}
+		if obj, ok := payload["objective"].(string); ok && obj != "" {
+			// Single-intent decisions carry the objective once (the
+			// objectives array repeats it); keep one entry either way.
+			if len(ref.objectives) == 0 {
+				ref.objectives = append(ref.objectives, obj)
+			}
+		}
+		decisionRefs = append(decisionRefs, ref)
 		g.Nodes = append(g.Nodes, node)
 	}
 
 	// ---- work lane: goals + intents from the exploration graph ----------
 	goalIDs := map[string]bool{}
 	workIDs := map[string]bool{}
+	// Title → creation-time index for plan-provenance matching: a decision
+	// links to the node it created (title match, created moments later).
+	goalByTitle := map[string][]struct {
+		id string
+		at time.Time
+	}{}
+	intentByTitle := map[string][]struct {
+		id string
+		at time.Time
+	}{}
 	for _, n := range ov.Nodes {
 		switch n.Kind {
 		case core.NodeGoal:
 			goalIDs[n.ID] = true
 			workIDs[n.ID] = true
+			goalByTitle[firstNonEmptySurface(n.Title, "Goal")] = append(goalByTitle[firstNonEmptySurface(n.Title, "Goal")], struct {
+				id string
+				at time.Time
+			}{n.ID, n.CreatedAt})
 			g.Nodes = append(g.Nodes, surfaceNode{
 				ID: n.ID, Lane: laneWork, Kind: "goal",
 				Label: firstNonEmptySurface(n.Title, "Goal"), Detail: n.Body, State: n.Status,
@@ -314,6 +359,10 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 			})
 		case core.NodeIntent:
 			workIDs[n.ID] = true
+			intentByTitle[firstNonEmptySurface(n.Title, "Intent")] = append(intentByTitle[firstNonEmptySurface(n.Title, "Intent")], struct {
+				id string
+				at time.Time
+			}{n.ID, n.CreatedAt})
 			node := surfaceNode{
 				ID: n.ID, Lane: laneWork, Kind: "intent",
 				Label: firstNonEmptySurface(n.Title, "Intent"), Detail: n.Body, State: n.Status,
@@ -344,6 +393,55 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 			kind = surfaceEdgeKind(e.Edge)
 		}
 		g.Edges = append(g.Edges, surfaceEdge{From: e.Src, To: e.Dst, Kind: kind})
+	}
+
+	// ---- plan provenance: each decision links to what it created ---------
+	// The planner's card is not an island: an add_goal decision connects to
+	// the goal it created and an add_intent decision to the intent it
+	// queued, so the board reads planner -> goal -> worker -> findings.
+	// Matches are by title with the node created moments after the decision
+	// (each decision's product is attributed to exactly one decision; the
+	// reused-title repeats the dedupe guard already refuses never match).
+	usedGoal := map[string]bool{}
+	usedIntent := map[string]bool{}
+	earliestAfter := func(entries []struct {
+		id string
+		at time.Time
+	}, at time.Time, used map[string]bool) string {
+		// The decision's product is created moments AFTER the decision
+		// trace; prefer the closest node created at-or-after it, and only
+		// fall back to an earlier node when nothing else matches.
+		best, bestDelta, bestAfter := "", time.Duration(1<<62), false
+		for _, e := range entries {
+			if used[e.id] {
+				continue
+			}
+			delta := e.at.Sub(at)
+			after := delta >= 0
+			if delta < 0 {
+				delta = -delta
+			}
+			if best == "" || (after && !bestAfter) || (after == bestAfter && delta < bestDelta) {
+				best, bestDelta, bestAfter = e.id, delta, after
+			}
+		}
+		return best
+	}
+	for _, d := range decisionRefs {
+		switch d.action {
+		case "add_goal":
+			if id := earliestAfter(goalByTitle[d.goal], d.at, usedGoal); id != "" {
+				usedGoal[id] = true
+				g.Edges = append(g.Edges, surfaceEdge{From: d.id, To: id, Kind: edgeSpawns})
+			}
+		case "add_intents", "add_intent":
+			for _, obj := range d.objectives {
+				if id := earliestAfter(intentByTitle[obj], d.at, usedIntent); id != "" {
+					usedIntent[id] = true
+					g.Edges = append(g.Edges, surfaceEdge{From: d.id, To: id, Kind: edgeSpawns})
+				}
+			}
+		}
 	}
 
 	// ---- assets lane ------------------------------------------------------
