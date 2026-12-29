@@ -6,9 +6,8 @@ import { api, authedURL, type V2StreamChunk } from "../api";
 // exactly as it arrives from the provider. It observes; nothing here feeds
 // back into the campaign.
 //
-// Two surfaces share one hook and one terminal renderer:
-//   - ModelStreamPanel  - embedded under the task on the Autonomous screen
-//   - ModelStreamScreen - the dedicated full-height screen (Tasks dropdown)
+// The dedicated full-height screen lives under Tasks -> Model output; the
+// Autonomous screen links to it rather than embedding a second copy.
 
 const MAX_RENDER = 120;
 
@@ -130,29 +129,6 @@ function Terminal({ blocks, live, height, fontSize }: {
         );
       })}
       {typing && <div style={{ color: "#5b6068" }}>▌</div>}
-    </div>
-  );
-}
-
-// ModelStreamPanel is the compact embedded view (Autonomous screen).
-export function ModelStreamPanel({ taskId }: { taskId: string }) {
-  const { chunks, state } = useModelStream(taskId, 1500);
-  const blocks = mergeChunks(chunks).slice(-MAX_RENDER);
-  const live = state === "running" || state === "queued";
-  return (
-    <div className="panel" style={{ marginTop: 16 }}>
-      <div className="panel-head-bar">
-        <div className="panel-head">
-          <h3>Model output - live</h3>
-          <span className="mono muted small">
-            {live ? "streaming" : state ? `run ${state}` : ""}
-          </span>
-        </div>
-        <span className="chip" style={live ? { color: "var(--low)" } : undefined}>
-          {live ? "live" : "idle"}
-        </span>
-      </div>
-      <Terminal blocks={blocks} live={live} height="56vh" fontSize={12.5} />
     </div>
   );
 }

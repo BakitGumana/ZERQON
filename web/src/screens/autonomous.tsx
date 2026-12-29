@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, authedURL, type Category, type CoverageLedger, type DumpPrefill, type DumpPrefillEntity, type EgressView, type FrontierLedger, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
 import { ReportDrawer } from "../components/report";
-import { ModelStreamPanel } from "./modelstream";
 
 // activeWorkspaceID reads the console's active workspace (same key the App
 // sidebar writes). Campaigns send it with the run so their scan row lands
@@ -1270,10 +1269,6 @@ export function AutonomousScreen() {
             <div className="panel stat"><div className="label">Tested</div><div className="num">{counts?.tested ?? 0}</div></div>
             <div className="panel stat"><div className="label">Hypotheses</div><div className="num">{counts?.hypotheses ?? 0}</div></div>
           </div>
-
-          {/* Live model output (Phase 5): the raw reasoning + answer text
-              the models write during this campaign, as they write it. */}
-          <ModelStreamPanel taskId={selected} />
 
           <div className="split-2" style={{ marginTop: 16 }}>
             <div className="panel">
