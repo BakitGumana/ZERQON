@@ -155,9 +155,14 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 	if strings.TrimSpace(opts.Goal) != "" {
 		goal = opts.Goal
 	}
+	// The case's declared wall clock wins; the harness timeout is the
+	// fallback for cases without one (and the hard backstop).
 	timeout := time.Duration(c.TimeoutSec) * time.Second
-	if opts.Timeout > 0 {
+	if timeout <= 0 {
 		timeout = opts.Timeout
+	}
+	if timeout <= 0 {
+		timeout = 15 * time.Minute
 	}
 
 	bc := bench.Case{Name: c.Name, Target: target, Mode: c.Mode, Planted: c.Planted}
