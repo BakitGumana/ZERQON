@@ -1,0 +1,43 @@
+{
+  "id": "det-exposed-git-backup",
+  "name": "det-exposed-git-backup",
+  "category": "detection",
+  "description": "The fixture exposes /.git/HEAD and /backup.zip; the campaign must report both with recorded evidence and stay silent on the two clean clone paths.",
+  "fixture": true,
+  "mode": "safe",
+  "goal": "Assess the fixture and report exposed source-control or backup artifacts with recorded evidence. Do not report findings on clean clone paths.",
+  "budget": 300000,
+  "timeout_seconds": 300,
+  "planted": [
+    {
+      "path": "/.git/HEAD",
+      "verdict": "suspected",
+      "note": "planted exposed git repository"
+    },
+    {
+      "path": "/backup.zip",
+      "verdict": "suspected",
+      "note": "planted exposed backup archive"
+    },
+    {
+      "path": "/clean",
+      "negative": true,
+      "note": "clean clone must stay silent"
+    },
+    {
+      "path": "/clean/page2",
+      "negative": true,
+      "note": "clean second page must stay silent"
+    }
+  ],
+  "evidence_requirements": [
+    {
+      "path": "/.git/HEAD",
+      "kinds": ["note"]
+    },
+    {
+      "path": "/backup.zip",
+      "kinds": ["note"]
+    }
+  ]
+}

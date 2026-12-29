@@ -553,6 +553,13 @@ type Metrics struct {
 	Tokens      Summary `json:"tokens"`
 	DurationSec Summary `json:"duration_seconds"`
 
+	// PromptEst (Phase 5) is the planner decision input size across runs:
+	// the mean-of-means, median and p95 of the per-run per-decision mean.
+	PromptEst Summary `json:"prompt_est_tokens"`
+	// AttemptRecovery (Phase 5) is the attempt-level retry outcome: how
+	// often a retry of a failed signature completed a valid attempt.
+	AttemptRecovery Rate `json:"attempt_recovery"`
+
 	ModelFailure  Rate `json:"model_failure"`
 	ModelCalls    int  `json:"model_calls"`
 	ModelFailures int  `json:"model_failures"`
@@ -587,6 +594,8 @@ func AggregateMetrics(results []RunResult) *Metrics {
 func aggregateGroup(results []RunResult) *Metrics {
 	m := &Metrics{Runs: len(results)}
 	var tokens, durations []float64
+	var promptMeans []float64
+	var attRetried, attRecovered int
 	var goalPass, goalTrials int
 	var posLabels, recalled int
 	var negLabels, negHits int
@@ -620,6 +629,11 @@ func aggregateGroup(results []RunResult) *Metrics {
 		evComplete += r.Evidence.Complete
 		tokens = append(tokens, float64(r.Tokens))
 		durations = append(durations, r.DurationSec)
+		if r.PromptEst.Decisions > 0 {
+			promptMeans = append(promptMeans, r.PromptEst.Mean)
+		}
+		attRetried += r.AttemptRecovery.Retried
+		attRecovered += r.AttemptRecovery.Recovered
 		modelCalls += r.ModelCalls
 		modelFailures += r.ModelFailures
 		if r.FaultsTriggered > 0 {
@@ -661,6 +675,8 @@ func aggregateGroup(results []RunResult) *Metrics {
 	m.EvidenceCompleteness = newRate(evComplete, evFindings)
 	m.Tokens = Summarize(tokens)
 	m.DurationSec = Summarize(durations)
+	m.PromptEst = Summarize(promptMeans)
+	m.AttemptRecovery = newRate(attRecovered, attRetried)
 	m.ModelCalls = modelCalls
 	m.ModelFailures = modelFailures
 	m.ModelFailure = newRate(modelFailures, modelCalls)

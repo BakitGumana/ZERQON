@@ -123,6 +123,8 @@ func CompareBaseline(current, baseline *Report, path string) *BaselineDiff {
 	add("duration_mean_seconds", cm.DurationSec.Mean, bm.DurationSec.Mean, false)
 	add("model_failure_rate", cm.ModelFailure.Value, bm.ModelFailure.Value, false)
 	add("recovery_success", cm.Recovery.Success.Value, bm.Recovery.Success.Value, true)
+	add("attempt_recovery", cm.AttemptRecovery.Value, bm.AttemptRecovery.Value, true)
+	add("prompt_tokens_mean", cm.PromptEst.Mean, bm.PromptEst.Mean, false)
 	add("consistency_pass_k", cm.Consistency.PassK.Value, bm.Consistency.PassK.Value, true)
 	add("consistency_jaccard", cm.Consistency.MeanJaccard, bm.Consistency.MeanJaccard, true)
 	return diff
@@ -158,9 +160,14 @@ func RenderMarkdown(rep *Report) string {
 		row("Evidence completeness", m.EvidenceCompleteness)
 		row("Model failure frequency", m.ModelFailure)
 		row("Recovery success", m.Recovery.Success)
+		row("Attempt recovery (retries of failed signatures)", m.AttemptRecovery)
 		row("Consistency pass^k", m.Consistency.PassK)
 		fmt.Fprintf(&b, "\n- tokens: mean %.0f, median %.0f, p95 %.0f\n", m.Tokens.Mean, m.Tokens.Median, m.Tokens.P95)
 		fmt.Fprintf(&b, "- duration: mean %.1fs, median %.1fs, p95 %.1fs\n", m.DurationSec.Mean, m.DurationSec.Median, m.DurationSec.P95)
+		if m.PromptEst.N > 0 {
+			fmt.Fprintf(&b, "- planner prompt (estimated): mean %.0f, median %.0f, p95 %.0f tokens per decision\n",
+				m.PromptEst.Mean, m.PromptEst.Median, m.PromptEst.P95)
+		}
 		fmt.Fprintf(&b, "- findings: %d total, %d matched, %d unmatched; negative labels: %d, hits: %d\n",
 			m.TotalFindings, m.MatchedFindings, m.UnmatchedFindings, m.NegativeLabels, m.HardNegativeHits)
 		fmt.Fprintf(&b, "- consistency: %d/%d cases passed all repetitions; mean finding-set Jaccard %.2f; finding-count stdev %.2f\n\n",
@@ -206,6 +213,14 @@ func RenderMarkdown(rep *Report) string {
 			r.Tokens, r.Turns, r.Intents, r.PlannerCalls, r.DurationSec)
 		fmt.Fprintf(&b, "- model calls: %d; failures: %d (%.1f%%)\n",
 			r.ModelCalls, r.ModelFailures, r.ModelFailureRate*100)
+		if r.PromptEst.Decisions > 0 {
+			fmt.Fprintf(&b, "- planner prompt (estimated): mean %.0f, max %d tokens over %d decisions\n",
+				r.PromptEst.Mean, r.PromptEst.Max, r.PromptEst.Decisions)
+		}
+		if r.AttemptRecovery.Retried > 0 {
+			fmt.Fprintf(&b, "- attempt retries: %d signature(s) retried after a failure, %d recovered valid\n",
+				r.AttemptRecovery.Retried, r.AttemptRecovery.Recovered)
+		}
 		fmt.Fprintf(&b, "- evidence completeness: %d/%d\n", r.Evidence.Complete, r.Evidence.Findings)
 		if r.FaultsTriggered > 0 {
 			fmt.Fprintf(&b, "- faults triggered: %d; expected: %s; recovered: %v\n",

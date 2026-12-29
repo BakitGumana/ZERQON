@@ -62,6 +62,14 @@ type RunResult struct {
 	PromptTokens     int     `json:"prompt_tokens"`
 	CompletionTokens int     `json:"completion_tokens"`
 
+	// PromptEst (Phase 5) aggregates the planner's case-file telemetry:
+	// the estimated size of each planner decision's input, from the traces.
+	PromptEst promptStats `json:"prompt_est"`
+	// AttemptRecovery (Phase 5) derives retry outcomes from the canonical
+	// attempt ledger: invalid/failed attempts followed by a later valid
+	// attempt on the same structured signature.
+	AttemptRecovery AttemptRecovery `json:"attempt_recovery"`
+
 	Faults           []FaultEvent `json:"faults,omitempty"`
 	FaultsTriggered  int          `json:"faults_triggered"`
 	FaultsNotRun     []string     `json:"faults_not_run,omitempty"`
@@ -186,9 +194,10 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 
 	if err != nil {
 		res.RunError = err.Error()
+		res.PromptEst = plannerPromptStats(res.Traces)
+		res.AttemptRecovery = deriveAttemptRecovery(res.Knowledge)
 		res.Assertions = EvaluateAssertions(c, &res)
 		res.RecoverySuccess = computeRecovery(c, &res)
-		res.Assertions = EvaluateAssertions(c, &res)
 		return res
 	}
 
@@ -216,10 +225,11 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 	res.CoreFindings = run.Findings
 	res.Knowledge = run.Knowledge
 	res.Traces = run.Traces
+	res.PromptEst = plannerPromptStats(res.Traces)
+	res.AttemptRecovery = deriveAttemptRecovery(res.Knowledge)
 	res.Evidence = EvaluateEvidence(c, run.Findings, run.Knowledge)
 	res.Assertions = EvaluateAssertions(c, &res)
 	res.RecoverySuccess = computeRecovery(c, &res)
-	res.Assertions = EvaluateAssertions(c, &res)
 	res.GoalCompleted = res.RunError == "" && allAssertionsPassed(res.Assertions)
 	return res
 }

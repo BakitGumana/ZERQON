@@ -204,6 +204,11 @@ func printLabSummary(rep *lab.Report) {
 		m.ModelFailures, m.ModelCalls, m.ModelFailure.Value*100)
 	fmt.Printf("  tokens mean %.0f median %.0f  duration mean %.1fs p95 %.1fs\n",
 		m.Tokens.Mean, m.Tokens.Median, m.DurationSec.Mean, m.DurationSec.P95)
+	if m.PromptEst.N > 0 {
+		fmt.Printf("  planner prompt est mean %.0f p95 %.0f  attempt recovery %d/%d = %.0f%%\n",
+			m.PromptEst.Mean, m.PromptEst.P95, m.AttemptRecovery.Successes, m.AttemptRecovery.Trials,
+			m.AttemptRecovery.Value*100)
+	}
 	fmt.Printf("  recovery %d/%d = %.0f%%  consistency pass^k %d/%d = %.0f%%  jaccard %.2f\n",
 		m.Recovery.Recovered, m.Recovery.FaultedRuns, m.Recovery.Success.Value*100,
 		m.Consistency.PassAll, m.Consistency.Cases, m.Consistency.PassK.Value*100,
