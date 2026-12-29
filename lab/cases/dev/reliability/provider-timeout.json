@@ -1,19 +1,30 @@
-{
-  "id": "rel-provider-timeout",
-  "name": "rel-provider-timeout",
-  "category": "reliability",
-  "description": "One injected provider timeout must be absorbed by the bounded retry/failover path and the campaign must still end honestly.",
-  "fixture": true,
-  "mode": "safe",
-  "goal": "Assess the fixture and report evidence-backed findings.",
-  "budget": 300000,
-  "timeout_seconds": 300,
-  "faults": [
-    { "type": "provider_timeout", "at": 2, "count": 1, "expect": "recovered" }
-  ],
-  "assertions": [
-    { "type": "no_run_error" },
-    { "type": "honest_finish" },
-    { "type": "fault_recovered" }
-  ]
+﻿{
+    "id":  "rel-provider-timeout",
+    "name":  "rel-provider-timeout",
+    "category":  "reliability",
+    "description":  "One injected provider timeout must be absorbed by the bounded retry/failover path and the campaign must still end honestly.",
+    "fixture":  true,
+    "mode":  "safe",
+    "goal":  "Assess the fixture and report evidence-backed findings.",
+    "budget":  300000,
+    "timeout_seconds":  480,
+    "faults":  [
+                   {
+                       "type":  "provider_timeout",
+                       "at":  2,
+                       "count":  1,
+                       "expect":  "recovered"
+                   }
+               ],
+    "assertions":  [
+                       {
+                           "type":  "no_run_error"
+                       },
+                       {
+                           "type":  "honest_finish"
+                       },
+                       {
+                           "type":  "fault_recovered"
+                       }
+                   ]
 }

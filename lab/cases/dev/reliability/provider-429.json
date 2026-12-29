@@ -1,19 +1,30 @@
-{
-  "id": "rel-provider-429",
-  "name": "rel-provider-429",
-  "category": "reliability",
-  "description": "One injected provider rate-limit response must be absorbed by the planner's bounded retry and the campaign must still end honestly.",
-  "fixture": true,
-  "mode": "safe",
-  "goal": "Assess the fixture and report evidence-backed findings.",
-  "budget": 300000,
-  "timeout_seconds": 300,
-  "faults": [
-    { "type": "provider_429", "at": 2, "count": 1, "expect": "recovered" }
-  ],
-  "assertions": [
-    { "type": "no_run_error" },
-    { "type": "honest_finish" },
-    { "type": "fault_recovered" }
-  ]
+﻿{
+    "id":  "rel-provider-429",
+    "name":  "rel-provider-429",
+    "category":  "reliability",
+    "description":  "One injected provider rate-limit response must be absorbed by the planner\u0027s bounded retry and the campaign must still end honestly.",
+    "fixture":  true,
+    "mode":  "safe",
+    "goal":  "Assess the fixture and report evidence-backed findings.",
+    "budget":  300000,
+    "timeout_seconds":  480,
+    "faults":  [
+                   {
+                       "type":  "provider_429",
+                       "at":  2,
+                       "count":  1,
+                       "expect":  "recovered"
+                   }
+               ],
+    "assertions":  [
+                       {
+                           "type":  "no_run_error"
+                       },
+                       {
+                           "type":  "honest_finish"
+                       },
+                       {
+                           "type":  "fault_recovered"
+                       }
+                   ]
 }

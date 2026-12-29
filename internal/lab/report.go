@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -54,8 +55,14 @@ func BuildReport(cases []Case, results []RunResult, meta ReportMeta) *Report {
 	}
 }
 
-// WriteJSON persists the report as indented JSON.
+// WriteJSON persists the report as indented JSON, creating the parent
+// directory when needed (a first baseline lands in a fresh lab/baselines/).
 func WriteJSON(path string, rep *Report) error {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("lab: create report dir: %w", err)
+		}
+	}
 	b, err := json.MarshalIndent(rep, "", "  ")
 	if err != nil {
 		return err
@@ -259,7 +266,13 @@ func RenderMarkdown(rep *Report) string {
 	return b.String()
 }
 
-// WriteMarkdown persists the rendered report.
+// WriteMarkdown persists the rendered report, creating the parent
+// directory when needed.
 func WriteMarkdown(path string, rep *Report) error {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("lab: create report dir: %w", err)
+		}
+	}
 	return os.WriteFile(path, []byte(RenderMarkdown(rep)), 0o644)
 }

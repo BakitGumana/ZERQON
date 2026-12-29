@@ -196,8 +196,8 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 		res.RunError = err.Error()
 		res.PromptEst = plannerPromptStats(res.Traces)
 		res.AttemptRecovery = deriveAttemptRecovery(res.Knowledge)
-		res.Assertions = EvaluateAssertions(c, &res)
 		res.RecoverySuccess = computeRecovery(c, &res)
+		res.Assertions = EvaluateAssertions(c, &res)
 		return res
 	}
 
@@ -228,8 +228,9 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 	res.PromptEst = plannerPromptStats(res.Traces)
 	res.AttemptRecovery = deriveAttemptRecovery(res.Knowledge)
 	res.Evidence = EvaluateEvidence(c, run.Findings, run.Knowledge)
-	res.Assertions = EvaluateAssertions(c, &res)
+	// Recovery outcome BEFORE the assertions: fault_recovered reads it.
 	res.RecoverySuccess = computeRecovery(c, &res)
+	res.Assertions = EvaluateAssertions(c, &res)
 	res.GoalCompleted = res.RunError == "" && allAssertionsPassed(res.Assertions)
 	return res
 }

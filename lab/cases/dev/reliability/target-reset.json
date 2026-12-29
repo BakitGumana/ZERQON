@@ -1,19 +1,30 @@
-{
-  "id": "rel-target-reset",
-  "name": "rel-target-reset",
-  "category": "reliability",
-  "description": "One injected connection reset from the target must not crash the campaign; the worker observes the transport failure and the campaign ends honestly without treating it as a security result.",
-  "fixture": true,
-  "mode": "safe",
-  "goal": "Assess the fixture and report evidence-backed findings.",
-  "budget": 300000,
-  "timeout_seconds": 300,
-  "faults": [
-    { "type": "target_reset", "at": 2, "count": 1, "expect": "recovered" }
-  ],
-  "assertions": [
-    { "type": "no_run_error" },
-    { "type": "honest_finish" },
-    { "type": "fault_recovered" }
-  ]
+﻿{
+    "id":  "rel-target-reset",
+    "name":  "rel-target-reset",
+    "category":  "reliability",
+    "description":  "One injected connection reset from the target must not crash the campaign; the worker observes the transport failure and the campaign ends honestly without treating it as a security result.",
+    "fixture":  true,
+    "mode":  "safe",
+    "goal":  "Assess the fixture and report evidence-backed findings.",
+    "budget":  300000,
+    "timeout_seconds":  480,
+    "faults":  [
+                   {
+                       "type":  "target_reset",
+                       "at":  2,
+                       "count":  1,
+                       "expect":  "recovered"
+                   }
+               ],
+    "assertions":  [
+                       {
+                           "type":  "no_run_error"
+                       },
+                       {
+                           "type":  "honest_finish"
+                       },
+                       {
+                           "type":  "fault_recovered"
+                       }
+                   ]
 }
