@@ -111,6 +111,10 @@ type plannerGoal struct {
 	Title string       `json:"title"`
 	Body  string       `json:"body"`
 	After []flexString `json:"after"` // goals this one waits for (index or title)
+	// GoalRef captures a prove_goal reference the model nested inside the
+	// goal object (an easy shape to reach for when the reply contract is
+	// read literally). The prove_goal resolution falls back to it.
+	GoalRef flexString `json:"goal_ref,omitempty"`
 }
 
 type plannerDecision struct {
@@ -239,7 +243,8 @@ Rules:
 - action "prove_goal": mark one todolist goal proved. Use it as soon as the
   goal's intents finished and the recorded facts or the FINDINGS section
   satisfy the goal's body - the findings ARE the evidence, read them.
-  goal_ref names the goal (index or exact title).
+  "goal_ref" is a TOP-LEVEL field naming the goal (todolist index or exact
+  title) - never inside "goal": {"action":"prove_goal","goal_ref":"1"}.
 - action "finish": the task goal is proved, the budget is nearly spent, or
   further intents would repeat finished work. When the FINDINGS section
   already satisfies the task goal, finish - do NOT queue another intent to
@@ -576,12 +581,23 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			Status: core.GoalOpen, DependsOn: deps,
 		}}, nil
 	case "prove_goal":
-		if strings.TrimSpace(string(d.GoalRef)) == "" {
-			return p.reject("prove_goal without a goal reference")
+		// The reference is documented at the top level, but models reach
+		// for two other shapes when the contract is read literally: nested
+		// inside the goal object, or the goal's title. All three resolve -
+		// the model still chooses WHICH goal; this is parsing, not planning.
+		ref := strings.TrimSpace(string(d.GoalRef))
+		if ref == "" && d.Goal != nil {
+			ref = strings.TrimSpace(string(d.Goal.GoalRef))
+			if ref == "" {
+				ref = strings.TrimSpace(d.Goal.Title)
+			}
 		}
-		id := resolveGoalRef(planGoals(view), string(d.GoalRef))
+		if ref == "" {
+			return p.reject(`prove_goal needs "goal_ref" at the TOP LEVEL of the reply (not inside "goal"): the todolist number or the exact goal title, e.g. {"action":"prove_goal","goal_ref":"1"}`)
+		}
+		id := resolveGoalRef(planGoals(view), ref)
 		if id == "" {
-			return p.reject("prove_goal referenced an unknown goal: " + truncateStr(string(d.GoalRef), 40))
+			return p.reject("prove_goal referenced an unknown goal: " + truncateStr(ref, 40) + " - use the todolist number or the exact title")
 		}
 		return Decision{Kind: DecisionProveGoal, GoalID: id}, nil
 
@@ -1530,7 +1546,8 @@ func caseFileSections(view *PlanView) []caseSection {
 	add("reply", 0, true, func(b *strings.Builder) {
 		b.WriteString("\nReply with exactly one JSON object: " +
 			`{"action":"add_goals|prove_goal|add_intents|finish|wait|inspect|noop|kill_work|drop_intent|steer_work",` +
-			`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
+			`"goal_ref":"<todolist number or exact goal title - TOP LEVEL, prove_goal only>",` +
+			`"goal":{"title":"...","body":"...","after":["..."]},` +
 			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","stop_condition":"...","changed_because":"...","premise_refs":["..."]}],` +
 			`"intent_id":"...","message":"...","accept":false,` +
 			`"condition":"...","wait_seconds":0,"inspect_entity":"...","inspect_attempt":"...","inspect_hypothesis":"...","inspect_finding":"...","inspect_evidence":"...","inspect_target":"...","since_seq":0,` +

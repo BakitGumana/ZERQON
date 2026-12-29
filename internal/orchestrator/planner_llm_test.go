@@ -506,6 +506,33 @@ func TestLLMPlannerAcceptsNumericGoalRefs(t *testing.T) {
 		t.Fatalf("numeric prove_goal: %+v (want goal-a)", d)
 	}
 
+	// Literal models nest the reference inside the goal object or name the
+	// goal by title there (observed live: prove_goal refused three times
+	// and the campaign died on the repeated-refusal backstop despite the
+	// work being done). All three shapes resolve to the same goal.
+	for _, reply := range []string{
+		`{"action":"prove_goal","goal":{"goal_ref":1},"reason":"r"}`,
+		`{"action":"prove_goal","goal":{"title":"recon"},"reason":"r"}`,
+	} {
+		p = &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{reply}}}
+		d, err = p.Decide(context.Background(), view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Kind != DecisionProveGoal || d.GoalID != "goal-a" {
+			t.Fatalf("nested prove_goal %s: %+v (want goal-a)", reply, d)
+		}
+	}
+	// A prove_goal with no reference anywhere is still refused - the model
+	// must say which goal.
+	p = &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"prove_goal","reason":"r"}`,
+	}}}
+	d, err = p.Decide(context.Background(), view)
+	if err != nil || d.Kind != DecisionNoop || !strings.Contains(d.Hint, "goal_ref") {
+		t.Fatalf("reference-less prove_goal: %v %+v hint=%q", err, d, d.Hint)
+	}
+
 	// A dependency chain by numeric indexes.
 	p = &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
 		`{"action":"add_goals","goal":{"title":"pivot","body":"prove","after":[1]},"reason":"r"}`,
