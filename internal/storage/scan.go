@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -193,7 +194,15 @@ func (s *Store) GetFinding(findingID string) (*Finding, error) {
 // claim) merges its evidence into the existing row and upgrades the
 // observation when it is stronger, instead of piling up duplicate v1 rows.
 // Fingerprint-less rows insert as before.
+//
+// The store owns identity when the caller leaves it empty: a v2 exploiter
+// report_finding carries no id, and inserting the empty string poisons the
+// campaign - the first row lands with id=”, and every later
+// differently-worded claim collides on the primary key (observed live).
 func (s *Store) AddFinding(f *core.Finding) error {
+	if strings.TrimSpace(f.ID) == "" {
+		f.ID = uuid.NewString()
+	}
 	if f.Fingerprint != "" {
 		var existingID string
 		err := s.db.QueryRow(
@@ -227,6 +236,21 @@ func (s *Store) AddFinding(f *core.Finding) error {
 		string(tags), f.Fingerprint, f.CreatedAt,
 	)
 	if err != nil {
+		// Two parallel workers proving the same exposure race here: the
+		// dedup SELECT above saw no row, both INSERT, the loser hits the
+		// unique index or the derived primary key. The finding is the
+		// SAME one - re-run the dedup and merge into the winner's row
+		// instead of failing the pass.
+		if f.Fingerprint != "" && isDuplicateKeyError(err) {
+			_ = tx.Rollback()
+			var existingID string
+			if qerr := s.db.QueryRow(
+				`SELECT id FROM findings WHERE scan_id = ? AND fingerprint = ? LIMIT 1`,
+				f.ScanID, f.Fingerprint,
+			).Scan(&existingID); qerr == nil {
+				return s.mergeIntoExisting(f, existingID)
+			}
+		}
 		return fmt.Errorf("storage: finding: %w", err)
 	}
 	for _, ev := range f.Evidence {
