@@ -73,11 +73,14 @@ function useFollow(termRef: React.RefObject<HTMLDivElement | null>, deps: unknow
 }
 
 // Terminal renders the merged model output as a scrolling dark terminal.
-function Terminal({ blocks, live, height, fontSize }: {
+// fill=true lets the parent flex own the height (the full-bleed screen);
+// otherwise height is a fixed CSS length.
+function Terminal({ blocks, live, height, fontSize, fill }: {
   blocks: Block[];
   live: boolean;
-  height: string | number;
+  height?: string | number;
   fontSize: number;
+  fill?: boolean;
 }) {
   const termRef = useRef<HTMLDivElement | null>(null);
   useFollow(termRef, blocks.length);
@@ -88,7 +91,9 @@ function Terminal({ blocks, live, height, fontSize }: {
       ref={termRef}
       style={{
         background: "#101014", border: "1px solid var(--line)", borderRadius: 4,
-        padding: "12px 14px", height, overflowY: "auto",
+        padding: "12px 14px",
+        ...(fill ? { flex: "1 1 0", minHeight: 0, height: "auto" } : { height }),
+        overflowY: "auto",
         fontFamily: "ui-monospace, 'Cascadia Mono', Consolas, monospace",
         fontSize, lineHeight: 1.6,
       }}
@@ -143,8 +148,8 @@ type V2Task = {
   created_at: string;
 };
 
-// ModelStreamScreen is the dedicated full-height screen (Tasks dropdown):
-// pick the task, watch the whole screen of raw model text.
+// ModelStreamScreen is the dedicated full-bleed screen (Tasks dropdown):
+// the whole viewport is the terminal - one slim header row, no gaps.
 export function ModelStreamScreen() {
   const [tasks, setTasks] = useState<V2Task[]>([]);
   const [taskId, setTaskId] = useState("");
@@ -166,14 +171,13 @@ export function ModelStreamScreen() {
     return () => window.clearInterval(t);
   }, []);
 
-  const task = tasks.find((t) => t.id === taskId);
   const blocks = mergeChunks(chunks).slice(-MAX_RENDER);
   const live = state === "running" || state === "queued";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10, minHeight: "100%" }}>
-      <header style={{ display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap" }}>
-        <h2 style={{ margin: 0, fontSize: 26, letterSpacing: 2 }}>MODEL OUTPUT</h2>
+    <div className="model-page">
+      <header style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <h2 style={{ margin: 0, fontSize: 20, letterSpacing: 2 }}>MODEL OUTPUT</h2>
         <span className="chip" style={live ? { color: "var(--low)", fontWeight: 700 } : undefined}>
           {live ? "LIVE" : state ? state.toUpperCase() : "IDLE"}
         </span>
@@ -183,7 +187,7 @@ export function ModelStreamScreen() {
           onChange={(e) => setTaskId(e.target.value)}
           aria-label="task"
           className="mono"
-          style={{ maxWidth: "55%", padding: "8px 10px" }}
+          style={{ maxWidth: "60%", padding: "6px 10px" }}
         >
           {tasks.length === 0 && <option value="">(no tasks)</option>}
           {tasks.map((t) => (
@@ -193,14 +197,7 @@ export function ModelStreamScreen() {
           ))}
         </select>
       </header>
-      {task && (
-        <div className="muted small mono" style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
-          <span>target {task.target}</span>
-          <span>goal {task.goal}</span>
-          <span>mode {task.mode}</span>
-        </div>
-      )}
-      <Terminal blocks={blocks} live={live} height="calc(100vh - 230px)" fontSize={13.5} />
+      <Terminal blocks={blocks} live={live} fill fontSize={13.5} />
     </div>
   );
 }

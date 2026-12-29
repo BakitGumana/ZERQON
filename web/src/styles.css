@@ -425,6 +425,16 @@ body::before {
   display: flex; flex-direction: column;
   overflow: hidden; padding-bottom: 14px;
 }
+/* the model-output screen is full-bleed: the terminal owns the viewport
+   below one slim header row (same escape hatch the chat page uses) */
+.content:has(> .model-page) {
+  display: flex; flex-direction: column;
+  overflow: hidden; padding: 10px 14px 12px;
+}
+.model-page {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column; gap: 8px;
+}
 .chat-page {
   flex: 1; min-height: 0;
   display: flex; flex-direction: column;
