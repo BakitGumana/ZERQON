@@ -15,9 +15,11 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/lab"
 )
 
@@ -66,9 +68,24 @@ type labState struct {
 	DoneRuns  int    `json:"done_runs"`
 	Error     string `json:"error,omitempty"`
 
-	Current *labCurrent  `json:"current,omitempty"`
-	Metrics *lab.Metrics `json:"metrics,omitempty"`
-	Results []labRunView `json:"results,omitempty"`
+	Current *labCurrent   `json:"current,omitempty"`
+	Metrics *lab.Metrics  `json:"metrics,omitempty"`
+	Results []labRunView  `json:"results,omitempty"`
+	Traces  []labTraceHit `json:"traces,omitempty"`
+}
+
+// labTraceHit is one line of the live model-activity terminal: what the
+// planner decided or the worker did, bounded and redacted-free (payloads
+// are the campaign's own summaries, never raw secrets).
+type labTraceHit struct {
+	At    string `json:"at"`
+	Case  string `json:"case"`
+	Rep   int    `json:"rep"`
+	Role  string `json:"role"`
+	Kind  string `json:"kind"`
+	Tool  string `json:"tool,omitempty"`
+	Text  string `json:"text,omitempty"`
+	IsErr bool   `json:"is_err,omitempty"`
 }
 
 type labCurrent struct {
@@ -101,7 +118,13 @@ type labJob struct {
 	results   []labRunView
 	completed []lab.RunResult // full results for the running aggregate
 	metrics   *lab.Metrics
+	// traces is the live model-activity ring buffer (newest last) - the
+	// terminal the screen renders. Trimmed views only.
+	traces []labTraceHit
 }
+
+// labTraceLimit bounds the live terminal's ring buffer.
+const labTraceLimit = 120
 
 func (j *labJob) snapshot() labState {
 	j.mu.Lock()
@@ -113,7 +136,91 @@ func (j *labJob) snapshot() labState {
 		DoneRuns: len(j.results), Current: j.current, Metrics: j.metrics,
 	}
 	st.Results = append([]labRunView(nil), j.results...)
+	st.Traces = append([]labTraceHit(nil), j.traces...)
 	return st
+}
+
+// pushTrace appends one trimmed trace line to the ring buffer, tagged with
+// the case/rep in flight when it arrived.
+func (j *labJob) pushTrace(tr core.Trace) {
+	if tr.Role == "" && tr.Kind == "" {
+		return
+	}
+	hit := labTraceHit{
+		At:   tr.CreatedAt.UTC().Format("15:04:05"),
+		Role: tr.Role, Kind: tr.Kind, Tool: tr.Tool,
+		IsErr: tr.Kind == "error" || tr.Kind == "finding_denied",
+	}
+	if tr.IntentID != "" {
+		// Worker lines name the pass; the planner's own lines do not.
+		hit.Case = "" // the current case is implied by the running banner
+	}
+	// Payload text: the campaign's own summaries ("text", "extra",
+	// "summary", "error", "objectives", "action") - bounded.
+	if len(tr.Payload) > 0 {
+		var p map[string]any
+		if json.Unmarshal(tr.Payload, &p) == nil {
+			hit.Text = labTraceText(p)
+		}
+	}
+	if hit.Text == "" && tr.Tool != "" {
+		hit.Text = tr.Tool
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	// Tag with the case in flight when the trace has no better context.
+	if j.current != nil && hit.Case == "" {
+		hit.Case = j.current.CaseID
+		hit.Rep = j.current.Rep
+	}
+	j.traces = append(j.traces, hit)
+	if len(j.traces) > labTraceLimit {
+		j.traces = j.traces[len(j.traces)-labTraceLimit:]
+	}
+}
+
+// labTraceText renders a bounded one-line summary from a trace payload's
+// human fields.
+func labTraceText(p map[string]any) string {
+	pick := func(keys ...string) string {
+		for _, k := range keys {
+			if v, ok := p[k].(string); ok && strings.TrimSpace(v) != "" {
+				return truncateRunes(strings.TrimSpace(v), 160)
+			}
+		}
+		return ""
+	}
+	if s := pick("text", "summary", "reason", "detail", "error"); s != "" {
+		return s
+	}
+	if objs, ok := p["objectives"].([]any); ok && len(objs) > 0 {
+		parts := make([]string, 0, len(objs))
+		for _, o := range objs {
+			if s, ok := o.(string); ok {
+				parts = append(parts, s)
+			}
+		}
+		return truncateRunes(strings.Join(parts, "; "), 160)
+	}
+	if a, ok := p["action"].(string); ok && a != "" {
+		if d, ok := p["detail"].(string); ok && d != "" {
+			return truncateRunes(a+" - "+d, 160)
+		}
+		return a
+	}
+	return ""
+}
+
+// truncateRunes bounds s to n runes with an ellipsis.
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	if n <= 1 {
+		return ""
+	}
+	return string(r[:n-1]) + "…"
 }
 
 func orEmptyTime(t time.Time) string {
@@ -210,6 +317,9 @@ func (s *Server) labStart(w http.ResponseWriter, r *http.Request) {
 			j.metrics = lab.AggregateMetrics(j.completed)
 			j.current = nil
 			j.mu.Unlock()
+		},
+		OnTrace: func(c lab.Case, rep int, tr core.Trace) {
+			j.pushTrace(tr)
 		},
 	}
 	go func() {

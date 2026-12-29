@@ -30,6 +30,10 @@ type RunOptions struct {
 	// the harness runs or how it scores. Nil = ignored.
 	OnRunStart func(c Case, rep int)
 	OnRunDone  func(c Case, rep int, res RunResult)
+	// OnTrace receives every trace the campaign writes (planner decisions,
+	// worker tool calls, errors) as they land - the live model-activity
+	// stream. Observe-only. Nil = ignored.
+	OnTrace func(c Case, rep int, tr core.Trace)
 }
 
 // RunResult is one campaign run's scored artifacts.
@@ -178,8 +182,14 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 	}
 
 	bc := bench.Case{Name: c.Name, Target: target, Mode: c.Mode, Planted: c.Planted}
+	var traceHook func(core.Trace)
+	if opts.OnTrace != nil {
+		capC, capRep := c, rep
+		traceHook = func(tr core.Trace) { opts.OnTrace(capC, capRep, tr) }
+	}
 	run, err := bench.RunCampaign(ctx, bc, bench.CampaignOptions{
 		Planner: opts.Planner, Budget: budget, Goal: goal, Timeout: timeout,
+		TraceHook: traceHook,
 	}, fm)
 
 	stats := fm.Stats()

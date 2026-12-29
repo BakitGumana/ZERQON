@@ -44,6 +44,11 @@ type CampaignOptions struct {
 	Budget  int64         // task token budget (0 = the runtime default 2M)
 	Goal    string        // campaign goal ("" = "assess <target>")
 	Timeout time.Duration // 0 = 15 minutes
+	// TraceHook (optional) receives every trace the campaign writes - the
+	// planner's decisions and the workers' tool calls - as they land. The
+	// evaluation lab uses it to stream live model activity; it observes
+	// and never influences the run.
+	TraceHook func(core.Trace)
 }
 
 // CampaignReport scores one campaign against its case's labels.
@@ -126,7 +131,11 @@ func RunCampaign(ctx context.Context, c Case, opts CampaignOptions, model llm.Ch
 		_ = os.RemoveAll(dir)
 	}()
 
-	gs := graph.New(graph.NewMemoryStore())
+	var graphStore graph.Store = graph.NewMemoryStore()
+	if opts.TraceHook != nil {
+		graphStore = &traceTeeStore{Store: graphStore, hook: opts.TraceHook}
+	}
+	gs := graph.New(graphStore)
 	ks := knowledge.New(knowledge.NewMemoryStore())
 	goal := strings.TrimSpace(opts.Goal)
 	if goal == "" {
@@ -228,6 +237,21 @@ func RunCampaign(ctx context.Context, c Case, opts CampaignOptions, model llm.Ch
 		Traces:    traces,
 		RunErr:    runErrText,
 	}, nil
+}
+
+// traceTeeStore forwards every trace to a live observer while delegating
+// the rest of the store to the underlying implementation (the lab's live
+// model-activity stream; observe-only).
+type traceTeeStore struct {
+	graph.Store
+	hook func(core.Trace)
+}
+
+func (t *traceTeeStore) AddTrace(ctx context.Context, trace *core.Trace) error {
+	if t.hook != nil && trace != nil {
+		t.hook(*trace)
+	}
+	return t.Store.AddTrace(ctx, trace)
 }
 
 func countIntents(gs *graph.Service, taskID string) int {

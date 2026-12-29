@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type LabRunView, type LabState } from "../api";
+import { api, type LabRunView, type LabState, type LabTraceHit } from "../api";
 
 // The evaluation lab (Phase 5): one big screen for the whole process. It
 // runs the same internal/lab harness the CLI drives - real model, real
@@ -50,6 +50,7 @@ export function LabScreen() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const timer = useRef<number | null>(null);
+  const termRef = useRef<HTMLDivElement | null>(null);
 
   const poll = useCallback(async () => {
     try {
@@ -60,9 +61,17 @@ export function LabScreen() {
 
   useEffect(() => {
     void poll();
-    timer.current = window.setInterval(() => { void poll(); }, 2000);
+    timer.current = window.setInterval(() => { void poll(); }, 1500);
     return () => { if (timer.current) window.clearInterval(timer.current); };
   }, [poll]);
+
+  useEffect(() => {
+    // The terminal follows the stream unless the operator scrolls up to read.
+    const el = termRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (nearBottom) el.scrollTop = el.scrollHeight;
+  }, [st?.traces?.length]);
 
   const start = async () => {
     setBusy(true);
@@ -202,6 +211,54 @@ export function LabScreen() {
       {st?.error && !st.running && (
         <div className="chip err" style={{ alignSelf: "flex-start" }}>{st.error}</div>
       )}
+
+      {/* live model activity: what the planner decided and what the workers
+          are doing, as each trace lands - the terminal view of the run. */}
+      <div>
+        <div className="muted" style={{ fontSize: 10, letterSpacing: 1.5, fontWeight: 700, marginBottom: 4 }}>
+          MODEL ACTIVITY - LIVE
+        </div>
+        <div
+          ref={termRef}
+          style={{
+            background: "#101014", border: "1px solid var(--line)", borderRadius: 4,
+            padding: "10px 12px", height: 320, overflowY: "auto",
+            fontFamily: "ui-monospace, 'Cascadia Mono', Consolas, monospace",
+            fontSize: 12, lineHeight: 1.55,
+          }}
+          aria-label="live model activity"
+        >
+          {(st?.traces ?? []).length === 0 && (
+            <div style={{ color: "var(--info)" }}>
+              {running
+                ? "Waiting for the first model call - lines appear as the planner and workers write them."
+                : "Idle. Press RUN and the models' every decision and tool call streams here."}
+            </div>
+          )}
+          {(st?.traces ?? []).slice(-90).map((t: LabTraceHit, i: number) => (
+            <div key={i} style={{ display: "flex", gap: 8, alignItems: "baseline", whiteSpace: "pre-wrap" }}>
+              <span style={{ color: "#5b6068", flexShrink: 0 }}>{t.at}</span>
+              <span style={{
+                flexShrink: 0, width: 76, textAlign: "center",
+                color: t.role === "planner" ? "var(--low)" : t.role === "engine" ? "var(--med)" : "var(--ok)",
+                fontWeight: 700, fontSize: 10, letterSpacing: 1,
+              }}>
+                {(t.role || "system").toUpperCase().slice(0, 9)}
+              </span>
+              {t.tool && <span style={{ color: "var(--med)", flexShrink: 0 }}>{t.tool}</span>}
+              <span style={{
+                color: t.is_err ? "var(--crit)" : t.kind === "finding_reported" ? "var(--ok)" : "#c9cdd4",
+                wordBreak: "break-word",
+              }}>
+                {t.text || t.kind}
+              </span>
+            </div>
+          ))}
+          {running && (
+            <div style={{ color: "#5b6068" }}>▌</div>
+          )}
+        </div>
+      </div>
 
       {/* the run ledger: one row per finished run, newest last */}
       <div style={{ border: "1px solid var(--line)", borderRadius: 4, overflow: "hidden" }}>

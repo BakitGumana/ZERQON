@@ -1851,6 +1851,17 @@ export type LabRunView = {
   assertions?: LabAssertionHit[];
 };
 
+export type LabTraceHit = {
+  at: string;
+  case: string;
+  rep: number;
+  role: string;
+  kind: string;
+  tool?: string;
+  text?: string;
+  is_err?: boolean;
+};
+
 export type LabState = {
   running: boolean;
   done: boolean;
@@ -1872,6 +1883,7 @@ export type LabState = {
   };
   metrics?: LabMetrics;
   results?: LabRunView[];
+  traces?: LabTraceHit[];
 };
 
 export type LogEntry = {
