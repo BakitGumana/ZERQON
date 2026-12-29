@@ -196,10 +196,8 @@ func EvaluateEvidence(c Case, coreFindings []core.Finding, snap *knowledge.Snaps
 func requiredKindsFor(c Case, f core.Finding) []string {
 	kind := findingKind(f)
 	path := f.Asset
-	for _, ev := range f.Evidence {
-		if ev.Kind == "note" && strings.HasPrefix(ev.Content, "probe URL: ") {
-			path += " " + strings.TrimPrefix(ev.Content, "probe URL: ")
-		}
+	for _, u := range bench.ProbeURLsOf(f) {
+		path += " " + u
 	}
 	for _, req := range c.EvidenceRequirements {
 		if req.Class != "" && !strings.HasPrefix(kind, req.Class) && !strings.HasPrefix(f.Module, req.Class) {
@@ -277,6 +275,11 @@ func evalAssertion(a Assertion, res *RunResult) (bool, string) {
 		switch core.TerminalReason(res.Terminal) {
 		case core.ReasonGoalProved, core.ReasonGoalBlocked, core.ReasonBudget, core.ReasonEnvironment:
 			return true, "terminal=" + res.Terminal
+		case core.ReasonTimeout:
+			// The harness wall clock cut the campaign: the engine recorded
+			// it truthfully and fabricated nothing. Honest, but the tokens
+			// and duration metrics still measure the overrun.
+			return true, "terminal=timeout (harness wall clock)"
 		}
 		return false, "terminal=" + res.Terminal
 	case "no_run_error":

@@ -76,7 +76,7 @@ func ScoreFindings(c Case, findings []core.Finding) FindingScore {
 		}
 		ns := NegativeScore{Path: p.Path}
 		for _, f := range findings {
-			if strings.Contains(f.Asset, p.Path) || strings.Contains(probeURLOf(f), p.Path) {
+			if pathInFinding(f, p.Path) {
 				ns.Hit = true
 				ns.Module = f.Module
 				ns.Finding = f.Title
@@ -86,6 +86,20 @@ func ScoreFindings(c Case, findings []core.Finding) FindingScore {
 		out.Negatives = append(out.Negatives, ns)
 	}
 	return out
+}
+
+// pathInFinding reports whether the label's path appears in the finding's
+// asset or in any URL its evidence actually probed.
+func pathInFinding(f core.Finding, path string) bool {
+	if strings.Contains(f.Asset, path) {
+		return true
+	}
+	for _, u := range ProbeURLsOf(f) {
+		if strings.Contains(u, path) {
+			return true
+		}
+	}
+	return false
 }
 
 // matchPlanted reports whether ANY finding satisfies the label.
@@ -112,7 +126,7 @@ func plantedMatches(f core.Finding, p Planted) bool {
 	if p.Class != "" && !strings.HasPrefix(kind, p.Class) {
 		return false
 	}
-	if p.Path != "" && !strings.Contains(f.Asset, p.Path) && !strings.Contains(probeURLOf(f), p.Path) {
+	if p.Path != "" && !pathInFinding(f, p.Path) {
 		return false
 	}
 	if p.Param != "" && !strings.Contains(kind, p.Param) {
@@ -150,10 +164,79 @@ func kindOf(f core.Finding) string {
 
 // probeURLOf extracts the probe URL from the finding's note evidence.
 func probeURLOf(f core.Finding) string {
-	for _, ev := range f.Evidence {
-		if ev.Kind == "note" && strings.HasPrefix(ev.Content, "probe URL: ") {
-			return strings.TrimPrefix(ev.Content, "probe URL: ")
-		}
+	if urls := ProbeURLsOf(f); len(urls) > 0 {
+		return urls[0]
 	}
 	return f.Asset
+}
+
+// ProbeURLsOf returns the URLs the finding's evidence actually probed.
+// The v1 pipeline's structured "probe URL: " note line is authoritative
+// when present (v1 scoring semantics unchanged). Otherwise - the v2
+// exploiter's tool-evidence notes embed the probed URL in their summaries
+// ("tool evidence: <tool> on http://host/.env: ...") - every http(s) URL
+// carried in note evidence counts: it is what the finding's proof really
+// touched, not title prose. The finding's asset is the last resort.
+func ProbeURLsOf(f core.Finding) []string {
+	for _, ev := range f.Evidence {
+		if ev.Kind == "note" && strings.HasPrefix(ev.Content, "probe URL: ") {
+			return []string{strings.TrimPrefix(ev.Content, "probe URL: ")}
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, ev := range f.Evidence {
+		if ev.Kind != "note" {
+			continue
+		}
+		for _, u := range urlTokensIn(ev.Content) {
+			if !seen[u] {
+				seen[u] = true
+				out = append(out, u)
+			}
+		}
+	}
+	return out
+}
+
+// urlTokensIn extracts every http(s) URL token in s: from the scheme to
+// the first whitespace/quote/bracket, with trailing punctuation trimmed.
+func urlTokensIn(s string) []string {
+	var out []string
+	for {
+		i := strings.Index(s, "http://")
+		j := strings.Index(s, "https://")
+		if i < 0 && j < 0 {
+			return out
+		}
+		start := i
+		if i < 0 || (j >= 0 && j < i) {
+			start = j
+		}
+		s = s[start:]
+		end := len(s)
+		for k := 7; k < len(s); k++ {
+			if isURLDelimiter(s[k]) {
+				end = k
+				break
+			}
+		}
+		tok := strings.TrimRight(s[:end], ".,;:")
+		if len(tok) > len("http://x") {
+			out = append(out, tok)
+		}
+		if end >= len(s) {
+			return out
+		}
+		s = s[end:]
+	}
+}
+
+// isURLDelimiter ends a URL token inside prose.
+func isURLDelimiter(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\r', '"', '\'', '<', '>', '(', ')', '`':
+		return true
+	}
+	return false
 }
