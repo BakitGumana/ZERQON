@@ -74,6 +74,11 @@ type Server struct {
 	// task, sharing the same AI semaphore.
 	v2Runs    map[string]*v2RunJob
 	crawlJobs map[string]*crawlJob // phase 6a-2: AI crawl runs (scrape mode)
+
+	// labJob (Phase 5) is the evaluation-lab screen's in-flight run - one
+	// at a time per process, a live view rather than a record.
+	labMu  sync.Mutex
+	labJob *labJob
 	// chatCorpora keeps each chat session's fact corpus alive between
 	// operator messages: ids, URL templates and endpoint candidates harvested
 	// in one answer are still there for the next one.

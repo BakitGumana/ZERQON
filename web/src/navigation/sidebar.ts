@@ -8,7 +8,8 @@
 export type ScreenKey =
   | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "recon" | "brain" | "extracted" | "scraper" | "compare"
   | "repeater" | "export" | "reasoning" | "history" | "modules" | "templates" | "settings" | "landing" | "ai" | "agents" | "hammer"
-  | "autonomous" | "interceptrules" | "approvals" | "traffic" | "coverage" | "surface" | "llm" | "logs" | "agentregistry" | "chat" | "browser";
+  | "autonomous" | "interceptrules" | "approvals" | "traffic" | "coverage" | "surface" | "llm" | "logs" | "agentregistry" | "chat" | "browser"
+  | "lab";
 
 export type IconName =
   | "dashboard" | "tasks" | "findings" | "assets" | "workspaces"
@@ -126,6 +127,7 @@ export const NAV_GROUPS: NavGroup[] = [
         ],
       },
       { kind: "leaf", screen: "llm", label: "LLM", icon: "brain" },
+      { kind: "leaf", screen: "lab", label: "Lab", icon: "live" },
       { kind: "leaf", screen: "logs", label: "Logs", icon: "live" },
       {
         kind: "parent",

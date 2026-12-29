@@ -79,6 +79,11 @@ func (s *Server) registerV2(mux *http.ServeMux) {
 	s.registerTraffic(mux)
 	s.registerLLMProfiles(mux)
 	s.registerAgentsRegistry(mux)
+	// The evaluation-lab screen (Phase 5): start/stop/state over the same
+	// internal/lab harness the CLI drives.
+	mux.HandleFunc("POST /api/v2/lab/start", s.labStart)
+	mux.HandleFunc("POST /api/v2/lab/stop", s.labStop)
+	mux.HandleFunc("GET /api/v2/lab/state", s.labState)
 }
 
 func (s *Server) v2Unavailable(w http.ResponseWriter) {

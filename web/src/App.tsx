@@ -27,6 +27,7 @@ import { ApprovalsScreen, InterceptRulesScreen } from "./screens/interception";
 import { TrafficScreen } from "./screens/traffic";
 import { BrowserScreen } from "./screens/browser";
 import { LLMScreen } from "./screens/llm";
+import { LabScreen } from "./screens/lab";
 import { LogsScreen } from "./screens/logs";
 import { AgentRegistryScreen } from "./screens/agentregistry";
 import { GraphScreen } from "./screens/graph";
@@ -1373,6 +1374,7 @@ export default function App() {
         {screen === "browser" && <BrowserScreen />}
         {screen === "traffic" && <TrafficScreen />}
         {screen === "llm" && <LLMScreen />}
+        {screen === "lab" && <LabScreen />}
         {screen === "coverage" && <GraphScreen onOpenAutonomous={() => setScreen("autonomous")} />}
         {screen === "surface" && <SurfaceScreen />}
         {screen === "chat" && (

@@ -140,6 +140,25 @@ var assertionTypes = map[string]bool{
 	"fault_honest_failure":           true,
 }
 
+// CorpusExists reports whether path is a loadable corpus directory (it
+// contains at least one case file at any depth - the dev corpus groups
+// cases by category). The console's lab screen resolves the operator's
+// corpus against several roots before erroring.
+func CorpusExists(path string) bool {
+	found := false
+	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if err != nil || found {
+			return filepath.SkipAll
+		}
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".json") {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
 // Normalize fills defaults and validates the case.
 func (c *Case) Normalize() error {
 	c.ID = strings.TrimSpace(c.ID)

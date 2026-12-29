@@ -25,6 +25,11 @@ type RunOptions struct {
 	Goal        string
 	Planner     string
 	Model       llm.ChatClient
+	// OnRunStart / OnRunDone are progress hooks for long-running callers
+	// (the console's lab screen). They observe; they never influence what
+	// the harness runs or how it scores. Nil = ignored.
+	OnRunStart func(c Case, rep int)
+	OnRunDone  func(c Case, rep int, res RunResult)
 }
 
 // RunResult is one campaign run's scored artifacts.
@@ -99,7 +104,14 @@ func RunCase(ctx context.Context, c Case, opts RunOptions) ([]RunResult, error) 
 	}
 	out := make([]RunResult, 0, reps)
 	for i := 1; i <= reps; i++ {
-		out = append(out, runOnce(ctx, c, opts, i))
+		if opts.OnRunStart != nil {
+			opts.OnRunStart(c, i)
+		}
+		res := runOnce(ctx, c, opts, i)
+		out = append(out, res)
+		if opts.OnRunDone != nil {
+			opts.OnRunDone(c, i, res)
+		}
 	}
 	return out, nil
 }

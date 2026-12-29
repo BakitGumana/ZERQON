@@ -1776,6 +1776,102 @@ export const api = {
 
   // ---- companies (G5, read-only grouping) ----
   companies: () => req<Company[]>(`/api/v2/companies`),
+
+  // ---- evaluation lab (Phase 5) ----
+  labState: () => req<LabState>(`/api/v2/lab/state`),
+  labStart: (corpus: string, reps: number) =>
+    req<LabState>("/api/v2/lab/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ corpus, reps }),
+    }),
+  labStop: () => req<LabState>("/api/v2/lab/stop", { method: "POST", body: "{}" }),
+};
+
+// ---- evaluation lab (Phase 5) ----
+export type LabMetricRate = {
+  successes: number;
+  trials: number;
+  value: number;
+  wilson_lo: number;
+  wilson_hi: number;
+};
+
+export type LabMetricSummary = {
+  n: number;
+  mean: number;
+  median: number;
+  p95: number;
+};
+
+export type LabMetrics = {
+  runs: number;
+  completed: number;
+  not_run: number;
+  goal_completion: LabMetricRate;
+  recall: LabMetricRate;
+  precision: LabMetricRate;
+  false_positive_rate: LabMetricRate;
+  evidence_completeness: LabMetricRate;
+  tokens: LabMetricSummary;
+  duration_seconds: LabMetricSummary;
+  prompt_est_tokens?: LabMetricSummary;
+  attempt_recovery?: LabMetricRate;
+  model_failure: LabMetricRate;
+  model_calls: number;
+  model_failures: number;
+  recovery?: { recovered: number; faulted_runs: number; success: LabMetricRate };
+};
+
+export type LabAssertionHit = {
+  type: string;
+  passed: boolean;
+  detail?: string;
+};
+
+export type LabRunView = {
+  case_id: string;
+  case_name: string;
+  category: string;
+  rep: number;
+  passed: boolean;
+  not_run: boolean;
+  terminal: string;
+  run_error?: string;
+  findings: number;
+  recall: number;
+  precision: number;
+  negative_hits: number;
+  tokens: number;
+  duration_seconds: number;
+  model_calls: number;
+  model_failures: number;
+  prompt_est_mean: number;
+  faults_triggered: number;
+  assertions?: LabAssertionHit[];
+};
+
+export type LabState = {
+  running: boolean;
+  done: boolean;
+  started_at?: string;
+  corpus?: string;
+  split?: string;
+  reps?: number;
+  manifest?: string;
+  model?: string;
+  total_runs: number;
+  done_runs: number;
+  error?: string;
+  current?: {
+    case_id: string;
+    case_name: string;
+    category: string;
+    rep: number;
+    started_at: string;
+  };
+  metrics?: LabMetrics;
+  results?: LabRunView[];
 };
 
 export type LogEntry = {
