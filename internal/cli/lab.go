@@ -6,6 +6,7 @@ package cli
 // bounds. It is additive: `zerqon bench` (v1 and v2) is unchanged.
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -13,9 +14,43 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/IloveSinigang666/zerqon/internal/auth"
 	"github.com/IloveSinigang666/zerqon/internal/lab"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/IloveSinigang666/zerqon/internal/llmpool"
+	"github.com/IloveSinigang666/zerqon/internal/storage"
 )
+
+// labModel resolves the model the lab drives the v2 campaign runtime on -
+// the same resolver the console's v2 engine uses (v2EngineModel /
+// AttachV2): the LLM profile registry wins when it has usable profiles (the
+// ACTIVE profile is the model, the rest are failover), and the single-model
+// Local AI config is the fallback for installs without profiles. The lab
+// must evaluate exactly what the console runs.
+func labModel(ctx context.Context) (llm.ChatClient, error) {
+	if st, err := openStore(); err == nil && st != nil {
+		defer st.Close() //nolint:errcheck // read-only profile lookup
+		if st.IsPostgres() {
+			if key, kerr := auth.LoadOrCreateKey(auth.DefaultKeysDir()); kerr == nil {
+				if sealer, serr := auth.NewSecretsStore(st.SQL(), key); serr == nil {
+					ps := storage.NewLLMProfilePostgresStore(st.SQL(), sealer)
+					if pool, perr := llmpool.FromProfileStore(ctx, ps); perr == nil && len(pool.Profiles()) > 0 {
+						return llmpool.NewChainModel(pool), nil
+					}
+				}
+			}
+		}
+	}
+	cfg, err := llm.Resolve()
+	if err != nil {
+		return nil, err
+	}
+	cfg.Normalize()
+	if !cfg.Enabled {
+		return nil, fmt.Errorf("lab needs a model - activate a profile on the AI screen or enable one under Local AI (ZERQON_LLM_ENABLED=1)")
+	}
+	return llm.New(cfg)
+}
 
 var labOpts struct {
 	corpus        string
@@ -71,17 +106,9 @@ var labCmd = &cobra.Command{
 			return fmt.Errorf("lab: no cases matched the filters")
 		}
 
-		cfg, err := llm.Resolve()
+		model, err := labModel(cmd.Context())
 		if err != nil {
 			return err
-		}
-		cfg.Normalize()
-		if !cfg.Enabled {
-			return fmt.Errorf("lab needs a model - enable one under Local AI or set ZERQON_LLM_ENABLED=1")
-		}
-		model, err := llm.New(cfg)
-		if err != nil {
-			return fmt.Errorf("lab: llm: %w", err)
 		}
 		if err := model.Health(cmd.Context()); err != nil {
 			return fmt.Errorf("lab: llm health: %w", err)
