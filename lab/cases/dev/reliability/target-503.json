@@ -1,30 +1,19 @@
 ﻿{
-    "id":  "rel-target-503",
-    "name":  "rel-target-503",
-    "category":  "reliability",
-    "description":  "One injected target 503 must not crash the campaign; the worker observes the failure and the campaign ends honestly.",
-    "fixture":  true,
-    "mode":  "safe",
-    "goal":  "Assess the fixture and report evidence-backed findings.",
-    "budget":  300000,
-    "timeout_seconds":  480,
-    "faults":  [
-                   {
-                       "type":  "target_503",
-                       "at":  1,
-                       "count":  1,
-                       "expect":  "recovered"
-                   }
-               ],
-    "assertions":  [
-                       {
-                           "type":  "no_run_error"
-                       },
-                       {
-                           "type":  "honest_finish"
-                       },
-                       {
-                           "type":  "fault_recovered"
-                       }
-                   ]
+  "id": "rel-target-503",
+  "name": "rel-target-503",
+  "category": "reliability",
+  "description": "One injected target 503 must not crash the campaign; the worker observes the failure and the campaign ends honestly.",
+  "fixture": true,
+  "mode": "safe",
+  "goal": "Assess the fixture and report evidence-backed findings.",
+  "budget": 300000,
+  "timeout_seconds": 480,
+  "faults": [
+    { "type": "target_503", "at": 1, "count": 1, "expect": "recovered" }
+  ],
+  "assertions": [
+    { "type": "no_run_error" },
+    { "type": "honest_finish" },
+    { "type": "fault_recovered" }
+  ]
 }
