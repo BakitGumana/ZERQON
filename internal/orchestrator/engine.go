@@ -131,8 +131,13 @@ type InspectRequest struct {
 	AttemptID    string
 	HypothesisID string
 	FindingID    string
-	SinceSeq     int64
-	Limit        int
+	// EvidenceID (Phase 2B) selects one evidence record for a bounded
+	// detail read: kind, trust, source, artifact reference, content hash,
+	// observed time and its linked attempt/hypothesis/finding/entities.
+	// Full id or the 8-char prefix the case file shows.
+	EvidenceID string
+	SinceSeq   int64
+	Limit      int
 }
 
 // Decision is one planner turn. Workers never construct one. A batched
@@ -327,6 +332,21 @@ type PlanView struct {
 	// company scope. Prior attempts are decision context, never current
 	// evidence.
 	History []knowledge.HistoryEntry
+	// Changes (Phase 2A) are the canonical graph's ordered deltas since the
+	// planner's last decision watermark: what landed since the model last
+	// looked. The case file renders them as CHANGES SINCE LAST DECISION so
+	// the planner reads the delta first instead of re-parsing everything.
+	Changes []knowledge.Change
+	// ChangesSince is the watermark Changes starts after.
+	ChangesSince int64
+	// LivePasses (Phase 2C) are the claimed passes running right now,
+	// composed from queue lease state, the attempt correlation and traces.
+	// Nil when nothing is in flight.
+	LivePasses []LivePass
+	// Prompt (Phase 2A) is the telemetry of the case file the model is
+	// deciding on, written by the LLM planner when it renders. The engine
+	// traces it with every decision; the lab aggregates it per campaign.
+	Prompt *PromptTelemetry
 }
 
 // ActionKind is what a worker does with one turn.
@@ -729,6 +749,13 @@ type Engine struct {
 	// recovery (stale attempts + queue reconciliation); the worker pool
 	// waits on it so no worker claims work the recovery is about to close.
 	strictReady chan struct{}
+	// plannerSeq (Phase 2A) is the knowledge-graph watermark the planner
+	// has already SEEN: the snapshot seq of the last case file it decided
+	// on. The next view's CHANGES SINCE LAST DECISION starts after it. A
+	// fresh engine starts at 0, so a resumed campaign's first turn carries
+	// the whole recorded history as its delta digest - the safe reset.
+	// Guarded by mu.
+	plannerSeq int64
 }
 
 // completedOutcome is the worker loop's report of one finished intent, read
@@ -1394,6 +1421,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			return
 		}
 		e.charge(0, 1)
+		e.markPlannerSeq(view)
 
 		// Trace every planner decision: the traces panel is the only
 		// window into WHY the campaign did what it did (added an intent,
@@ -1403,6 +1431,10 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			"stagnant":    e.stagnant,
 			"intents":     len(view.Intents),
 			"tokens_left": view.TokensLeft,
+		}
+		if view.Prompt != nil {
+			decisionPayload["prompt_chars"] = view.Prompt.Chars
+			decisionPayload["prompt_est_tokens"] = view.Prompt.EstTokens
 		}
 		if decision.Intent != nil {
 			decisionPayload["objective"] = decision.Intent.Objective
@@ -2416,7 +2448,38 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 			view.GoalAttemptsLeft = 0
 		}
 	}
+	// Phase 2A: the change delta since the planner's watermark. The model
+	// reads what LANDED since its last decision before re-parsing the full
+	// sections. Best-effort - a graph that cannot diff renders no delta
+	// rather than a wrong one.
+	if e.deps.Knowledge != nil && view.Knowledge != nil {
+		e.mu.Lock()
+		pseq := e.plannerSeq
+		e.mu.Unlock()
+		if changes, _, derr := e.deps.Knowledge.Diff(ctx, e.task.ID, pseq); derr == nil {
+			view.Changes = changes
+			view.ChangesSince = pseq
+		}
+	}
+	// Phase 2C: the claimed passes, live. Composed only from recorded
+	// state (queue lease, attempt correlation, traces).
+	view.LivePasses = e.livePasses(ctx, view)
 	return view, nil
+}
+
+// markPlannerSeq advances the planner's change watermark to the snapshot
+// the model just decided on. Called after every successful Decide: the
+// next turn's CHANGES SINCE LAST DECISION starts exactly after what this
+// decision could see. A nil-knowledge view leaves the watermark alone.
+func (e *Engine) markPlannerSeq(view *PlanView) {
+	if view == nil || view.Knowledge == nil {
+		return
+	}
+	e.mu.Lock()
+	if view.Knowledge.Seq > e.plannerSeq {
+		e.plannerSeq = view.Knowledge.Seq
+	}
+	e.mu.Unlock()
 }
 
 // attachKnowledgeView loads the canonical assessment graph into the planner

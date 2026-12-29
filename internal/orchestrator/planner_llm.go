@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 )
 
@@ -131,7 +132,10 @@ type plannerDecision struct {
 	InspectAttempt    string `json:"inspect_attempt"`
 	InspectHypothesis string `json:"inspect_hypothesis"`
 	InspectFinding    string `json:"inspect_finding"`
-	SinceSeq          int64  `json:"since_seq"`
+	// InspectEvidence (Phase 2B) selects one evidence record for a bounded
+	// detail read (full id or short prefix).
+	InspectEvidence string `json:"inspect_evidence"`
+	SinceSeq        int64  `json:"since_seq"`
 	// SteerMessage (steer_work) is the course-correction text delivered to
 	// the running pass at its next step boundary.
 	SteerMessage string `json:"message,omitempty"`
@@ -168,8 +172,11 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 const plannerSystemPrompt = `You are the planner of ZERQON v2, an authorized-scanning tool.
 You direct ONE campaign against ONE target the operator owns. You see the
 task goal, the durable todolist (goals with their status and dependencies),
-the live/finished intents with their summaries, the recorded FINDINGS, the
-JOURNAL of what already finished, and the token budget. Decide the next step.
+the CHANGES that landed since your last decision, the live/finished intents
+with their summaries, the LIVE EXECUTION view of passes running right now,
+the PINNED EVIDENCE behind open questions, the recorded FINDINGS, the
+JOURNAL of what already finished, and the token budget. Decide the next
+step.
 
 Rules:
 - action "add_goals": add ONE goal that decomposes the task goal. title is a
@@ -243,9 +250,13 @@ Rules:
 - action "inspect": ask the chassis for a bounded read of the canonical
   assessment graph before deciding. Selectors: inspect_entity (id or
   inspect_target substring), inspect_attempt (attempt id), inspect_hypothesis
-  (hypothesis id), inspect_finding (finding id), or since_seq (change feed
-  after a sequence number). You receive the INSPECT RESULT on your next
-  turn; inspection changes nothing and runs no target work.
+  (hypothesis id), inspect_finding (finding id), inspect_evidence (evidence
+  id - the full detail: kind, trust, source, artifact reference, content
+  hash, observed time, and the attempt/hypothesis/finding/entities it
+  links), or since_seq (change feed after a sequence number). You receive
+  the INSPECT RESULT on your next turn; inspection changes nothing and
+  runs no target work. Case-file sections omitted by the context budget
+  name the selector that reads them back - inspect rather than guessing.
 - Structured attempt signature: every intent carries surface, question,
   technique, payload_family and auth_context in addition to objective and
   approach (empty fields fall back to the campaign target, objective and
@@ -360,7 +371,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 
 	user := p.caseFile(view)
 	var d plannerDecision
-	if _, rawErr := p.Model.ChatJSON(ctx, plannerSystemPrompt, user, &d); rawErr != nil {
+	usage, rawErr := p.Model.ChatJSON(ctx, plannerSystemPrompt, user, &d)
+	if rawErr != nil {
 		// A transport failure is not a decision. Bounded retries: the next
 		// wake re-asks (in-flight work makes waiting correct), but a model
 		// that fails plannerFailLimit times in a row is down, and the
@@ -374,6 +386,11 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		return Decision{Kind: DecisionNoop, Hint: "model call failed (retrying next wake): " + snippetOf(rawErr), Retry: true}, nil
 	}
 	p.failStreak = 0
+	if view.Prompt != nil && usage.PromptTokens > 0 {
+		// The provider's own count of what the decision actually cost to
+		// read - the calibration pair for the deterministic estimate.
+		view.Prompt.ActualTokens = usage.PromptTokens
+	}
 
 	switch strings.ToLower(strings.TrimSpace(d.Action)) {
 	case "kill_work":
@@ -476,9 +493,12 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			AttemptID: strings.TrimSpace(d.InspectAttempt), HypothesisID: strings.TrimSpace(d.InspectHypothesis),
 			FindingID: strings.TrimSpace(d.InspectFinding), SinceSeq: d.SinceSeq,
 		}
+		if ev := strings.TrimSpace(d.InspectEvidence); ev != "" {
+			req.EvidenceID = ev
+		}
 		if req.Target == "" && req.EntityID == "" && req.AttemptID == "" &&
-			req.HypothesisID == "" && req.FindingID == "" && req.SinceSeq <= 0 {
-			return p.reject("inspect requires at least one selector: inspect_entity, inspect_attempt, inspect_hypothesis, inspect_finding, inspect_target or since_seq")
+			req.HypothesisID == "" && req.FindingID == "" && req.EvidenceID == "" && req.SinceSeq <= 0 {
+			return p.reject("inspect requires at least one selector: inspect_entity, inspect_attempt, inspect_hypothesis, inspect_finding, inspect_evidence, inspect_target or since_seq")
 		}
 		return Decision{Kind: DecisionInspect, Inspect: req}, nil
 
@@ -794,16 +814,28 @@ func (p *LLMPlanner) reject(why string) (Decision, error) {
 }
 
 // caseFile renders the model's input, prepending any pending correction
-// from the previous rejected reply (rendered once).
+// from the previous rejected reply (rendered once). The rendered size and
+// section budget outcome are written to the view as prompt telemetry
+// (Phase 2A) so the decision trace and the evaluation lab carry the true
+// prompt economics.
 func (p *LLMPlanner) caseFile(view *PlanView) string {
-	s := plannerCaseFile(view)
+	s, telemetry := plannerCaseFileBudgeted(view, p.caseBudget())
+	view.Prompt = telemetry
 	if c := p.correction; c != "" {
 		p.correction = ""
 		s = "CORRECTION - your previous reply was REJECTED: " + c + "\n" +
 			"Reply with exactly one valid JSON object as instructed. Do not repeat the rejected reply.\n\n" + s
+		if view.Prompt != nil {
+			view.Prompt.Chars = len(s)
+			view.Prompt.EstTokens = estTokens(s)
+		}
 	}
 	return s
 }
+
+// caseBudget returns the planner's case-file token budget. Default is
+// generous for strong models; a set BudgetFloor of 0 keeps the default.
+func (p *LLMPlanner) caseBudget() int { return defaultCaseBudget }
 
 // goalDecomposePrompt is the round-0 splitter contract (goal decomposition): a
 // goal is a final deliverable / verifiable result - never recon, scanning,
@@ -932,88 +964,136 @@ func plannerKey(kind, objective, approach string) string {
 		"|" + strings.Join(strings.Fields(strings.ToLower(approach)), " ")
 }
 
-// plannerCaseFile renders the read model for the model.
+// plannerCaseFile renders the full case file at the default budget - the
+// shape every test and the legacy renderer contract expect.
 func plannerCaseFile(view *PlanView) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "TASK GOAL: %s\n", goalOf(view))
-	fmt.Fprintf(&b, "TASK BUDGET: %d tokens left\n", view.TokensLeft)
-	if view.Correction != "" {
-		b.WriteString("CORRECTION - your previous decision was refused by the chassis: " + view.Correction + "\n" +
-			"You decide the next move; the refusal does not choose one for you.\n")
+	s, _ := plannerCaseFileBudgeted(view, defaultCaseBudget)
+	return s
+}
+
+// plannerCaseFileBudgeted assembles the case file as ordered sections and
+// trims it to the estimated-token budget (Phase 2A). Canonical records
+// are never touched - only the READ MODEL shrinks, every shrink is named
+// in the trailing budget note with the inspect selectors that read it
+// back, and mandatory sections always render.
+func plannerCaseFileBudgeted(view *PlanView, budget int) (string, *PromptTelemetry) {
+	sections := caseFileSections(view)
+	out, omitted := assembleCaseFile(sections, budget)
+	telemetry := &PromptTelemetry{
+		Chars: len(out), EstTokens: estTokens(out), Sections: len(sections), Omitted: omitted,
 	}
-	if view.Strict {
-		b.WriteString("STRICT LOOP: queue up to 4 INDEPENDENT intents per turn - the worker pool runs them in PARALLEL, " +
-			"and you are consulted again as each attempt completes. Batch only mutually independent directions; " +
-			"serial steps (each needing the previous result) go one per turn. Worker outputs and findings that arrived " +
-			"since your last turn are in the state below.\n")
+	return out, telemetry
+}
+
+// caseFileSections renders every case-file section in a stable order.
+// Priority 0 sections are kept longest when the budget is tight; higher
+// numbers drop first (context the inspect_* selectors can read back).
+// Mandatory sections never drop.
+func caseFileSections(view *PlanView) []caseSection {
+	var sections []caseSection
+	add := func(name string, prio int, mandatory bool, render func(*strings.Builder)) {
+		var b strings.Builder
+		render(&b)
+		if b.Len() == 0 {
+			return
+		}
+		sections = append(sections, caseSection{name: name, priority: prio, mandatory: mandatory, body: b.String()})
 	}
-	// STALLED (Phase 5.2): the campaign is one noop away from its
-	// stagnation stop - the reassessment CORRECTION rides now, so the
-	// model's last decision is made with that knowledge.
-	if view.Stalled {
-		b.WriteString("STALLED - your recent decisions made no progress, and one more idle wake CLOSES this campaign (reason no_intents).\n" +
-			"Reassess now: switch the mechanism class, touch a surface nothing has covered (see TOP UNCOVERED / OBSERVATION GAPS), or finish honestly if the goal is out of reach.\n")
-	}
-	// FINISH REJECTED (Phase 3.3): the last finish was bounced with open
-	// unwaived frontier cells. Rendered louder than a section - it is the
-	// reason the model is being asked again.
-	if view.FinishBounced {
-		b.WriteString("FINISH REJECTED - your previous finish left UNWAIVED FRONTIER CELLS open (listed below under TOP UNCOVERED).\n" +
-			"Plan them, or reply finish with \"accept\": true to skip them consciously - the engine records the skip.\n")
-	}
-	// FINAL REVIEW is the engine's honest offer of the last word: every
-	// goal is proved and the queue is empty, and the campaign closes on
-	// the next wake unless the model plans more work. Rendered loud, at
-	// the top, because the decision it demands is the campaign's most
-	// important one (live failure: the model proved a recon goal against
-	// an offensive task goal and the run closed without trying the
-	// credentials its own workers had just found).
-	if view.FinalReview {
-		b.WriteString("FINAL REVIEW: every goal you set is proved and the queue is empty. " +
-			"Re-read the TASK GOAL above. Reply finish ONLY if your proved goals genuinely achieve it; " +
-			"otherwise plan the next goal toward it now - this is your last decision before the campaign closes.\n")
-	}
-	if view.WrapUp {
-		b.WriteString("BUDGET WRAP-UP: the token budget is nearly exhausted - this is your final stretch. " +
-			"Do NOT start new exploration. Consolidate: prove_goal what your workers actually proved, " +
-			"dispatch nothing new, and reply finish with an honest reason (what was proven, what remains open). " +
-			"If you keep dispatching, the chassis will cut the campaign with work in flight.\n")
-	}
-	if view.Overview != nil {
-		fmt.Fprintf(&b, "CAMPAIGN COUNTS: goals=%d assets=%d nodes=%d\n",
-			view.Overview.Counts.Goals, view.Overview.Counts.Assets, view.Overview.Counts.Nodes)
-	}
-	b.WriteString("TODOLIST:\n")
-	if len(planGoals(view)) == 0 {
-		b.WriteString("  (no goals yet: add one with add_goals)\n")
-	}
+
+	// Banners and task frame: never dropped (a case file without its
+	// FINISH REJECTED / FINAL REVIEW banner lies about what is decided).
+	add("task", 0, true, func(b *strings.Builder) {
+		fmt.Fprintf(b, "TASK GOAL: %s\n", goalOf(view))
+		fmt.Fprintf(b, "TASK BUDGET: %d tokens left\n", view.TokensLeft)
+		if view.Correction != "" {
+			b.WriteString("CORRECTION - your previous decision was refused by the chassis: " + view.Correction + "\n" +
+				"You decide the next move; the refusal does not choose one for you.\n")
+		}
+		if view.Strict {
+			b.WriteString("STRICT LOOP: queue up to 4 INDEPENDENT intents per turn - the worker pool runs them in PARALLEL, " +
+				"and you are consulted again as each attempt completes. Batch only mutually independent directions; " +
+				"serial steps (each needing the previous result) go one per turn. Worker outputs and findings that arrived " +
+				"since your last turn are in the state below.\n")
+		}
+		// STALLED (Phase 5.2): the campaign is one noop away from its
+		// stagnation stop - the reassessment CORRECTION rides now, so the
+		// model's last decision is made with that knowledge.
+		if view.Stalled {
+			b.WriteString("STALLED - your recent decisions made no progress, and one more idle wake CLOSES this campaign (reason no_intents).\n" +
+				"Reassess now: switch the mechanism class, touch a surface nothing has covered (see TOP UNCOVERED / OBSERVATION GAPS), or finish honestly if the goal is out of reach.\n")
+		}
+		// FINISH REJECTED (Phase 3.3): the last finish was bounced with open
+		// unwaived frontier cells. Rendered louder than a section - it is the
+		// reason the model is being asked again.
+		if view.FinishBounced {
+			b.WriteString("FINISH REJECTED - your previous finish left UNWAIVED FRONTIER CELLS open (listed below under TOP UNCOVERED).\n" +
+				"Plan them, or reply finish with \"accept\": true to skip them consciously - the engine records the skip.\n")
+		}
+		// FINAL REVIEW is the engine's honest offer of the last word: every
+		// goal is proved and the queue is empty, and the campaign closes on
+		// the next wake unless the model plans more work. Rendered loud, at
+		// the top, because the decision it demands is the campaign's most
+		// important one (live failure: the model proved a recon goal against
+		// an offensive task goal and the run closed without trying the
+		// credentials its own workers had just found).
+		if view.FinalReview {
+			b.WriteString("FINAL REVIEW: every goal you set is proved and the queue is empty. " +
+				"Re-read the TASK GOAL above. Reply finish ONLY if your proved goals genuinely achieve it; " +
+				"otherwise plan the next goal toward it now - this is your last decision before the campaign closes.\n")
+		}
+		if view.WrapUp {
+			b.WriteString("BUDGET WRAP-UP: the token budget is nearly exhausted - this is your final stretch. " +
+				"Do NOT start new exploration. Consolidate: prove_goal what your workers actually proved, " +
+				"dispatch nothing new, and reply finish with an honest reason (what was proven, what remains open). " +
+				"If you keep dispatching, the chassis will cut the campaign with work in flight.\n")
+		}
+		if view.Overview != nil {
+			fmt.Fprintf(b, "CAMPAIGN COUNTS: goals=%d assets=%d nodes=%d\n",
+				view.Overview.Counts.Goals, view.Overview.Counts.Assets, view.Overview.Counts.Nodes)
+		}
+	})
 	titleByID := make(map[string]string, len(planGoals(view)))
 	for _, g := range planGoals(view) {
 		titleByID[g.ID] = g.Title
 	}
 	// The todolist is numbered exactly as resolveGoalRef indexes it, so
 	// "1" in a reply always means the first line below.
-	for i, g := range planGoals(view) {
-		line := fmt.Sprintf("  %d. [%s] %s", i+1, g.Status, g.Title)
-		if g.Body != "" {
-			line += " | " + truncateStr(g.Body, 120)
+	add("todolist", 0, true, func(b *strings.Builder) {
+		b.WriteString("TODOLIST:\n")
+		if len(planGoals(view)) == 0 {
+			b.WriteString("  (no goals yet: add one with add_goals)\n")
 		}
-		if len(g.DependsOn) > 0 {
-			var deps []string
-			for _, dep := range g.DependsOn {
-				name := titleByID[dep]
-				if name == "" {
-					name = dep
-				}
-				deps = append(deps, name)
+		for i, g := range planGoals(view) {
+			line := fmt.Sprintf("  %d. [%s] %s", i+1, g.Status, g.Title)
+			if g.Body != "" {
+				line += " | " + truncateStr(g.Body, 120)
 			}
-			line += " | after: " + strings.Join(deps, "; ")
+			if len(g.DependsOn) > 0 {
+				var deps []string
+				for _, dep := range g.DependsOn {
+					name := titleByID[dep]
+					if name == "" {
+						name = dep
+					}
+					deps = append(deps, name)
+				}
+				line += " | after: " + strings.Join(deps, "; ")
+			}
+			b.WriteString(line + "\n")
 		}
-		b.WriteString(line + "\n")
-	}
+	})
+	// CHANGES SINCE LAST DECISION (Phase 2A): the canonical graph's delta
+	// since the planner's watermark - the model reads what LANDED since it
+	// last decided before re-parsing the full sections.
+	add("changes", 0, false, func(b *strings.Builder) {
+		b.WriteString(renderChanges(view))
+	})
 	// MUTATION LEASES: hosts currently locked by a running mutating intent.
 	// The planner must not queue a competing mutating intent on a locked host.
-	if len(view.MutationLeases) > 0 {
+	add("mutation-leases", 2, false, func(b *strings.Builder) {
+		if len(view.MutationLeases) == 0 {
+			return
+		}
 		b.WriteString("MUTATION LEASES (hosts locked by a running mutating intent - do NOT queue a competing mutating intent on these hosts):\n")
 		objByID := make(map[string]string, len(view.Intents))
 		for _, in := range view.Intents {
@@ -1029,64 +1109,91 @@ func plannerCaseFile(view *PlanView) string {
 			}
 			b.WriteString(line + "\n")
 		}
-	}
-	b.WriteString("INTENTS:\n")
-	if len(view.Intents) == 0 {
-		b.WriteString("  (none yet)\n")
-	}
-	for _, in := range view.Intents {
-		detail := in.ResultSummary
-		if detail == "" {
-			detail = objectiveText(in)
-		} else {
-			detail = objectiveText(in) + " -> " + detail
+	})
+	add("intents", 0, true, func(b *strings.Builder) {
+		b.WriteString("INTENTS:\n")
+		if len(view.Intents) == 0 {
+			b.WriteString("  (none yet)\n")
 		}
-		goal := ""
-		if in.GoalID != "" {
-			goal = " goal=" + truncateStr(titleByID[in.GoalID], 40)
-		}
-		state := string(in.State)
-		if in.Blocked {
-			if in.Mutation {
-				state += ", blocked (goal dependencies or a mutation lease holds its host)"
+		// Terminal work lives in the JOURNAL and COLD MEMORY; the live
+		// section shows only work that can still be planned around
+		// (steered, dropped, waited on). When the queue cannot look back
+		// (no journal rendered), terminal intents stay here - dropping
+		// their summaries would erase finished work from the case file.
+		hasJournal := len(view.Recent) > 0
+		for _, in := range view.Intents {
+			if hasJournal && in.State != core.IntentPending && in.State != core.IntentClaimed {
+				continue
+			}
+			detail := in.ResultSummary
+			if detail == "" {
+				detail = objectiveText(in)
 			} else {
-				state += ", blocked on its goal dependencies"
+				detail = objectiveText(in) + " -> " + detail
+			}
+			goal := ""
+			if in.GoalID != "" {
+				goal = " goal=" + truncateStr(titleByID[in.GoalID], 40)
+			}
+			state := string(in.State)
+			if in.Blocked {
+				if in.Mutation {
+					state += ", blocked (goal dependencies or a mutation lease holds its host)"
+				} else {
+					state += ", blocked on its goal dependencies"
+				}
+			}
+			fmt.Fprintf(b, "  [%s] %s%s (%s)\n", kindOf(in), detail, goal, state)
+			if in.Approach != "" {
+				fmt.Fprintf(b, "      approach: %s\n", truncateStr(in.Approach, 140))
+			}
+			if in.Mutation {
+				host := in.Host
+				if host == "" {
+					host = "target"
+				}
+				fmt.Fprintf(b, "      mutating intent (host=%s)\n", host)
 			}
 		}
-		fmt.Fprintf(&b, "  [%s] %s%s (%s)\n", kindOf(in), detail, goal, state)
-		if in.Approach != "" {
-			fmt.Fprintf(&b, "      approach: %s\n", truncateStr(in.Approach, 140))
-		}
-		if in.Mutation {
-			host := in.Host
-			if host == "" {
-				host = "target"
-			}
-			fmt.Fprintf(&b, "      mutating intent (host=%s)\n", host)
-		}
-	}
+	})
+	// LIVE EXECUTION (Phase 2C): the claimed passes running right now.
+	add("live-execution", 0, false, func(b *strings.Builder) {
+		b.WriteString(renderLivePasses(view.LivePasses))
+	})
+	// PINNED EVIDENCE (Phase 2B): evidence linked to open questions -
+	// unresolved hypotheses, confirmed/required findings and
+	// awaiting-evidence gaps - pinned above the newest-10 window so the
+	// model never loses the proof context behind an open decision.
+	add("pinned-evidence", 1, false, func(b *strings.Builder) {
+		b.WriteString(renderPinnedEvidence(view))
+	})
 	// Recorded findings: the only evidence that says what was actually
 	// found. Without this section the model could not see a satisfied
 	// goal - a run that had proven its task kept queueing verify passes
 	// (observed live) because the case file showed only intent summaries.
-	b.WriteString("FINDINGS (recorded evidence):\n")
-	if len(view.Findings) == 0 {
-		b.WriteString("  (none recorded yet)\n")
-	}
-	for _, f := range view.Findings {
-		line := fmt.Sprintf("  [%s] %s", strings.ToLower(orFindingSev(f.Severity)), truncateStr(f.Title, 90))
-		if f.Asset != "" {
-			line += " - " + truncateStr(f.Asset, 80)
+	add("findings", 0, true, func(b *strings.Builder) {
+		b.WriteString("FINDINGS (recorded evidence):\n")
+		if len(view.Findings) == 0 {
+			b.WriteString("  (none recorded yet)\n")
 		}
-		if f.Status != "" {
-			line += " (" + f.Status + ")"
+		for _, f := range view.Findings {
+			line := fmt.Sprintf("  [%s] %s", strings.ToLower(orFindingSev(f.Severity)), truncateStr(f.Title, 90))
+			if f.Asset != "" {
+				line += " - " + truncateStr(f.Asset, 80)
+			}
+			if f.Status != "" {
+				line += " (" + f.Status + ")"
+			}
+			b.WriteString(line + "\n")
 		}
-		b.WriteString(line + "\n")
-	}
+	})
 	// MUTATIONS: the durable audit log of state-changing calls already
 	// executed (newest first, bounded). The planner must know the campaign
 	// changed the target before queueing more work on the same host.
-	if len(view.Mutations) > 0 {
+	add("mutations", 3, false, func(b *strings.Builder) {
+		if len(view.Mutations) == 0 {
+			return
+		}
 		b.WriteString("MUTATIONS (state-changing calls the campaign already executed, newest first - the target was changed; do not repeat a change unless planned):\n")
 		for _, m := range view.Mutations {
 			line := fmt.Sprintf("  host=%s tool=%s risk=%s", orDash(m.Host), m.Tool, orDash(m.Risk))
@@ -1104,13 +1211,16 @@ func plannerCaseFile(view *PlanView) string {
 			}
 			b.WriteString(line + "\n")
 		}
-	}
+	})
 	// OOB CALLBACKS: out-of-band hits the engine's poll loop recorded as
 	// facts (Phase 2.1). A canary URL a worker injected was fetched by the
 	// target - strong proof the triggering payload executed (blind SSRF,
 	// blind injection). Proof-grade: the planner escalates on these
 	// instead of re-testing the same payload.
-	if view.Overview != nil {
+	add("oob-callbacks", 2, false, func(b *strings.Builder) {
+		if view.Overview == nil {
+			return
+		}
 		var oob []core.ExplorationNode
 		for _, n := range view.Overview.Nodes {
 			if n.Kind == core.NodeFact && n.Title == oobFactTitle && strings.TrimSpace(n.Body) != "" {
@@ -1120,18 +1230,22 @@ func plannerCaseFile(view *PlanView) string {
 		if len(oob) > oobFactDepth {
 			oob = oob[len(oob)-oobFactDepth:] // the newest N, chronological order
 		}
-		if len(oob) > 0 {
-			b.WriteString("OOB CALLBACKS (out-of-band hits - the target fetched a worker's canary URL; strong proof the triggering payload executed):\n")
-			for _, n := range oob {
-				b.WriteString("  - " + truncateStr(n.Body, 200) + "\n")
-			}
+		if len(oob) == 0 {
+			return
 		}
-	}
+		b.WriteString("OOB CALLBACKS (out-of-band hits - the target fetched a worker's canary URL; strong proof the triggering payload executed):\n")
+		for _, n := range oob {
+			b.WriteString("  - " + truncateStr(n.Body, 200) + "\n")
+		}
+	})
 	// EGRESS DENIALS: hosts the egress boundary refused when workers tried
 	// to reach them (Phase 2.2). A deny is a dual signal: a worker
 	// chasing an SSRF lead, or target content pushing an instruction the
 	// boundary refused. Leads, never errors to retry blindly.
-	if view.Overview != nil {
+	add("egress-denials", 2, false, func(b *strings.Builder) {
+		if view.Overview == nil {
+			return
+		}
 		var denied []core.ExplorationNode
 		for _, n := range view.Overview.Nodes {
 			if n.Kind == core.NodeFact && n.Title == egressFactTitle && strings.TrimSpace(n.Body) != "" {
@@ -1141,17 +1255,21 @@ func plannerCaseFile(view *PlanView) string {
 		if len(denied) > egressFactDepth {
 			denied = denied[len(denied)-egressFactDepth:] // newest window, chronological
 		}
-		if len(denied) > 0 {
-			b.WriteString("EGRESS DENIALS (hosts the egress boundary refused when a worker tried to reach them - SSRF leads or refused injected instructions; leads, not errors):\n")
-			for _, n := range denied {
-				b.WriteString("  - " + truncateStr(n.Body, 200) + "\n")
-			}
+		if len(denied) == 0 {
+			return
 		}
-	}
+		b.WriteString("EGRESS DENIALS (hosts the egress boundary refused when a worker tried to reach them - SSRF leads or refused injected instructions; leads, not errors):\n")
+		for _, n := range denied {
+			b.WriteString("  - " + truncateStr(n.Body, 200) + "\n")
+		}
+	})
 	// OBSERVATION GAPS (Phase 3.1): scoped facts' untested dimensions - the
 	// blind spots nobody dispatched. The planner covers these before
 	// re-testing covered ground.
-	if len(view.Gaps) > 0 {
+	add("observation-gaps", 2, false, func(b *strings.Builder) {
+		if len(view.Gaps) == 0 {
+			return
+		}
 		b.WriteString("OBSERVATION GAPS (scoped observations that still name UNTESTED dimensions - cover these before re-testing covered ground):\n")
 		for _, g := range view.Gaps {
 			line := "  - "
@@ -1167,11 +1285,14 @@ func plannerCaseFile(view *PlanView) string {
 			line += "untested: " + strings.Join(g.Untested, ", ")
 			b.WriteString(line + "\n")
 		}
-	}
+	})
 	// CAPABILITIES (Phase 3.2): the program-computed per-host attack state.
 	// The planner plans from capability gaps: start from a power already
 	// held, chase a requirement an open goal needs.
-	if len(view.Capabilities) > 0 {
+	add("capabilities", 2, false, func(b *strings.Builder) {
+		if len(view.Capabilities) == 0 {
+			return
+		}
 		b.WriteString("CAPABILITIES (program-computed attack state - proven powers and open-goal requirements per host):\n")
 		for _, hc := range view.Capabilities {
 			line := "  " + hc.Host + ":"
@@ -1186,79 +1307,104 @@ func plannerCaseFile(view *PlanView) string {
 			}
 			b.WriteString(line + "\n")
 		}
-	}
+	})
 	// TOP UNCOVERED (Phase 3.3): the frontier matrix's open cells - the
 	// host × mechanism × surface ground nobody covered with evidence.
-	if len(view.TopUncovered) > 0 {
+	add("top-uncovered", 1, false, func(b *strings.Builder) {
+		if len(view.TopUncovered) == 0 {
+			return
+		}
 		b.WriteString("TOP UNCOVERED (frontier cells with no evidence yet - plan these before finishing; an operator can waive a cell by name):\n")
 		for _, c := range view.TopUncovered {
 			b.WriteString(fmt.Sprintf("  - host=%s mechanism=%s surface=%s\n",
 				orDash(c.Host), c.Mechanism, truncateStr(c.Surface, 80)))
 		}
-	}
+	})
 	// CHECKPOINTS (Phase 3.4): the engine's handover facts for intents
 	// that ended unfinished - the stop reason and the last tool calls of
 	// the dead end. Resume from them; never repeat the calls they list.
-	if len(view.Checkpoints) > 0 {
+	add("checkpoints", 2, false, func(b *strings.Builder) {
+		if len(view.Checkpoints) == 0 {
+			return
+		}
 		b.WriteString("CHECKPOINTS (engine-recorded handovers of unfinished passes - resume from the last calls, never repeat them):\n")
 		for _, n := range view.Checkpoints {
 			b.WriteString("  - " + truncateStr(n.Body, 400) + "\n")
 		}
-	}
+	})
 	// GATES (Phase 4.2): immutable route facts recorded by worker passes.
-	if view.Overview != nil {
+	add("gates", 2, false, func(b *strings.Builder) {
+		if view.Overview == nil {
+			return
+		}
 		if gates := renderGates(view.Overview.Nodes); gates != "" {
 			b.WriteString(gates + "\n")
 		}
-	}
+	})
 	// HYPOTHESES (Phase 4.1): the claim ledger - open claims are the live
 	// search space, refuted ones carry their falsification evidence.
-	if view.Overview != nil {
+	add("hypotheses", 1, false, func(b *strings.Builder) {
+		if view.Overview == nil {
+			return
+		}
 		if ledger := renderHypotheses(view.Overview.Hypotheses); ledger != "" {
 			b.WriteString("HYPOTHESES (claims the campaign is testing or has settled):\n" + ledger + "\n")
 		}
-	}
+	})
 	// FIXATION WARNINGS (Phase 4.1): stuck planning patterns. Advisory -
 	// the model decides, but it decides looking at them.
-	if len(view.Fixations) > 0 {
+	add("fixation-warnings", 3, false, func(b *strings.Builder) {
+		if len(view.Fixations) == 0 {
+			return
+		}
 		b.WriteString("FIXATION WARNINGS (your recent planning pattern looks stuck):\n")
 		for _, w := range view.Fixations {
 			b.WriteString("  - " + w + "\n")
 		}
-	}
+	})
 	// HINTS: operator steering and the planner's own recorded lessons. An
 	// injected hint must reach the very next decision - without this
 	// section a mid-run hint changes nothing (the graph holds it, the
 	// planner never sees it).
-	if view.Overview != nil {
+	add("hints", 2, false, func(b *strings.Builder) {
+		if view.Overview == nil {
+			return
+		}
 		var hints []string
 		for _, n := range view.Overview.Nodes {
 			if n.Kind == core.NodeHint && strings.TrimSpace(n.Body) != "" {
 				hints = append(hints, n.Body)
 			}
 		}
-		if len(hints) > 0 {
-			if len(hints) > 5 {
-				hints = hints[len(hints)-5:] // the newest steer loudest
-			}
-			b.WriteString("HINTS (operator + planner notes - honor them):\n")
-			for _, h := range hints {
-				b.WriteString("  - " + truncateStr(h, 160) + "\n")
-			}
+		if len(hints) == 0 {
+			return
 		}
-	}
+		if len(hints) > 5 {
+			hints = hints[len(hints)-5:] // the newest steer loudest
+		}
+		b.WriteString("HINTS (operator + planner notes - honor them):\n")
+		for _, h := range hints {
+			b.WriteString("  - " + truncateStr(h, 160) + "\n")
+		}
+	})
 	// GOAL ATTEMPTS: how close the campaign is to its code-level stop. An
 	// unreachable goal ("gain admin access") must end the campaign honestly
 	// - the model that sees the countdown can finish on its own terms
 	// instead of being cut off mid-plan.
-	if view.GoalAttempts > 0 {
-		fmt.Fprintf(&b, "GOAL ATTEMPTS: %d unproductive goal-directed pass(es) in a row (no new findings); the campaign stops at %d (reason: goal_blocked).\n",
+	add("goal-attempts", 0, false, func(b *strings.Builder) {
+		if view.GoalAttempts <= 0 {
+			return
+		}
+		fmt.Fprintf(b, "GOAL ATTEMPTS: %d unproductive goal-directed pass(es) in a row (no new findings); the campaign stops at %d (reason: goal_blocked).\n",
 			view.GoalAttempts, view.GoalAttempts+view.GoalAttemptsLeft)
-	}
+	})
 	// JOURNAL: what already finished and what it reported. A planner that
 	// cannot see its failures re-asks them - the journal is the memory the
 	// stateless wake-by-wake planner otherwise lacks.
-	if len(view.Recent) > 0 {
+	add("journal", 1, false, func(b *strings.Builder) {
+		if len(view.Recent) == 0 {
+			return
+		}
 		b.WriteString("JOURNAL (finished intents, newest first):\n")
 		type deadEnd struct{ objective, approach string }
 		var failed []deadEnd
@@ -1271,13 +1417,13 @@ func plannerCaseFile(view *PlanView) string {
 			// in the summary renders as its own sub-line - the falsified
 			// claims and adjacent pivots are the replan's raw material.
 			base, debrief := splitDebrief(detail)
-			fmt.Fprintf(&b, "  [%s] %s -> %s: %s\n", kindOf(in),
+			fmt.Fprintf(b, "  [%s] %s -> %s: %s\n", kindOf(in),
 				truncateStr(objectiveText(in), 90), in.State, truncateStr(base, 140))
 			if debrief != "" {
-				fmt.Fprintf(&b, "      debrief: %s\n", truncateStr(debrief, 220))
+				fmt.Fprintf(b, "      debrief: %s\n", truncateStr(debrief, 220))
 			}
 			if in.Approach != "" {
-				fmt.Fprintf(&b, "      approach: %s\n", truncateStr(in.Approach, 140))
+				fmt.Fprintf(b, "      approach: %s\n", truncateStr(in.Approach, 140))
 			}
 			if in.State == core.IntentFailed {
 				failed = append(failed, deadEnd{objectiveText(in), in.Approach})
@@ -1291,31 +1437,165 @@ func plannerCaseFile(view *PlanView) string {
 			b.WriteString("WARNING - DEAD ENDS. These approaches failed; never re-run one. If the objective still matters, re-queue it with a NEW approach:\n")
 			for _, f := range failed {
 				if f.approach != "" {
-					fmt.Fprintf(&b, "  - %s (dead approach: %s)\n", truncateStr(f.objective, 90), truncateStr(f.approach, 90))
+					fmt.Fprintf(b, "  - %s (dead approach: %s)\n", truncateStr(f.objective, 90), truncateStr(f.approach, 90))
 				} else {
 					b.WriteString("  - " + truncateStr(f.objective, 90) + "\n")
 				}
 			}
 		}
-	}
+	})
 	// COLD MEMORY (Phase 3.5): terminal intents older than the journal's
 	// hot window, rolled up per goal. The planner's memory of the long
 	// campaign - deterministic, bounded, no model compaction.
-	if len(view.Cold) > 0 {
+	add("cold-memory", 3, false, func(b *strings.Builder) {
+		if len(view.Cold) == 0 {
+			return
+		}
 		b.WriteString("COLD MEMORY (finished intents older than the journal above, rolled up per goal - their lessons still count):\n")
 		for _, d := range view.Cold {
 			b.WriteString(renderColdDigest(d) + "\n")
 		}
+	})
+	// The inspect answer is the reply to the model's own question - it
+	// always renders (Phase 2B).
+	add("inspect-result", 0, true, func(b *strings.Builder) {
+		if view.InspectResult == "" {
+			return
+		}
+		b.WriteString("INSPECT RESULT (answer to your previous inspect request):\n" + view.InspectResult + "\n")
+	})
+	// The canonical assessment graph sections (bounded render of the
+	// chassis record).
+	add("knowledge", 1, false, func(b *strings.Builder) {
+		renderKnowledgeCaseFile(b, view)
+	})
+	// The reply contract closes the case file; without it the model has
+	// no schema to answer in.
+	add("reply", 0, true, func(b *strings.Builder) {
+		b.WriteString("\nReply with exactly one JSON object: " +
+			`{"action":"add_goals|prove_goal|add_intents|finish|wait|inspect|noop|kill_work|drop_intent|steer_work",` +
+			`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
+			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","stop_condition":"...","changed_because":"..."}],` +
+			`"intent_id":"...","message":"...","accept":false,` +
+			`"condition":"...","wait_seconds":0,"inspect_entity":"...","inspect_attempt":"...","inspect_hypothesis":"...","inspect_finding":"...","inspect_evidence":"...","inspect_target":"...","since_seq":0,` +
+			`"reason":"..."}`)
+	})
+	return sections
+}
+
+// renderChanges renders the CHANGES SINCE LAST DECISION section: the
+// canonical graph's ordered deltas after the planner's watermark. The
+// model reads what landed since it last decided before re-parsing the
+// full sections. Bounded, with an explicit overflow marker pointing at
+// the since_seq selector (Phase 2A).
+func renderChanges(view *PlanView) string {
+	if len(view.Changes) == 0 {
+		return ""
 	}
-	renderKnowledgeCaseFile(&b, view)
-	b.WriteString("\nReply with exactly one JSON object: " +
-		`{"action":"add_goals|prove_goal|add_intents|finish|wait|inspect|noop|kill_work|drop_intent",` +
-		`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
-		`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","stop_condition":"...","changed_because":"..."}],` +
-		`"intent_id":"...","accept":false,` +
-		`"condition":"...","wait_seconds":0,"inspect_entity":"...","inspect_attempt":"...","inspect_hypothesis":"...","inspect_finding":"...","inspect_target":"...","since_seq":0,` +
-		`"reason":"..."}`)
+	var b strings.Builder
+	fmt.Fprintf(&b, "CHANGES SINCE LAST DECISION (seq after %d; what landed since your last turn - read this first):\n",
+		view.ChangesSince)
+	const depth = 40
+	if len(view.Changes) > depth {
+		for _, ch := range view.Changes[:depth] {
+			fmt.Fprintf(&b, "  #%d %s %s: %s\n", ch.Seq, ch.Kind, shortID(ch.RefID), truncateStr(ch.Summary, 140))
+		}
+		fmt.Fprintf(&b, "  ... %d more changes (use inspect with since_seq=%d)\n", len(view.Changes)-depth, view.Changes[depth-1].Seq)
+	} else {
+		for _, ch := range view.Changes {
+			fmt.Fprintf(&b, "  #%d %s %s: %s\n", ch.Seq, ch.Kind, shortID(ch.RefID), truncateStr(ch.Summary, 140))
+		}
+	}
 	return b.String()
+}
+
+// pinnedEvidenceDepth bounds how many pinned evidence records render.
+const pinnedEvidenceDepth = 8
+
+// renderPinnedEvidence renders evidence the OPEN decisions still rest on:
+// unresolved hypotheses, confirmed findings' proof and awaiting-evidence
+// gaps. These outrank the newest-10 window - without them the model can
+// lose the proof context behind an open question exactly when the window
+// has moved on (Phase 2B).
+func renderPinnedEvidence(view *PlanView) string {
+	if view.Knowledge == nil {
+		return ""
+	}
+	snap := view.Knowledge
+	byID := make(map[string]knowledge.Evidence, len(snap.Evidence))
+	for _, ev := range snap.Evidence {
+		byID[ev.ID] = ev
+	}
+	seen := map[string]bool{}
+	var order []string
+	pin := func(ids []string) {
+		for _, id := range ids {
+			if _, ok := byID[id]; ok && !seen[id] {
+				seen[id] = true
+				order = append(order, id)
+			}
+		}
+	}
+	// Unresolved hypotheses first: their supporting/contradicting evidence
+	// is the live decision context.
+	for _, h := range snap.Hypotheses {
+		if h.Status == knowledge.HypothesisOpen || h.Status == knowledge.HypothesisSupported {
+			pin(h.Supporting)
+			pin(h.Contradicting)
+		}
+	}
+	// Confirmed findings: their bound proof.
+	for _, f := range snap.Findings {
+		if f.Status == knowledge.FindingConfirmed {
+			pin(f.EvidenceIDs)
+		}
+	}
+	// Awaiting-evidence gaps: the signal that still needs validation.
+	if view.KnowledgeGaps != nil {
+		for _, c := range view.KnowledgeGaps.AwaitingEvidence {
+			pin(c.EvidenceIDs)
+		}
+	}
+	if len(order) == 0 {
+		return ""
+	}
+	if len(order) > pinnedEvidenceDepth {
+		order = order[:pinnedEvidenceDepth]
+	}
+	var b strings.Builder
+	b.WriteString("PINNED EVIDENCE (proof behind open hypotheses, confirmed findings and awaiting-evidence gaps; survives the recent-evidence window):\n")
+	for _, id := range order {
+		ev := byID[id]
+		line := fmt.Sprintf("  - %s [%s/%s] %s", ev.ID, string(ev.Kind), ev.Trust, truncateStr(ev.Summary, 200))
+		if ev.Source != "" {
+			line += " | source=" + truncateStr(ev.Source, 80)
+		}
+		if ev.ContentHash != "" {
+			line += " | hash=" + shortID(ev.ContentHash)
+		}
+		if !ev.ObservedAt.IsZero() {
+			line += " | observed=" + ev.ObservedAt.Format(time.RFC3339)
+		}
+		if ev.AttemptID != "" {
+			line += " (attempt " + shortID(ev.AttemptID) + ")"
+		}
+		if ev.ArtifactRef != "" {
+			line += " | artifact=" + truncateStr(ev.ArtifactRef, 80)
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
+// evidenceHasKind reports whether any of ids resolves to recorded evidence
+// of the required kind. Unresolvable ids never satisfy a requirement.
+func evidenceHasKind(ids []string, byID map[string]knowledge.Evidence, kind knowledge.EvidenceKind) bool {
+	for _, id := range ids {
+		if ev, ok := byID[id]; ok && ev.Kind == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // renderKnowledgeCaseFile renders the canonical assessment graph sections of
@@ -1323,9 +1603,6 @@ func plannerCaseFile(view *PlanView) string {
 // coverage, hypotheses, findings, open gaps and company-scoped history. The
 // sections are bounded so each planner turn stays small even on long campaigns.
 func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
-	if view.InspectResult != "" {
-		b.WriteString("INSPECT RESULT (answer to your previous inspect request):\n" + view.InspectResult + "\n")
-	}
 	if view.Knowledge != nil {
 		snap := view.Knowledge
 		fmt.Fprintf(b, "ASSESSMENT GRAPH (canonical chassis record, seq=%d): entities=%d relations=%d attempts=%d evidence=%d findings=%d coverage=%d\n",
@@ -1392,12 +1669,28 @@ func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
 		}
 		if len(snap.Findings) > 0 {
 			b.WriteString("GRAPH FINDINGS (derived from evidence policy - proposed findings are NOT confirmed):\n")
+			evByID := make(map[string]knowledge.Evidence, len(snap.Evidence))
+			for _, ev := range snap.Evidence {
+				evByID[ev.ID] = ev
+			}
 			for _, f := range snap.Findings {
 				line := fmt.Sprintf("  - [%s/%s] %s", f.Status, orFindingSev(f.Severity), truncateStr(f.Title, 90))
+				// Evidence completeness (Phase 2B): which required kinds are
+				// actually satisfied by linked, resolvable evidence - a
+				// model claim never counts as evidence, and the planner
+				// sees exactly what is missing before proving anything.
 				if len(f.RequiredEvidenceKinds) > 0 {
-					line += " | requires:"
+					have, missing := 0, []string{}
 					for _, k := range f.RequiredEvidenceKinds {
-						line += " " + string(k)
+						if evidenceHasKind(f.EvidenceIDs, evByID, k) {
+							have++
+						} else {
+							missing = append(missing, string(k))
+						}
+					}
+					line += fmt.Sprintf(" | evidence complete %d/%d", have, len(f.RequiredEvidenceKinds))
+					if len(missing) > 0 {
+						line += " (missing: " + strings.Join(missing, ", ") + ")"
 					}
 				}
 				if len(f.EvidenceIDs) > 0 {

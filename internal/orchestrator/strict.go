@@ -205,6 +205,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			return
 		}
 		e.charge(0, 1)
+		e.markPlannerSeq(view)
 		e.planTrace(ctx, "plan", strictDecisionPayload(decision, view))
 		// The inspection answer and the previous correction are delivered
 		// once; a fresh decision does not keep seeing stale feedback.
@@ -661,6 +662,17 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 func strictDecisionPayload(d Decision, view *PlanView) map[string]any {
 	p := map[string]any{
 		"action": string(d.Kind), "strict": true, "tokens_left": view.TokensLeft,
+	}
+	// Prompt telemetry (Phase 2A): the true size of the case file this
+	// decision was made on. The traces panel and the lab read prompt
+	// economics per planner turn.
+	if view.Prompt != nil {
+		p["prompt_chars"] = view.Prompt.Chars
+		p["prompt_est_tokens"] = view.Prompt.EstTokens
+		p["prompt_sections"] = view.Prompt.Sections
+	}
+	if len(view.Changes) > 0 {
+		p["changes_since"] = view.ChangesSince
 	}
 	if d.Intent != nil {
 		p["objective"] = d.Intent.Objective

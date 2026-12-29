@@ -162,6 +162,11 @@ Every tool call the autonomous engine makes passes through one gate sequence - t
 - The model maintains the coverage denominator: `record_coverage` (evidence-cited declarations and waivers), `list_untested_assets`, `add_task_scope` - scope expansion only through the operator's approval.
 - Planner, leased intent queue, five workers; batch validation refuses vague or approach-less intents before they cost anything.
 - RECON MAP: the campaign's recorded entities (assets, endpoints, technologies, identities) render into every planner turn and every recon pass briefing, so planning aims at the gaps instead of re-enumerating known ground. Recon passes never write and never spawn.
+- Budgeted case file: the planner's input is assembled as ordered sections under a generous estimated-token budget. Banners, task goal, todolist, live/pending intents, findings and the reply contract never drop; verbose sections drop lowest-value-first and every omission is named in a trailing note with the `inspect` selector that reads it back. Canonical records are never truncated - only the read model shrinks, and prompt telemetry (chars, estimated and provider-reported tokens, sections) rides every planner decision trace.
+- CHANGES SINCE LAST DECISION: the canonical graph's ordered delta since the planner's watermark renders ahead of the full sections, so the model reads what landed since its last turn first; the watermark resets safely on resume.
+- Pinned evidence: proof behind open hypotheses, confirmed findings and awaiting-evidence gaps is pinned above the newest-evidence window, and GRAPH FINDINGS lines carry an explicit evidence-completeness state (`evidence complete 1/2 (missing: differential)`) - no model claim ever counts as evidence.
+- `inspect_evidence`: a bounded full read of one evidence record (kind, trust, source, artifact reference, content hash, observed time, linked attempt/hypothesis/finding/entities) by id or short prefix; unknown ids miss honestly.
+- LIVE EXECUTION: claimed passes render live - owner, elapsed, lease, turns/tokens spend, last tool and last error - composed only from recorded state, with intent ids that work with `steer_work` / `kill_work`.
 - Coverage ledger: one cell per intent, auto-closed with its recorded outcome, operator waiver for stuck ones.
 - Async enrichment: every discovered host gets a DNS + light-HTTP fact harvest off the critical path.
 - Multi-provider model chains: active profile first, failover, rotation across intents; MCP servers extend the catalog under the same policy pipeline.
@@ -181,7 +186,7 @@ flowchart TD
   R --> K[(knowledge graph<br>+ evidence store)]
   X --> K
   A --> K
-  K -->|"RECON MAP · findings · coverage<br>journal · budget"| P
+  K -->|"budgeted case file<br>CHANGES delta · pinned evidence<br>LIVE EXECUTION · RECON MAP"| P
   K --> F[findings with bound proof<br>Surface board · report]
 ```
 

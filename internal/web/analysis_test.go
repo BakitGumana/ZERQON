@@ -85,6 +85,11 @@ func TestAnalyzeRejectedWhenDisabled(t *testing.T) {
 }
 
 func TestAnalyzeRunsAndStoresRows(t *testing.T) {
+	// a real llm.json may exist on this machine (the console writes it);
+	// tests must see a clean config, never the user's live one - its
+	// provider/format would send openai-shaped calls at the fake ollama
+	// server and the analysis would 404.
+	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
 	model := fakeOllama(t, `{"assessment":"likely_real","priority":4,"confidence":0.7,"why":"payload-only error","next_checks":["boolean pairs"],"report_note":"confirm manually","evidence_refs":["request"]}`)
 	defer model.Close()
 
@@ -147,6 +152,8 @@ func TestAnalyzeRunsAndStoresRows(t *testing.T) {
 }
 
 func TestClearAnalysisDeletesRowsOnly(t *testing.T) {
+	// isolate the config like every fakeOllama test: never the live file
+	t.Setenv("ZERQON_LLM_CONFIG", filepath.Join(t.TempDir(), "llm.json"))
 	model := fakeOllama(t, `{"assessment":"likely_fp","priority":1,"confidence":0.6,"why":"baseline matches"}`)
 	defer model.Close()
 	t.Setenv("ZERQON_LLM_ENABLED", "1")

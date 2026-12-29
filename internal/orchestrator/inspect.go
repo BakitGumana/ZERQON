@@ -9,9 +9,29 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 )
+
+// resolveEvidence finds one evidence record by full id or the 8-char
+// prefix the case file renders. Only exact/prefixed matches count - a
+// miss is an honest miss, never a fuzzy substitution.
+func resolveEvidence(snap *knowledge.Snapshot, id string) (knowledge.Evidence, bool) {
+	for _, ev := range snap.Evidence {
+		if ev.ID == id {
+			return ev, true
+		}
+	}
+	if len(id) == 8 {
+		for _, ev := range snap.Evidence {
+			if len(ev.ID) > 8 && ev.ID[:8] == id {
+				return ev, true
+			}
+		}
+	}
+	return knowledge.Evidence{}, false
+}
 
 func (e *Engine) inspectKnowledge(ctx context.Context, ks *knowledge.Service, campaignID string, req *InspectRequest) (string, error) {
 	if req == nil {
@@ -19,7 +39,8 @@ func (e *Engine) inspectKnowledge(ctx context.Context, ks *knowledge.Service, ca
 	}
 	if strings.TrimSpace(req.Target) == "" && strings.TrimSpace(req.EntityID) == "" &&
 		strings.TrimSpace(req.AttemptID) == "" && strings.TrimSpace(req.HypothesisID) == "" &&
-		strings.TrimSpace(req.FindingID) == "" && req.SinceSeq <= 0 {
+		strings.TrimSpace(req.FindingID) == "" && strings.TrimSpace(req.EvidenceID) == "" &&
+		req.SinceSeq <= 0 {
 		return "", errors.New("no selector provided")
 	}
 	snap, err := ks.Snapshot(ctx, campaignID)
@@ -60,6 +81,42 @@ func (e *Engine) inspectKnowledge(ctx context.Context, ks *knowledge.Service, ca
 		}
 		if !found {
 			return "", fmt.Errorf("attempt %s not found", id)
+		}
+	}
+
+	// Evidence detail (Phase 2B): one immutable observation rendered with
+	// every recorded dimension. The case file pins summaries; this is the
+	// bounded full read the model requests when a summary is not enough.
+	if id := strings.TrimSpace(req.EvidenceID); id != "" {
+		ev, found := resolveEvidence(snap, id)
+		if !found {
+			return "", fmt.Errorf("evidence %s not found", id)
+		}
+		fmt.Fprintf(&b, "EVIDENCE %s\n", ev.ID)
+		fmt.Fprintf(&b, "  kind=%s trust=%s source=%s\n", ev.Kind, ev.Trust, orDash(ev.Source))
+		fmt.Fprintf(&b, "  summary=%s\n", truncateStr(orDash(ev.Summary), 400))
+		fmt.Fprintf(&b, "  content_hash=%s observed_at=%s recorded_seq=%d\n",
+			orDash(ev.ContentHash), ev.ObservedAt.Format(time.RFC3339), ev.RecordedSeq)
+		if ev.ArtifactRef != "" {
+			fmt.Fprintf(&b, "  artifact=%s\n", truncateStr(ev.ArtifactRef, 200))
+		}
+		if ev.AttemptID != "" {
+			fmt.Fprintf(&b, "  attempt=%s\n", ev.AttemptID)
+		}
+		if ev.HypothesisID != "" {
+			fmt.Fprintf(&b, "  hypothesis=%s\n", ev.HypothesisID)
+		}
+		if len(ev.FindingIDs) > 0 {
+			fmt.Fprintf(&b, "  findings=%s\n", strings.Join(ev.FindingIDs, ","))
+		}
+		if len(ev.EntityIDs) > 0 {
+			fmt.Fprintf(&b, "  entities=%s\n", strings.Join(ev.EntityIDs, ","))
+		}
+		if ev.Polarity != "" {
+			fmt.Fprintf(&b, "  polarity=%s\n", ev.Polarity)
+		}
+		if ev.Correlation != "" {
+			fmt.Fprintf(&b, "  correlation=%s\n", truncateStr(ev.Correlation, 160))
 		}
 	}
 
