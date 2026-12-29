@@ -192,6 +192,13 @@ func runBenchV2(cmd *cobra.Command, cases []bench.Case) error {
 		for _, fp := range rep.FPFindings {
 			fmt.Printf("    FP: module=%s kind=%s asset=%s (%s)\n", fp["module"], fp["kind"], fp["asset"], fp["title"])
 		}
+		for _, n := range rep.Negatives {
+			status := "silent (ok)"
+			if n.Hit {
+				status = fmt.Sprintf("FIRED: %s - %s", n.Module, n.Finding)
+			}
+			fmt.Printf("    negative %-20s %s\n", n.Path, status)
+		}
 	}
 	return nil
 }

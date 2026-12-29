@@ -60,6 +60,14 @@ type Fixture struct {
 // StartFixture brings the target up on an ephemeral port. Caller defers
 // Close.
 func StartFixture() (*Fixture, error) {
+	return StartFixtureWithMiddleware(nil)
+}
+
+// StartFixtureWithMiddleware is StartFixture with an optional HTTP middleware
+// wrapper (the evaluation lab uses it to inject target faults without
+// changing the fixture's plants). The middleware runs before the fixture
+// handler and may short-circuit a request.
+func StartFixtureWithMiddleware(mw func(http.Handler) http.Handler) (*Fixture, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -72,7 +80,7 @@ func StartFixture() (*Fixture, error) {
 	// Site-wide plants (the shape real misconfigurations take): every
 	// response reflects any Origin with credentials - the CORS module
 	// probes the ROOT page, so this must not be /cors-only.
-	f.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if origin == "" {
 			origin = "https://evil.example"
@@ -80,7 +88,11 @@ func StartFixture() (*Fixture, error) {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Access-Control-Allow-Credentials", "true")
 		mux.ServeHTTP(w, r)
-	})}
+	})
+	if mw != nil {
+		handler = mw(handler)
+	}
+	f.srv = &http.Server{Handler: handler}
 	go func() { _ = f.srv.Serve(ln) }()
 	return f, nil
 }

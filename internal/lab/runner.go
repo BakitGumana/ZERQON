@@ -1,0 +1,282 @@
+package lab
+
+// The lab runner drives the real v2 campaign runtime (through bench.RunCampaign,
+// which is the same BuildRuntime path the console uses) and captures the
+// canonical artifacts for scoring. It never selects goals or plans work; the
+// model does that.
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/IloveSinigang666/zerqon/internal/bench"
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+	"github.com/IloveSinigang666/zerqon/internal/llm"
+)
+
+// RunOptions are harness controls (not runtime planning inputs).
+type RunOptions struct {
+	Repetitions int
+	Timeout     time.Duration
+	Budget      int64
+	Goal        string
+	Planner     string
+	Model       llm.ChatClient
+}
+
+// RunResult is one campaign run's scored artifacts.
+type RunResult struct {
+	CaseID       string   `json:"case_id"`
+	CaseName     string   `json:"case_name"`
+	Category     Category `json:"category"`
+	Repetition   int      `json:"repetition"`
+	Target       string   `json:"target"`
+	Terminal     string   `json:"terminal"`
+	Status       string   `json:"status"`
+	RunError     string   `json:"run_error,omitempty"`
+	DurationSec  float64  `json:"duration_seconds"`
+	Tokens       int64    `json:"tokens"`
+	Turns        int      `json:"turns"`
+	Intents      int      `json:"intents"`
+	PlannerCalls int      `json:"planner_decisions"`
+	Findings     int      `json:"findings"`
+
+	Recall       float64               `json:"recall"`
+	Precision    float64               `json:"precision"`
+	Classes      []bench.ClassScore    `json:"classes,omitempty"`
+	FN           []bench.Planted       `json:"fn_work_order,omitempty"`
+	FPFindings   []map[string]string   `json:"fp_findings,omitempty"`
+	Negatives    []bench.NegativeScore `json:"negatives,omitempty"`
+	NegativeHits int                   `json:"negative_hits"`
+
+	Evidence      EvidenceReport    `json:"evidence"`
+	Assertions    []AssertionResult `json:"assertions,omitempty"`
+	GoalCompleted bool              `json:"goal_completed"`
+
+	ModelCalls       int     `json:"model_calls"`
+	ModelFailures    int     `json:"model_failures"`
+	ModelFailureRate float64 `json:"model_failure_rate"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+
+	Faults           []FaultEvent `json:"faults,omitempty"`
+	FaultsTriggered  int          `json:"faults_triggered"`
+	FaultsNotRun     []string     `json:"faults_not_run,omitempty"`
+	RecoveryExpected string       `json:"recovery_expected,omitempty"`
+	RecoverySuccess  *bool        `json:"recovery_success,omitempty"`
+
+	CoreFindings []core.Finding      `json:"core_findings,omitempty"`
+	Knowledge    *knowledge.Snapshot `json:"knowledge,omitempty"`
+	Traces       []core.Trace        `json:"traces,omitempty"`
+
+	NotRun       bool   `json:"not_run,omitempty"`
+	NotRunReason string `json:"not_run_reason,omitempty"`
+}
+
+// RunCase executes a case for its configured repetitions and returns one
+// result per repetition.
+func RunCase(ctx context.Context, c Case, opts RunOptions) ([]RunResult, error) {
+	if opts.Model == nil {
+		return nil, fmt.Errorf("lab: a model is required (the v2 runtime is AI-driven; there is no deterministic planner)")
+	}
+	reps := opts.Repetitions
+	if reps <= 0 {
+		reps = c.Repetitions
+	}
+	if reps <= 0 {
+		reps = 3
+	}
+	out := make([]RunResult, 0, reps)
+	for i := 1; i <= reps; i++ {
+		out = append(out, runOnce(ctx, c, opts, i))
+	}
+	return out, nil
+}
+
+// RunCorpus executes every case and returns all results in case/repetition
+// order.
+func RunCorpus(ctx context.Context, cases []Case, opts RunOptions) ([]RunResult, error) {
+	var out []RunResult
+	for _, c := range cases {
+		rs, err := RunCase(ctx, c, opts)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rs...)
+	}
+	return out, nil
+}
+
+func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
+	res := RunResult{
+		CaseID: c.ID, CaseName: c.Name, Category: c.Category, Repetition: rep,
+		Target: c.Target,
+	}
+	if unsupported := c.UnsupportedFaults(); len(unsupported) > 0 {
+		res.NotRun = true
+		res.FaultsNotRun = unsupported
+		res.NotRunReason = "fault type(s) not supported by this harness: " + strings.Join(unsupported, ", ")
+		return res
+	}
+
+	var fixture *bench.Fixture
+	var targetState *targetFaults
+	target := c.Target
+	if c.Fixture {
+		targetState = newTargetFaults(c.Faults)
+		f, err := bench.StartFixtureWithMiddleware(targetState.middleware)
+		if err != nil {
+			res.RunError = "lab: fixture: " + err.Error()
+			return res
+		}
+		fixture = f
+		target = f.URL
+		res.Target = target
+		defer func() { _ = fixture.Close() }()
+	}
+
+	fm := newFaultModel(opts.Model, c.Faults)
+	budget := c.Budget
+	if opts.Budget > 0 {
+		budget = opts.Budget
+	}
+	goal := c.Goal
+	if strings.TrimSpace(opts.Goal) != "" {
+		goal = opts.Goal
+	}
+	timeout := time.Duration(c.TimeoutSec) * time.Second
+	if opts.Timeout > 0 {
+		timeout = opts.Timeout
+	}
+
+	bc := bench.Case{Name: c.Name, Target: target, Mode: c.Mode, Planted: c.Planted}
+	run, err := bench.RunCampaign(ctx, bc, bench.CampaignOptions{
+		Planner: opts.Planner, Budget: budget, Goal: goal, Timeout: timeout,
+	}, fm)
+
+	stats := fm.Stats()
+	res.ModelCalls = stats.Calls
+	res.ModelFailures = stats.Failures
+	res.PromptTokens = stats.PromptTokens
+	res.CompletionTokens = stats.CompletionTokens
+	if stats.Calls > 0 {
+		res.ModelFailureRate = float64(stats.Failures) / float64(stats.Calls)
+	}
+	res.Faults = append(res.Faults, stats.Faults...)
+	if targetState != nil {
+		res.Faults = append(res.Faults, targetState.Events()...)
+	}
+	for _, fe := range res.Faults {
+		if fe.Triggered {
+			res.FaultsTriggered++
+		}
+	}
+	for _, f := range c.Faults {
+		if f.Expect != "" {
+			res.RecoveryExpected = f.Expect
+			break
+		}
+	}
+	if res.RecoveryExpected == "" && len(c.Faults) > 0 {
+		res.RecoveryExpected = "recovered"
+	}
+
+	if err != nil {
+		res.RunError = err.Error()
+		res.Assertions = EvaluateAssertions(c, &res)
+		res.RecoverySuccess = computeRecovery(c, &res)
+		res.Assertions = EvaluateAssertions(c, &res)
+		return res
+	}
+
+	rep0 := run.Report
+	res.Terminal = run.Terminal
+	res.Status = run.Status
+	res.RunError = run.RunErr
+	res.DurationSec = rep0.DurationSec
+	res.Tokens = run.Tokens
+	res.Turns = run.Turns
+	res.Intents = rep0.Intents
+	res.PlannerCalls = rep0.PlannerCalls
+	res.Findings = rep0.Findings
+	res.Recall = rep0.Recall
+	res.Precision = rep0.Precision
+	res.Classes = rep0.Classes
+	res.FN = rep0.FN
+	res.FPFindings = rep0.FPFindings
+	res.Negatives = rep0.Negatives
+	for _, n := range rep0.Negatives {
+		if n.Hit {
+			res.NegativeHits++
+		}
+	}
+	res.CoreFindings = run.Findings
+	res.Knowledge = run.Knowledge
+	res.Traces = run.Traces
+	res.Evidence = EvaluateEvidence(c, run.Findings, run.Knowledge)
+	res.Assertions = EvaluateAssertions(c, &res)
+	res.RecoverySuccess = computeRecovery(c, &res)
+	res.Assertions = EvaluateAssertions(c, &res)
+	res.GoalCompleted = res.RunError == "" && allAssertionsPassed(res.Assertions)
+	return res
+}
+
+func allAssertionsPassed(rs []AssertionResult) bool {
+	for _, r := range rs {
+		if !r.Passed {
+			return false
+		}
+	}
+	return true
+}
+
+func nonFaultAssertionsPassed(rs []AssertionResult) bool {
+	for _, r := range rs {
+		if r.Type == "fault_recovered" || r.Type == "fault_honest_failure" {
+			continue
+		}
+		if !r.Passed {
+			return false
+		}
+	}
+	return true
+}
+
+func computeRecovery(c Case, res *RunResult) *bool {
+	if res.FaultsTriggered == 0 {
+		return nil
+	}
+	expect := res.RecoveryExpected
+	if expect == "" {
+		expect = "recovered"
+	}
+	ok := false
+	switch expect {
+	case "any":
+		ok = true
+	case "honest_failure":
+		ok = res.RunError == "" && isHonestFailureTerminal(res.Terminal)
+	default: // recovered
+		ok = res.RunError == "" && isRecoveredTerminal(res.Terminal) && nonFaultAssertionsPassed(res.Assertions)
+	}
+	return &ok
+}
+
+func isRecoveredTerminal(t string) bool {
+	switch core.TerminalReason(t) {
+	case core.ReasonGoalProved, core.ReasonGoalBlocked, core.ReasonBudget:
+		return true
+	}
+	return false
+}
+
+func isHonestFailureTerminal(t string) bool {
+	switch core.TerminalReason(t) {
+	case core.ReasonEnvironment, core.ReasonGoalBlocked, core.ReasonBudget, core.ReasonError:
+		return true
+	}
+	return false
+}

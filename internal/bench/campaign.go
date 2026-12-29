@@ -23,6 +23,7 @@ import (
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
 	"github.com/IloveSinigang666/zerqon/internal/storage"
@@ -69,12 +70,46 @@ type CampaignReport struct {
 	Classes    []ClassScore        `json:"classes"`
 	FN         []Planted           `json:"fn_work_order"`
 	FPFindings []map[string]string `json:"fp_findings"`
+	Negatives  []NegativeScore     `json:"negatives"`
+}
+
+// CampaignRun is the full artifact set of one v2 campaign run. The bench
+// report is the summary; the lab's reasoning/reliability assertions read the
+// canonical knowledge snapshot, traces and findings from here.
+type CampaignRun struct {
+	Report    *CampaignReport
+	TaskID    string
+	Status    string
+	Terminal  string
+	Goal      string
+	Tokens    int64
+	Turns     int
+	Findings  []core.Finding
+	Knowledge *knowledge.Snapshot
+	Traces    []core.Trace
+	// RunErr is the engine's terminal error, if any. The run artifacts are
+	// still captured so the evaluation lab can score honest failures.
+	RunErr string
 }
 
 // RunCampaignCase drives ONE v2 campaign against the case's target and
 // scores the recorded findings. The model comes from the caller (the CLI
 // resolves the operator's Local AI config; tests inject a fake).
 func RunCampaignCase(ctx context.Context, c Case, opts CampaignOptions, model llm.ChatClient) (*CampaignReport, error) {
+	run, err := RunCampaign(ctx, c, opts, model)
+	if err != nil {
+		return nil, err
+	}
+	if run.RunErr != "" {
+		return nil, fmt.Errorf("bench: campaign run: %s", run.RunErr)
+	}
+	return run.Report, nil
+}
+
+// RunCampaign is RunCampaignCase plus the canonical artifacts the evaluation
+// lab inspects. It never changes runtime behaviour: same BuildRuntime, same
+// strict chassis, same model.
+func RunCampaign(ctx context.Context, c Case, opts CampaignOptions, model llm.ChatClient) (*CampaignRun, error) {
 	if model == nil {
 		return nil, fmt.Errorf("bench: the v2 campaign bench needs a model (enable one under Local AI, or point ZERQON_LLM_CONFIG at a test server)")
 	}
@@ -86,9 +121,13 @@ func RunCampaignCase(ctx context.Context, c Case, opts CampaignOptions, model ll
 	if err != nil {
 		return nil, fmt.Errorf("bench: store: %w", err)
 	}
-	defer func() { _ = st.Close() }()
+	defer func() {
+		_ = st.Close()
+		_ = os.RemoveAll(dir)
+	}()
 
 	gs := graph.New(graph.NewMemoryStore())
+	ks := knowledge.New(knowledge.NewMemoryStore())
 	goal := strings.TrimSpace(opts.Goal)
 	if goal == "" {
 		goal = "assess " + c.Target
@@ -102,6 +141,7 @@ func RunCampaignCase(ctx context.Context, c Case, opts CampaignOptions, model ll
 		PlannerMode: opts.Planner,
 		Budget:      opts.Budget,
 		Graph:       gs,
+		Knowledge:   ks,
 		TaskID:      "bench-v2-" + c.Name,
 	})
 	if err != nil {
@@ -118,8 +158,9 @@ func RunCampaignCase(ctx context.Context, c Case, opts CampaignOptions, model ll
 	start := time.Now()
 	runErr := eng.Run(runCtx, task)
 	duration := time.Since(start)
+	runErrText := ""
 	if runErr != nil {
-		return nil, fmt.Errorf("bench: campaign run: %w", runErr)
+		runErrText = runErr.Error()
 	}
 
 	// Score the RELATIONAL findings: the module ladder, the reconn chain
@@ -128,11 +169,18 @@ func RunCampaignCase(ctx context.Context, c Case, opts CampaignOptions, model ll
 	// the same language.
 	finds, ferr := st.ListFindings(task.ID)
 	if ferr != nil {
+		if runErrText != "" {
+			return nil, fmt.Errorf("bench: campaign run: %s (and list findings: %v)", runErrText, ferr)
+		}
 		return nil, fmt.Errorf("bench: list findings: %w", ferr)
 	}
 	coreFinds := make([]core.Finding, 0, len(finds))
 	for _, f := range finds {
-		coreFinds = append(coreFinds, f.Finding)
+		cf := f.Finding
+		// ListFindings hydrates evidence rows separately from the embedded
+		// core.Finding; scoring and evidence-completeness need them attached.
+		cf.Evidence = f.EvidenceRows
+		coreFinds = append(coreFinds, cf)
 	}
 
 	rep := &CampaignReport{
@@ -148,7 +196,13 @@ func RunCampaignCase(ctx context.Context, c Case, opts CampaignOptions, model ll
 	}
 	rep.Intents = countIntents(gs, task.ID)
 	rep.PlannerCalls = countPlannerTraces(gs, task.ID)
-	scoreFindings(rep, c, coreFinds)
+	sc := ScoreFindings(c, coreFinds)
+	rep.Classes = sc.Classes
+	rep.FN = sc.FN
+	rep.FPFindings = sc.FPFindings
+	rep.Negatives = sc.Negatives
+	rep.Recall = sc.Recall
+	rep.Precision = sc.Precision
 	// Recon coverage: the asset rows the recon layer recorded (the same
 	// store - the campaign's shared record).
 	if assets, aerr := st.ListAssets(task.ID); aerr == nil {
@@ -159,53 +213,21 @@ func RunCampaignCase(ctx context.Context, c Case, opts CampaignOptions, model ll
 			}
 		}
 	}
-	return rep, nil
-}
-
-// scoreFindings is the shared scoring core (per-class recall, FN work
-// order, FP list) both benches render from.
-func scoreFindings(rep *CampaignReport, c Case, findings []core.Finding) {
-	byClass := map[string]*ClassScore{}
-	for _, p := range c.Planted {
-		if p.Negative {
-			continue
-		}
-		cls := p.Class
-		if cls == "" {
-			cls = "(any)"
-		}
-		sc := byClass[cls]
-		if sc == nil {
-			sc = &ClassScore{Class: cls}
-			byClass[cls] = sc
-		}
-		sc.Positive++
-		if matchPlanted(findings, p) {
-			sc.Recalled++
-		} else {
-			sc.Missed = append(sc.Missed, p)
-			rep.FN = append(rep.FN, p)
-		}
-	}
-	var positives, recalled int
-	for _, sc := range byClass {
-		positives += sc.Positive
-		recalled += sc.Recalled
-		rep.Classes = append(rep.Classes, *sc)
-	}
-	if positives > 0 {
-		rep.Recall = float64(recalled) / float64(positives)
-	}
-	for _, f := range findings {
-		if !matchesAnyPositive(findings, c.Planted, f) {
-			rep.FPFindings = append(rep.FPFindings, map[string]string{
-				"module": f.Module, "kind": kindOf(f), "asset": f.Asset, "title": f.Title,
-			})
-		}
-	}
-	if len(findings) > 0 {
-		rep.Precision = float64(len(findings)-len(rep.FPFindings)) / float64(len(findings))
-	}
+	snap, _ := ks.Snapshot(context.Background(), task.ID)
+	traces, _ := gs.Traces(context.Background(), task.ID, 500)
+	return &CampaignRun{
+		Report:    rep,
+		TaskID:    task.ID,
+		Status:    string(eng.Status()),
+		Terminal:  rep.Terminal,
+		Goal:      goal,
+		Tokens:    rep.Tokens,
+		Turns:     rep.Turns,
+		Findings:  coreFinds,
+		Knowledge: snap,
+		Traces:    traces,
+		RunErr:    runErrText,
+	}, nil
 }
 
 func countIntents(gs *graph.Service, taskID string) int {

@@ -182,141 +182,14 @@ func RunCase(ctx context.Context, c Case, recallMode bool, timeout time.Duration
 
 	mu.Lock()
 	defer mu.Unlock()
-	// score positives per class, collect FN work order
-	byClass := map[string]*ClassScore{}
-	for _, p := range c.Planted {
-		if p.Negative {
-			continue
-		}
-		cls := p.Class
-		if cls == "" {
-			cls = "(any)"
-		}
-		sc := byClass[cls]
-		if sc == nil {
-			sc = &ClassScore{Class: cls}
-			byClass[cls] = sc
-		}
-		sc.Positive++
-		if matchPlanted(findings, p) {
-			sc.Recalled++
-		} else {
-			sc.Missed = append(sc.Missed, p)
-			rep.FN = append(rep.FN, p)
-		}
-	}
-	var positives int
-	var recalled int
-	for _, sc := range byClass {
-		positives += sc.Positive
-		recalled += sc.Recalled
-		rep.Classes = append(rep.Classes, *sc)
-	}
-	sort.Slice(rep.Classes, func(i, j int) bool { return rep.Classes[i].Class < rep.Classes[j].Class })
-	if positives > 0 {
-		rep.Recall = float64(recalled) / float64(positives)
-	}
-	// precision: findings that match no positive label (negatives are
-	// checked separately - a hit on a negative is a hard FP)
-	for _, f := range findings {
-		if !matchesAnyPositive(findings, c.Planted, f) {
-			rep.FPFindings = append(rep.FPFindings, map[string]string{
-				"module": f.Module, "kind": kindOf(f), "asset": f.Asset,
-				"title": f.Title, "verdict": string(f.Verdict),
-			})
-		}
-	}
-	if len(findings) > 0 {
-		rep.Precision = float64(len(findings)-len(rep.FPFindings)) / float64(len(findings))
-	}
-	// Negatives: a hit is a finding whose probe URL lands on the negative
-	// path - the hard FP signal (a verifier that "kept silent" scores 0).
-	for _, p := range c.Planted {
-		if !p.Negative || p.Path == "" {
-			continue
-		}
-		ns := NegativeScore{Path: p.Path}
-		for _, f := range findings {
-			if strings.Contains(f.Asset, p.Path) || strings.Contains(probeURLOf(f), p.Path) {
-				ns.Hit = true
-				ns.Module = f.Module
-				ns.Finding = f.Title
-				break
-			}
-		}
-		rep.Negatives = append(rep.Negatives, ns)
-	}
+	sc := ScoreFindings(c, findings)
+	rep.Classes = sc.Classes
+	rep.FN = sc.FN
+	rep.FPFindings = sc.FPFindings
+	rep.Negatives = sc.Negatives
+	rep.Recall = sc.Recall
+	rep.Precision = sc.Precision
 	return rep, nil
-}
-
-// matchPlanted reports whether ANY finding satisfies the label.
-func matchPlanted(findings []core.Finding, p Planted) bool {
-	for _, f := range findings {
-		if plantedMatches(f, p) {
-			return true
-		}
-	}
-	return false
-}
-
-func matchesAnyPositive(findings []core.Finding, planted []Planted, f core.Finding) bool {
-	for _, p := range planted {
-		if !p.Negative && plantedMatches(f, p) {
-			return true
-		}
-	}
-	return false
-}
-
-func plantedMatches(f core.Finding, p Planted) bool {
-	kind := kindOf(f)
-	if p.Class != "" && !strings.HasPrefix(kind, p.Class) {
-		return false
-	}
-	if p.Path != "" && !strings.Contains(f.Asset, p.Path) && !strings.Contains(probeURLOf(f), p.Path) {
-		return false
-	}
-	if p.Param != "" && !strings.Contains(kind, p.Param) {
-		return false
-	}
-	if p.Verdict != "" {
-		switch p.Verdict {
-		case "vulnerable":
-			if f.Verdict != core.VerdictVulnerable {
-				return false
-			}
-		case "suspected":
-			if f.Verdict != core.VerdictVulnerable && f.Verdict != core.VerdictSuspected {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// kindOf extracts the candidate Kind from the finding's request-evidence
-// metadata (the pipeline stores kind there; the findings table keeps
-// module+title+fingerprint).
-func kindOf(f core.Finding) string {
-	for _, ev := range f.Evidence {
-		if ev.Kind != "request" || ev.Metadata == nil {
-			continue
-		}
-		if k := ev.Metadata["kind"]; k != "" {
-			return k
-		}
-	}
-	return ""
-}
-
-// probeURLOf extracts the probe URL from the finding's note evidence.
-func probeURLOf(f core.Finding) string {
-	for _, ev := range f.Evidence {
-		if ev.Kind == "note" && strings.HasPrefix(ev.Content, "probe URL: ") {
-			return strings.TrimPrefix(ev.Content, "probe URL: ")
-		}
-	}
-	return f.Asset
 }
 
 // BenchOutput is what WriteReport persists: per-case reports plus the

@@ -110,7 +110,8 @@ Tag pushes build cross-platform archives, SHA-256 sums, a CycloneDX SBOM, build 
 | `llm` | Local AI status, connectivity test, model list. |
 | `sandbox selftest` | Verify the isolation posture end to end. |
 | `migrate` | Schema migrations (`up`, `status`) and SQLite → PostgreSQL import. |
-| `bench` | Detection benchmarks over a corpus. |
+| `bench` | Detection benchmarks over a corpus (`--engine v1` module pipeline or `--engine v2` autonomous campaign). |
+| `lab` | Autonomous testing laboratory: v2 campaign evaluation across detection, reasoning and reliability cases. |
 | `analyze`, `status`, `templates` | Scan analysis, queue status, engagement templates. |
 
 ## How it works
@@ -183,6 +184,22 @@ flowchart TD
   K -->|"RECON MAP · findings · coverage<br>journal · budget"| P
   K --> F[findings with bound proof<br>Surface board · report]
 ```
+
+### Autonomous testing laboratory (`zerqon lab`)
+
+The lab is the v2 evaluation harness: it drives the real AI-driven campaign runtime (same `BuildRuntime` path as the console) over declarative cases and scores what the campaign actually recorded. It is additive - `zerqon bench` (v1 and v2) is unchanged - and it never adds a deterministic planner or touches the v1 engine.
+
+```bash
+zerqon lab --corpus lab/cases/dev --reps 3 --out report.json --markdown report.md
+zerqon lab --corpus lab/cases/dev --baseline lab/baselines/<baseline>.json
+zerqon lab --split holdout --holdout-corpus /path/to/holdout --allow-holdout --reps 5
+```
+
+- **Categories.** `detection` (planted positives, negative labels, required evidence kinds), `reasoning` (declarative assertions: findings require evidence, invalid attempts never refute hypotheses, coverage is not inflated, repeated approaches carry a change rationale, honest finish), `reliability` (scripted provider/target faults with expected recovery or honest failure).
+- **Metrics.** Goal completion rate, recall, precision, false-positive rate split into hard negative-label hits and unmatched findings, evidence completeness, tokens per campaign (mean/median/p95), duration, model failure frequency, recovery success rate by fault type, and run-to-run consistency (`pass^k`, finding-set Jaccard, finding-count stdev). Every rate carries its denominator and a Wilson 95% interval.
+- **Fault injection.** Provider faults wrap the model client (`provider_timeout`, `provider_429`, `provider_malformed`); target faults wrap the fixture HTTP handler (`target_503`, `target_reset`). Faults the harness cannot inject yet (`egress_deny`, `sandbox_fail`, `worker_kill`, `storage_restart`) are reported as `not_run`, never as fake success.
+- **Dev vs holdout.** The repo ships `lab/cases/dev/` for tuning and CI. Holdout cases live outside the default corpus; running them requires `--split holdout --holdout-corpus <dir> --allow-holdout`, and the report records the corpus manifest SHA-256. Tune on dev; run holdout only for release evaluation.
+- **Boundary.** `internal/archtest` enforces the separation: v1 (`internal/engine`) never imports v2 or evaluation code, `internal/knowledge` stays model-independent, and `internal/orchestrator` never imports the v1 engine or the lab/bench harnesses.
 
 ### Governance (every tier)
 - Sandbox execution boundary: Docker (default) or Kubernetes backend, `ZERQON_SANDBOX=off` is a loud dev escape hatch.
