@@ -37,7 +37,28 @@ const (
 	ErrClassPolicy      ErrClass = "policy"
 	ErrClassTool        ErrClass = "tool"
 	ErrClassTarget      ErrClass = "target"
+	// ErrClassProvider is the model/LLM layer failing its side of the
+	// call: transport, timeout, rate limit, malformed reply. Distinct
+	// from environment (the execution layer): a 429 from the model API is
+	// absorbed by the profile chain's bounded failover, never a negative
+	// security result, and never an environment-retryable execution fault.
+	ErrClassProvider ErrClass = "provider"
 )
+
+// providerSignatures are the model client's own failure lines (transport,
+// timeout, rate limit, malformed reply).
+var providerSignatures = []string{
+	"model unavailable after",
+	"model call failed",
+	"llm health",
+	"rate limit",
+	"status 429",
+	"http 429",
+	"model api",
+	"context deadline exceeded",
+	"malformed reply",
+	"invalid model reply",
+}
 
 // envSignatures are the execution layer's own failure lines, matched
 // case-insensitively. Same vocabulary as internal/agent's classifier (docker
@@ -106,6 +127,15 @@ func classifyFailure(state core.IntentState, summary string) ErrClass {
 	for _, sig := range envSignatures {
 		if strings.Contains(hay, sig) {
 			return ErrClassEnvironment
+		}
+	}
+	// Provider signatures are checked BEFORE policy/tool: a model-API
+	// failure line can also contain generic words, and the provider class
+	// decides the recovery story (bounded provider-layer failover, never
+	// an engine re-plan).
+	for _, sig := range providerSignatures {
+		if strings.Contains(hay, sig) {
+			return ErrClassProvider
 		}
 	}
 	for _, sig := range policySignatures {

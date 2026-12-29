@@ -130,6 +130,11 @@ type Intent struct {
 	// prior attempt with the same signature. A repeat without one is refused;
 	// the planner must explain what is different now.
 	ChangedBecause string
+	// PremiseRefs (transient, Phase 3B) are the record ids the planner
+	// cites as the changed premise: evidence, entity, hypothesis or
+	// attempt records from the case file. A repeat after a prior VALID
+	// attempt requires at least one premise ref newer than that attempt.
+	PremiseRefs []string
 	// ExtendOf (transient, Phase 5.3) marks this intent as the ONE bounded
 	// extension of a delegated pass: the pass finished with a concrete next
 	// step (extend_with) and the engine queued it as its own intent.

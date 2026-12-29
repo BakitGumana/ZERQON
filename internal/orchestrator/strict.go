@@ -97,6 +97,18 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	// duplicating the split.
 	existing, serr := ks.Snapshot(ctx, task.ID)
 	resuming := serr == nil && len(existing.Goals) > 0
+	if resuming && e.cfg.GoalAttempts > 0 {
+		// The unproductive-attempt streak is DERIVED state: rebuild it
+		// from the canonical record so a restart does not hand the model
+		// a free reset (Phase 3A).
+		streak := rebuildUnproductiveStreak(existing)
+		e.mu.Lock()
+		e.attempts = streak
+		e.mu.Unlock()
+		if streak > 0 {
+			log.Printf("orchestrator: resume: %d unproductive pass(es) carried over from the record", streak)
+		}
+	}
 
 	// Goal decomposition (round 0): a one-shot splitter turns
 	// the task goal into its final-deliverable goals up front, so the split
@@ -191,6 +203,23 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			e.finish(core.ReasonError, core.TaskFailed)
 			return
 		}
+		// Goal-attempt stop (Phase 3A): the no-learning guard now runs in
+		// the strict loop too, on the measured progress vector - an
+		// unreachable goal ends the campaign honestly instead of riding to
+		// the token floor. Checked BEFORE Decide so a planner that never
+		// says finish cannot queue past it. A stop guard only: it never
+		// selects the next move.
+		if e.goalAttemptsExhausted(view) {
+			e.planTrace(ctx, "plan", map[string]any{
+				"action": "finish", "reason": "goal blocked (no learning)",
+			})
+			e.finish(core.ReasonGoalBlocked, core.TaskDone)
+			return
+		}
+		if err != nil {
+			e.finish(core.ReasonError, core.TaskFailed)
+			return
+		}
 		view.Strict = true
 		view.Correction = correction
 		view.InspectResult = inspectResult
@@ -266,6 +295,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			if _, kerr := ks.SetGoalStatus(ctx, task.ID, decision.GoalID, "proved", evidenceIDs); kerr != nil {
 				log.Printf("orchestrator: strict knowledge prove goal: %v", kerr)
 			}
+			// Proof is productivity (Phase 3A): the goal_blocked streak
+			// must not close a campaign whose goals are landing.
+			e.noteGoalProof()
 			e.signalQueue()
 			correction, rejects = "", 0
 			e.tracePlanningStep(ctx, ks, task, "prove_goal", decision.GoalID)
@@ -650,7 +682,15 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 		if errors.Is(completeErr, ErrLeaseLost) {
 			_, _ = ks.InterruptAttempt(ctx, taskID, katt.ID, "attempt lease lost before commit")
 		} else {
-			e.finishKnowledgeAttempt(ctx, ks, taskID, katt, in, state, summary, class, beforeFindings, afterFindings)
+			progress := e.finishKnowledgeAttempt(ctx, ks, taskID, katt, in, state, summary, class, beforeFindings, afterFindings)
+			// Measured productivity (Phase 3A): the goal_blocked guard reads
+			// what this attempt actually committed, not the model's prose.
+			progress.Measured = true
+			e.mu.Lock()
+			e.lastOutcomes = append(e.lastOutcomes, completedOutcome{
+				kind: kindOf(*in), state: state, progress: progress,
+			})
+			e.mu.Unlock()
 		}
 		e.releaseMutationLease(ctx, in, owner)
 		// The completion is the planner's wake: its next turn sees the
@@ -763,7 +803,10 @@ func normalizeAttemptFields(in *core.Intent, task *core.Task) {
 // allowStrictAttempt enforces the approach-signature rule. The same
 // structured approach in the same campaign is a repeat unless the planner
 // names a changed premise; the changed premise must be new to the campaign
-// (repeating a previous justification is not a change). Returns "" when the
+// (repeating a previous justification is not a change), and any premise
+// refs must resolve in this campaign. A repeat after a prior VALID attempt
+// additionally requires a premise ref NEWER than that attempt - "it failed
+// differently this time" is not a premise (Phase 3B). Returns "" when the
 // attempt may run, otherwise the refusal text for the model.
 func (e *Engine) allowStrictAttempt(ctx context.Context, ks *knowledge.Service, campaignID string,
 	cand *core.Intent, view *PlanView) string {
@@ -794,7 +837,125 @@ func (e *Engine) allowStrictAttempt(ctx context.Context, ks *knowledge.Service, 
 			return "changed_because repeats the premise of an earlier attempt (" + truncateStr(premise, 60) + "); name what is NEW since the last attempt"
 		}
 	}
+	// Premise refs (Phase 3B): ids the planner cites must exist in this
+	// campaign. An invented id is a model error - refuse the turn, never
+	// silently drop the ref.
+	if len(cand.PremiseRefs) > 0 {
+		snap, serr := ks.Snapshot(ctx, campaignID)
+		if serr != nil {
+			return "knowledge graph unavailable; cannot verify the cited premise refs"
+		}
+		for _, ref := range cand.PremiseRefs {
+			if !premiseRefExists(snap, ref) {
+				return "premise_refs cites an unknown record: " + truncateStr(ref, 40) +
+					" - cite ids exactly as the case file shows them (evidence, entity, hypothesis or attempt ids)"
+			}
+		}
+	}
+	// A repeat after a VALID prior attempt needs a premise ref NEWER than
+	// that attempt: the last test genuinely completed, so only new
+	// information justifies re-running the same signature. An invalid
+	// prior (environment/target/tool failure) is exempt - the test never
+	// ran, and changed_because naming the fixed environment is enough.
+	if !premiseRefNewerThanValidPrior(ctx, ks, campaignID, prior, cand.PremiseRefs) {
+		return "the last attempt with this signature completed VALIDLY - re-running it needs premise_refs citing at least one record NEWER than that attempt (new evidence or a new entity), or a genuinely different approach"
+	}
 	return ""
+}
+
+// premiseRefExists reports whether ref resolves to a canonical record in
+// this campaign (evidence, entity, hypothesis, attempt or goal id, exact
+// or the 8-char prefix the case file renders).
+func premiseRefExists(snap *knowledge.Snapshot, ref string) bool {
+	if snap == nil {
+		return false
+	}
+	match := func(id string) bool { return id == ref || (len(ref) == 8 && len(id) > 8 && id[:8] == ref) }
+	for _, ev := range snap.Evidence {
+		if match(ev.ID) {
+			return true
+		}
+	}
+	for _, en := range snap.Entities {
+		if match(en.ID) {
+			return true
+		}
+	}
+	for _, h := range snap.Hypotheses {
+		if match(h.ID) {
+			return true
+		}
+	}
+	for _, a := range snap.Attempts {
+		if match(a.ID) {
+			return true
+		}
+	}
+	for _, g := range snap.Goals {
+		if match(g.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+// premiseRefNewerThanValidPrior reports whether the repeat may run after
+// the newest VALID prior attempt with this signature: it must carry at
+// least one premise ref recorded AFTER that attempt (new evidence, a new
+// entity, a newer observation). No valid prior: any justification passes
+// (the test never validly ran - environment/target/tool failures are
+// exempt). A valid prior with NO newer ref is a repeat: the test already
+// completed, and only genuinely new information justifies re-running it.
+func premiseRefNewerThanValidPrior(ctx context.Context, ks *knowledge.Service, campaignID string,
+	prior []knowledge.Attempt, refs []string) bool {
+	var newestValid *knowledge.Attempt
+	for i := range prior {
+		if prior[i].Valid && (newestValid == nil || prior[i].Seq > newestValid.Seq) {
+			newestValid = &prior[i]
+		}
+	}
+	if newestValid == nil {
+		return true // no valid prior: changed_because naming the fix is enough
+	}
+	if len(refs) == 0 {
+		return false // valid prior + no cited premise = an unjustified repeat
+	}
+	snap, err := ks.Snapshot(ctx, campaignID)
+	if err != nil {
+		// Cannot verify: refuse nothing (the graph being down is not a
+		// model error), but the cited ids were already validated above.
+		return true
+	}
+	refSeq := func(ref string) (int64, bool) {
+		match := func(id string) bool { return id == ref || (len(ref) == 8 && len(id) > 8 && id[:8] == ref) }
+		for _, ev := range snap.Evidence {
+			if match(ev.ID) && ev.RecordedSeq > newestValid.Seq {
+				return ev.RecordedSeq, true
+			}
+		}
+		for _, en := range snap.Entities {
+			if match(en.ID) && en.Seq > newestValid.Seq {
+				return en.Seq, true
+			}
+		}
+		for _, h := range snap.Hypotheses {
+			if match(h.ID) && h.Seq > newestValid.Seq {
+				return h.Seq, true
+			}
+		}
+		for _, a := range snap.Attempts {
+			if match(a.ID) && a.Seq > newestValid.Seq {
+				return a.Seq, true
+			}
+		}
+		return 0, false
+	}
+	for _, ref := range refs {
+		if _, ok := refSeq(ref); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) beginKnowledgeAttempt(ctx context.Context, ks *knowledge.Service, task *core.Task,
@@ -824,17 +985,20 @@ func (e *Engine) beginKnowledgeAttempt(ctx context.Context, ks *knowledge.Servic
 		PayloadFamily: in.PayloadFamily, AuthContext: in.AuthContext,
 		TargetIDs: []string{targetAssetID}, Technologies: nil,
 		Expected: in.Expected, StopCondition: in.StopCondition,
-		ChangedBecause: in.ChangedBecause, HypothesisID: hypID,
-		Mutation: in.Mutation, Host: in.Host,
+		ChangedBecause: in.ChangedBecause, PremiseRefs: in.PremiseRefs,
+		HypothesisID: hypID,
+		Mutation:     in.Mutation, Host: in.Host,
 	})
 }
 
 // finishKnowledgeAttempt commits the attempt's terminal state plus the
 // tool/work traces it actually produced. The worker's natural-language
-// summary is stored as the attempt summary, never as evidence.
+// summary is stored as the attempt summary, never as evidence. The return
+// is the attempt's MEASURED progress vector (Phase 3A): what this attempt
+// committed to the canonical graph.
 func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Service, taskID string,
 	att knowledge.Attempt, in *core.Intent, state core.IntentState, summary string,
-	class ErrClass, beforeFindings, afterFindings int) {
+	class ErrClass, beforeFindings, afterFindings int) attemptProgress {
 	now := time.Now().UTC()
 	var evidence []knowledge.EvidenceInput
 	if traces, err := e.deps.Graph.Traces(ctx, taskID, 200); err == nil {
@@ -905,8 +1069,20 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 	}
 	if _, err := ks.FinishAttempt(ctx, taskID, input); err != nil {
 		log.Printf("orchestrator: strict finish knowledge attempt %s: %v", att.ID, err)
+		// The commit failed: without the canonical write there is nothing
+		// measured to report - unmeasured, not guessed.
+		return attemptProgress{}
 	}
 	_ = now
+	// The measured progress vector: exactly what this attempt committed
+	// (Phase 3A). Computed from the write that just succeeded, never from
+	// the summary prose.
+	return attemptProgress{
+		Evidence:    len(evidence),
+		Valid:       input.Valid,
+		SettledHypo: input.Valid && att.HypothesisID != "",
+		NewFindings: afterFindings > beforeFindings,
+	}
 }
 
 func knowledgeFailure(class ErrClass) knowledge.FailureClass {
@@ -919,6 +1095,8 @@ func knowledgeFailure(class ErrClass) knowledge.FailureClass {
 		return knowledge.FailureTool
 	case ErrClassTarget:
 		return knowledge.FailureTarget
+	case ErrClassProvider:
+		return knowledge.FailureProvider
 	default:
 		return knowledge.FailureUnknown
 	}

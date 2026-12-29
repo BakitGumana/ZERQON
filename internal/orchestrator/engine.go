@@ -343,6 +343,9 @@ type PlanView struct {
 	// composed from queue lease state, the attempt correlation and traces.
 	// Nil when nothing is in flight.
 	LivePasses []LivePass
+	// GoalYield (Phase 3A) is the per-goal yield ledger derived from the
+	// canonical snapshot: attempts, learning, streaks and spend per goal.
+	GoalYield []GoalYield
 	// Prompt (Phase 2A) is the telemetry of the case file the model is
 	// deciding on, written by the LLM planner when it renders. The engine
 	// traces it with every decision; the lab aggregates it per campaign.
@@ -763,6 +766,11 @@ type Engine struct {
 type completedOutcome struct {
 	kind  string
 	state core.IntentState
+	// progress (Phase 3A) is the measured productivity of the attempt -
+	// what it committed to the canonical graph. Measured=false on the
+	// legacy path, which has no knowledge write to measure; those fall
+	// back to the findings-brief rule.
+	progress attemptProgress
 }
 
 // New validates the config and returns an engine without dependencies. It is
@@ -1927,7 +1935,8 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		e.settleHypothesis(ctx, in, state, summary)
 		// The planner loop's goal-attempt accounting consumes this on its
 		// next wake (it is the only observer that already runs after every
-		// completion).
+		// completion). Legacy loop: no knowledge write to measure - the
+		// findings-brief fallback carries productivity.
 		e.mu.Lock()
 		e.lastOutcomes = append(e.lastOutcomes, completedOutcome{kind: kindOf(*in), state: state})
 		e.mu.Unlock()
@@ -2011,16 +2020,21 @@ func (e *Engine) handleEnvFailure(ctx context.Context, in *core.Intent, summary 
 	})
 }
 
-// goalAttemptsExhausted consumes the worker loop's last completed outcome and
-// updates the unproductive-attempt ledger. true = the campaign has hit its
-// attempt limit and must close (reason goal_blocked).
+// goalAttemptsExhausted consumes the worker loop's last completed outcomes
+// and updates the unproductive-attempt ledger. true = the campaign has hit
+// its attempt limit and must close (reason goal_blocked). A STOP GUARD
+// ONLY: it never selects the next goal or approach - the model sees the
+// countdown and finishes on its own terms first.
 //
-// Progress is measured by the findings brief (evidence + relational stores,
-// merged): a completion is productive when the brief grew. When no findings
-// source is wired the engine cannot tell progress from churn, and - like
-// every other guard here - it fails open: no accounting, no stop.
+// Phase 3A - the progress-vector rule: an attempt is productive when it
+// committed anything the campaign did not already know (new findings, new
+// immutable evidence, a valid test, a settled hypothesis). Measured
+// outcomes (the strict chassis) carry their own progress; unmeasured ones
+// (the legacy loop) fall back to the findings-brief rule, and with no
+// findings source wired the engine cannot tell progress from churn, so -
+// like every other guard here - it fails open: no accounting, no stop.
 func (e *Engine) goalAttemptsExhausted(view *PlanView) bool {
-	if e.cfg.GoalAttempts <= 0 || e.deps.FindingsForPlanner == nil {
+	if e.cfg.GoalAttempts <= 0 {
 		return false
 	}
 	e.mu.Lock()
@@ -2032,21 +2046,37 @@ func (e *Engine) goalAttemptsExhausted(view *PlanView) bool {
 		if out.kind == "" || (out.state != core.IntentDone && out.state != core.IntentFailed) {
 			continue
 		}
-		now := len(view.Findings)
-		grew := now > e.lastFindingsN
-		e.lastFindingsN = now
-		// Only goal-directed passes count: a recon pass that found nothing
-		// is cheap by construction, and it never resets the streak either -
-		// only productivity does.
-		if out.kind == IntentKindExploit || out.kind == IntentKindAudit {
-			e.mu.Lock()
-			if grew {
+		productive := false
+		if out.progress.Measured {
+			productive = out.progress.productive()
+		} else {
+			// Legacy fallback: the findings brief. Without a findings
+			// source the engine cannot measure - fail open.
+			if e.deps.FindingsForPlanner == nil {
+				continue
+			}
+			now := len(view.Findings)
+			productive = now > e.lastFindingsN
+			e.lastFindingsN = now
+		}
+		e.mu.Lock()
+		switch {
+		case out.kind == IntentKindExploit || out.kind == IntentKindAudit:
+			// Goal-directed passes count: an unproductive one burns the
+			// budget without learning; productivity resets the streak.
+			if productive {
 				e.attempts = 0
 			} else {
 				e.attempts++
 			}
-			e.mu.Unlock()
+		default:
+			// Recon never increments, but a productive mapping pass ends
+			// the streak - it learned ground.
+			if productive {
+				e.attempts = 0
+			}
 		}
+		e.mu.Unlock()
 	}
 
 	e.mu.Lock()
@@ -2055,8 +2085,17 @@ func (e *Engine) goalAttemptsExhausted(view *PlanView) bool {
 	if attempts < e.cfg.GoalAttempts {
 		return false
 	}
-	log.Printf("orchestrator: goal blocked after %d unproductive goal-directed passes", attempts)
+	log.Printf("orchestrator: goal blocked after %d unproductive goal-directed passes (no learning)", attempts)
 	return true
+}
+
+// noteGoalProof records that the planner proved a goal: proof is the
+// strongest productivity there is, and the goal_blocked streak must not
+// close a campaign whose goals are landing (Phase 3A).
+func (e *Engine) noteGoalProof() {
+	e.mu.Lock()
+	e.attempts = 0
+	e.mu.Unlock()
 }
 
 func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (core.IntentState, string) {
@@ -2464,6 +2503,9 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	// Phase 2C: the claimed passes, live. Composed only from recorded
 	// state (queue lease, attempt correlation, traces).
 	view.LivePasses = e.livePasses(ctx, view)
+	// Phase 3A: the per-goal yield ledger, derived from the canonical
+	// snapshot (rebuildable on resume by construction - no shadow state).
+	view.GoalYield = buildGoalYield(view.Knowledge, view.Goals)
 	return view, nil
 }
 

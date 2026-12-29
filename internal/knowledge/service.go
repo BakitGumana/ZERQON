@@ -111,9 +111,12 @@ type BeginAttemptInput struct {
 	Expected       string
 	StopCondition  string
 	ChangedBecause string
-	HypothesisID   string
-	Mutation       bool
-	Host           string
+	// PremiseRefs (Phase 3B): the record ids the planner cites as the
+	// changed premise for a repeat attempt.
+	PremiseRefs  []string
+	HypothesisID string
+	Mutation     bool
+	Host         string
 }
 
 type FinishAttemptInput struct {
@@ -828,7 +831,8 @@ func (s *Service) BeginAttempt(ctx context.Context, campaignID string, in BeginA
 			Technologies: append([]string(nil), in.Technologies...),
 			Expected:     in.Expected, StopCondition: in.StopCondition,
 			ChangedBecause: in.ChangedBecause, HypothesisID: in.HypothesisID,
-			Mutation: in.Mutation, Host: in.Host, State: AttemptRunning,
+			PremiseRefs: append([]string(nil), in.PremiseRefs...),
+			Mutation:    in.Mutation, Host: in.Host, State: AttemptRunning,
 			Seq: seq, StartedAt: now}
 		st.Attempts[a.ID] = a
 		subj, name := coverageSubject(st, a)

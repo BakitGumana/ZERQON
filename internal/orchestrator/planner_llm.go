@@ -100,6 +100,11 @@ type plannerIntent struct {
 	Expected       string `json:"expected,omitempty"`
 	StopCondition  string `json:"stop_condition,omitempty"`
 	ChangedBecause string `json:"changed_because,omitempty"`
+	// PremiseRefs (Phase 3B) are the record ids backing changed_because:
+	// evidence, entity, hypothesis or attempt ids from the case file.
+	// A repeat after a valid test REQUIRES at least one premise ref that
+	// is newer than the prior attempt.
+	PremiseRefs []string `json:"premise_refs,omitempty"`
 }
 
 type plannerGoal struct {
@@ -263,6 +268,11 @@ Rules:
   approach). The chassis keys repeats on this signature. Re-running the same
   signature requires "changed_because" naming a NEW premise (new evidence,
   new capability, fixed environment). Repeating a premise is refused.
+  "premise_refs" cites the ids behind the premise (evidence, entity,
+  hypothesis or attempt ids exactly as the case file shows them): a repeat
+  after a prior attempt that completed VALIDLY requires at least one
+  premise_ref recorded NEWER than that attempt - "it might work now" is
+  not a premise. Citing an unknown id is refused.
 - action "noop": wait for in-flight work (legacy concurrent mode only; in
   STRICT LOOP mode prefer "wait" with a deadline).
 - The TASK GOAL is the operator's contract, and your todolist is the plan
@@ -347,6 +357,17 @@ Rules:
   stop - finish honestly with reason "unreachable". Stopping without the
   goal is a correct answer; burning the operator's budget to dodge saying
   so is not.
+- GOAL YIELD is the per-goal ledger of attempts, learning and spend. Read
+  it before re-planning a goal: a goal with a long unproductive streak and
+  many distinct approaches tried is telling you something - pivot the
+  mechanism, narrow the goal, or finish honestly. A productive goal (findings,
+  evidence, valid tests landing) deserves the next step. The ledger is
+  context; the decision is yours.
+- RECOVERY / FAILURES lists recent failed or interrupted attempts with
+  their failure class. An environment/provider failure is transient
+  infrastructure - the attempt did not test anything, so its approach is
+  NOT a dead end. A policy refusal is a decision, never a retry. A valid
+  no_signal result is a real negative finding about the surface.
 - Prefer ONE well-aimed intent over three vague ones.
 - If the case file opens with CORRECTION, your previous reply was rejected
   for the stated reason: fix it and do not repeat it. That is the only
@@ -691,6 +712,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 				Expected:       strings.TrimSpace(pi.Expected),
 				StopCondition:  strings.TrimSpace(pi.StopCondition),
 				ChangedBecause: strings.TrimSpace(pi.ChangedBecause),
+				PremiseRefs:    dedupeTrim(pi.PremiseRefs),
 			})
 		}
 		if len(batch) == 0 {
@@ -962,6 +984,29 @@ func truncateStr(s string, n int) string {
 func plannerKey(kind, objective, approach string) string {
 	return kind + "|" + strings.Join(strings.Fields(strings.ToLower(objective)), " ") +
 		"|" + strings.Join(strings.Fields(strings.ToLower(approach)), " ")
+}
+
+// dedupeTrim normalizes a model-written id list: trimmed, empty entries
+// dropped, duplicates removed, order preserved (the first mention is the
+// strongest).
+func dedupeTrim(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // plannerCaseFile renders the full case file at the default budget - the
@@ -1395,8 +1440,13 @@ func caseFileSections(view *PlanView) []caseSection {
 		if view.GoalAttempts <= 0 {
 			return
 		}
-		fmt.Fprintf(b, "GOAL ATTEMPTS: %d unproductive goal-directed pass(es) in a row (no new findings); the campaign stops at %d (reason: goal_blocked).\n",
+		fmt.Fprintf(b, "GOAL ATTEMPTS: %d unproductive goal-directed pass(es) in a row (no new findings, evidence, valid tests or proved goals); the campaign stops at %d (reason: goal_blocked).\n",
 			view.GoalAttempts, view.GoalAttempts+view.GoalAttemptsLeft)
+	})
+	// GOAL YIELD (Phase 3A): the per-goal ledger of attempts, learning and
+	// spend - the numbers behind a pivot / narrow / finish-honestly call.
+	add("goal-yield", 1, false, func(b *strings.Builder) {
+		b.WriteString(renderGoalYield(view.GoalYield))
 	})
 	// JOURNAL: what already finished and what it reported. A planner that
 	// cannot see its failures re-asks them - the journal is the memory the
@@ -1464,6 +1514,12 @@ func caseFileSections(view *PlanView) []caseSection {
 		}
 		b.WriteString("INSPECT RESULT (answer to your previous inspect request):\n" + view.InspectResult + "\n")
 	})
+	// RECOVERY / FAILURES (Phase 3C): recent failed or interrupted
+	// attempts with their failure class - the planner separates transient
+	// infrastructure from a failed approach before re-planning.
+	add("recovery", 1, false, func(b *strings.Builder) {
+		b.WriteString(renderRecovery(view.Knowledge))
+	})
 	// The canonical assessment graph sections (bounded render of the
 	// chassis record).
 	add("knowledge", 1, false, func(b *strings.Builder) {
@@ -1475,7 +1531,7 @@ func caseFileSections(view *PlanView) []caseSection {
 		b.WriteString("\nReply with exactly one JSON object: " +
 			`{"action":"add_goals|prove_goal|add_intents|finish|wait|inspect|noop|kill_work|drop_intent|steer_work",` +
 			`"goal":{"title":"...","body":"...","after":["..."],"goal_ref":"..."},` +
-			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","stop_condition":"...","changed_because":"..."}],` +
+			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","stop_condition":"...","changed_because":"...","premise_refs":["..."]}],` +
 			`"intent_id":"...","message":"...","accept":false,` +
 			`"condition":"...","wait_seconds":0,"inspect_entity":"...","inspect_attempt":"...","inspect_hypothesis":"...","inspect_finding":"...","inspect_evidence":"...","inspect_target":"...","since_seq":0,` +
 			`"reason":"..."}`)

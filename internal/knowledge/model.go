@@ -107,6 +107,12 @@ const (
 	FailureTool        FailureClass = "tool"
 	FailureTarget      FailureClass = "target"
 	FailureUnknown     FailureClass = "unknown"
+	// FailureProvider is the model/LLM layer failing its side of the
+	// call: transport, timeout, rate limit, malformed reply. Distinct
+	// from environment (the execution layer) and target (the scanned
+	// host): a 429 from the model API is retryable at the provider layer
+	// and never a negative security result.
+	FailureProvider FailureClass = "provider"
 )
 
 type CoverageState string
@@ -236,37 +242,41 @@ type CoverageCell struct {
 }
 
 type Attempt struct {
-	ID             string       `json:"id"`
-	CampaignID     string       `json:"campaign_id"`
-	CompanyID      string       `json:"company_id"`
-	GoalID         string       `json:"goal_id,omitempty"`
-	Objective      string       `json:"objective"`
-	Approach       string       `json:"approach"`
-	Surface        string       `json:"surface,omitempty"`
-	Question       string       `json:"question,omitempty"`
-	Technique      string       `json:"technique,omitempty"`
-	PayloadFamily  string       `json:"payload_family,omitempty"`
-	AuthContext    string       `json:"auth_context,omitempty"`
-	TargetIDs      []string     `json:"target_ids,omitempty"`
-	Technologies   []string     `json:"technologies,omitempty"`
-	Expected       string       `json:"expected,omitempty"`
-	StopCondition  string       `json:"stop_condition,omitempty"`
-	ChangedBecause string       `json:"changed_because,omitempty"`
-	HypothesisID   string       `json:"hypothesis_id,omitempty"`
-	Mutation       bool         `json:"mutation,omitempty"`
-	Host           string       `json:"host,omitempty"`
-	State          AttemptState `json:"state"`
-	Result         TestResult   `json:"result,omitempty"`
-	Failure        FailureClass `json:"failure_class,omitempty"`
-	Valid          bool         `json:"valid"`
-	Summary        string       `json:"summary,omitempty"`
-	CostTokens     int64        `json:"cost_tokens,omitempty"`
-	Turns          int          `json:"turns,omitempty"`
-	EvidenceIDs    []string     `json:"evidence_ids,omitempty"`
-	FindingIDs     []string     `json:"finding_ids,omitempty"`
-	Seq            int64        `json:"seq"`
-	StartedAt      time.Time    `json:"started_at"`
-	FinishedAt     time.Time    `json:"finished_at,omitempty"`
+	ID             string   `json:"id"`
+	CampaignID     string   `json:"campaign_id"`
+	CompanyID      string   `json:"company_id"`
+	GoalID         string   `json:"goal_id,omitempty"`
+	Objective      string   `json:"objective"`
+	Approach       string   `json:"approach"`
+	Surface        string   `json:"surface,omitempty"`
+	Question       string   `json:"question,omitempty"`
+	Technique      string   `json:"technique,omitempty"`
+	PayloadFamily  string   `json:"payload_family,omitempty"`
+	AuthContext    string   `json:"auth_context,omitempty"`
+	TargetIDs      []string `json:"target_ids,omitempty"`
+	Technologies   []string `json:"technologies,omitempty"`
+	Expected       string   `json:"expected,omitempty"`
+	StopCondition  string   `json:"stop_condition,omitempty"`
+	ChangedBecause string   `json:"changed_because,omitempty"`
+	// PremiseRefs (Phase 3B) are the structured ids the planner cites as
+	// the changed premise behind a repeat attempt: evidence, entity,
+	// hypothesis or attempt records. Additive, backward-compatible JSON.
+	PremiseRefs  []string     `json:"premise_refs,omitempty"`
+	HypothesisID string       `json:"hypothesis_id,omitempty"`
+	Mutation     bool         `json:"mutation,omitempty"`
+	Host         string       `json:"host,omitempty"`
+	State        AttemptState `json:"state"`
+	Result       TestResult   `json:"result,omitempty"`
+	Failure      FailureClass `json:"failure_class,omitempty"`
+	Valid        bool         `json:"valid"`
+	Summary      string       `json:"summary,omitempty"`
+	CostTokens   int64        `json:"cost_tokens,omitempty"`
+	Turns        int          `json:"turns,omitempty"`
+	EvidenceIDs  []string     `json:"evidence_ids,omitempty"`
+	FindingIDs   []string     `json:"finding_ids,omitempty"`
+	Seq          int64        `json:"seq"`
+	StartedAt    time.Time    `json:"started_at"`
+	FinishedAt   time.Time    `json:"finished_at,omitempty"`
 }
 
 // Signature is the canonical approach key used to recognise repeats. It is

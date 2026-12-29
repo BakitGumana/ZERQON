@@ -1,0 +1,312 @@
+package orchestrator
+
+// progress.go: the progress/yield ledger (Phase 3A). "Productive" is a
+// program-computed property of one attempt, derived from what the attempt
+// actually committed to the canonical graph - never from the model's prose:
+//
+//   - new findings (the findings brief grew across the attempt),
+//   - new immutable evidence (the attempt committed tool observations),
+//   - a valid test (a coverage cell advanced with a real result - a clean
+//     negative IS learning),
+//   - a hypothesis settled by a valid attempt.
+//
+// Invalid/inconclusive attempts, policy refusals and retries commit none
+// of those and count as unproductive. The ledger feeds two things, both
+// read-model or stop-guard only - it never selects goals, approaches or
+// targets; the model decides what the numbers mean.
+//
+//  1. the goal_blocked stop guard (goalAttemptsExhausted): N consecutive
+//     unproductive goal-directed passes close the campaign honestly.
+//  2. the GOAL YIELD case-file section: per-goal attempts, productivity,
+//     spend and distinct approaches, so the planner can pivot, narrow or
+//     finish honestly looking at the real yield.
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+)
+
+// attemptProgress is what one attempt actually committed. Measured by the
+// strict chassis at completion from the canonical write it just made.
+type attemptProgress struct {
+	Evidence    int  // immutable evidence rows committed
+	Valid       bool // the test completed validly (cell advanced)
+	SettledHypo bool // a declared hypothesis was settled by a valid test
+	NewFindings bool // the findings brief grew across the attempt
+	Measured    bool // the chassis measured this attempt (strict path)
+}
+
+// productive reports whether the attempt learned anything the campaign
+// did not already know.
+func (p attemptProgress) productive() bool {
+	return p.NewFindings || p.Evidence > 0 || p.Valid || p.SettledHypo
+}
+
+// attemptLearned derives productivity from one canonical attempt record -
+// the resume/rebuild path and the yield read model use this. An attempt
+// that linked findings or evidence, or completed validly, learned.
+func attemptLearned(a knowledge.Attempt) bool {
+	return len(a.FindingIDs) > 0 || len(a.EvidenceIDs) > 0 || a.Valid
+}
+
+// attemptKindOf extracts the intent kind from a recorded attempt's
+// kind-prefixed objective ("[exploit] gain admin access").
+func attemptKindOf(a knowledge.Attempt) string {
+	o := a.Objective
+	if !strings.HasPrefix(o, "[") {
+		return ""
+	}
+	if i := strings.Index(o, "]"); i > 0 {
+		return strings.ToLower(strings.TrimSpace(o[1:i]))
+	}
+	return ""
+}
+
+// rebuildUnproductiveStreak rebuilds the goal_blocked streak from the
+// canonical record on resume, so a restart does not hand the model a free
+// reset. Walks terminal COMPLETED attempts newest-first: unproductive
+// goal-directed passes increment the streak; any productive pass (or a
+// goal proof, which the planner records as its own change) ends the walk.
+// Interrupted attempts are neutral - the restart caused them, not the plan.
+func rebuildUnproductiveStreak(snap *knowledge.Snapshot) int {
+	if snap == nil || len(snap.Attempts) == 0 {
+		return 0
+	}
+	attempts := append(snap.Attempts[:0:0], snap.Attempts...)
+	sort.Slice(attempts, func(i, j int) bool { return attempts[i].Seq > attempts[j].Seq })
+	streak := 0
+	for _, a := range attempts {
+		if a.State != knowledge.AttemptCompleted {
+			continue
+		}
+		switch attemptKindOf(a) {
+		case IntentKindExploit, IntentKindAudit:
+			if attemptLearned(a) {
+				return streak
+			}
+			streak++
+		default:
+			// Recon and untyped passes never increment; a productive one
+			// still ends the streak (it mapped new ground).
+			if attemptLearned(a) {
+				return streak
+			}
+		}
+		if streak >= 200 {
+			break // bounded walk over very long campaigns
+		}
+	}
+	return streak
+}
+
+// GoalYield is one goal's yield row: what the campaign spent on the goal
+// and what it got. All fields derive from the canonical snapshot.
+type GoalYield struct {
+	GoalID     string
+	Title      string
+	Status     string
+	Tried      int // terminal attempts
+	Learned    int // attempts that committed findings/evidence/valid results
+	Streak     int // consecutive unproductive goal-directed passes, newest first
+	Tokens     int64
+	Turns      int
+	Approaches int // distinct structured signatures tried
+	Findings   int // linked finding records
+	Evidence   int // linked evidence records
+	OpenHyp    int // open hypotheses naming this goal's surface
+	LastResult string
+
+	// sigs is the distinct-signature scratch set behind Approaches.
+	sigs map[string]bool
+}
+
+// goalYieldDepth bounds the rendered GOAL YIELD section.
+const goalYieldDepth = 6
+
+// buildGoalYield derives the per-goal yield rows from the canonical
+// snapshot. Open goals first, then by attempts spent.
+func buildGoalYield(snap *knowledge.Snapshot, goals []core.Goal) []GoalYield {
+	if snap == nil || len(goals) == 0 {
+		return nil
+	}
+	title := make(map[string]string, len(goals))
+	status := make(map[string]string, len(goals))
+	for _, g := range goals {
+		title[g.ID] = g.Title
+		status[g.ID] = string(g.Status)
+	}
+	rows := make(map[string]*GoalYield)
+	for _, a := range snap.Attempts {
+		if a.State == knowledge.AttemptRunning {
+			continue
+		}
+		id := a.GoalID
+		if id == "" {
+			id = "(unassigned)"
+		}
+		row := rows[id]
+		if row == nil {
+			row = &GoalYield{GoalID: id, Title: title[id], Status: status[id]}
+			if id == "(unassigned)" {
+				row.Title = "(intents without a goal)"
+			}
+			rows[id] = row
+		}
+		row.Tried++
+		row.Tokens += a.CostTokens
+		row.Turns += a.Turns
+		row.Findings += len(a.FindingIDs)
+		row.Evidence += len(a.EvidenceIDs)
+		if attemptLearned(a) {
+			row.Learned++
+		}
+		if a.Result != "" {
+			row.LastResult = string(a.Result)
+		}
+		if sig := a.Signature(); sig != "" && !isEmptySignature(sig) {
+			if row.sigs == nil {
+				row.sigs = map[string]bool{}
+			}
+			row.sigs[sig] = true
+		}
+	}
+	// Open hypotheses per goal: rows keyed by the attempt's goal only.
+	for _, h := range snap.Hypotheses {
+		if h.Status != knowledge.HypothesisOpen {
+			continue
+		}
+		for _, a := range snap.Attempts {
+			if a.HypothesisID == h.ID && a.GoalID != "" {
+				if row := rows[a.GoalID]; row != nil {
+					row.OpenHyp++
+				}
+			}
+		}
+	}
+	// Streaks per goal (newest-first within the goal's own attempts).
+	for id, row := range rows {
+		mine := make([]knowledge.Attempt, 0, row.Tried)
+		for _, a := range snap.Attempts {
+			if a.State != knowledge.AttemptCompleted || a.GoalID != id {
+				continue
+			}
+			mine = append(mine, a)
+		}
+		sort.Slice(mine, func(i, j int) bool { return mine[i].Seq > mine[j].Seq })
+		for _, a := range mine {
+			if attemptLearned(a) {
+				break
+			}
+			row.Streak++
+		}
+	}
+	out := make([]GoalYield, 0, len(rows))
+	for _, row := range rows {
+		row.Approaches = len(row.sigs)
+		out = append(out, *row)
+	}
+	rank := func(r GoalYield) int {
+		if r.Status == string(core.GoalOpen) {
+			return 0
+		}
+		return 1
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if ri, rj := rank(out[i]), rank(out[j]); ri != rj {
+			return ri < rj
+		}
+		return out[i].Tried > out[j].Tried
+	})
+	if len(out) > goalYieldDepth {
+		out = out[:goalYieldDepth]
+	}
+	return out
+}
+
+// isEmptySignature reports whether a structured signature carries no
+// dimensions at all ("||||"): the attempt fell back to objective/approach
+// keying and does not count as a distinct STRUCTURED approach.
+func isEmptySignature(sig string) bool {
+	return strings.Trim(sig, "|") == "" || strings.Trim(sig, " |") == ""
+}
+
+// renderGoalYield renders the GOAL YIELD case-file section (Phase 3A).
+func renderGoalYield(rows []GoalYield) string {
+	if len(rows) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("GOAL YIELD (attempts, learning and spend per goal - pivot, narrow, or finish honestly when the yield says the goal is not coming):\n")
+	for _, r := range rows {
+		line := fmt.Sprintf("  - [%s] %s: %d attempt(s), %d learned, streak %d unproductive",
+			orDash(r.Status), truncateStr(r.Title, 70), r.Tried, r.Learned, r.Streak)
+		if r.Approaches > 0 {
+			line += fmt.Sprintf(", %d distinct approach(es)", r.Approaches)
+		}
+		if r.Tokens > 0 || r.Turns > 0 {
+			line += fmt.Sprintf(", spend %d tok / %d turns", r.Tokens, r.Turns)
+		}
+		if r.Findings > 0 || r.Evidence > 0 {
+			line += fmt.Sprintf(", produced %d finding(s) / %d evidence", r.Findings, r.Evidence)
+		}
+		if r.OpenHyp > 0 {
+			line += fmt.Sprintf(", %d open hypothesis(ies)", r.OpenHyp)
+		}
+		if r.LastResult != "" {
+			line += ", last result " + r.LastResult
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
+// renderRecovery renders the RECOVERY / FAILURES section (Phase 3C): the
+// newest failed or interrupted attempts with their failure class, so the
+// planner can tell transient infrastructure from a failed approach.
+func renderRecovery(snap *knowledge.Snapshot) string {
+	if snap == nil || len(snap.Attempts) == 0 {
+		return ""
+	}
+	attempts := append(snap.Attempts[:0:0], snap.Attempts...)
+	sort.Slice(attempts, func(i, j int) bool { return attempts[i].Seq > attempts[j].Seq })
+	var picked []knowledge.Attempt
+	for _, a := range attempts {
+		if a.State == knowledge.AttemptCompleted && a.Failure == "" {
+			continue
+		}
+		if a.State == knowledge.AttemptRunning {
+			continue
+		}
+		picked = append(picked, a)
+		if len(picked) >= 6 {
+			break
+		}
+	}
+	if len(picked) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("RECOVERY / FAILURES (recent failed or interrupted attempts with their class - transient infrastructure is not a failed approach; policy refusals are decisions, never retries):\n")
+	for _, a := range picked {
+		cls := string(a.Failure)
+		if cls == "" {
+			cls = "unknown"
+		}
+		line := fmt.Sprintf("  - %s [%s] failure=%s", shortID(a.ID), a.State, cls)
+		if a.Valid {
+			line += " (test was valid - the failure did not erase its result)"
+		}
+		if a.ChangedBecause != "" {
+			line += " changed_because=" + truncateStr(a.ChangedBecause, 50)
+		}
+		b.WriteString(line + "\n")
+		if a.Summary != "" {
+			fmt.Fprintf(&b, "      %s\n", truncateStr(a.Summary, 160))
+		}
+	}
+	return b.String()
+}

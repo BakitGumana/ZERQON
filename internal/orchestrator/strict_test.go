@@ -371,12 +371,16 @@ func TestStrictLoopRepeatApproachRequiresChangedPremise(t *testing.T) {
 	defer cancel()
 	var h *strictHarness
 	turn := 0
-	same := func(changed string) Decision {
+	// The premise ref the repeat cites: the evidence record the harness's
+	// worker pass commits (Phase 3B - a repeat after a VALID attempt needs
+	// a premise ref NEWER than that attempt, not just prose).
+	var newerEvidenceID string
+	same := func(changed string, refs ...string) Decision {
 		return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{
 			Objective: "test login parameter", Approach: "error-based quote probe",
 			Surface: "https://app.example.test/login", Question: "login is SQL injectable",
 			Technique: "error-based", PayloadFamily: "quote", AuthContext: "anonymous",
-			ChangedBecause: changed,
+			ChangedBecause: changed, PremiseRefs: refs,
 		}}
 	}
 	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
@@ -395,16 +399,31 @@ func TestStrictLoopRepeatApproachRequiresChangedPremise(t *testing.T) {
 			if view.Knowledge == nil || len(view.Knowledge.Attempts) != 1 {
 				t.Fatalf("first attempt not recorded: %#v", view.Knowledge)
 			}
+			// The first pass completed VALIDLY (its evidence is recorded);
+			// capture the evidence id for the justified repeat.
+			for _, ev := range view.Knowledge.Evidence {
+				newerEvidenceID = ev.ID
+			}
 			return same("new error page revealed a different query parameter"), nil
 		case 4:
+			// changed_because alone no longer justifies a repeat after a
+			// VALID attempt (Phase 3B): the refusal asks for premise_refs.
+			if !strings.Contains(view.Correction, "premise_refs") {
+				t.Errorf("valid-prior repeat without premise refs not refused: %q", view.Correction)
+			}
+			if newerEvidenceID == "" {
+				t.Fatalf("no evidence recorded by the first pass: %#v", view.Knowledge)
+			}
+			return same("new error page revealed a different query parameter", newerEvidenceID), nil
+		case 5:
 			if view.Correction != "" {
-				t.Errorf("repeat with new premise was refused: %q", view.Correction)
+				t.Errorf("repeat with newer premise ref was refused: %q", view.Correction)
 			}
 			if view.Knowledge == nil || len(view.Knowledge.Attempts) != 2 {
 				t.Fatalf("second attempt not recorded: %#v", view.Knowledge)
 			}
-			return same("new error page revealed a different query parameter"), nil
-		case 5:
+			return same("new error page revealed a different query parameter", newerEvidenceID), nil
+		case 6:
 			if !strings.Contains(view.Correction, "repeats the premise") {
 				t.Errorf("reused premise not refused: %q", view.Correction)
 			}
@@ -418,8 +437,8 @@ func TestStrictLoopRepeatApproachRequiresChangedPremise(t *testing.T) {
 	if err := h.eng.Run(ctx, &core.Task{ID: "strict-repeat", Target: "https://app.example.test", Goal: "repeat guard"}); err != nil {
 		t.Fatal(err)
 	}
-	if turn != 5 {
-		t.Fatalf("planner turns=%d, want 5", turn)
+	if turn != 6 {
+		t.Fatalf("planner turns=%d, want 6", turn)
 	}
 	snap, _ := h.ks.Snapshot(ctx, "strict-repeat")
 	if len(snap.Attempts) != 2 {
