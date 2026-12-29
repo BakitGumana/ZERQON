@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1333,6 +1334,44 @@ func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
 		// RECON MAP (AI-planned recon): the recorded entity inventory - what
 		// is already mapped, so recon intents aim at the gaps.
 		writeReconMap(b, snap.Entities)
+		// GRAPH RELATIONS: the model-writable causal edges (add_relation)
+		// between recorded entities. Without this section edges recorded by
+		// workers would never reach the next planning turn.
+		if len(snap.Relations) > 0 {
+			b.WriteString("GRAPH RELATIONS (typed edges between recorded entities - causal path context):\n")
+			rels := append(snap.Relations[:0:0], snap.Relations...)
+			sort.Slice(rels, func(i, j int) bool { return rels[i].Seq < rels[j].Seq })
+			if len(rels) > 24 {
+				rels = rels[len(rels)-24:]
+			}
+			names := make(map[string]string, len(snap.Entities))
+			for i := range snap.Entities {
+				e := &snap.Entities[i]
+				name := strings.TrimSpace(e.Name)
+				if name == "" {
+					name = e.Key
+				}
+				names[e.ID] = name
+			}
+			for _, r := range rels {
+				from := names[r.From]
+				if from == "" {
+					from = shortID(r.From)
+				}
+				to := names[r.To]
+				if to == "" {
+					to = shortID(r.To)
+				}
+				line := fmt.Sprintf("  - %s -%s-> %s", truncateStr(from, 60), r.Kind, truncateStr(to, 60))
+				if r.Status != "" && r.Status != "active" {
+					line += " [" + r.Status + "]"
+				}
+				if len(r.EvidenceIDs) > 0 {
+					line += " | evidence=" + strings.Join(shortIDs(r.EvidenceIDs), ",")
+				}
+				b.WriteString(line + "\n")
+			}
+		}
 		if len(snap.Attempts) > 0 {
 			b.WriteString("APPROACH LEDGER (every attempt is a structured signature - repeating one needs changed_because):\n")
 			attempts := snap.Attempts
@@ -1340,7 +1379,7 @@ func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
 				attempts = attempts[len(attempts)-12:]
 			}
 			for _, a := range attempts {
-				line := fmt.Sprintf("  - [%s] %s | result=%s valid=%t", a.State, truncateStr(a.Objective, 80), orDash(string(a.Result)), a.Valid)
+				line := fmt.Sprintf("  - %s [%s] %s | result=%s valid=%t", shortID(a.ID), a.State, truncateStr(a.Objective, 80), orDash(string(a.Result)), a.Valid)
 				if a.Failure != "" {
 					line += " failure=" + string(a.Failure)
 				}
@@ -1382,9 +1421,15 @@ func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
 		}
 		if len(snap.Coverage) > 0 {
 			b.WriteString("GRAPH COVERAGE (derived from valid attempts; method- and auth-specific):\n")
-			cells := snap.Coverage
+			// Newest cells first: the snapshot orders by random UUID, so
+			// slicing the head would show an arbitrary subset once a
+			// campaign has more than 16 cells.
+			cells := append(snap.Coverage[:0:0], snap.Coverage...)
+			sort.Slice(cells, func(i, j int) bool { return cells[i].Seq < cells[j].Seq })
+			totalCells := len(cells)
 			if len(cells) > 16 {
-				cells = cells[:16]
+				cells = cells[len(cells)-16:]
+				fmt.Fprintf(b, "  (newest %d of %d cells; gaps below list every open cell)\n", len(cells), totalCells)
 			}
 			for _, c := range cells {
 				line := fmt.Sprintf("  - [%s] %s | method=%s auth=%s valid=%d/%d",

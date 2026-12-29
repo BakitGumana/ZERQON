@@ -10,6 +10,7 @@ import (
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/IloveSinigang666/zerqon/internal/knowledge"
 	"github.com/IloveSinigang666/zerqon/internal/llm"
 )
 
@@ -314,6 +315,49 @@ func TestPlannerCaseFileRendersFindings(t *testing.T) {
 	empty := plannerCaseFile(&PlanView{TokensLeft: 1_000})
 	if !strings.Contains(empty, "(none recorded yet)") {
 		t.Fatalf("empty findings section missing: %s", empty)
+	}
+}
+
+// The canonical knowledge sections must carry everything workers recorded:
+// graph relations (add_relation) were previously invisible to the planner,
+// and the coverage window sliced the snapshot's UUID-ordered head (an
+// arbitrary subset) instead of the newest cells.
+func TestPlannerCaseFileRendersRelationsNewestCoverageAndAttemptIDs(t *testing.T) {
+	snap := &knowledge.Snapshot{
+		Entities: []knowledge.Entity{
+			{ID: "e1", Kind: knowledge.EntityAsset, Key: "https://a.example", Name: "a.example"},
+			{ID: "e2", Kind: knowledge.EntityEndpoint, Key: "/rest/v1", Name: "/rest/v1"},
+		},
+		Relations: []knowledge.Relation{
+			{ID: "r1", From: "e1", To: "e2", Kind: knowledge.RelExposes, Status: "active", EvidenceIDs: []string{"ev_123456789"}},
+		},
+		Attempts: []knowledge.Attempt{
+			{ID: "att-123456789", Objective: "probe rest", State: knowledge.AttemptCompleted, Valid: true},
+		},
+	}
+	for i := 1; i <= 20; i++ {
+		snap.Coverage = append(snap.Coverage, knowledge.CoverageCell{
+			ID: "c" + string(rune('a'+i)), Question: "q" + string(rune('a'+i)), Seq: int64(i),
+		})
+	}
+	cf := plannerCaseFile(&PlanView{TokensLeft: 100_000, Knowledge: snap})
+	if !strings.Contains(cf, "GRAPH RELATIONS") {
+		t.Fatalf("relations section missing:\n%s", cf)
+	}
+	if !strings.Contains(cf, "a.example -exposes-> /rest/v1") {
+		t.Fatalf("relation edge not rendered with entity names:\n%s", cf)
+	}
+	if !strings.Contains(cf, "att-1234") {
+		t.Fatalf("attempt id missing from the approach ledger:\n%s", cf)
+	}
+	if !strings.Contains(cf, "newest 16 of 20 cells") {
+		t.Fatalf("coverage window note missing:\n%s", cf)
+	}
+	if !strings.Contains(cf, "qt") {
+		t.Fatalf("newest coverage cell missing:\n%s", cf)
+	}
+	if strings.Contains(cf, "  - [untested] qa ") {
+		t.Fatalf("arbitrary oldest coverage cell rendered:\n%s", cf)
 	}
 }
 
