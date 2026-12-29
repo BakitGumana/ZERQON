@@ -9,7 +9,7 @@ export type ScreenKey =
   | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "recon" | "brain" | "extracted" | "scraper" | "compare"
   | "repeater" | "export" | "reasoning" | "history" | "modules" | "templates" | "settings" | "landing" | "ai" | "agents" | "hammer"
   | "autonomous" | "interceptrules" | "approvals" | "traffic" | "coverage" | "surface" | "llm" | "logs" | "agentregistry" | "chat" | "browser"
-  | "lab";
+  | "lab" | "modeloutput";
 
 export type IconName =
   | "dashboard" | "tasks" | "findings" | "assets" | "workspaces"
@@ -69,6 +69,7 @@ export const NAV_GROUPS: NavGroup[] = [
           { kind: "leaf", screen: "scan", label: "New task", icon: "tasks" },
           { kind: "leaf", screen: "autonomous", label: "Autonomous", icon: "agents" },
           { kind: "leaf", screen: "live", label: "Live", icon: "live", badge: "running" },
+          { kind: "leaf", screen: "modeloutput", label: "Model output", icon: "live" },
           { kind: "leaf", screen: "surface", label: "Surface", icon: "assets" },
           { kind: "leaf", screen: "history", label: "History", icon: "tasks" },
           { kind: "leaf", screen: "compare", label: "Compare", icon: "compare" },

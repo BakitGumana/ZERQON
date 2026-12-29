@@ -28,6 +28,7 @@ import { TrafficScreen } from "./screens/traffic";
 import { BrowserScreen } from "./screens/browser";
 import { LLMScreen } from "./screens/llm";
 import { LabScreen } from "./screens/lab";
+import { ModelStreamScreen } from "./screens/modelstream";
 import { LogsScreen } from "./screens/logs";
 import { AgentRegistryScreen } from "./screens/agentregistry";
 import { GraphScreen } from "./screens/graph";
@@ -1375,6 +1376,7 @@ export default function App() {
         {screen === "traffic" && <TrafficScreen />}
         {screen === "llm" && <LLMScreen />}
         {screen === "lab" && <LabScreen />}
+        {screen === "modeloutput" && <ModelStreamScreen />}
         {screen === "coverage" && <GraphScreen onOpenAutonomous={() => setScreen("autonomous")} />}
         {screen === "surface" && <SurfaceScreen />}
         {screen === "chat" && (
