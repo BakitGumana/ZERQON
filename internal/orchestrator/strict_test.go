@@ -902,6 +902,14 @@ func TestStrictLoopResumeSkipsDecomposition(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The previous run also left the engine's root goal card; the resume
+	// must keep it instead of adding a second "Task started" node.
+	if err := gs.AddNode(ctx, &core.ExplorationNode{
+		ID: "root-1", TaskID: "strict-resume", Kind: core.NodeGoal,
+		Title: "Task started", Status: "open", CreatedBy: "engine",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	splitterCalled := false
 	turn := 0
 	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
@@ -936,5 +944,18 @@ func TestStrictLoopResumeSkipsDecomposition(t *testing.T) {
 	}
 	if turn < 1 {
 		t.Fatal("the planner never ran")
+	}
+	nodes, nerr := gs.Nodes(ctx, "strict-resume")
+	if nerr != nil {
+		t.Fatal(nerr)
+	}
+	roots := 0
+	for _, n := range nodes {
+		if n.CreatedBy == "engine" && n.Title == "Task started" {
+			roots++
+		}
+	}
+	if roots != 1 {
+		t.Fatalf("Task started nodes = %d, want 1 (resume must not duplicate the root)", roots)
 	}
 }

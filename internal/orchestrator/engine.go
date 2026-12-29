@@ -977,13 +977,27 @@ func (e *Engine) Run(ctx context.Context, task *core.Task) error {
 		cancel()
 		return err
 	}
-	if err := e.deps.Graph.AddNode(runCtx, &core.ExplorationNode{
-		TaskID: task.ID, Kind: core.NodeGoal, Title: "Task started",
-		Body: task.Goal, Status: "open", CreatedBy: "engine",
-	}); err != nil {
-		e.running = false
-		cancel()
-		return err
+	// Resume-safe root node: a relaunched task keeps the root created by the
+	// first run instead of stacking a duplicate "Task started" goal card on
+	// the Surface for every resume.
+	hasRoot := false
+	if nodes, nerr := e.deps.Graph.Nodes(runCtx, task.ID); nerr == nil {
+		for i := range nodes {
+			if nodes[i].Kind == core.NodeGoal && nodes[i].CreatedBy == "engine" && nodes[i].Title == "Task started" {
+				hasRoot = true
+				break
+			}
+		}
+	}
+	if !hasRoot {
+		if err := e.deps.Graph.AddNode(runCtx, &core.ExplorationNode{
+			TaskID: task.ID, Kind: core.NodeGoal, Title: "Task started",
+			Body: task.Goal, Status: "open", CreatedBy: "engine",
+		}); err != nil {
+			e.running = false
+			cancel()
+			return err
+		}
 	}
 
 	if e.cfg.Strict {
