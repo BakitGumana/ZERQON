@@ -591,6 +591,12 @@ type Deps struct {
 	// every attempt and its tool evidence there and reads company-scoped
 	// attempt history into the planner case file. Nil = in-memory graph.
 	Knowledge *knowledge.Service
+	// Checkpoints (Phase 4) persists the campaign checkpoint manifests
+	// written at safe committed boundaries and read back on resume. The
+	// canonical knowledge/queue/graph records ALWAYS win on divergence;
+	// the manifest only validates and reports. Nil = memory-only run, no
+	// durable checkpoint (honest: nothing survives the process there).
+	Checkpoints CheckpointStore
 }
 
 // EgressControl is what the console needs to change a running campaign's
@@ -759,6 +765,11 @@ type Engine struct {
 	// the whole recorded history as its delta digest - the safe reset.
 	// Guarded by mu.
 	plannerSeq int64
+	// lastCheckpointFingerprint (Phase 4) dedupes checkpoint writes at
+	// safe boundaries: an unchanged fingerprint (same knowledge seq,
+	// queue counts and spend) means nothing committed since the previous
+	// manifest and the write is skipped. Guarded by mu.
+	lastCheckpointFingerprint string
 }
 
 // completedOutcome is the worker loop's report of one finished intent, read
@@ -2654,6 +2665,9 @@ func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
 		e.mu.Unlock()
 		if taskID != "" {
 			_ = e.deps.Graph.SetStatus(context.Background(), taskID, status, reason)
+			// Phase 4: the terminal transition is the last safe boundary -
+			// the final manifest records the campaign's closing state.
+			e.checkpointCampaign(context.Background(), "terminal")
 			// Terminal states are notification-worthy whatever the path:
 			// goal proved, budget floor, goal blocked, environment breaker.
 			// The spend rides along so a budget_exhausted close reads as

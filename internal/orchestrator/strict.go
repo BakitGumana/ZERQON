@@ -97,6 +97,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	// duplicating the split.
 	existing, serr := ks.Snapshot(ctx, task.ID)
 	resuming := serr == nil && len(existing.Goals) > 0
+	// Phase 4: validate the newest checkpoint manifest against the
+	// canonical record (which always wins) and report the resume summary.
+	e.validateResumeCheckpoint(ctx, task, existing)
 	if resuming && e.cfg.GoalAttempts > 0 {
 		// The unproductive-attempt streak is DERIVED state: rebuild it
 		// from the canonical record so a restart does not hand the model
@@ -509,6 +512,11 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			reject("action " + string(decision.Kind) + " is not available in the closed-loop chassis")
 		}
 
+		// Phase 4: the decision's writes are committed - take the campaign
+		// checkpoint manifest at this safe boundary. The fingerprint dedupe
+		// skips turns that committed nothing (noop/wait/inspect).
+		e.checkpointCampaign(ctx, "planner_decision")
+
 		if rejects >= maxRejects {
 			e.planTrace(ctx, "plan", map[string]any{"action": "finish", "reason": "planner decisions repeatedly refused by chassis"})
 			e.finish(core.ReasonError, core.TaskFailed)
@@ -691,6 +699,9 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 				kind: kindOf(*in), state: state, progress: progress,
 			})
 			e.mu.Unlock()
+			// Phase 4: the attempt's queue + knowledge writes are committed -
+			// take the campaign checkpoint manifest at this safe boundary.
+			e.checkpointCampaign(ctx, "attempt_committed")
 		}
 		e.releaseMutationLease(ctx, in, owner)
 		// The completion is the planner's wake: its next turn sees the
