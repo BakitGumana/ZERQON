@@ -164,6 +164,15 @@ func (s *Server) v2Surface(w http.ResponseWriter, r *http.Request) {
 	if terr != nil {
 		traces = nil
 	}
+	// Planner decisions are sparse while worker loops write hundreds of
+	// tool/policy traces per pass: the newest-N window fills with worker
+	// traffic and pushes the planner's earlier decisions out, so their cards
+	// silently vanished mid-campaign. Fetch the planner's traces on their own
+	// and merge them in - the plan lane must show every decision for the life
+	// of the task, not just the ones inside the worker-trace window.
+	if plans, perr := deps.Graph.SearchTraces(r.Context(), id, "planner", 500); perr == nil {
+		traces = mergeSurfaceTraces(traces, plans)
+	}
 	// Report state: the auto-generated narrative is stored on the scan row
 	// (nil store / read error = honestly pending, never a 500).
 	narrative := false
@@ -173,6 +182,37 @@ func (s *Server) v2Surface(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, buildSurface(ov, findings, evidenceRows(deps.Evidence, findings), traces, narrative))
+}
+
+// mergeSurfaceTraces combines trace lists newest-first, deduped by id. The
+// Surface reads both the newest traces (worker attribution and pass timing)
+// and the planner's own traces, which can fall outside a newest-N worker
+// window; merging restores the full chronological plan lane.
+func mergeSurfaceTraces(lists ...[]core.Trace) []core.Trace {
+	total := 0
+	for _, list := range lists {
+		total += len(list)
+	}
+	seen := make(map[string]bool, total)
+	out := make([]core.Trace, 0, total)
+	for _, list := range lists {
+		for _, tr := range list {
+			if tr.ID != "" {
+				if seen[tr.ID] {
+					continue
+				}
+				seen[tr.ID] = true
+			}
+			out = append(out, tr)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
 }
 
 // dedupByFingerprint collapses findings that share the module-independent

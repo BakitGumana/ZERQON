@@ -418,6 +418,50 @@ func TestV2SurfaceReportNodeFollowsNarrative(t *testing.T) {
 	}
 }
 
+// A long-running campaign writes hundreds of worker tool/policy traces per
+// pass. The Surface reads only the newest 500 traces, so early planner
+// decisions fall out of that window and their plan cards used to vanish
+// mid-campaign. Planner traces are fetched on their own and merged back in.
+func TestV2SurfacePlannerDecisionsSurviveWorkerTraceFlood(t *testing.T) {
+	ctx := context.Background()
+	srv, gs, _, _ := newV2Server(t)
+	task := &core.Task{Target: "https://t.example", Mode: "safe", Status: core.TaskRunning}
+	if err := gs.CreateTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if err := gs.AddTrace(ctx, &core.Trace{
+		TaskID: task.ID, Role: "planner", Kind: "plan",
+		Payload: []byte(`{"action":"add_intent","objectives":["map the login flow"]}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 600; i++ {
+		if err := gs.AddTrace(ctx, &core.Trace{
+			TaskID: task.ID, IntentID: "intent-1", Role: "exploiter",
+			Kind: "tool_call", Tool: "http", Payload: []byte(`{"path":"/login"}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, out := v2Request(t, srv, http.MethodGet, "/api/v2/tasks/"+task.ID+"/surface", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("surface = %d (%v)", res.StatusCode, out)
+	}
+	graph := decodeSurface(t, out)
+	found := false
+	for _, n := range graph.Nodes {
+		if n.Kind == "decision" && n.Action == "add_intent" {
+			found = true
+			if len(n.Objectives) != 1 || n.Objectives[0] != "map the login flow" {
+				t.Errorf("decision objectives = %v", n.Objectives)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("early planner decision disappeared from the Surface behind the worker trace flood")
+	}
+}
+
 func findReportNode(t *testing.T, g *surfaceGraph) surfaceNode {
 	t.Helper()
 	for i := range g.Nodes {
