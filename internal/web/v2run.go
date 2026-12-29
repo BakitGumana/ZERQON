@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
@@ -63,10 +64,47 @@ type v2RunJob struct {
 	// eng is the live engine, so the operator's pause decisions (resume)
 	// reach the loop that is actually running.
 	eng *orchestrator.Engine
+
 	// turbo is the pipeline's live switch: the console flips it mid-run.
 	turbo *policy.TurboSwitch
 	// scope is the OPT-IN target gate: entries grow via POST /scope.
 	scope *policy.ScopeGate
+
+	// Live model output (Phase 5): the campaign's context carries a stream
+	// hook, so every model call's reasoning and answer text lands here as
+	// the model writes it. A dedicated lock - deltas are high-frequency and
+	// must not hold the run registry's analysisMu.
+	streamMu  sync.Mutex
+	streamBuf []streamChunk
+}
+
+// streamChunk is one fragment of the model's live output on a v2 run.
+type streamChunk struct {
+	At   string `json:"at"`
+	Kind string `json:"kind"` // call_start | reasoning | content
+	Text string `json:"text,omitempty"`
+}
+
+// v2StreamLimit bounds the model-output ring buffer (newest last).
+const v2StreamLimit = 500
+
+func (j *v2RunJob) pushStreamChunk(d llmpool.StreamDelta) {
+	chunk := streamChunk{At: time.Now().UTC().Format("15:04:05"), Kind: d.Kind, Text: d.Text}
+	if len(chunk.Text) > 400 {
+		chunk.Text = chunk.Text[:399] + "…"
+	}
+	j.streamMu.Lock()
+	defer j.streamMu.Unlock()
+	j.streamBuf = append(j.streamBuf, chunk)
+	if len(j.streamBuf) > v2StreamLimit {
+		j.streamBuf = j.streamBuf[len(j.streamBuf)-v2StreamLimit:]
+	}
+}
+
+func (j *v2RunJob) streamSnapshot() []streamChunk {
+	j.streamMu.Lock()
+	defer j.streamMu.Unlock()
+	return append([]streamChunk(nil), j.streamBuf...)
 }
 
 // v2RunStartBody is the POST /api/v2/tasks/{id}/run payload. The task row
@@ -104,6 +142,9 @@ type v2RunStartBody struct {
 func (s *Server) registerV2Run(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/tasks/{id}/run", s.postV2Run)
 	mux.HandleFunc("GET /api/v2/tasks/{id}/run", s.getV2Run)
+	// Live model output (Phase 5): the campaign's raw reasoning + answer
+	// text as the model writes it.
+	mux.HandleFunc("GET /api/v2/tasks/{id}/model-stream", s.getV2ModelStream)
 	mux.HandleFunc("POST /api/v2/tasks/{id}/run/stop", s.postV2RunStop)
 	// Release an operator pause. The loop guard never pauses the campaign
 	// on its own - its dead ends complete and the planner re-plans.
@@ -295,6 +336,11 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	}
 	jobs[taskID] = job
 	s.analysisMu.Unlock()
+	// Live model output (Phase 5): the campaign's context carries the
+	// stream hook, so every model call inside the run forwards its
+	// reasoning and answer text to this job's ring buffer as the model
+	// writes it.
+	ctx = llmpool.WithStreamHook(ctx, job.pushStreamChunk)
 
 	go func() {
 		// A panic anywhere in campaign setup/teardown must not take the
@@ -504,6 +550,26 @@ func (s *Server) autoNarrative(scanID string) {
 	if _, err := s.generateScanNarrative(ctx, scanID); err != nil {
 		log.Printf("web: auto narrative %s: %v", scanID, err)
 	}
+}
+
+// getV2ModelStream serves the task's live model output: the raw reasoning
+// and answer text the models wrote during the campaign, newest last. The
+// run job holds the ring buffer; finished runs keep serving their last
+// stream until the console restarts.
+func (s *Server) getV2ModelStream(w http.ResponseWriter, r *http.Request) {
+	jobs := s.v2RunState()
+	s.analysisMu.Lock()
+	job := jobs[r.PathValue("id")]
+	s.analysisMu.Unlock()
+	if job == nil {
+		writeErr(w, http.StatusNotFound, "no v2 run for this task")
+		return
+	}
+	chunks := job.streamSnapshot()
+	state := job.State
+	writeJSON(w, http.StatusOK, map[string]any{
+		"task_id": job.TaskID, "state": state, "chunks": chunks,
+	})
 }
 
 func (s *Server) getV2Run(w http.ResponseWriter, r *http.Request) {

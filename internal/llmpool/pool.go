@@ -565,6 +565,12 @@ func complete(ctx context.Context, client *http.Client, prof Profile, req *Reque
 	if prof.MaxTokens > 0 {
 		maxTokens = prof.MaxTokens
 	}
+	// Live streaming (the evaluation lab's terminal): a context-carried
+	// hook turns the openai-format call into SSE deltas forwarded as they
+	// arrive. Everything else keeps the buffered path.
+	if hook := streamHookFrom(ctx); hook != nil && prof.Format == FormatOpenAI {
+		return openAIStreamComplete(ctx, client, prof, req, maxTokens, hook)
+	}
 	var httpReq *http.Request
 	var err error
 	switch prof.Format {

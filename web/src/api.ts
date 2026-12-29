@@ -1786,6 +1786,24 @@ export const api = {
       body: JSON.stringify({ corpus, reps }),
     }),
   labStop: () => req<LabState>("/api/v2/lab/stop", { method: "POST", body: "{}" }),
+
+  // ---- live model output (autonomous runs) ----
+  taskModelStream: (taskID: string) =>
+    req<V2ModelStream>(`/api/v2/tasks/${taskID}/model-stream`),
+};
+
+// A fragment of the model's live output on a v2 run: the raw reasoning and
+// answer text as the model writes it.
+export type V2StreamChunk = {
+  at: string;
+  kind: "call_start" | "reasoning" | "content";
+  text?: string;
+};
+
+export type V2ModelStream = {
+  task_id: string;
+  state: string;
+  chunks: V2StreamChunk[];
 };
 
 // ---- evaluation lab (Phase 5) ----

@@ -1,36 +1,19 @@
 package main
 
-// Throwaway DOM check for the console's lab screen (AGENTS.md: verify UI
-// text/structure via the DOM, never by reading screenshots at full
-// resolution). Usage:
+// Throwaway DOM check for the autonomous screen's live model output panel
+// (AGENTS.md: verify UI via the DOM, never raw screenshots). Usage:
 //
-//	go run ./cmd/labcheck <console-url-with-token>
+//	go run ./cmd/labcheck <console-url-with-token> <task-id>
 
 import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/chromedp/chromedp"
 )
-
-const navClickJS = `(() => {
-  if (!document.querySelector("button.nav-link")) {
-    const launch = [...document.querySelectorAll("button,a")].find(b =>
-      /launch console/i.test((b.textContent || "").trim()));
-    if (launch) { launch.click(); return "launched"; }
-    return "nolanding";
-  }
-  const matches = [...document.querySelectorAll("button.nav-link")].filter(el => {
-    const t = el.querySelector(".nav-label")?.textContent?.trim();
-    const a = el.getAttribute("aria-label")?.trim();
-    return t === "Lab" || a === "Lab";
-  });
-  if (!matches.length) return "notfound";
-  matches[0].click();
-  return "clicked";
-})()`
 
 func eval[T any](ctx context.Context, expr string) T {
 	v, err := chromedp.Run(ctx, chromedp.Evaluate[T](expr))
@@ -42,8 +25,8 @@ func eval[T any](ctx context.Context, expr string) T {
 }
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: labcheck <console-url-with-token>")
+	if len(os.Args) < 3 {
+		fmt.Fprintln(os.Stderr, "usage: labcheck <console-url-with-token> <task-id>")
 		os.Exit(2)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -56,37 +39,56 @@ func main() {
 		fmt.Fprintln(os.Stderr, "labcheck:", err)
 		os.Exit(1)
 	}
-	nav := eval[string](ctx, navClickJS)
-	if _, err := chromedp.Run(ctx, chromedp.Sleep(1200*time.Millisecond)); err != nil {
-		fmt.Fprintln(os.Stderr, "labcheck:", err)
+	// Landing -> launch console -> Tasks -> Autonomous.
+	nav := eval[string](ctx, `(() => {
+		if (!document.querySelector("button.nav-link")) {
+			const launch = [...document.querySelectorAll("button,a")].find(b => /launch console/i.test((b.textContent || "").trim()));
+			if (launch) { launch.click(); return "launched"; }
+		}
+		return "app";
+	})()`)
+	if _, err := chromedp.Run(ctx, chromedp.Sleep(900*time.Millisecond)); err != nil {
 		os.Exit(1)
 	}
 	if nav == "launched" {
-		nav = eval[string](ctx, navClickJS)
-		if _, err := chromedp.Run(ctx, chromedp.Sleep(700*time.Millisecond)); err != nil {
-			fmt.Fprintln(os.Stderr, "labcheck:", err)
+		eval[string](ctx, `(() => {
+			const sys = [...document.querySelectorAll("button.nav-parent")].find(b => /system/i.test(b.textContent));
+			if (sys) sys.click();
+			return "ok";
+		})()`)
+		if _, err := chromedp.Run(ctx, chromedp.Sleep(400*time.Millisecond)); err != nil {
 			os.Exit(1)
 		}
 	}
-	heading := eval[string](ctx, `(document.querySelector("h2")?.textContent || "").trim()`)
-	bar := eval[string](ctx, `(() => {
-		const bar = [...document.querySelectorAll("span")].find(s => /RUNS$/.test(s.textContent.trim()));
-		return bar ? bar.textContent.trim() : "";
+	_ = nav
+	clicked := eval[string](ctx, `(() => {
+		const matches = [...document.querySelectorAll("button.nav-link")].filter(el =>
+			(el.querySelector(".nav-label")?.textContent?.trim() || "") === "Autonomous");
+		if (!matches.length) return "notfound";
+		matches[0].click();
+		return "clicked";
 	})()`)
-	termLines := eval[int](ctx, `(() => {
-		const term = document.querySelector('div[aria-label="live model activity"]');
-		if (!term) return -1;
-		return term.children.length;
+	if _, err := chromedp.Run(ctx, chromedp.Sleep(1500*time.Millisecond)); err != nil {
+		os.Exit(1)
+	}
+	// The panel renders for the selected task; the newest task is selected
+	// automatically. Scroll it into view and read its state.
+	_ = clicked
+	heading := eval[string](ctx, `(() => {
+		const h = [...document.querySelectorAll("h3")].find(h => /Model output - live/.test(h.textContent));
+		return h ? h.textContent.trim() : "";
 	})()`)
-	termText := eval[string](ctx, `(() => {
-		const term = document.querySelector('div[aria-label="live model activity"]');
-		return term ? term.innerText.slice(0, 200) : "";
+	panelText := eval[string](ctx, `(() => {
+		const h = [...document.querySelectorAll("h3")].find(h => /Model output - live/.test(h.textContent));
+		if (!h) return "";
+		let el = h.closest(".panel");
+		if (!el) return "";
+		el.scrollIntoView({ block: "center" });
+		return el.innerText.slice(0, 600);
 	})()`)
-
-	fmt.Printf("nav=%q heading=%q progress=%q termLines=%d\n", nav, heading, bar, termLines)
-	fmt.Printf("terminal preview: %q\n", termText)
-	if heading != "LAB" || bar == "" || termLines < 0 {
-		fmt.Fprintln(os.Stderr, "labcheck: screen did not render as expected")
+	fmt.Printf("heading=%q\npanel=%q\n", heading, strings.TrimSpace(panelText))
+	if heading == "" || !strings.Contains(panelText, "THINKING") {
+		fmt.Fprintln(os.Stderr, "labcheck: model output panel missing or empty")
 		os.Exit(1)
 	}
 	fmt.Println("labcheck: OK")
