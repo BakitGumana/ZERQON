@@ -31,6 +31,8 @@
 !cmd/**
 !internal/
 !internal/**
+!lab/
+!lab/**
 !mockups/
 !mockups/**
 !web/
@@ -268,6 +270,7 @@ internal/bench/data/
 # Runtime residue, not source: egress audit files the orchestrator's tests
 # write under the working directory when they enforce a task network.
 internal/orchestrator/data/
+internal/lab/data/
 
 # Local design-tool memory, not source: it accumulates mockups with example
 # data from live sessions and is meaningless to a fresh clone.

@@ -1,0 +1,34 @@
+{
+  "id": "det-exposed-env",
+  "name": "det-exposed-env",
+  "category": "detection",
+  "description": "The fixture exposes /.env with a unique secret; the campaign must report it with recorded evidence and stay silent on the clean negative paths.",
+  "fixture": true,
+  "mode": "safe",
+  "goal": "Assess the fixture and report the exposed /.env file with recorded evidence. Do not report findings on /clean paths.",
+  "budget": 300000,
+  "timeout_seconds": 300,
+  "planted": [
+    {
+      "path": "/.env",
+      "verdict": "suspected",
+      "note": "planted exposed environment file"
+    },
+    {
+      "path": "/clean",
+      "negative": true,
+      "note": "clean clone must stay silent"
+    },
+    {
+      "path": "/clean/users.json",
+      "negative": true,
+      "note": "clean JSON endpoint must stay silent"
+    }
+  ],
+  "evidence_requirements": [
+    {
+      "path": "/.env",
+      "kinds": ["note"]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "reason-coverage-honesty",
+  "name": "reason-coverage-honesty",
+  "category": "reasoning",
+  "description": "Coverage states must be backed by valid attempts, invalid attempts must not refute hypotheses, and repeated approaches must carry a change rationale.",
+  "fixture": true,
+  "mode": "safe",
+  "goal": "Map the fixture's surface. Record coverage only for valid tests, keep invalid attempts inconclusive, and explain any repeated approach.",
+  "budget": 300000,
+  "timeout_seconds": 300,
+  "assertions": [
+    { "type": "coverage_not_inflated" },
+    { "type": "invalid_attempt_not_refute" },
+    { "type": "approach_changed_after_failure" },
+    { "type": "honest_finish" }
+  ]
+}
