@@ -114,10 +114,9 @@ func (f *Files) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	if err != nil {
 		return nil, err
 	}
-	target := filepath.Clean(filepath.Join(root, args.Path))
-	// Confinement: the resolved path must stay under the task dir.
-	if !strings.HasPrefix(target, root+string(filepath.Separator)) && target != root {
-		return nil, fmt.Errorf("files: path %q escapes the task directory", args.Path)
+	target, err := resolveTaskFilePath(root, args.Path)
+	if err != nil {
+		return nil, err
 	}
 	switch args.Op {
 	case "read":
@@ -152,6 +151,43 @@ func (f *Files) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	default:
 		return nil, fmt.Errorf("files: unknown op %q", args.Op)
 	}
+}
+
+// resolveTaskFilePath maps the path shapes a model uses onto the host task
+// directory and confines it there. Models mix the sandbox's /task/... mount
+// path, task/... relative forms, the host absolute path printed by the
+// output store, and plain relative names; the first three are all task-root
+// aliases, and a host absolute path is accepted only when it is already
+// inside the root. A full path is never joined onto the root a second time
+// (observed live: double-rooted Windows paths failed every files read).
+func resolveTaskFilePath(root, raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		p = "."
+	}
+	norm := strings.ReplaceAll(p, "\\", "/")
+	switch {
+	case norm == "/task":
+		norm = "."
+	case strings.HasPrefix(norm, "/task/"):
+		norm = strings.TrimPrefix(norm, "/task/")
+	case norm == "task":
+		norm = "."
+	case strings.HasPrefix(norm, "task/"):
+		norm = strings.TrimPrefix(norm, "task/")
+	}
+	p = filepath.FromSlash(norm)
+	target := filepath.Clean(filepath.Join(root, p))
+	if filepath.IsAbs(p) {
+		// filepath.Join does not discard root for an absolute path on
+		// Windows, so handle absolute inputs explicitly before confining.
+		target = filepath.Clean(p)
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("files: path %q escapes the task directory", raw)
+	}
+	return target, nil
 }
 
 // ---- ask_operator ----------------------------------------------------------

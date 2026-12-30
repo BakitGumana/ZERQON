@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -119,6 +120,37 @@ func TestFilesConfinedToTaskDir(t *testing.T) {
 	}
 	if _, err := tool.Run(ctx, env, mustJSON(t, map[string]any{"op": "list", "path": "."})); err != nil {
 		t.Fatal(err)
+	}
+	// Path shapes the model copies from sandbox output and tool references
+	// resolve to the task root: /task/..., task/..., and the host absolute
+	// path of a file inside the task dir.
+	root, err := filepath.Abs(env.TaskDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		"/task/notes/probe.txt",
+		"task/notes/probe.txt",
+		filepath.Join(root, "notes", "probe.txt"),
+	} {
+		res, err := tool.Run(ctx, env, mustJSON(t, map[string]any{"op": "read", "path": p}))
+		if err != nil {
+			t.Fatalf("read %q: %v", p, err)
+		}
+		if string(res.Output) != "task data" {
+			t.Fatalf("read %q = %q", p, res.Output)
+		}
+	}
+	// /task itself lists the task root.
+	if res, err := tool.Run(ctx, env, mustJSON(t, map[string]any{"op": "list", "path": "/task"})); err != nil {
+		t.Fatal(err)
+	} else if !strings.Contains(string(res.Output), "notes") {
+		t.Fatalf("/task listing = %q", res.Output)
+	}
+	// An absolute path outside the task dir is still refused.
+	outside := filepath.Join(filepath.Dir(root), "outside-secret.txt")
+	if _, err := tool.Run(ctx, env, mustJSON(t, map[string]any{"op": "read", "path": outside})); err == nil {
+		t.Fatalf("outside absolute path %q accepted", outside)
 	}
 }
 
