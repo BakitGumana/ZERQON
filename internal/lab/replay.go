@@ -373,6 +373,91 @@ func writeGoalsAndAttempts(b *strings.Builder, t ReplayTimeline) {
 	}
 }
 
+// RenderDecision reconstructs ONE planner decision from the recorded
+// traces (C9 reproducibility): the decision payload - action, objective,
+// the model that read the case file, the case-file digest - plus the
+// activity immediately around it. found=false when the id is not a
+// planner trace of this run.
+func RenderDecision(res RunResult, traceID string) (string, bool) {
+	var target *core.Trace
+	idx := -1
+	traces := append([]core.Trace(nil), res.Traces...)
+	sort.SliceStable(traces, func(i, j int) bool {
+		if !traces[i].CreatedAt.Equal(traces[j].CreatedAt) {
+			return traces[i].CreatedAt.Before(traces[j].CreatedAt)
+		}
+		return traces[i].ID < traces[j].ID
+	})
+	for i := range traces {
+		if traces[i].ID == traceID && traces[i].Role == "planner" {
+			target = &traces[i]
+			idx = i
+			break
+		}
+	}
+	if target == nil {
+		return "", false
+	}
+	payload := tracePayload(*target)
+	var b strings.Builder
+	fmt.Fprintf(&b, "=== decision %s [%s rep %d] %s at %s\n",
+		shortID(target.ID), res.CaseID, res.Repetition, str(payload, "action"),
+		target.CreatedAt.Format(time.RFC3339))
+	// The reproducibility anchors (C8/C9): which model read the case file,
+	// and the digest of the case file it read.
+	for _, k := range []string{"model", "casefile_hash", "prompt_est_tokens", "prompt_chars", "changes_since", "tokens_left"} {
+		if v := str(payload, k); v != "" {
+			fmt.Fprintf(&b, "  %s: %s\n", k, v)
+		} else if f := num(payload, k); f != 0 {
+			fmt.Fprintf(&b, "  %s: %.0f\n", k, f)
+		}
+	}
+	if d := str(payload, "objective"); d != "" {
+		fmt.Fprintf(&b, "  objective: %s\n", d)
+	}
+	if d := str(payload, "detail"); d != "" {
+		fmt.Fprintf(&b, "  detail: %s\n", d)
+	}
+	if h := str(payload, "hint"); h != "" {
+		fmt.Fprintf(&b, "  hint: %s\n", h)
+	}
+	if r := str(payload, "reason"); r != "" {
+		fmt.Fprintf(&b, "  reason: %s\n", r)
+	}
+	// Context: the decisions and activity immediately around it.
+	before, after := idx-3, idx+4
+	if before < 0 {
+		before = 0
+	}
+	if after > len(traces) {
+		after = len(traces)
+	}
+	fmt.Fprintf(&b, "\n-- surrounding trace (%d event(s)) --\n", after-before)
+	for i := before; i < after; i++ {
+		tr := traces[i]
+		marker := "    "
+		if tr.ID == traceID {
+			marker = ">>  "
+		}
+		fmt.Fprintf(&b, "%s%s %-9s %-11s %-14s", marker,
+			tr.CreatedAt.Format("15:04:05"), clip(tr.Role, 9), tr.Kind,
+			clip(str(tracePayload(tr), "action"), 14))
+		if txt := str(tracePayload(tr), "text", "summary", "objective", "reason"); txt != "" {
+			fmt.Fprintf(&b, " %s", clip(txt, 110))
+		}
+		b.WriteString("\n")
+	}
+	return b.String(), true
+}
+
+// shortID bounds an id for display.
+func shortID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
 // tracePayload decodes a trace payload (additive: unknown shapes yield an
 // empty map, never an error).
 func tracePayload(tr core.Trace) map[string]any {

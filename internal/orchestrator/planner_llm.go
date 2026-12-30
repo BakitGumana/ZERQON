@@ -18,6 +18,8 @@ package orchestrator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -447,7 +449,10 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 	} else if p.Model.Model() != "" {
 		servedModel = p.Model.Model()
 	}
-	defer func() { decision.ServedModel = servedModel }()
+	defer func() {
+		decision.ServedModel = servedModel
+		decision.CaseFileHash = view.CaseFileHash
+	}()
 	if view.Prompt != nil && usage.PromptTokens > 0 {
 		// The provider's own count of what the decision actually cost to
 		// read - the calibration pair for the deterministic estimate.
@@ -1083,6 +1088,11 @@ func (p *LLMPlanner) reject(why string) (Decision, error) {
 func (p *LLMPlanner) caseFile(view *PlanView) string {
 	routed := routedContinuation(view)
 	s, telemetry := plannerCaseFileBudgeted(view, p.caseBudget(), routed)
+	// C9 reproducibility: the case-file digest rides the decision trace -
+	// the same case file must reconstruct the same decision, and a changed
+	// hash explains a changed plan.
+	summary := sha256.Sum256([]byte(s))
+	view.CaseFileHash = hex.EncodeToString(summary[:8])
 	view.Prompt = telemetry
 	if c := p.correction; c != "" {
 		p.correction = ""

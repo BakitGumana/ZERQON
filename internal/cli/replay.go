@@ -18,10 +18,11 @@ import (
 )
 
 var replayOpts struct {
-	caseID  string
-	rep     int
-	explain bool
-	tail    int
+	caseID   string
+	rep      int
+	explain  bool
+	tail     int
+	decision string
 }
 
 var replayCmd = &cobra.Command{
@@ -55,6 +56,14 @@ var replayCmd = &cobra.Command{
 		res := rep.Results[pick]
 		if replayOpts.explain {
 			fmt.Print(lab.RenderExplain(res))
+			return nil
+		}
+		if strings.TrimSpace(replayOpts.decision) != "" {
+			out, found := lab.RenderDecision(res, strings.TrimSpace(replayOpts.decision))
+			if !found {
+				return fmt.Errorf("replay: decision %q not found in case %s (planner traces only)", replayOpts.decision, res.CaseID)
+			}
+			fmt.Print(out)
 			return nil
 		}
 		fmt.Print(lab.RenderReplay(lab.BuildTimeline(res), replayOpts.tail))
@@ -95,5 +104,6 @@ func init() {
 	replayCmd.Flags().IntVar(&replayOpts.rep, "rep", 0, "repetition number (default: first match)")
 	replayCmd.Flags().BoolVar(&replayOpts.explain, "explain", false, "answer the four why-questions instead of the timeline")
 	replayCmd.Flags().IntVar(&replayOpts.tail, "tail", 40, "show only the last N worker events (0 = all)")
+	replayCmd.Flags().StringVar(&replayOpts.decision, "decision", "", "render ONE planner decision by trace id (requires --case)")
 	rootCmd.AddCommand(replayCmd)
 }

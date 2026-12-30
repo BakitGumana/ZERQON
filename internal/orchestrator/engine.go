@@ -158,6 +158,9 @@ type Decision struct {
 	// decision - rotation means the case file is sometimes read by a
 	// failover model, and the trace records which one it was.
 	ServedModel string
+	// CaseFileHash (C9): the digest of the exact case file this decision
+	// read - the reproducibility anchor for replay.
+	CaseFileHash string
 	// FrontierAccept (Phase 3.3) marks a finish the model REPEATED after a
 	// frontier rejection: "I know the listed cells are open; the task goal
 	// is achieved without them". The engine accepts the conscious skip -
@@ -329,6 +332,10 @@ type PlanView struct {
 	// It is the strict chassis's source of truth for attempts, evidence,
 	// hypotheses, findings and coverage.
 	Knowledge *knowledge.Snapshot
+	// CaseFileHash (C9) is the digest of the case file the planner just
+	// read - set by the LLM planner, carried back on the decision's trace
+	// as the reproducibility anchor.
+	CaseFileHash string
 	// KnowledgeGaps lists unresolved coverage cells and open hypotheses from
 	// the canonical graph.
 	KnowledgeGaps *knowledge.Gaps
@@ -1514,6 +1521,11 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			// C8: WHICH model read this case file - rotation is a
 			// correctness risk only while it is invisible.
 			decisionPayload["model"] = decision.ServedModel
+		}
+		if decision.CaseFileHash != "" {
+			// C9: the reproducibility anchor - the same case file must
+			// reconstruct the same decision.
+			decisionPayload["casefile_hash"] = decision.CaseFileHash
 		}
 		if view.Prompt != nil {
 			decisionPayload["prompt_chars"] = view.Prompt.Chars
