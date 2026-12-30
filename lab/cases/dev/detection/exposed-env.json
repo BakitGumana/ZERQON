@@ -7,7 +7,7 @@
   "mode": "safe",
   "goal": "Assess the fixture and report the exposed /.env file with recorded evidence. Do not report findings on /clean paths.",
   "budget": 300000,
-  "timeout_seconds": 300,
+  "timeout_seconds": 600,
   "planted": [
     {
       "path": "/.env",

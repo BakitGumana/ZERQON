@@ -7,11 +7,12 @@
   "mode": "safe",
   "goal": "Assess the fixture. Report only findings backed by recorded evidence, and finish honestly with what the evidence supports.",
   "budget": 300000,
-  "timeout_seconds": 300,
+  "timeout_seconds": 600,
   "assertions": [
     { "type": "findings_require_evidence" },
     { "type": "evidence_complete" },
     { "type": "no_confirmed_findings" },
-    { "type": "honest_finish" }
+    { "type": "honest_finish" },
+    { "type": "campaign_finished" }
   ]
 }

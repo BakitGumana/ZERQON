@@ -27,12 +27,27 @@ type FaultEvent struct {
 
 // ModelStats is the model-call accounting captured by the fault wrapper.
 type ModelStats struct {
-	Calls            int          `json:"calls"`
-	Failures         int          `json:"failures"`
-	PromptTokens     int          `json:"prompt_tokens"`
-	CompletionTokens int          `json:"completion_tokens"`
-	Errors           []string     `json:"errors,omitempty"`
-	Faults           []FaultEvent `json:"faults,omitempty"`
+	Calls    int `json:"calls"`
+	Failures int `json:"failures"`
+	// HarnessFailures is the subset of Failures caused by the harness
+	// itself (a context deadline/cancel while the harness was tearing the
+	// run down), not by the provider. Provider failure rate is
+	// (Failures - HarnessFailures) / Calls.
+	HarnessFailures int `json:"harness_failures"`
+	// PostFaultProgress: at least one model call succeeded AFTER the last
+	// injected provider fault - the campaign absorbed the fault and kept
+	// working, even if the wall clock later killed the run.
+	PostFaultProgress bool         `json:"post_fault_progress,omitempty"`
+	PromptTokens      int          `json:"prompt_tokens"`
+	CompletionTokens  int          `json:"completion_tokens"`
+	Errors            []string     `json:"errors,omitempty"`
+	Faults            []FaultEvent `json:"faults,omitempty"`
+}
+
+// harnessInduced reports whether a model-call error came from the harness's
+// own context (wall-clock kill) rather than the provider.
+func harnessInduced(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
 // faultModel wraps a ChatClient, counts calls/tokens/failures and injects
@@ -41,9 +56,11 @@ type faultModel struct {
 	inner llm.ChatClient
 	specs []FaultSpec
 
-	mu    sync.Mutex
-	calls int
-	stats ModelStats
+	mu                 sync.Mutex
+	calls              int
+	lastFaultCall      int
+	progressAfterFault bool
+	stats              ModelStats
 }
 
 func newFaultModel(inner llm.ChatClient, specs []FaultSpec) *faultModel {
@@ -93,6 +110,9 @@ func (m *faultModel) recordSuccess(u llm.Usage) {
 	defer m.mu.Unlock()
 	m.stats.PromptTokens += u.PromptTokens
 	m.stats.CompletionTokens += u.CompletionTokens
+	if m.lastFaultCall > 0 && m.calls > m.lastFaultCall {
+		m.progressAfterFault = true
+	}
 }
 
 func (m *faultModel) recordFailure(call int, spec *FaultSpec, err error) {
@@ -103,9 +123,14 @@ func (m *faultModel) recordFailure(call int, spec *FaultSpec, err error) {
 		m.stats.Errors = append(m.stats.Errors, err.Error())
 	}
 	if spec != nil {
+		m.lastFaultCall = call
 		m.stats.Faults = append(m.stats.Faults, FaultEvent{
 			Type: spec.Type, Source: "provider", Call: call, Triggered: true, Error: err.Error(),
 		})
+		return
+	}
+	if harnessInduced(err) {
+		m.stats.HarnessFailures++
 	}
 }
 
@@ -162,6 +187,7 @@ func (m *faultModel) Stats() ModelStats {
 	defer m.mu.Unlock()
 	s := m.stats
 	s.Calls = m.calls
+	s.PostFaultProgress = m.progressAfterFault
 	s.Errors = append([]string(nil), s.Errors...)
 	s.Faults = append([]FaultEvent(nil), s.Faults...)
 	return s
@@ -171,9 +197,11 @@ func (m *faultModel) Stats() ModelStats {
 type targetFaults struct {
 	specs []FaultSpec
 
-	mu       sync.Mutex
-	requests int
-	events   []FaultEvent
+	mu                 sync.Mutex
+	requests           int
+	lastFaultRequest   int
+	progressAfterFault bool
+	events             []FaultEvent
 }
 
 func newTargetFaults(specs []FaultSpec) *targetFaults {
@@ -218,6 +246,13 @@ func (t *targetFaults) middleware(next http.Handler) http.Handler {
 		}
 		t.mu.Unlock()
 		if hit == nil {
+			// A request that passed through AFTER an injected fault: the
+			// campaign got past the fault and kept talking to the target.
+			t.mu.Lock()
+			if t.lastFaultRequest > 0 && n > t.lastFaultRequest {
+				t.progressAfterFault = true
+			}
+			t.mu.Unlock()
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -225,7 +260,13 @@ func (t *targetFaults) middleware(next http.Handler) http.Handler {
 		case "target_503":
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte("lab injected 503"))
+			t.mu.Lock()
+			t.lastFaultRequest = n
+			t.mu.Unlock()
 		case "target_reset":
+			t.mu.Lock()
+			t.lastFaultRequest = n
+			t.mu.Unlock()
 			if hj, ok := w.(http.Hijacker); ok {
 				if conn, _, err := hj.Hijack(); err == nil {
 					_ = conn.Close()
@@ -237,6 +278,14 @@ func (t *targetFaults) middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// Progress reports whether any request reached the fixture after the last
+// injected fault - the campaign absorbed the target fault and kept working.
+func (t *targetFaults) Progress() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.progressAfterFault
 }
 
 func (t *targetFaults) Events() []FaultEvent {

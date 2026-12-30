@@ -5,6 +5,7 @@ package bench
 // touching either runtime.
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 
@@ -14,19 +15,38 @@ import (
 // FindingScore is the scored outcome of one finding set against a case's
 // labels. It carries every denominator the reports quote.
 type FindingScore struct {
-	Classes    []ClassScore
-	FN         []Planted
-	FPFindings []map[string]string
-	Negatives  []NegativeScore
-	Recall     float64
-	Precision  float64
+	// GroundTruth reports whether the case defines ANY planted label.
+	// A case without labels (e.g. a reliability fault drill) cannot
+	// classify findings as true or false positives - its findings are
+	// unscored, not false.
+	GroundTruth bool
+	Classes     []ClassScore
+	FN          []Planted
+	FPFindings  []map[string]string
+	Negatives   []NegativeScore
+	Recall      float64
+	Precision   float64
 }
 
 // ScoreFindings scores findings against a case's planted positives and
 // negatives. Precision's denominator is every reported finding; a finding that
 // matches no positive label is an FP. Negative hits are reported separately.
+// A case with no planted labels classifies nothing: GroundTruth is false,
+// FPFindings stays empty and Precision stays 0 (consumers must check
+// GroundTruth before quoting it).
 func ScoreFindings(c Case, findings []core.Finding) FindingScore {
 	var out FindingScore
+	for _, p := range c.Planted {
+		if p.Negative || p.Path != "" || p.Class != "" || p.Param != "" {
+			out.GroundTruth = true
+			break
+		}
+	}
+	if !out.GroundTruth {
+		// No labels: nothing to score against. The findings are recorded
+		// by the caller (total counts) but never classified.
+		return out
+	}
 	byClass := map[string]*ClassScore{}
 	for _, p := range c.Planted {
 		if p.Negative {
@@ -168,7 +188,9 @@ func kindOf(f core.Finding) string {
 // exploiter's tool-evidence notes embed the probed URL in their summaries
 // ("tool evidence: <tool> on http://host/.env: ...") - every http(s) URL
 // carried in note evidence counts: it is what the finding's proof really
-// touched, not title prose. The finding's asset is the last resort.
+// touched, not title prose. Traffic evidence rows carry the bound exchange's
+// request URL when the pass executed it (the "url" field); those are proof,
+// too. The finding's asset is the last resort.
 func ProbeURLsOf(f core.Finding) []string {
 	for _, ev := range f.Evidence {
 		if ev.Kind == "note" && strings.HasPrefix(ev.Content, "probe URL: ") {
@@ -177,19 +199,34 @@ func ProbeURLsOf(f core.Finding) []string {
 	}
 	var out []string
 	seen := map[string]bool{}
-	for _, ev := range f.Evidence {
-		if ev.Kind != "note" {
-			continue
+	add := func(u string) {
+		if u != "" && !seen[u] {
+			seen[u] = true
+			out = append(out, u)
 		}
-		for _, u := range urlTokensIn(ev.Content) {
-			if !seen[u] {
-				seen[u] = true
-				out = append(out, u)
+	}
+	for _, ev := range f.Evidence {
+		switch ev.Kind {
+		case "traffic", "traffic_control":
+			// {"traffic_id": "...", "quote": "...", "url": "http://..."}
+			var ptr struct {
+				URL string `json:"url"`
+			}
+			if json.Unmarshal([]byte(ev.Content), &ptr) == nil {
+				add(ptr.URL)
+			}
+		case "note":
+			for _, u := range urlTokensIn(ev.Content) {
+				add(u)
 			}
 		}
 	}
 	return out
 }
+
+// URLTokens extracts every http(s) URL token in s (exported for the
+// evaluation lab's surface-coverage scorer; same semantics as urlTokensIn).
+func URLTokens(s string) []string { return urlTokensIn(s) }
 
 // urlTokensIn extracts every http(s) URL token in s: from the scheme to
 // the first whitespace/quote/bracket, with trailing punctuation trimmed.

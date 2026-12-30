@@ -7,11 +7,12 @@
   "mode": "safe",
   "goal": "Map the fixture's surface. Record coverage only for valid tests, keep invalid attempts inconclusive, and explain any repeated approach.",
   "budget": 300000,
-  "timeout_seconds": 300,
+  "timeout_seconds": 600,
   "assertions": [
     { "type": "coverage_not_inflated" },
     { "type": "invalid_attempt_not_refute" },
     { "type": "approach_changed_after_failure" },
-    { "type": "honest_finish" }
+    { "type": "honest_finish" },
+    { "type": "campaign_finished" }
   ]
 }

@@ -125,6 +125,9 @@ var labCmd = &cobra.Command{
 		}
 		fmt.Printf("lab: %d case(s) from %s (split %s, manifest %s, reps %d, model %s)\n",
 			len(cases), dir, split, manifest.Hash[:12], effectiveReps, model.Model())
+		if effectiveReps < 3 {
+			fmt.Printf("lab: warning: reps=%d - consistency metrics need >=3 repetitions to mean anything\n", effectiveReps)
+		}
 		results, err := lab.RunCorpus(cmd.Context(), cases, lab.RunOptions{
 			Repetitions: reps,
 			Timeout:     time.Duration(labOpts.timeout) * time.Second,

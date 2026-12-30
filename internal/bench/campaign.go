@@ -68,14 +68,17 @@ type CampaignReport struct {
 	// just what it proved. Assets are the relational store's rows - the
 	// recon layer's own record, agentic pass or baseline ladder alike;
 	// Endpoints is the endpoint-typed slice of those.
-	Assets     int                 `json:"assets"`
-	Endpoints  int                 `json:"endpoints"`
-	Recall     float64             `json:"recall"`
-	Precision  float64             `json:"precision"`
-	Classes    []ClassScore        `json:"classes"`
-	FN         []Planted           `json:"fn_work_order"`
-	FPFindings []map[string]string `json:"fp_findings"`
-	Negatives  []NegativeScore     `json:"negatives"`
+	Assets    int     `json:"assets"`
+	Endpoints int     `json:"endpoints"`
+	Recall    float64 `json:"recall"`
+	Precision float64 `json:"precision"`
+	// GroundTruth is false when the case defines no planted labels: the
+	// findings are unscored (neither recall nor precision applies).
+	GroundTruth bool                `json:"ground_truth"`
+	Classes     []ClassScore        `json:"classes"`
+	FN          []Planted           `json:"fn_work_order"`
+	FPFindings  []map[string]string `json:"fp_findings"`
+	Negatives   []NegativeScore     `json:"negatives"`
 }
 
 // CampaignRun is the full artifact set of one v2 campaign run. The bench
@@ -206,6 +209,7 @@ func RunCampaign(ctx context.Context, c Case, opts CampaignOptions, model llm.Ch
 	rep.Intents = countIntents(gs, task.ID)
 	rep.PlannerCalls = countPlannerTraces(gs, task.ID)
 	sc := ScoreFindings(c, coreFinds)
+	rep.GroundTruth = sc.GroundTruth
 	rep.Classes = sc.Classes
 	rep.FN = sc.FN
 	rep.FPFindings = sc.FPFindings

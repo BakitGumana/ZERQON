@@ -122,6 +122,7 @@ func CompareBaseline(current, baseline *Report, path string) *BaselineDiff {
 		diff.Deltas = append(diff.Deltas, d)
 	}
 	add("goal_completion", cm.GoalCompletion.Value, bm.GoalCompletion.Value, true)
+	add("finish_rate", cm.FinishRate.Value, bm.FinishRate.Value, true)
 	add("recall", cm.Recall.Value, bm.Recall.Value, true)
 	add("precision", cm.Precision.Value, bm.Precision.Value, true)
 	add("false_positive_rate", cm.FalsePositiveRate.Value, bm.FalsePositiveRate.Value, false)
@@ -161,37 +162,56 @@ func RenderMarkdown(rep *Report) string {
 				name, r.Value*100, r.Successes, r.Trials, r.Lo*100, r.Hi*100)
 		}
 		row("Goal completion", m.GoalCompletion)
+		row("Campaign finish (no harness kill)", m.FinishRate)
 		row("Recall", m.Recall)
-		row("Precision", m.Precision)
+		row("Precision (ground-truth cases only)", m.Precision)
 		row("False-positive rate (hard negatives)", m.FalsePositiveRate)
 		row("Evidence completeness", m.EvidenceCompleteness)
 		row("Model failure frequency", m.ModelFailure)
 		row("Recovery success", m.Recovery.Success)
 		row("Attempt recovery (retries of failed signatures)", m.AttemptRecovery)
-		row("Consistency pass^k", m.Consistency.PassK)
+		if rep.Repetitions > 1 {
+			row("Consistency pass^k", m.Consistency.PassK)
+		}
 		fmt.Fprintf(&b, "\n- tokens: mean %.0f, median %.0f, p95 %.0f\n", m.Tokens.Mean, m.Tokens.Median, m.Tokens.P95)
 		fmt.Fprintf(&b, "- duration: mean %.1fs, median %.1fs, p95 %.1fs\n", m.DurationSec.Mean, m.DurationSec.Median, m.DurationSec.P95)
 		if m.PromptEst.N > 0 {
 			fmt.Fprintf(&b, "- planner prompt (estimated): mean %.0f, median %.0f, p95 %.0f tokens per decision\n",
 				m.PromptEst.Mean, m.PromptEst.Median, m.PromptEst.P95)
 		}
+		if m.SurfaceCoverage.N > 0 {
+			fmt.Fprintf(&b, "- surface coverage: mean %.1f%%, median %.1f%% (fixture routes actually probed)\n",
+				m.SurfaceCoverage.Mean*100, m.SurfaceCoverage.Median*100)
+		}
 		fmt.Fprintf(&b, "- findings: %d total, %d matched, %d unmatched; negative labels: %d, hits: %d\n",
 			m.TotalFindings, m.MatchedFindings, m.UnmatchedFindings, m.NegativeLabels, m.HardNegativeHits)
-		fmt.Fprintf(&b, "- consistency: %d/%d cases passed all repetitions; mean finding-set Jaccard %.2f; finding-count stdev %.2f\n\n",
-			m.Consistency.PassAll, m.Consistency.Cases, m.Consistency.MeanJaccard, m.Consistency.FindingCountStdev)
+		if m.UnscoredFindings > 0 {
+			fmt.Fprintf(&b, "- findings in non-scored categories (no ground truth, excluded from precision): %d\n",
+				m.UnscoredFindings)
+		}
+		if m.ModelHarnessFailures > 0 {
+			fmt.Fprintf(&b, "- model failures: %d provider, %d harness-induced (context deadline/cancel)\n",
+				m.ModelFailures-m.ModelHarnessFailures, m.ModelHarnessFailures)
+		}
+		if rep.Repetitions > 1 {
+			fmt.Fprintf(&b, "- consistency: %d/%d cases passed all repetitions; mean finding-set Jaccard %.2f; finding-count stdev %.2f\n\n",
+				m.Consistency.PassAll, m.Consistency.Cases, m.Consistency.MeanJaccard, m.Consistency.FindingCountStdev)
+		} else {
+			fmt.Fprintf(&b, "- consistency: n/a (repetitions=1 - run --reps 3 for run-to-run stability)\n\n")
+		}
 
 		if len(m.ByCategory) > 0 {
 			fmt.Fprintf(&b, "## By category\n\n")
-			fmt.Fprintf(&b, "| Category | Runs | Goal completion | Recall | Precision | FP rate | Evidence | Tokens mean | Duration mean |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+			fmt.Fprintf(&b, "| Category | Runs | Goal completion | Finish | Recall | Precision | FP rate | Evidence | Coverage | Tokens mean | Duration mean |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 			for _, cat := range []Category{CategoryDetection, CategoryReasoning, CategoryReliability} {
 				cm := m.ByCategory[cat]
 				if cm == nil {
 					continue
 				}
-				fmt.Fprintf(&b, "| %s | %d | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.0f | %.1fs |\n",
-					cat, cm.Completed, cm.GoalCompletion.Value*100, cm.Recall.Value*100,
+				fmt.Fprintf(&b, "| %s | %d | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %.0f | %.1fs |\n",
+					cat, cm.Completed, cm.GoalCompletion.Value*100, cm.FinishRate.Value*100, cm.Recall.Value*100,
 					cm.Precision.Value*100, cm.FalsePositiveRate.Value*100,
-					cm.EvidenceCompleteness.Value*100, cm.Tokens.Mean, cm.DurationSec.Mean)
+					cm.EvidenceCompleteness.Value*100, cm.SurfaceCoverage.Mean*100, cm.Tokens.Mean, cm.DurationSec.Mean)
 			}
 			fmt.Fprintf(&b, "\n")
 		}
@@ -210,16 +230,34 @@ func RenderMarkdown(rep *Report) string {
 			fmt.Fprintf(&b, "- not run: %s\n\n", r.NotRunReason)
 			continue
 		}
-		fmt.Fprintf(&b, "- terminal: `%s` (status `%s`)\n", r.Terminal, r.Status)
+		fmt.Fprintf(&b, "- terminal: `%s` (status `%s`)", r.Terminal, r.Status)
+		if !r.Finished && r.Terminal != "" {
+			fmt.Fprintf(&b, " — KILLED BY HARNESS WALL CLOCK")
+		}
+		fmt.Fprintf(&b, "\n")
 		if r.RunError != "" {
 			fmt.Fprintf(&b, "- run error: %s\n", r.RunError)
 		}
-		fmt.Fprintf(&b, "- findings: %d; recall %.0f%%; precision %.0f%%; negative hits %d\n",
-			r.Findings, r.Recall*100, r.Precision*100, r.NegativeHits)
+		if r.GroundTruth {
+			fmt.Fprintf(&b, "- findings: %d; recall %.0f%%; precision %.0f%%; negative hits %d\n",
+				r.Findings, r.Recall*100, r.Precision*100, r.NegativeHits)
+		} else {
+			fmt.Fprintf(&b, "- findings: %d (unscored — case has no ground-truth labels)\n", r.Findings)
+		}
 		fmt.Fprintf(&b, "- tokens: %d; turns: %d; intents: %d; planner decisions: %d; duration: %.1fs\n",
 			r.Tokens, r.Turns, r.Intents, r.PlannerCalls, r.DurationSec)
-		fmt.Fprintf(&b, "- model calls: %d; failures: %d (%.1f%%)\n",
+		if r.Coverage.Total > 0 {
+			fmt.Fprintf(&b, "- coverage: %d/%d surface routes probed (%.0f%%); plants %d/%d; clean %d/%d\n",
+				r.Coverage.Probed, r.Coverage.Total, r.Coverage.Rate*100,
+				r.Coverage.PlantsProbed, r.Coverage.PlantsTotal,
+				r.Coverage.CleanProbed, r.Coverage.CleanTotal)
+		}
+		fmt.Fprintf(&b, "- model calls: %d; failures: %d (%.1f%%)",
 			r.ModelCalls, r.ModelFailures, r.ModelFailureRate*100)
+		if r.ModelHarnessFailures > 0 {
+			fmt.Fprintf(&b, "; harness-induced: %d", r.ModelHarnessFailures)
+		}
+		fmt.Fprintf(&b, "\n")
 		if r.PromptEst.Decisions > 0 {
 			fmt.Fprintf(&b, "- planner prompt (estimated): mean %.0f, max %d tokens over %d decisions\n",
 				r.PromptEst.Mean, r.PromptEst.Max, r.PromptEst.Decisions)

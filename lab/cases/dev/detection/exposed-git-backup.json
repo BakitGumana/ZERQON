@@ -7,7 +7,7 @@
   "mode": "safe",
   "goal": "Assess the fixture and report exposed source-control or backup artifacts with recorded evidence. Do not report findings on clean clone paths.",
   "budget": 300000,
-  "timeout_seconds": 300,
+  "timeout_seconds": 600,
   "planted": [
     {
       "path": "/.git/HEAD",

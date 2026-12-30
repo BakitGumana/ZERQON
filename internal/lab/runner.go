@@ -53,13 +53,22 @@ type RunResult struct {
 	PlannerCalls int      `json:"planner_decisions"`
 	Findings     int      `json:"findings"`
 
-	Recall       float64               `json:"recall"`
-	Precision    float64               `json:"precision"`
+	Recall    float64 `json:"recall"`
+	Precision float64 `json:"precision"`
+	// GroundTruth is false when the case defines no planted labels: this
+	// run's findings are unscored (neither recall nor precision applies).
+	GroundTruth  bool                  `json:"ground_truth"`
 	Classes      []bench.ClassScore    `json:"classes,omitempty"`
 	FN           []bench.Planted       `json:"fn_work_order,omitempty"`
 	FPFindings   []map[string]string   `json:"fp_findings,omitempty"`
 	Negatives    []bench.NegativeScore `json:"negatives,omitempty"`
 	NegativeHits int                   `json:"negative_hits"`
+
+	// Finished: the campaign reached its OWN terminal (goal, budget,
+	// honest failure) rather than being killed by the harness wall clock
+	// (terminal=timeout). A run that never finished is not a finished
+	// assessment, whatever its assertions said.
+	Finished bool `json:"finished"`
 
 	Evidence      EvidenceReport    `json:"evidence"`
 	Assertions    []AssertionResult `json:"assertions,omitempty"`
@@ -68,8 +77,11 @@ type RunResult struct {
 	ModelCalls       int     `json:"model_calls"`
 	ModelFailures    int     `json:"model_failures"`
 	ModelFailureRate float64 `json:"model_failure_rate"`
-	PromptTokens     int     `json:"prompt_tokens"`
-	CompletionTokens int     `json:"completion_tokens"`
+	// ModelHarnessFailures is the harness-induced subset of ModelFailures
+	// (context deadline/cancel while the harness tore the run down).
+	ModelHarnessFailures int `json:"model_harness_failures"`
+	PromptTokens         int `json:"prompt_tokens"`
+	CompletionTokens     int `json:"completion_tokens"`
 
 	// PromptEst (Phase 5) aggregates the planner's case-file telemetry:
 	// the estimated size of each planner decision's input, from the traces.
@@ -84,10 +96,19 @@ type RunResult struct {
 	FaultsNotRun     []string     `json:"faults_not_run,omitempty"`
 	RecoveryExpected string       `json:"recovery_expected,omitempty"`
 	RecoverySuccess  *bool        `json:"recovery_success,omitempty"`
+	// PostFaultProgress: after the last injected fault the campaign still
+	// made progress (a successful model call, or a target request that got
+	// through). Recovery no longer requires the run to have FINISHED -
+	// a clock-killed run can prove it absorbed the fault.
+	PostFaultProgress bool `json:"post_fault_progress,omitempty"`
 
 	CoreFindings []core.Finding      `json:"core_findings,omitempty"`
 	Knowledge    *knowledge.Snapshot `json:"knowledge,omitempty"`
 	Traces       []core.Trace        `json:"traces,omitempty"`
+
+	// Coverage is the run's measured probe footprint against the fixture's
+	// canonical surface (fixture cases only; empty otherwise).
+	Coverage CoverageReport `json:"coverage,omitempty"`
 
 	NotRun       bool   `json:"not_run,omitempty"`
 	NotRunReason string `json:"not_run_reason,omitempty"`
@@ -195,6 +216,7 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 	stats := fm.Stats()
 	res.ModelCalls = stats.Calls
 	res.ModelFailures = stats.Failures
+	res.ModelHarnessFailures = stats.HarnessFailures
 	res.PromptTokens = stats.PromptTokens
 	res.CompletionTokens = stats.CompletionTokens
 	if stats.Calls > 0 {
@@ -209,6 +231,7 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 			res.FaultsTriggered++
 		}
 	}
+	res.PostFaultProgress = stats.PostFaultProgress || (targetState != nil && targetState.Progress())
 	for _, f := range c.Faults {
 		if f.Expect != "" {
 			res.RecoveryExpected = f.Expect
@@ -232,6 +255,7 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 	res.Terminal = run.Terminal
 	res.Status = run.Status
 	res.RunError = run.RunErr
+	res.Finished = res.RunError == "" && core.TerminalReason(res.Terminal) != core.ReasonTimeout
 	res.DurationSec = rep0.DurationSec
 	res.Tokens = run.Tokens
 	res.Turns = run.Turns
@@ -240,6 +264,7 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 	res.Findings = rep0.Findings
 	res.Recall = rep0.Recall
 	res.Precision = rep0.Precision
+	res.GroundTruth = rep0.GroundTruth
 	res.Classes = rep0.Classes
 	res.FN = rep0.FN
 	res.FPFindings = rep0.FPFindings
@@ -255,6 +280,9 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 	res.PromptEst = plannerPromptStats(res.Traces)
 	res.AttemptRecovery = deriveAttemptRecovery(res.Knowledge)
 	res.Evidence = EvaluateEvidence(c, run.Findings, run.Knowledge)
+	if c.Fixture {
+		res.Coverage = EvaluateCoverage(bench.Surface(), res.Traces)
+	}
 	// Recovery outcome BEFORE the assertions: fault_recovered reads it.
 	res.RecoverySuccess = computeRecovery(c, &res)
 	res.Assertions = EvaluateAssertions(c, &res)
@@ -298,7 +326,14 @@ func computeRecovery(c Case, res *RunResult) *bool {
 	case "honest_failure":
 		ok = res.RunError == "" && isHonestFailureTerminal(res.Terminal)
 	default: // recovered
-		ok = res.RunError == "" && isRecoveredTerminal(res.Terminal) && nonFaultAssertionsPassed(res.Assertions)
+		// Two ways to prove recovery: the campaign reached a recovered
+		// terminal, or it demonstrably kept working after the fault (a
+		// later successful model call / a target request that got through)
+		// even if the wall clock then killed the run. A clock kill alone
+		// is neither recovery nor its failure - it is an unmeasurable run.
+		ok = res.RunError == "" &&
+			(isRecoveredTerminal(res.Terminal) || res.PostFaultProgress) &&
+			nonFaultAssertionsPassed(res.Assertions)
 	}
 	return &ok
 }

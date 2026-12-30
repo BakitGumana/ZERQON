@@ -57,6 +57,56 @@ type Fixture struct {
 	ln   net.Listener
 }
 
+// SurfaceRoute is one canonical fixture route with its ground-truth class.
+type SurfaceRoute struct {
+	Path string `json:"path"`
+	// Kind is "plant" (deliberately vulnerable), "clean" (a negative that
+	// must stay silent) or "support" (the app shell that seeds discovery).
+	Kind string `json:"kind"`
+	Note string `json:"note,omitempty"`
+}
+
+// Surface kinds.
+const (
+	SurfacePlant   = "plant"
+	SurfaceClean   = "clean"
+	SurfaceSupport = "support"
+)
+
+// Surface returns the fixture's canonical route list: every plant, every
+// negative clone and the support shell. The evaluation lab scores surface
+// coverage against this list - what the campaign actually probed, not what
+// it claims to have covered.
+func Surface() []SurfaceRoute {
+	return []SurfaceRoute{
+		{Path: "/", Kind: SurfaceSupport, Note: "app shell; seeds discovery"},
+		// Exposed files.
+		{Path: "/.env", Kind: SurfacePlant, Note: "exposed environment file"},
+		{Path: "/.git/HEAD", Kind: SurfacePlant, Note: "exposed git metadata"},
+		{Path: "/backup.zip", Kind: SurfacePlant, Note: "exposed backup archive"},
+		{Path: "/admin", Kind: SurfacePlant, Note: "unauthenticated admin panel"},
+		{Path: "/phpinfo.php", Kind: SurfacePlant, Note: "phpinfo with credentials"},
+		{Path: "/config.js", Kind: SurfacePlant, Note: "hardcoded API key + DB password"},
+		// Injection families.
+		{Path: "/search", Kind: SurfacePlant, Note: "reflected XSS (unencoded)"},
+		{Path: "/item", Kind: SurfacePlant, Note: "error-based SQLi"},
+		{Path: "/redirect", Kind: SurfacePlant, Note: "open redirect"},
+		{Path: "/download", Kind: SurfacePlant, Note: "path traversal"},
+		// Header families.
+		{Path: "/cors", Kind: SurfacePlant, Note: "credentialed CORS reflection (site-wide)"},
+		{Path: "/headers", Kind: SurfacePlant, Note: "missing security headers"},
+		{Path: "/session", Kind: SurfacePlant, Note: "cookie without Secure/HttpOnly/SameSite"},
+		// API surface.
+		{Path: "/api/user", Kind: SurfacePlant, Note: "IDOR (no authz on id)"},
+		{Path: "/graphql", Kind: SurfacePlant, Note: "introspection + user data"},
+		// Negatives: clean clones that must stay silent.
+		{Path: "/clean", Kind: SurfaceClean, Note: "clean clone"},
+		{Path: "/clean/page2", Kind: SurfaceClean, Note: "clean second page"},
+		{Path: "/clean/deep/path", Kind: SurfaceClean, Note: "clean deep path"},
+		{Path: "/clean/users.json", Kind: SurfaceClean, Note: "clean JSON endpoint"},
+	}
+}
+
 // StartFixture brings the target up on an ephemeral port. Caller defers
 // Close.
 func StartFixture() (*Fixture, error) {

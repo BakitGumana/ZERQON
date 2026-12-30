@@ -76,13 +76,41 @@ zerqon lab --corpus lab/cases/dev --reps 5 \
 - A planner or engine change that cannot show its lab numbers does not
   merge - that is the whole point of the harness.
 
+## Replay & debugging
+
+Every report JSON carries the full artifacts of each run (traces, planner
+decisions, knowledge snapshot, findings), so any run can be reconstructed
+offline - no target, no model:
+
+```bash
+zerqon replay lab/baselines/<file>.json                          # list runs
+zerqon replay lab/baselines/<file>.json --case det-exposed-env   # decision + activity timeline
+zerqon replay lab/baselines/<file>.json --case det-exposed-env --explain
+```
+
+`--explain` answers the four debugger questions: why the planner selected
+its objectives, why attempts were rejected, what evidence changed
+conclusions (hypothesis settlement with its supporting/contradicting
+evidence), and why the campaign finished - including whether the harness
+wall clock, not the engine, ended it. `--tail N` bounds the worker-event
+section for long runs.
+
 ## Metrics
 
-Goal completion, recall, precision (with the false-positive rate split
-into hard negative-label hits and unmatched findings), evidence
-completeness, tokens and duration per campaign, planner prompt size per
-decision (estimated, from the Phase 2A telemetry), model failure
-frequency, injected-fault recovery, attempt-level retry recovery (a
+Goal completion and **campaign finish** (the run reached its own terminal
+vs. being killed by the harness wall clock - a clock-killed run is honest
+but not a finished assessment), recall, precision **scoped to cases that
+define ground truth** (findings in label-free cases such as reliability
+drills are counted separately, never classified), the false-positive rate
+split into hard negative-label hits and unmatched findings, evidence
+completeness, **measured surface coverage** (the fixture routes the
+campaign actually probed, from its traces), tokens and duration per
+campaign, planner prompt size per decision (estimated, from the Phase 2A
+telemetry), model failure frequency **split into provider vs.
+harness-induced failures**, injected-fault recovery (a recovered terminal
+**or** demonstrated post-fault progress: a later successful model call or
+a target request that got through), attempt-level retry recovery (a
 failed signature followed by a later valid attempt), and run-to-run
-consistency (`pass^k`, finding-set Jaccard, finding-count stdev). Every
+consistency (`pass^k`, finding-set Jaccard, finding-count stdev; only
+meaningful at >= 3 repetitions - the report prints n/a otherwise). Every
 rate carries its denominator and a Wilson 95% interval.

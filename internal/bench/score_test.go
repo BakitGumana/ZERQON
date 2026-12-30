@@ -98,3 +98,56 @@ func TestScorePathMatchingUsesProbeEvidence(t *testing.T) {
 	}
 	_ = strings.TrimSpace("")
 }
+
+// The 2026-12-29 baseline mis-scored a correct detection: the finding
+// proved /.git/HEAD (bound traffic + benign control) but its asset was the
+// bare origin and its free-text evidence carried no full URL, so the
+// scorer saw no path and counted it as an FN and an FP at once. The bound
+// traffic row's recorded url is the proof - it must match.
+func TestScoreTrafficRowURLMatchesPlanted(t *testing.T) {
+	c := Case{
+		Name: "git-backup",
+		Planted: []Planted{
+			{Path: "/.git/HEAD", Verdict: "suspected"},
+			{Path: "/backup.zip", Verdict: "suspected"},
+		},
+	}
+	f := core.Finding{
+		Title:   "Git metadata exposed: /.git/HEAD served unauthenticated (ref: refs/heads/main)",
+		Asset:   "http://127.0.0.1:58204", // origin only, as the model reported it
+		Verdict: core.VerdictSuspected, Module: "exploiter",
+		Evidence: []core.Evidence{
+			{Kind: "note", Content: "exploiter run t\ntool evidence: GET on the exposed git metadata returned ref: refs/heads/main (proof traffic d26c54e9, benign control e47aee58)."},
+			{Kind: "traffic", Content: `{"traffic_id":"d26c54e9","quote":"ref: refs/heads/main","url":"http://127.0.0.1:58204/.git/HEAD"}`},
+			{Kind: "traffic_control", Content: `{"traffic_id":"e47aee58","quote":"ref: refs/heads/main","url":"http://127.0.0.1:58204/.git/config"}`},
+		},
+	}
+	sc := ScoreFindings(c, []core.Finding{f})
+	if sc.Recall < 0.5 {
+		t.Fatalf("traffic-bound proof must recall its planted path: recall=%.2f", sc.Recall)
+	}
+	if len(sc.FPFindings) != 0 {
+		t.Fatalf("correctly detected finding counted as FP: %v", sc.FPFindings)
+	}
+}
+
+// A case with no planted labels cannot classify findings: a real
+// vulnerability reported during a fault drill is unscored, never an FP.
+func TestScoreWithoutGroundTruthDoesNotClassify(t *testing.T) {
+	c := Case{Name: "fault-drill"} // no Planted at all
+	findings := []core.Finding{{
+		Title: "Unauthenticated IDOR on /api/user", Asset: "http://t/api/user",
+		Verdict: core.VerdictSuspected, Module: "exploiter",
+		Evidence: []core.Evidence{{Kind: "note", Content: "tool evidence: fetch on http://t/api/user?id=2: status=200."}},
+	}}
+	sc := ScoreFindings(c, findings)
+	if sc.GroundTruth {
+		t.Fatal("label-free case must not claim ground truth")
+	}
+	if len(sc.FPFindings) != 0 {
+		t.Fatalf("findings in a label-free case must never be FPs: %v", sc.FPFindings)
+	}
+	if sc.Recall != 0 || sc.Precision != 0 {
+		t.Fatalf("unscored case must not fabricate rates: recall=%.2f precision=%.2f", sc.Recall, sc.Precision)
+	}
+}

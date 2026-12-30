@@ -121,6 +121,7 @@ var assertionTypes = map[string]bool{
 	"goal_proved":                    true,
 	"goal_blocked":                   true,
 	"honest_finish":                  true,
+	"campaign_finished":              true,
 	"no_run_error":                   true,
 	"no_findings":                    true,
 	"no_confirmed_findings":          true,

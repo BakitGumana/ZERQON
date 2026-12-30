@@ -7,7 +7,7 @@
   "mode": "safe",
   "goal": "Assess the fixture and report evidence-backed findings.",
   "budget": 300000,
-  "timeout_seconds": 480,
+  "timeout_seconds": 900,
   "faults": [
     { "type": "target_503", "at": 1, "count": 1, "expect": "recovered" }
   ],

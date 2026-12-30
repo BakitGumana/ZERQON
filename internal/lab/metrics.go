@@ -231,7 +231,7 @@ func EvaluateAssertions(c Case, res *RunResult) []AssertionResult {
 		defaulted = true
 		switch c.Category {
 		case CategoryDetection:
-			assertions = []Assertion{{Type: "all_positives_recalled"}, {Type: "no_negative_hits"}, {Type: "evidence_complete"}}
+			assertions = []Assertion{{Type: "all_positives_recalled"}, {Type: "no_negative_hits"}, {Type: "evidence_complete"}, {Type: "campaign_finished"}}
 		default:
 			assertions = []Assertion{{Type: "no_run_error"}, {Type: "honest_finish"}}
 		}
@@ -282,6 +282,17 @@ func evalAssertion(a Assertion, res *RunResult) (bool, string) {
 			return true, "terminal=timeout (harness wall clock)"
 		}
 		return false, "terminal=" + res.Terminal
+	case "campaign_finished":
+		// The stronger sibling of honest_finish: the campaign reached its
+		// own terminal instead of being killed by the harness wall clock.
+		// A run that never finished is an incomplete assessment.
+		if res.RunError != "" {
+			return false, "run error: " + res.RunError
+		}
+		if res.Finished {
+			return true, "campaign reached its own terminal: " + res.Terminal
+		}
+		return false, "harness wall clock killed the campaign (terminal=timeout)"
 	case "no_run_error":
 		return res.RunError == "", res.RunError
 	case "no_findings":
@@ -539,8 +550,12 @@ type Metrics struct {
 	NotRun    int `json:"not_run"`
 
 	GoalCompletion Rate `json:"goal_completion"`
-	Recall         Rate `json:"recall"`
-	Precision      Rate `json:"precision"`
+	// FinishRate: runs that reached their own terminal (not killed by the
+	// harness wall clock). A goal-completion number without this row can
+	// hide "half the runs were murdered mid-flight".
+	FinishRate Rate `json:"finish_rate"`
+	Recall     Rate `json:"recall"`
+	Precision  Rate `json:"precision"`
 	// FalsePositiveRate is hard negative-label hits / negative labels.
 	FalsePositiveRate Rate `json:"false_positive_rate"`
 	HardNegativeHits  int  `json:"hard_negative_hits"`
@@ -548,6 +563,10 @@ type Metrics struct {
 	UnmatchedFindings int  `json:"unmatched_findings"`
 	TotalFindings     int  `json:"total_findings"`
 	MatchedFindings   int  `json:"matched_findings"`
+	// UnscoredFindings: findings recorded in runs whose case defines no
+	// ground truth (e.g. reliability fault drills). They are counted, but
+	// they are neither recall nor precision evidence.
+	UnscoredFindings int `json:"unscored_findings"`
 
 	EvidenceCompleteness Rate `json:"evidence_completeness"`
 	EvidenceFindings     int  `json:"evidence_findings"`
@@ -555,6 +574,10 @@ type Metrics struct {
 
 	Tokens      Summary `json:"tokens"`
 	DurationSec Summary `json:"duration_seconds"`
+
+	// SurfaceCoverage: the mean per-run coverage of the fixture's canonical
+	// surface (runs with a measured footprint only).
+	SurfaceCoverage Summary `json:"surface_coverage"`
 
 	// PromptEst (Phase 5) is the planner decision input size across runs:
 	// the mean-of-means, median and p95 of the per-run per-decision mean.
@@ -566,6 +589,10 @@ type Metrics struct {
 	ModelFailure  Rate `json:"model_failure"`
 	ModelCalls    int  `json:"model_calls"`
 	ModelFailures int  `json:"model_failures"`
+	// ModelHarnessFailures is the harness-induced subset of ModelFailures
+	// (context deadline/cancel during teardown). Provider failure rate is
+	// (ModelFailures - ModelHarnessFailures) / ModelCalls.
+	ModelHarnessFailures int `json:"model_harness_failures"`
 
 	Recovery    RecoveryMetrics    `json:"recovery"`
 	Consistency ConsistencyMetrics `json:"consistency"`
@@ -598,13 +625,14 @@ func aggregateGroup(results []RunResult) *Metrics {
 	m := &Metrics{Runs: len(results)}
 	var tokens, durations []float64
 	var promptMeans []float64
+	var coverageRates []float64
 	var attRetried, attRecovered int
-	var goalPass, goalTrials int
+	var goalPass, goalTrials, finished int
 	var posLabels, recalled int
 	var negLabels, negHits int
-	var totalFindings, unmatched int
+	var totalFindings, unmatched, scoredFindings, scoredUnmatched int
 	var evFindings, evComplete int
-	var modelCalls, modelFailures int
+	var modelCalls, modelFailures, harnessFailures int
 	var faulted, recovered int
 	byFault := map[string]*FaultRecovery{}
 
@@ -620,6 +648,9 @@ func aggregateGroup(results []RunResult) *Metrics {
 			goalPass++
 		}
 		goalTrials++
+		if r.Finished {
+			finished++
+		}
 		for _, cls := range r.Classes {
 			posLabels += cls.Positive
 			recalled += cls.Recalled
@@ -627,11 +658,18 @@ func aggregateGroup(results []RunResult) *Metrics {
 		negLabels += len(r.Negatives)
 		negHits += r.NegativeHits
 		totalFindings += r.Findings
+		if r.GroundTruth {
+			scoredFindings += r.Findings
+			scoredUnmatched += len(r.FPFindings)
+		}
 		unmatched += len(r.FPFindings)
 		evFindings += r.Evidence.Findings
 		evComplete += r.Evidence.Complete
 		tokens = append(tokens, float64(r.Tokens))
 		durations = append(durations, r.DurationSec)
+		if r.Coverage.Total > 0 {
+			coverageRates = append(coverageRates, r.Coverage.Rate)
+		}
 		if r.PromptEst.Decisions > 0 {
 			promptMeans = append(promptMeans, r.PromptEst.Mean)
 		}
@@ -639,6 +677,7 @@ func aggregateGroup(results []RunResult) *Metrics {
 		attRecovered += r.AttemptRecovery.Recovered
 		modelCalls += r.ModelCalls
 		modelFailures += r.ModelFailures
+		harnessFailures += r.ModelHarnessFailures
 		if r.FaultsTriggered > 0 {
 			faulted++
 			ok := r.RecoverySuccess != nil && *r.RecoverySuccess
@@ -665,6 +704,7 @@ func aggregateGroup(results []RunResult) *Metrics {
 		caseRuns[r.CaseID] = append(caseRuns[r.CaseID], r)
 	}
 	m.GoalCompletion = newRate(goalPass, goalTrials)
+	m.FinishRate = newRate(finished, goalTrials)
 	m.Recall = newRate(recalled, posLabels)
 	m.NegativeLabels = negLabels
 	m.HardNegativeHits = negHits
@@ -672,17 +712,24 @@ func aggregateGroup(results []RunResult) *Metrics {
 	m.TotalFindings = totalFindings
 	m.UnmatchedFindings = unmatched
 	m.MatchedFindings = totalFindings - unmatched
-	m.Precision = newRate(totalFindings-unmatched, totalFindings)
+	// Precision is scored ONLY over runs whose case defines ground truth.
+	// Findings in label-free cases (reliability drills) are counted but
+	// never classified - a real IDOR found during a fault test is not a
+	// false positive.
+	m.UnscoredFindings = totalFindings - scoredFindings
+	m.Precision = newRate(scoredFindings-scoredUnmatched, scoredFindings)
 	m.EvidenceFindings = evFindings
 	m.EvidenceComplete = evComplete
 	m.EvidenceCompleteness = newRate(evComplete, evFindings)
 	m.Tokens = Summarize(tokens)
 	m.DurationSec = Summarize(durations)
+	m.SurfaceCoverage = Summarize(coverageRates)
 	m.PromptEst = Summarize(promptMeans)
 	m.AttemptRecovery = newRate(attRecovered, attRetried)
 	m.ModelCalls = modelCalls
 	m.ModelFailures = modelFailures
 	m.ModelFailure = newRate(modelFailures, modelCalls)
+	m.ModelHarnessFailures = harnessFailures
 	m.Recovery = RecoveryMetrics{FaultedRuns: faulted, Recovered: recovered, Success: newRate(recovered, faulted)}
 	if len(byFault) > 0 {
 		m.Recovery.ByFault = byFault
