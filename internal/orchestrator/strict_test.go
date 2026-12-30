@@ -666,10 +666,9 @@ func TestStrictLoopInspectReturnsGraphReadOnNextTurn(t *testing.T) {
 func TestStrictLoopWaitRequiresDeadlineAndWaits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	turn := 0
+	var turn atomic.Int32
 	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
-		turn++
-		switch turn {
+		switch int(turn.Add(1)) {
 		case 1:
 			return Decision{Kind: DecisionWait, Wait: 0, WaitCondition: "oob callback"}, nil
 		case 2:
@@ -685,7 +684,7 @@ func TestStrictLoopWaitRequiresDeadlineAndWaits(t *testing.T) {
 			}
 			return Decision{Kind: DecisionFinish}, nil
 		default:
-			t.Errorf("unexpected turn %d", turn)
+			t.Errorf("unexpected turn %d", turn.Load())
 			return Decision{Kind: DecisionFinish}, nil
 		}
 	})
@@ -695,7 +694,7 @@ func TestStrictLoopWaitRequiresDeadlineAndWaits(t *testing.T) {
 	go func() {
 		for {
 			time.Sleep(15 * time.Millisecond)
-			if turn >= 2 {
+			if turn.Load() >= 2 {
 				h.eng.wakePlanner()
 				return
 			}
@@ -706,8 +705,8 @@ func TestStrictLoopWaitRequiresDeadlineAndWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	elapsed := time.Since(start)
-	if turn != 3 {
-		t.Fatalf("planner turns=%d, want 3", turn)
+	if turn.Load() != 3 {
+		t.Fatalf("planner turns=%d, want 3", turn.Load())
 	}
 	if n := h.attempts.Load(); n != 0 {
 		t.Fatalf("wait dispatched %d attempts, want 0", n)

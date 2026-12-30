@@ -9,6 +9,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 )
@@ -20,7 +21,7 @@ func TestDropIntentRetractsPendingWork(t *testing.T) {
 			seeded = true
 			// Two intents: one the planner will keep, one it retracts.
 			return Decision{Kind: DecisionAddIntent, Intents: []*core.Intent{
-				{Objective: "keep this work"},
+				{Objective: "keep this work", Priority: 1},
 				{Objective: "retract this work"},
 			}}, nil
 		}
@@ -39,11 +40,59 @@ func TestDropIntentRetractsPendingWork(t *testing.T) {
 		}
 		return Decision{Kind: DecisionFinish, Reason: core.ReasonGoalProved}, nil
 	})
+	// Hold the one worker inside the kept pass until the planner has
+	// retracted the queued intent: otherwise the worker finishes and
+	// immediately claims the queued work before the planner's next turn
+	// (the scheduler-dependent race this test used to flake on).
+	keepStarted := make(chan struct{})
+	releaseKeep := make(chan struct{})
 	idle := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
+		if strings.Contains(work.Intent.Objective, "keep") {
+			close(keepStarted)
+			<-releaseKeep
+		}
 		return Action{Kind: ActionFinish, Summary: "kept work done"}, nil
 	})
 	env := newTestEnv(t, Config{StagnationLimit: 50}, planner, idle)
-	runKill(t, env)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = env.engine.Run(ctx, env.task)
+	}()
+	select {
+	case <-keepStarted:
+	case <-ctx.Done():
+		t.Fatal("worker never started the kept intent")
+	}
+	env.engine.wakePlanner()
+	for {
+		pending, err := env.queue.Pending(context.Background(), env.task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		retractLeft := false
+		for _, in := range pending {
+			if strings.Contains(in.Objective, "retract") {
+				retractLeft = true
+			}
+		}
+		if !retractLeft {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("planner never dropped the pending intent")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	close(releaseKeep)
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("engine did not finish before the test deadline")
+	}
 
 	intents, err := env.queue.Pending(context.Background(), env.task.ID)
 	if err != nil {

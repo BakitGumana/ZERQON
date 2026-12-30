@@ -194,7 +194,10 @@ func TestGoalAttemptsProgressResets(t *testing.T) {
 	})
 	worker := WorkerFunc(func(ctx context.Context, work *WorkContext) (Action, error) {
 		// The second pass finds something; every other pass finds nothing.
-		if pass.Load() == 2 {
+		// Match the intent's own objective instead of reading the planner's
+		// shared pass counter: the planner may already be preparing pass 3
+		// while a worker executes pass 2.
+		if strings.Contains(work.Intent.Objective, "approach 2") {
 			found.Add(1)
 		}
 		return Action{Kind: ActionFinish, Summary: "findings=0 steps=4"}, nil
