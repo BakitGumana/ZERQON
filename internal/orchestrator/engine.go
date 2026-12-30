@@ -657,8 +657,16 @@ type Engine struct {
 	// final state change of a burst (e.g. Queue.Complete) could be dropped
 	// and the planner would sleep forever with no work claimable.
 	pendingWake bool
-	running     bool
-	stagnant    int
+	// completing counts worker completions whose canonical bookkeeping
+	// (knowledge attempt, hypothesis ledger, journal) is still in flight.
+	// strictPlannerLoop waits while it is nonzero, and wakePlanner defers
+	// its token into heldWake until the last completion finishes, so the
+	// planner can never observe a terminal queue state before the evidence
+	// behind it is committed.
+	completing int
+	heldWake   bool
+	running    bool
+	stagnant   int
 
 	gate *discoveryGate
 	// drainReason carries the planner's finish reason through a drain: a
@@ -936,12 +944,59 @@ func badGoalRef(goals []core.Goal, goalID string, requires []string) string {
 // burst of writes can never lose the last one.
 func (e *Engine) wakePlanner() {
 	e.mu.Lock()
+	if e.completing > 0 {
+		e.heldWake = true
+		e.mu.Unlock()
+		return
+	}
 	e.pendingWake = true
 	e.mu.Unlock()
 	select {
 	case e.wake <- struct{}{}:
 	default:
 	}
+}
+
+// beginCompletion brackets a strict worker's post-run canonical bookkeeping.
+// Every graph write in that window fires wakePlanner; deferring the wake
+// keeps the planner from reading a half-committed completion.
+func (e *Engine) beginCompletion() {
+	e.mu.Lock()
+	e.completing++
+	e.mu.Unlock()
+}
+
+// endCompletion releases the deferred wake once the last in-flight
+// completion has committed.
+func (e *Engine) endCompletion() {
+	e.mu.Lock()
+	if e.completing > 0 {
+		e.completing--
+	}
+	deliver := false
+	if e.completing == 0 && e.heldWake {
+		e.heldWake = false
+		e.pendingWake = true
+		deliver = true
+	}
+	e.mu.Unlock()
+	if deliver {
+		select {
+		case e.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// strictWorkInFlight reports whether the queue still holds work or a worker
+// is inside its completion commit.
+func (e *Engine) strictWorkInFlight(ctx context.Context, taskID string) bool {
+	if pending, claimed, _ := e.deps.Queue.Counts(ctx, taskID); pending > 0 || claimed > 0 {
+		return true
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.completing > 0
 }
 
 // takeWake consumes one pending wake, preferring the channel token and

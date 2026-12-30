@@ -530,7 +530,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		// never strand the campaign. When nothing is in flight, consult the
 		// planner again immediately - it may need to dispatch against the
 		// goal it just created, and the budget guards bound the loop.
-		if pending, claimed, _ := e.deps.Queue.Counts(ctx, task.ID); pending > 0 || claimed > 0 {
+		if e.strictWorkInFlight(ctx, task.ID) {
 			// Drain this turn's own wake first: dispatching wrote to the
 			// graph, and that write's wake is not a completion. Without the
 			// drain the planner would re-consult while the workers are
@@ -556,10 +556,10 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 func (e *Engine) drainInFlight(ctx context.Context, taskID string) {
 	deadline := time.Now().Add(strictDrainWait)
 	for {
-		pending, claimed, _ := e.deps.Queue.Counts(ctx, taskID)
-		if pending == 0 && claimed == 0 {
+		if !e.strictWorkInFlight(ctx, taskID) {
 			return
 		}
+		pending, claimed, _ := e.deps.Queue.Counts(ctx, taskID)
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			log.Printf("orchestrator: strict drained with work in flight (pending=%d claimed=%d)", pending, claimed)
 			return
@@ -669,6 +669,11 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 		if class != "" {
 			summary = stampClass(class, summary)
 		}
+		// Hold the planner's wake and keep the completion visible as
+		// in-flight until every canonical write (knowledge attempt included)
+		// has landed: otherwise a graph write in the bookkeeping below woke
+		// the planner before the evidence existed in its view.
+		e.beginCompletion()
 		completeErr := e.deps.Queue.Complete(ctx, in.ID, owner, state, summary)
 		if completeErr == nil {
 			_ = e.deps.Graph.UpdateNodeStatus(ctx, taskID, in.ID, string(state))
@@ -707,6 +712,7 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 		// The completion is the planner's wake: its next turn sees the
 		// committed result (queue state, knowledge attempt, findings).
 		e.wakePlanner()
+		e.endCompletion()
 	}
 }
 
