@@ -6,7 +6,7 @@
 
 **Autonomous offensive security that keeps its receipts.**
 
-Local-first and AI-driven: ZERQON plans goals, runs parallel recon, exploit and audit passes, steers live work, and ties every finding to the evidence that proves it - with a 59-module scanner, verification engine, tool-using chat, built-in evaluation lab, and local console.
+AI-driven: ZERQON plans goals, runs parallel recon, exploit and audit passes, steers live work, and ties every finding to the evidence that proves it - with a 59-module scanner, verification engine, tool-using chat, built-in evaluation lab, and local console.
 
 [![Release](https://badgen.net/github/release/BakitGumana/ZERQON?label=release&color=6b34db)](https://github.com/BakitGumana/ZERQON/releases)
 [![License](https://img.shields.io/github/license/BakitGumana/ZERQON?color=6b34db)](LICENSE)
@@ -24,7 +24,7 @@ Local-first and AI-driven: ZERQON plans goals, runs parallel recon, exploit and 
 
 ---
 
-ZERQON is a local-first, authorized-security-testing toolkit. It is not a chat wrapper around a scanner: modules probe, the verification engine judges, and the autonomous engine plans, executes and records. Every finding carries the evidence that earned its verdict - request/response proof, re-send reproducibility, and an honest severity.
+ZERQON is an authorized-security-testing toolkit that runs locally. It is not a chat wrapper around a scanner: modules probe, the verification engine judges, and the autonomous engine plans, executes and records. Every finding carries the evidence that earned its verdict - request/response proof, re-send reproducibility, and an honest severity.
 
 - **Evidence-first.** Findings are `vulnerable`, `suspected`, `inconclusive` or `filtered`, with confidence and proof attached. The scanner side runs a verification pass - baseline diffing, soft-404 suppression, WAF honesty, re-send reproducibility - before a candidate becomes a finding.
 - **Autonomy with brakes.** Commands execute inside a disposable sandbox container (no host execution, ever), network egress rides a per-task allowlisted proxy with a never-list and DNS pinning, risky calls wait for operator approval, and an opt-in scope gate asks before touching any host outside the approved scope. The planner keeps a coverage ledger you can inspect and waive by name.
