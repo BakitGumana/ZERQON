@@ -23,6 +23,11 @@ type HTTP struct {
 	Client *http.Client // nil = a hardened default
 }
 
+// httpBodyLimit caps how much of a response body the http tool reads into
+// memory and the traffic store. It is a variable only so tests can lower it;
+// production keeps the 8 MiB ceiling.
+var httpBodyLimit int64 = 8 << 20
+
 // NewHTTP builds the tool with sane defaults (no proxy recursion, timeouts).
 func NewHTTP() *HTTP {
 	return &HTTP{Client: &http.Client{Timeout: 60 * time.Second}}
@@ -117,9 +122,13 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, httpBodyLimit+1))
 	if err != nil {
 		return nil, fmt.Errorf("http: read: %w", err)
+	}
+	truncated := int64(len(respBody)) > httpBodyLimit
+	if truncated {
+		respBody = respBody[:httpBodyLimit]
 	}
 
 	// Capture both directions in wire format.
@@ -129,6 +138,12 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	}
 	respCopy := *resp
 	respCopy.Body = io.NopCloser(bytes.NewReader(respBody))
+	// The capped body is shorter than the server's Content-Length; leaving
+	// the original ContentLength on the copy made DumpResponse fail with
+	// "ContentLength=N with Body length=M" (observed live on a 21 MB APK).
+	if respCopy.ContentLength >= 0 && respCopy.ContentLength != int64(len(respBody)) {
+		respCopy.ContentLength = int64(len(respBody))
+	}
 	rawResp, err := traffic.DumpResponseBytes(&respCopy)
 	if err != nil {
 		return nil, err
@@ -161,6 +176,13 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	elapsedMS := time.Since(start).Milliseconds()
 	summary := fmt.Sprintf("%s %s -> %d (%d bytes, %dms)", args.Method, args.URL, resp.StatusCode, len(decoded), elapsedMS)
 	notes := fmt.Sprintf("[timing: total %dms]", elapsedMS)
+	if truncated {
+		lengthNote := "server Content-Length unknown"
+		if resp.ContentLength >= 0 {
+			lengthNote = fmt.Sprintf("server Content-Length %d", resp.ContentLength)
+		}
+		notes += fmt.Sprintf("\n[note: response body capped at %d bytes (%s) - the rest was not read or captured; request a Range header to fetch pieces]", httpBodyLimit, lengthNote)
+	}
 	if finalURL != "" && finalURL != args.URL {
 		summary += fmt.Sprintf(" (redirected to %s)", finalURL)
 		notes += fmt.Sprintf("\n[note: the server redirected this request; %s now serves the content below (hops: %s)]", finalURL, strings.Join(hops, " -> "))

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -62,6 +63,44 @@ func TestHTTPToolCapturesTraffic(t *testing.T) {
 	}
 	if rec.Status != 200 || !strings.Contains(string(rawResp), "probe-token-XYZ") {
 		t.Fatalf("captured record = %+v", rec)
+	}
+}
+
+func TestHTTPToolCapsOversizedBodyInsteadOfFailing(t *testing.T) {
+	old := httpBodyLimit
+	httpBodyLimit = 1024
+	defer func() { httpBodyLimit = old }()
+
+	payload := strings.Repeat("A", 2048) + "TAIL-MARKER"
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer origin.Close()
+
+	env := testEnv(t)
+	res, err := NewHTTP().Run(context.Background(), env, mustJSON(t, map[string]any{
+		"method": "GET", "url": origin.URL + "/download.apk",
+	}))
+	if err != nil {
+		t.Fatalf("oversized body must be capped, not error: %v", err)
+	}
+	out := string(res.Output)
+	wantNote := fmt.Sprintf("response body capped at 1024 bytes (server Content-Length %d)", len(payload))
+	if !strings.Contains(out, wantNote) {
+		t.Fatalf("truncation note missing: %q", out[:min(len(out), 300)])
+	}
+	if strings.Contains(out, "TAIL-MARKER") {
+		t.Fatal("body beyond the cap leaked into output")
+	}
+	if res.TrafficID == "" {
+		t.Fatal("capped response was not captured")
+	}
+	if _, _, rawResp, err := env.Traffic.Get(context.Background(), res.TrafficID); err != nil {
+		t.Fatalf("captured exchange unreadable: %v", err)
+	} else if !strings.Contains(string(rawResp), strings.Repeat("A", 1024)) {
+		t.Fatal("captured body missing")
 	}
 }
 
