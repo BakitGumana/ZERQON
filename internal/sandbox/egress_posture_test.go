@@ -40,6 +40,43 @@ func TestDockerRunArgsEnforcedEgress(t *testing.T) {
 	}
 }
 
+func TestDockerRunArgsNameNeverLeaksIntoArgv(t *testing.T) {
+	d := NewDocker()
+	spec := &Spec{
+		TaskID: "task-1",
+		Image:  "zerqon-worker:dev",
+		Argv:   []string{"ffuf", "-u", "https://example.com/FUZZ", "-w", "/task/paths.txt"},
+	}
+	args := d.runArgsNamed(spec, spec.Image, "zerqon-exec-task1-1-1")
+	img := -1
+	name := -1
+	for i, a := range args {
+		if a == spec.Image {
+			img = i
+		}
+		if a == "--name" {
+			name = i
+		}
+	}
+	if img < 0 || name < 0 {
+		t.Fatalf("--name or image missing: %v", args)
+	}
+	if name > img {
+		t.Fatalf("--name lands after the image and becomes tool argv: %v", args)
+	}
+	if name+2 >= len(args) || args[name+1] != "zerqon-exec-task1-1-1" {
+		t.Fatalf("--name value malformed: %v", args)
+	}
+	tail := args[img+1:]
+	if strings.Join(tail, " ") != strings.Join(spec.Argv, " ") {
+		t.Fatalf("tool argv was altered: got %v want %v", tail, spec.Argv)
+	}
+	// The plain runArgs helper (tests) stays name-free.
+	if strings.Join(d.runArgs(spec, spec.Image), " ") != strings.Join(args[:name], " ")+" "+strings.Join(args[name+2:], " ") {
+		t.Fatalf("runArgs must match runArgsNamed without the --name pair")
+	}
+}
+
 func TestDockerRunArgsNetNoneAndOpen(t *testing.T) {
 	d := NewDocker()
 	none := d.runArgs(&Spec{Net: NetNone, Argv: []string{"x"}, Image: "i", ProxyAddr: "http://p"}, "i")

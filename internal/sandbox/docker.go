@@ -110,7 +110,7 @@ func (d *Docker) Exec(ctx context.Context, spec *Spec) (*Result, error) {
 	}
 
 	name := execContainerName(spec)
-	args := append(d.runArgs(spec, image), "--name", name)
+	args := d.runArgsNamed(spec, image, name)
 
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, d.bin(), args...)
@@ -187,13 +187,26 @@ func (d *Docker) SweepStale(ctx context.Context, olderThan time.Duration) []stri
 // runArgs assembles the `docker run` argument vector. Pure, so the hardening
 // flags are unit-testable without a daemon.
 func (d *Docker) runArgs(spec *Spec, image string) []string {
-	args := []string{"run", "--rm",
+	return d.runArgsNamed(spec, image, "")
+}
+
+// runArgsNamed is runArgs with the per-exec container name placed among the
+// docker flags. The name MUST precede the image: anything after the image
+// is the container's argv, and appending "--name <id>" there hands the
+// target tool an unknown flag (observed live: ffuf/subfinder/httpx all
+// failed with "flag provided but not defined: -name").
+func (d *Docker) runArgsNamed(spec *Spec, image, name string) []string {
+	args := []string{"run", "--rm"}
+	if name != "" {
+		args = append(args, "--name", name)
+	}
+	args = append(args,
 		"--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges",
 		"--pids-limit", "256",
 		"--read-only",
 		"--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
-	}
+	)
 	if spec.User != "" {
 		args = append(args, "--user", spec.User)
 	}
