@@ -24,6 +24,7 @@ paths = [
   '''^internal/modules/recon/pem_test\.go$''',
   '''^internal/modules/recon/secrets_test\.go$''',
   '''^internal/tools/discovery_test\.go$''',
+  '''^internal/tools/intel_test\.go$''',
   '''^internal/scraper/generalization_test\.go$''',
   '''^internal/scraper/integration_test\.go$''',
   '''^internal/scraper/challenge_test\.go$''',
@@ -32,6 +33,9 @@ paths = [
   '''^internal/web/runner_parity_test\.go$''',
   '''^internal/web/harden_test\.go$''',
   '''^internal/bench/fixture\.go$''',
+  # Lab baseline snapshots record the fake BENCHSECRET fixture value in
+  # captured evidence (the source of that value is fixture.go above).
+  '''^lab/baselines/.*\.json$''',
   '''^legacy/src/roastmywebsite/vuln/auth\.py$''',
   '''^src/roastmywebsite/vuln/auth\.py$''',
 ]
