@@ -1762,6 +1762,14 @@ func caseFileSections(view *PlanView) []caseSection {
 	add("knowledge", 1, false, func(b *strings.Builder) {
 		renderKnowledgeCaseFile(b, view)
 	})
+	// BLIND SPOTS (C6): engine-computed structural gaps from the recorded
+	// profile - priority 0 so the budget's drop order cannot silently
+	// remove them, and clearly labelled as engine-derived, not the model's.
+	add("blind-spots", 0, false, func(b *strings.Builder) {
+		if view.Knowledge != nil {
+			b.WriteString(renderBlindSpots(view.Knowledge))
+		}
+	})
 	// The reply contract closes the case file; without it the model has
 	// no schema to answer in.
 	add("reply", 0, true, func(b *strings.Builder) {
@@ -1915,6 +1923,7 @@ func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
 		if d := renderCoverageDivergence(snap); d != "" {
 			b.WriteString(d)
 		}
+		_ = snap
 		// GRAPH RELATIONS: the model-writable causal edges (add_relation)
 		// between recorded entities. Without this section edges recorded by
 		// workers would never reach the next planning turn.

@@ -1032,7 +1032,7 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 				// authorization test, and self-declared coverage stays
 				// negotiable unless the method matches the claim. The cap
 				// reason is applied after the summary assignment below.
-				authzCap = confirmed && authzQuestion(a.Question) && !authzMethod(a.Technique)
+				authzCap = confirmed && AuthzQuestion(a.Question) && !AuthzMethod(a.Technique)
 				if authzCap {
 					confirmed = false
 				}
@@ -1362,7 +1362,7 @@ var _ = errors.Is
 const maxOpenHypothesesPerHost = 4
 
 // authzQuestion reports whether a coverage question is authorization-class.
-func authzQuestion(q string) bool {
+func AuthzQuestion(q string) bool {
 	q = strings.ToLower(q)
 	for _, kw := range []string{"auth", "authoriz", "privilege", "access control", "idor", "unauthorized"} {
 		if strings.Contains(q, kw) {
@@ -1374,7 +1374,7 @@ func authzQuestion(q string) bool {
 
 // authzMethod reports whether the attempt's technique is a real
 // authorization test (an auth-matrix run), not a plain GET.
-func authzMethod(technique string) bool {
+func AuthzMethod(technique string) bool {
 	t := strings.ToLower(strings.TrimSpace(technique))
 	return strings.Contains(t, "auth_matrix") || strings.Contains(t, "auth-matrix") ||
 		strings.Contains(t, "auth matrix") || strings.Contains(t, "authmatrix")
