@@ -4,9 +4,9 @@
 
 # ZERQON
 
-**Authorized security testing that keeps its receipts.**
+**Autonomous offensive security that keeps its receipts.**
 
-Local-first offensive security: a 59-module scanner with a verification engine, autonomous campaigns, chat with tools, and a local console - with every finding tied to the evidence that proves it.
+Local-first and AI-driven: ZERQON plans goals, runs parallel recon, exploit and audit passes, steers live work, and ties every finding to the evidence that proves it - with a 59-module scanner, verification engine, tool-using chat, built-in evaluation lab, and local console.
 
 [![Release](https://badgen.net/github/release/BakitGumana/ZERQON?label=release&color=6b34db)](https://github.com/BakitGumana/ZERQON/releases)
 [![License](https://img.shields.io/github/license/BakitGumana/ZERQON?color=6b34db)](LICENSE)
