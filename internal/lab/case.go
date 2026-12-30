@@ -338,7 +338,7 @@ func ManifestFor(dir string) (Manifest, error) {
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Path < m.Files[j].Path })
 	h := sha256.New()
 	for _, f := range m.Files {
-		fmt.Fprintf(h, "%s:%s\n", f.Path, f.SHA256)
+		_, _ = fmt.Fprintf(h, "%s:%s\n", f.Path, f.SHA256)
 	}
 	m.Hash = hex.EncodeToString(h.Sum(nil))
 	return m, nil

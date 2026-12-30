@@ -162,14 +162,6 @@ func kindOf(f core.Finding) string {
 	return ""
 }
 
-// probeURLOf extracts the probe URL from the finding's note evidence.
-func probeURLOf(f core.Finding) string {
-	if urls := ProbeURLsOf(f); len(urls) > 0 {
-		return urls[0]
-	}
-	return f.Asset
-}
-
 // ProbeURLsOf returns the URLs the finding's evidence actually probed.
 // The v1 pipeline's structured "probe URL: " note line is authoritative
 // when present (v1 scoring semantics unchanged). Otherwise - the v2

@@ -74,7 +74,7 @@ type v2RunJob struct {
 	// hook, so every model call's reasoning and answer text lands here as
 	// the model writes it. A dedicated lock - deltas are high-frequency and
 	// must not hold the run registry's analysisMu.
-	streamMu  sync.Mutex
+	streamMu  *sync.Mutex
 	streamBuf []streamChunk
 }
 
@@ -89,6 +89,9 @@ type streamChunk struct {
 const v2StreamLimit = 500
 
 func (j *v2RunJob) pushStreamChunk(d llmpool.StreamDelta) {
+	if j.streamMu == nil {
+		return
+	}
 	chunk := streamChunk{At: time.Now().UTC().Format("15:04:05"), Kind: d.Kind, Text: d.Text}
 	if len(chunk.Text) > 400 {
 		chunk.Text = chunk.Text[:399] + "…"
@@ -102,6 +105,9 @@ func (j *v2RunJob) pushStreamChunk(d llmpool.StreamDelta) {
 }
 
 func (j *v2RunJob) streamSnapshot() []streamChunk {
+	if j.streamMu == nil {
+		return nil
+	}
 	j.streamMu.Lock()
 	defer j.streamMu.Unlock()
 	return append([]streamChunk(nil), j.streamBuf...)
@@ -333,6 +339,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		Workers:     orchestrator.CampaignWorkers, // fixed team size, shown not chosen
 		AllowWrites: body.AllowWrites,
 		StartedAt:   time.Now(), cancel: cancel, turbo: turboSwitch, scope: scopeGate,
+		streamMu: &sync.Mutex{},
 	}
 	jobs[taskID] = job
 	s.analysisMu.Unlock()
@@ -826,7 +833,7 @@ func (s *Server) v2NotifyBridge(taskID, webhook, kind string) func(core.TaskEven
 	}
 }
 
-// depsGraph narrows the v2 deps to the engine's graph service � the
+// depsGraph narrows the v2 deps to the engine's graph service - the
 // campaign writes intents/traces into the SAME Postgres graph the
 // Autonomous screen reads. Nil deps = in-memory graph (unobservable).
 func depsGraph(deps *V2Deps) *graph.Service {

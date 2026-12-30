@@ -518,7 +518,7 @@ func (CloudBuckets) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Re
 			}
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<10))
 			_ = resp.Body.Close()
-			v := "missing"
+			var v string
 			switch resp.StatusCode {
 			case 200:
 				v = "OPEN - public listing"
