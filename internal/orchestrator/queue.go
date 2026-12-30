@@ -130,16 +130,18 @@ func NewMemoryQueue() Queue {
 	return &memQueue{
 		byTask:  map[string][]*core.Intent{},
 		byID:    map[string]*core.Intent{},
-		notify:  make(chan struct{}, 1),
+		notify:  make(chan struct{}),
 		claimAt: map[string]time.Time{},
 	}
 }
 
+// signal broadcasts to every parked worker: close-and-replace wakes all
+// waiters at once, whereas a cap-1 token channel woke only one worker and
+// serialized a dispatched batch (observed: the second attempt began only
+// after the first finished). Callers must hold q.mu.
 func (q *memQueue) signal() {
-	select {
-	case q.notify <- struct{}{}:
-	default:
-	}
+	close(q.notify)
+	q.notify = make(chan struct{})
 }
 
 // Signal wakes every worker parked in Claim so the todolist gate is
@@ -195,8 +197,8 @@ func (q *memQueue) Add(ctx context.Context, intent *core.Intent) error {
 	cp := *intent
 	q.byTask[intent.TaskID] = append(q.byTask[intent.TaskID], &cp)
 	q.byID[intent.ID] = &cp
-	q.mu.Unlock()
 	q.signal()
+	q.mu.Unlock()
 	return nil
 }
 
@@ -217,11 +219,12 @@ func (q *memQueue) Claim(ctx context.Context, taskID, owner string, lease time.D
 			q.mu.Unlock()
 			return &cp, nil
 		}
+		wait := q.notify
 		q.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-q.notify:
+		case <-wait:
 		case <-time.After(250 * time.Millisecond):
 			// Lease expiry is timestamp-based (no writer fires when a
 			// mutation lease lapses): re-check the gate periodically so a
