@@ -19,6 +19,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/IloveSinigang666/zerqon/internal/core"
 )
@@ -87,6 +88,9 @@ func classifyMechanism(objective string) string {
 
 // Frontier is the campaign's target-shaped coverage matrix.
 type Frontier struct {
+	// mu guards the matrix: workers cover cells on completion while the
+	// planner loop reads the open cells for its case file concurrently.
+	mu sync.Mutex
 	// Seedable: the engine writes cells from intents and closes them from
 	// evidence; the operator waives stuck ones through the same engine
 	// handle as the intent ledger.
@@ -105,6 +109,8 @@ func (f *Frontier) SeedFromIntent(in *core.Intent, targetHost string) {
 	if f == nil || in == nil {
 		return
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	host := strings.ToLower(strings.TrimSpace(in.Host))
 	if host == "" {
 		host = targetHost
@@ -134,6 +140,8 @@ func (f *Frontier) Cover(host, mechanism, surface, outcome string) {
 	if f == nil {
 		return
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	key := frontierKey(host, mechanism, surface)
 	cell, ok := f.cells[key]
 	if !ok || cell.State != CellUntested {
@@ -166,6 +174,8 @@ func (f *Frontier) Waive(key string) error {
 	if f == nil {
 		return errFrontier("coverage: no frontier for this run")
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	cell, ok := f.cells[key]
 	if !ok {
 		return errFrontier("coverage: unknown frontier cell " + key)
@@ -191,6 +201,8 @@ func (f *Frontier) Cells() []FrontierCell {
 	if f == nil {
 		return nil
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	out := make([]FrontierCell, 0, len(f.order))
 	for _, k := range f.order {
 		out = append(out, *f.cells[k])
@@ -203,6 +215,8 @@ func (f *Frontier) OpenCells() []FrontierCell {
 	if f == nil {
 		return nil
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []FrontierCell
 	for _, k := range f.order {
 		if f.cells[k].State == CellUntested {
