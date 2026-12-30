@@ -42,6 +42,14 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 		return fmt.Errorf("no free port: %w", err)
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	// Bind before announcing the console as ready: printing the URL first
+	// let clients race ListenAndServe, and another process could steal the
+	// port in the gap.
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", addr, err)
+	}
+	defer func() { _ = ln.Close() }()
 	token := newLaunchToken()
 
 	st, err := storage.Open()
@@ -108,9 +116,9 @@ func runLauncher(stdin io.Reader, stdout io.Writer, stop <-chan os.Signal) error
 		}
 	}()
 
-	srv := &http.Server{Addr: addr, Handler: console.Handler()}
+	srv := &http.Server{Handler: console.Handler()}
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
+	go func() { errCh <- srv.Serve(ln) }()
 
 	select {
 	case <-stop:
