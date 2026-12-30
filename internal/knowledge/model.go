@@ -184,19 +184,26 @@ type Evidence struct {
 }
 
 type Hypothesis struct {
-	ID            string           `json:"id"`
-	CampaignID    string           `json:"campaign_id"`
-	Statement     string           `json:"statement"`
-	Status        HypothesisStatus `json:"status"`
-	ResolvedBy    string           `json:"resolved_by,omitempty"` // attempt id
-	Supporting    []string         `json:"supporting,omitempty"`  // evidence ids
-	Contradicting []string         `json:"contradicting,omitempty"`
-	TestedBy      []string         `json:"tested_by,omitempty"`
-	Producer      string           `json:"producer"`
-	Rationale     string           `json:"rationale,omitempty"`
-	Seq           int64            `json:"seq"`
-	CreatedAt     time.Time        `json:"created_at"`
-	UpdatedAt     time.Time        `json:"updated_at"`
+	ID         string           `json:"id"`
+	CampaignID string           `json:"campaign_id"`
+	Statement  string           `json:"statement"`
+	Status     HypothesisStatus `json:"status"`
+	// KillsIf (C5): the refutation criterion declared AT CREATION - what
+	// observation would kill this claim. A hypothesis without one is an
+	// unfalsifiable backlog entry.
+	KillsIf string `json:"kills_if,omitempty"`
+	// Host (C5): the surface the claim acts on (the declaring intent's
+	// host) - the open-backlog cap keys on it.
+	Host          string    `json:"host,omitempty"`
+	ResolvedBy    string    `json:"resolved_by,omitempty"` // attempt id
+	Supporting    []string  `json:"supporting,omitempty"`  // evidence ids
+	Contradicting []string  `json:"contradicting,omitempty"`
+	TestedBy      []string  `json:"tested_by,omitempty"`
+	Producer      string    `json:"producer"`
+	Rationale     string    `json:"rationale,omitempty"`
+	Seq           int64     `json:"seq"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // Finding is a proposed weakness. It becomes confirmed only when evidence of

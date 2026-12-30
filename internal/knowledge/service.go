@@ -66,6 +66,13 @@ type GoalInput struct {
 
 type HypothesisInput struct {
 	Statement string
+	// KillsIf (C5): the declared refutation criterion. Empty = the
+	// structural default (a valid completed attempt without the expected
+	// signal refutes the claim) still applies.
+	KillsIf string
+	// Host (C5): the surface the hypothesis acts on, for the open-backlog
+	// cap. Empty = uncapped (legacy callers).
+	Host      string
 	Rationale string
 	Producer  string
 }
@@ -418,8 +425,27 @@ func (s *Service) OpenHypothesis(ctx context.Context, campaignID string, in Hypo
 			}
 		}
 		seq := st.next(now)
+		// C5: cap the open-hypothesis backlog per declaring surface - an
+		// unfalsifiable backlog occupies the pinned-evidence budget and
+		// never gets tested. Same-host open count above the cap refuses
+		// NEW claims (settling existing ones frees the slot).
+		if in.Host != "" {
+			open := 0
+			for _, h := range st.Hypotheses {
+				if h.Status != HypothesisOpen {
+					continue
+				}
+				if hypothesisHost(st, h) == in.Host {
+					open++
+				}
+			}
+			if open >= maxOpenHypothesesPerHost {
+				return invalid("host %s already carries %d open hypotheses - settle or abandon one before opening another", in.Host, open)
+			}
+		}
 		h := &Hypothesis{ID: newID("hyp"), CampaignID: campaignID, Statement: in.Statement,
 			Status: HypothesisOpen, Producer: in.Producer, Rationale: in.Rationale,
+			KillsIf: in.KillsIf, Host: strings.ToLower(strings.TrimSpace(in.Host)),
 			Seq: seq, CreatedAt: now, UpdatedAt: now}
 		st.Hypotheses[h.ID] = h
 		st.change(seq, "hypothesis", h.ID, "hypothesis opened: "+h.Statement, now)
@@ -980,6 +1006,7 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 				AuthContext: a.AuthContext}
 			st.Coverage[cid] = c
 		}
+		authzCap := false
 		if c.State != CoverageOutOfScope {
 			switch {
 			case !valid:
@@ -1000,6 +1027,15 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 						break
 					}
 				}
+				// C5: an authz-class cell confirms only through an
+				// auth-matrix attempt - "the page returned 200" is not an
+				// authorization test, and self-declared coverage stays
+				// negotiable unless the method matches the claim. The cap
+				// reason is applied after the summary assignment below.
+				authzCap = confirmed && authzQuestion(a.Question) && !authzMethod(a.Technique)
+				if authzCap {
+					confirmed = false
+				}
 				if confirmed {
 					c.State = CoverageConfirmed
 				} else {
@@ -1013,10 +1049,15 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 			if c.LastReason == "" && a.Failure != "" {
 				c.LastReason = string(a.Failure)
 			}
+			if authzCap {
+				c.LastReason = strings.TrimSpace(c.LastReason +
+					" — authz cell needs an auth_matrix attempt to confirm")
+			}
 			c.Seq, c.UpdatedAt = st.next(now), now
 			st.change(c.Seq, "coverage", c.ID, c.Question+" -> "+string(c.State), now)
 		}
 		_, _ = s.settleHypothesesLocked(st, now)
+		s.expireStaleHypothesesLocked(st, now)
 		st.change(seq, "attempt", a.ID, "attempt "+string(a.State)+" ("+string(a.Result)+")", now)
 		out = *a
 		return nil
@@ -1040,6 +1081,11 @@ func (s *Service) WaiveCoverage(ctx context.Context, campaignID string, in Waive
 		c := st.Coverage[in.CellID]
 		if c == nil {
 			return ErrNotFound
+		}
+		// C5: a waiver reason the model copied verbatim from another
+		// waiver is not a reason - each cell waives on its own grounds.
+		if dupID, dup := waiveReasonDuplicates(st, in.Reason); dup && dupID != c.ID {
+			return invalid("waive reason duplicates cell %s's waiver - give a cell-specific reason", dupID)
 		}
 		seq := st.next(now)
 		c.State, c.LastReason, c.Seq, c.UpdatedAt = CoverageOutOfScope, "waived by "+in.By+": "+in.Reason, seq, now
@@ -1307,3 +1353,134 @@ func contains(xs []string, want string) bool {
 }
 
 var _ = errors.Is
+
+// --- C5 integrity helpers ---------------------------------------------------
+
+// maxOpenHypothesesPerHost caps the open-hypothesis backlog per declaring
+// surface: an unfalsifiable backlog occupies the pinned-evidence budget and
+// never gets tested.
+const maxOpenHypothesesPerHost = 4
+
+// authzQuestion reports whether a coverage question is authorization-class.
+func authzQuestion(q string) bool {
+	q = strings.ToLower(q)
+	for _, kw := range []string{"auth", "authoriz", "privilege", "access control", "idor", "unauthorized"} {
+		if strings.Contains(q, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// authzMethod reports whether the attempt's technique is a real
+// authorization test (an auth-matrix run), not a plain GET.
+func authzMethod(technique string) bool {
+	t := strings.ToLower(strings.TrimSpace(technique))
+	return strings.Contains(t, "auth_matrix") || strings.Contains(t, "auth-matrix") ||
+		strings.Contains(t, "auth matrix") || strings.Contains(t, "authmatrix")
+}
+
+// hypothesisHost reports a hypothesis's declaring surface: its own host
+// when recorded, else the host of its testing attempts.
+func hypothesisHost(st *State, h *Hypothesis) string {
+	if h.Host != "" {
+		return h.Host
+	}
+	for _, a := range st.Attempts {
+		if a.HypothesisID == h.ID && a.Host != "" {
+			return strings.ToLower(a.Host)
+		}
+	}
+	return ""
+}
+
+// expireStaleHypothesesLocked (C5): open hypotheses that were never tested
+// inside the recent window are ABANDONED as stale, instead of permanently
+// occupying the pinned-evidence budget. Deterministic: a hypothesis is
+// stale when it has no testing attempt and the campaign has advanced at
+// least 12 attempts past its opening. Sweeps run inside mutate().
+func (s *Service) expireStaleHypothesesLocked(st *State, now time.Time) {
+	maxSeq := int64(0)
+	for _, a := range st.Attempts {
+		if a.Seq > maxSeq {
+			maxSeq = a.Seq
+		}
+	}
+	if maxSeq <= staleHypothesisWindow {
+		return // too young to expire anything
+	}
+	testedSeq := map[string]int64{}
+	for _, a := range st.Attempts {
+		if a.HypothesisID != "" && a.Seq > testedSeq[a.HypothesisID] {
+			testedSeq[a.HypothesisID] = a.Seq
+		}
+	}
+	for _, h := range st.Hypotheses {
+		if h.Status != HypothesisOpen {
+			continue
+		}
+		if seq := testedSeq[h.ID]; seq > maxSeq-staleHypothesisWindow {
+			continue // tested recently: alive
+		}
+		if h.Seq > maxSeq-staleHypothesisWindow {
+			continue // opened recently: still within its window
+		}
+		seq := st.next(now)
+		h.Status, h.Seq, h.UpdatedAt = HypothesisAbandoned, seq, now
+		st.change(seq, "hypothesis", h.ID, "hypothesis abandoned (stale: never tested within the recent window): "+h.Statement, now)
+	}
+}
+
+// staleHypothesisWindow: a hypothesis untested for this many attempts is
+// stale.
+const staleHypothesisWindow = 12
+
+// waiveReasonTokens tokenizes a waiver reason for near-duplicate checks.
+func waiveReasonTokens(s string) map[string]bool {
+	out := map[string]bool{}
+	cur := strings.Builder{}
+	for _, r := range strings.ToLower(s) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			cur.WriteRune(r)
+			continue
+		}
+		if cur.Len() >= 4 {
+			out[cur.String()] = true
+		}
+		cur.Reset()
+	}
+	if cur.Len() >= 4 {
+		out[cur.String()] = true
+	}
+	return out
+}
+
+// waiveReasonDuplicates reports whether a reason is a near-copy of another
+// waived cell's reason (containment >= 0.8 over 4+ char tokens): a model
+// copying one waiver's justification across cells is not a reason.
+func waiveReasonDuplicates(st *State, reason string) (string, bool) {
+	tokens := waiveReasonTokens(reason)
+	if len(tokens) == 0 {
+		return "", false
+	}
+	for _, c := range st.Coverage {
+		if c.State != CoverageOutOfScope || c.LastReason == "" {
+			continue
+		}
+		prior := waiveReasonTokens(c.LastReason)
+		inter := 0
+		for t := range tokens {
+			if prior[t] {
+				inter++
+			}
+		}
+		smaller := len(tokens)
+		if len(prior) < smaller {
+			smaller = len(prior)
+		}
+		if smaller > 0 && float64(inter)/float64(smaller) >= 0.8 {
+			return c.ID, true
+		}
+	}
+	return "", false
+}

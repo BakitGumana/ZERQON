@@ -273,6 +273,76 @@ func renderGoalYield(rows []GoalYield) string {
 	return b.String()
 }
 
+// renderCoverageDivergence (C5) computes the coverage cells whose claimed
+// state is not backed by what they bound: covered with zero bound
+// evidence, or "confirmed" only through a suspected finding. Self-declared
+// coverage is negotiable; this section is the chassis's own audit of it.
+func renderCoverageDivergence(snap *knowledge.Snapshot) string {
+	if snap == nil {
+		return ""
+	}
+	findings := make(map[string]knowledge.Finding, len(snap.Findings))
+	for _, f := range snap.Findings {
+		findings[f.ID] = f
+	}
+	type divergence struct {
+		cell  knowledge.CoverageCell
+		cause string
+	}
+	var out []divergence
+	for _, c := range snap.Coverage {
+		switch c.State {
+		case knowledge.CoverageConfirmed, knowledge.CoverageSignal, knowledge.CoverageNoSignal:
+		default:
+			continue // in-progress/blocked/waived cells are not claims
+		}
+		if len(c.EvidenceIDs) == 0 {
+			out = append(out, divergence{c, "state " + string(c.State) + " with ZERO bound evidence"})
+			continue
+		}
+		// Covered only through proposed (unproven) findings: a proposed
+		// grade is a claim, not a proof - the cell reads as covered on
+		// unproven ground.
+		provenBacking := false
+		for _, eid := range c.EvidenceIDs {
+			for _, f := range snap.Findings {
+				linked := false
+				for _, fid := range f.EvidenceIDs {
+					if fid == eid {
+						linked = true
+						break
+					}
+				}
+				if linked && f.Status == knowledge.FindingConfirmed {
+					provenBacking = true
+					break
+				}
+			}
+			if provenBacking {
+				break
+			}
+		}
+		if !provenBacking && c.State == knowledge.CoverageConfirmed {
+			out = append(out, divergence{c, "confirmed without any confirmed finding behind it"})
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].cell.ID < out[j].cell.ID })
+	var b strings.Builder
+	b.WriteString("COVERAGE DIVERGENCE (cells whose claimed state the chassis cannot back - cover them with real evidence, or the claim is inflated):\n")
+	for i, dv := range out {
+		if i >= 8 {
+			fmt.Fprintf(&b, "  … and %d more divergent cell(s)\n", len(out)-i)
+			break
+		}
+		fmt.Fprintf(&b, "  - %s [%s] %s: %s\n", shortID(dv.cell.ID), dv.cell.State,
+			truncateStr(dv.cell.Question, 70), dv.cause)
+	}
+	return b.String()
+}
+
 // renderRecovery renders the RECOVERY / FAILURES section (Phase 3C): the
 // newest failed or interrupted attempts with their failure class, so the
 // planner can tell transient infrastructure from a failed approach.

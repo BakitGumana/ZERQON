@@ -990,7 +990,10 @@ func (e *Engine) beginKnowledgeAttempt(ctx context.Context, ks *knowledge.Servic
 		}
 	}
 	if statement != "" {
-		h, err := ks.OpenHypothesis(ctx, task.ID, knowledge.HypothesisInput{Statement: statement, Producer: "planner"})
+		h, err := ks.OpenHypothesis(ctx, task.ID, knowledge.HypothesisInput{
+			Statement: statement, KillsIf: strings.TrimSpace(in.HypothesisKillsIf),
+			Host: strings.ToLower(in.Host), Producer: "planner",
+		})
 		if err != nil {
 			return knowledge.Attempt{}, err
 		}

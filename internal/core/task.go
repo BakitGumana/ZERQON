@@ -110,6 +110,9 @@ type Intent struct {
 	// planning time against the kinds the ledger can emit; carried to the
 	// attempt record so promise-vs-delivery is scoreable.
 	EvidenceExpectation string
+	// HypothesisKillsIf (C5, transient): the refutation criterion declared
+	// with the intent's hypothesis - what observation kills the claim.
+	HypothesisKillsIf string
 	// HypothesisRef (transient) reopens an existing ledger entry: the
 	// planner cites a refuted hypothesis it wants to re-test with a NEW
 	// approach. The planner's validation rejects re-testing a refuted

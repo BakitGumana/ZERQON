@@ -85,10 +85,14 @@ type plannerIntent struct {
 	HypothesisRef string `json:"hypothesis_ref,omitempty"`
 	// GateRef (Phase 4.2) cites a GATE fact the intent plans around:
 	// targeting a gated route without citing its id is refused.
-	GateRef  string     `json:"gate_ref,omitempty"`
-	Host     string     `json:"host"`
-	Goal     flexString `json:"goal"`     // goal index or title; empty = unassigned
-	Priority int        `json:"priority"` // 0-10, higher runs first; 0 = planner default
+	GateRef string `json:"gate_ref,omitempty"`
+	// HypothesisKillsIf (C5): when declaring a hypothesis, the observation
+	// that would KILL it. A hypothesis without a refutation criterion is
+	// an unfalsifiable backlog entry - strict loop refuses it.
+	HypothesisKillsIf string     `json:"hypothesis_kills_if,omitempty"`
+	Host              string     `json:"host"`
+	Goal              flexString `json:"goal"`     // goal index or title; empty = unassigned
+	Priority          int        `json:"priority"` // 0-10, higher runs first; 0 = planner default
 	// Structured attempt signature (strict chassis): the chassis keys repeats
 	// on these dimensions, not on prose. Empty fields fall back to the
 	// campaign target, objective and approach.
@@ -751,6 +755,14 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 					}
 				}
 			}
+			// C5: a declared hypothesis needs its refutation criterion at
+			// creation. "What would kill this claim?" is the difference
+			// between a test and a belief.
+			if h := strings.TrimSpace(pi.Hypothesis); h != "" && view.Strict {
+				if kills := strings.TrimSpace(pi.HypothesisKillsIf); kills == "" {
+					return p.reject("intent " + truncateStr(objective, 40) + " declares a hypothesis without hypothesis_kills_if - state the observation that would refute it")
+				}
+			}
 			// Gate constants (Phase 4.2): an intent targeting a gated
 			// route is refused unless it cites the gate's fact id - the
 			// planner must show it read the gate and has a plan around it.
@@ -770,6 +782,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 				MaxTurns:            1,
 				Priority:            clampPriority(pi.Priority),
 				Hypothesis:          strings.TrimSpace(pi.Hypothesis),
+				HypothesisKillsIf:   strings.TrimSpace(pi.HypothesisKillsIf),
 				HypothesisRef:       strings.TrimSpace(pi.HypothesisRef),
 				GateRef:             strings.TrimSpace(pi.GateRef),
 				Surface:             strings.TrimSpace(pi.Surface),
@@ -1875,6 +1888,11 @@ func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
 		// RECON MAP (AI-planned recon): the recorded entity inventory - what
 		// is already mapped, so recon intents aim at the gaps.
 		writeReconMap(b, snap.Entities)
+		// COVERAGE DIVERGENCE (C5): computed, not recalled - cells whose
+		// covered state is not backed by the evidence they claim.
+		if d := renderCoverageDivergence(snap); d != "" {
+			b.WriteString(d)
+		}
 		// GRAPH RELATIONS: the model-writable causal edges (add_relation)
 		// between recorded entities. Without this section edges recorded by
 		// workers would never reach the next planning turn.
