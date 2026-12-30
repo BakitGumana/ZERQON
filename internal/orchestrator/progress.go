@@ -48,9 +48,11 @@ func (p attemptProgress) productive() bool {
 
 // attemptLearned derives productivity from one canonical attempt record -
 // the resume/rebuild path and the yield read model use this. An attempt
-// that linked findings or evidence, or completed validly, learned.
+// that committed findings or NEW evidence, or completed validly, learned.
+// Duplicate evidence (the same response for the same asset) is a link,
+// not learning (C4).
 func attemptLearned(a knowledge.Attempt) bool {
-	return len(a.FindingIDs) > 0 || len(a.EvidenceIDs) > 0 || a.Valid
+	return len(a.FindingIDs) > 0 || a.EvidenceNew > 0 || a.Valid
 }
 
 // attemptKindOf extracts the intent kind from a recorded attempt's
@@ -106,19 +108,20 @@ func rebuildUnproductiveStreak(snap *knowledge.Snapshot) int {
 // GoalYield is one goal's yield row: what the campaign spent on the goal
 // and what it got. All fields derive from the canonical snapshot.
 type GoalYield struct {
-	GoalID     string
-	Title      string
-	Status     string
-	Tried      int // terminal attempts
-	Learned    int // attempts that committed findings/evidence/valid results
-	Streak     int // consecutive unproductive goal-directed passes, newest first
-	Tokens     int64
-	Turns      int
-	Approaches int // distinct structured signatures tried
-	Findings   int // linked finding records
-	Evidence   int // linked evidence records
-	OpenHyp    int // open hypotheses naming this goal's surface
-	LastResult string
+	GoalID      string
+	Title       string
+	Status      string
+	Tried       int // terminal attempts
+	Learned     int // attempts that committed findings/new evidence/valid results
+	Streak      int // consecutive unproductive goal-directed passes, newest first
+	Tokens      int64
+	Turns       int
+	Approaches  int // distinct structured signatures tried
+	Findings    int // linked finding records
+	EvidenceNew int // NEW evidence records committed
+	EvidenceDup int // duplicate evidence records (re-linked, zero novelty)
+	OpenHyp     int // open hypotheses naming this goal's surface
+	LastResult  string
 
 	// sigs is the distinct-signature scratch set behind Approaches.
 	sigs map[string]bool
@@ -160,7 +163,8 @@ func buildGoalYield(snap *knowledge.Snapshot, goals []core.Goal) []GoalYield {
 		row.Tokens += a.CostTokens
 		row.Turns += a.Turns
 		row.Findings += len(a.FindingIDs)
-		row.Evidence += len(a.EvidenceIDs)
+		row.EvidenceNew += a.EvidenceNew
+		row.EvidenceDup += a.EvidenceDup
 		if attemptLearned(a) {
 			row.Learned++
 		}
@@ -250,8 +254,13 @@ func renderGoalYield(rows []GoalYield) string {
 		if r.Tokens > 0 || r.Turns > 0 {
 			line += fmt.Sprintf(", spend %d tok / %d turns", r.Tokens, r.Turns)
 		}
-		if r.Findings > 0 || r.Evidence > 0 {
-			line += fmt.Sprintf(", produced %d finding(s) / %d evidence", r.Findings, r.Evidence)
+		if r.Findings > 0 || r.EvidenceNew > 0 || r.EvidenceDup > 0 {
+			line += fmt.Sprintf(", produced %d finding(s) / %d new evidence", r.Findings, r.EvidenceNew)
+			if r.EvidenceDup > 0 {
+				// C4: the conversion view - duplicates are activity, not
+				// discovery, and the model sees that number.
+				line += fmt.Sprintf(" (+%d duplicate response(s))", r.EvidenceDup)
+			}
 		}
 		if r.OpenHyp > 0 {
 			line += fmt.Sprintf(", %d open hypothesis(ies)", r.OpenHyp)

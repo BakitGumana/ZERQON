@@ -27,6 +27,7 @@ func mkAttempt(seq int, kind string, valid bool, ev, findings int) knowledge.Att
 	for i := 0; i < ev; i++ {
 		a.EvidenceIDs = append(a.EvidenceIDs, "ev"+itoa(i))
 	}
+	a.EvidenceNew = ev // the fixture's evidence is new by construction
 	for i := 0; i < findings; i++ {
 		a.FindingIDs = append(a.FindingIDs, "f"+itoa(i))
 	}
@@ -98,7 +99,7 @@ func TestGoalYieldLedger(t *testing.T) {
 				Valid: false, CostTokens: 100, Turns: 2, Result: knowledge.ResultInconclusive},
 			{GoalID: "g_open", Objective: "[exploit] a2", Seq: 2, State: knowledge.AttemptCompleted,
 				Valid: true, CostTokens: 200, Turns: 1, Result: knowledge.ResultNoSignal,
-				EvidenceIDs: []string{"ev1"}, Surface: "/x", Technique: "t1"},
+				EvidenceIDs: []string{"ev1"}, EvidenceNew: 1, Surface: "/x", Technique: "t1"},
 			{GoalID: "g_open", Objective: "[exploit] a3", Seq: 3, State: knowledge.AttemptCompleted,
 				Valid: false, CostTokens: 50, Turns: 1, Surface: "/y", Technique: "t2"},
 		},
@@ -115,8 +116,17 @@ func TestGoalYieldLedger(t *testing.T) {
 	if r.Tokens != 350 || r.Turns != 4 {
 		t.Fatalf("spend wrong: %+v", r)
 	}
-	if r.Evidence != 1 {
+	if r.EvidenceNew != 1 {
 		t.Fatalf("evidence count wrong: %+v", r)
+	}
+	// C4: duplicate evidence renders as activity, not discovery.
+	dup := buildGoalYield(&knowledge.Snapshot{Attempts: []knowledge.Attempt{
+		{GoalID: "g_open", Objective: "[exploit] a1", Seq: 1, State: knowledge.AttemptCompleted,
+			EvidenceNew: 0, EvidenceDup: 4},
+	}}, goals)
+	dupOut := renderGoalYield(dup)
+	if !strings.Contains(dupOut, "+4 duplicate response(s)") {
+		t.Fatalf("duplicate split missing from the conversion view:\n%s", dupOut)
 	}
 	out := renderGoalYield(rows)
 	for _, want := range []string{"GOAL YIELD", "3 attempt(s)", "1 learned", "streak 1", "2 distinct approach(es)"} {

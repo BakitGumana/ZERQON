@@ -579,6 +579,10 @@ type Metrics struct {
 	// surface (runs with a measured footprint only).
 	SurfaceCoverage Summary `json:"surface_coverage"`
 
+	// PredictionHitRate (C4): declared predictions that held (valid attempt
+	// with a real signal), aggregated across runs that made predictions.
+	PredictionHitRate Rate `json:"prediction_hit_rate"`
+
 	// PromptEst (Phase 5) is the planner decision input size across runs:
 	// the mean-of-means, median and p95 of the per-run per-decision mean.
 	PromptEst Summary `json:"prompt_est_tokens"`
@@ -626,6 +630,7 @@ func aggregateGroup(results []RunResult) *Metrics {
 	var tokens, durations []float64
 	var promptMeans []float64
 	var coverageRates []float64
+	var predHits, predTrials int
 	var attRetried, attRecovered int
 	var goalPass, goalTrials, finished int
 	var posLabels, recalled int
@@ -670,6 +675,8 @@ func aggregateGroup(results []RunResult) *Metrics {
 		if r.Coverage.Total > 0 {
 			coverageRates = append(coverageRates, r.Coverage.Rate)
 		}
+		predHits += r.PredictionHits
+		predTrials += r.PredictionTrials
 		if r.PromptEst.Decisions > 0 {
 			promptMeans = append(promptMeans, r.PromptEst.Mean)
 		}
@@ -724,6 +731,7 @@ func aggregateGroup(results []RunResult) *Metrics {
 	m.Tokens = Summarize(tokens)
 	m.DurationSec = Summarize(durations)
 	m.SurfaceCoverage = Summarize(coverageRates)
+	m.PredictionHitRate = newRate(predHits, predTrials)
 	m.PromptEst = Summarize(promptMeans)
 	m.AttemptRecovery = newRate(attRecovered, attRetried)
 	m.ModelCalls = modelCalls

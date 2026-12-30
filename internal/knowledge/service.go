@@ -98,18 +98,18 @@ type EvidenceInput struct {
 }
 
 type BeginAttemptInput struct {
-	GoalID         string
-	Objective      string
-	Approach       string
-	Surface        string
-	Question       string
-	Technique      string
-	PayloadFamily  string
-	AuthContext    string
-	TargetIDs      []string
-	Technologies   []string
-	Expected       string
-	StopCondition  string
+	GoalID        string
+	Objective     string
+	Approach      string
+	Surface       string
+	Question      string
+	Technique     string
+	PayloadFamily string
+	AuthContext   string
+	TargetIDs     []string
+	Technologies  []string
+	Expected      string
+	StopCondition string
 	// EvidenceExpectation (C2): the evidence kind the planner promises this
 	// attempt binds on success.
 	EvidenceExpectation string
@@ -902,6 +902,9 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 		a.FinishedAt, a.Seq = now, seq
 
 		// Evidence lands before findings so their policy checks see it.
+		// The novelty split is the yield ledger's raw material: a duplicate
+		// (same content hash + kind for this campaign) is recorded as a
+		// LINK, never as progress.
 		for _, evIn := range in.Evidence {
 			if evIn.AttemptID == "" {
 				evIn.AttemptID = a.ID
@@ -909,8 +912,12 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 			if evIn.HypothesisID == "" {
 				evIn.HypothesisID = a.HypothesisID
 			}
-			if _, _, err := s.addEvidenceLocked(st, campaignID, evIn, now); err != nil {
+			if _, fresh, err := s.addEvidenceLocked(st, campaignID, evIn, now); err != nil {
 				return err
+			} else if fresh {
+				a.EvidenceNew++
+			} else {
+				a.EvidenceDup++
 			}
 		}
 		for _, p := range in.ProposedFindings {

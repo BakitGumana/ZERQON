@@ -132,6 +132,7 @@ func CompareBaseline(current, baseline *Report, path string) *BaselineDiff {
 	add("model_failure_rate", cm.ModelFailure.Value, bm.ModelFailure.Value, false)
 	add("recovery_success", cm.Recovery.Success.Value, bm.Recovery.Success.Value, true)
 	add("attempt_recovery", cm.AttemptRecovery.Value, bm.AttemptRecovery.Value, true)
+	add("prediction_hit_rate", cm.PredictionHitRate.Value, bm.PredictionHitRate.Value, true)
 	add("prompt_tokens_mean", cm.PromptEst.Mean, bm.PromptEst.Mean, false)
 	add("consistency_pass_k", cm.Consistency.PassK.Value, bm.Consistency.PassK.Value, true)
 	add("consistency_jaccard", cm.Consistency.MeanJaccard, bm.Consistency.MeanJaccard, true)
@@ -170,6 +171,7 @@ func RenderMarkdown(rep *Report) string {
 		row("Model failure frequency", m.ModelFailure)
 		row("Recovery success", m.Recovery.Success)
 		row("Attempt recovery (retries of failed signatures)", m.AttemptRecovery)
+		row("Prediction hit rate (declared predictions held)", m.PredictionHitRate)
 		if rep.Repetitions > 1 {
 			row("Consistency pass^k", m.Consistency.PassK)
 		}

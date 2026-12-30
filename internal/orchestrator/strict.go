@@ -1084,7 +1084,8 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 	default:
 		input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledge.FailureUnknown
 	}
-	if _, err := ks.FinishAttempt(ctx, taskID, input); err != nil {
+	finished, err := ks.FinishAttempt(ctx, taskID, input)
+	if err != nil {
 		log.Printf("orchestrator: strict finish knowledge attempt %s: %v", att.ID, err)
 		// The commit failed: without the canonical write there is nothing
 		// measured to report - unmeasured, not guessed.
@@ -1093,9 +1094,11 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 	_ = now
 	// The measured progress vector: exactly what this attempt committed
 	// (Phase 3A). Computed from the write that just succeeded, never from
-	// the summary prose.
+	// the summary prose - and C4: NOVELTY counts, not activity. Duplicate
+	// evidence (the same response hash for the same asset) is a link, not
+	// a discovery.
 	return attemptProgress{
-		Evidence:    len(evidence),
+		Evidence:    finished.EvidenceNew,
 		Valid:       input.Valid,
 		SettledHypo: input.Valid && att.HypothesisID != "",
 		NewFindings: afterFindings > beforeFindings,

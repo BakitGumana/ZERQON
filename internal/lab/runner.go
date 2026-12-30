@@ -86,6 +86,13 @@ type RunResult struct {
 	// PromptEst (Phase 5) aggregates the planner's case-file telemetry:
 	// the estimated size of each planner decision's input, from the traces.
 	PromptEst promptStats `json:"prompt_est"`
+	// Prediction hit rate (C4): of the attempts that declared a falsifiable
+	// prediction (expected), the fraction that completed VALIDLY with a
+	// real signal. An approach whose predictions keep missing is dead even
+	// when it ran valid tests.
+	PredictionHits   int     `json:"prediction_hits"`
+	PredictionTrials int     `json:"prediction_trials"`
+	PredictionRate   float64 `json:"prediction_rate"`
 	// AttemptRecovery (Phase 5) derives retry outcomes from the canonical
 	// attempt ledger: invalid/failed attempts followed by a later valid
 	// attempt on the same structured signature.
@@ -279,6 +286,20 @@ func runOnce(ctx context.Context, c Case, opts RunOptions, rep int) RunResult {
 	res.Traces = run.Traces
 	res.PromptEst = plannerPromptStats(res.Traces)
 	res.AttemptRecovery = deriveAttemptRecovery(res.Knowledge)
+	if res.Knowledge != nil {
+		for _, a := range res.Knowledge.Attempts {
+			if strings.TrimSpace(a.Expected) == "" {
+				continue // no declared prediction: not a trial
+			}
+			res.PredictionTrials++
+			if a.Valid && a.Result == knowledge.ResultSignal {
+				res.PredictionHits++
+			}
+		}
+		if res.PredictionTrials > 0 {
+			res.PredictionRate = float64(res.PredictionHits) / float64(res.PredictionTrials)
+		}
+	}
 	res.Evidence = EvaluateEvidence(c, run.Findings, run.Knowledge)
 	if c.Fixture {
 		res.Coverage = EvaluateCoverage(bench.Surface(), res.Traces)

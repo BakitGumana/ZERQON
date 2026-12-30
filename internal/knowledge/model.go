@@ -242,27 +242,33 @@ type CoverageCell struct {
 }
 
 type Attempt struct {
-	ID             string   `json:"id"`
-	CampaignID     string   `json:"campaign_id"`
-	CompanyID      string   `json:"company_id"`
-	GoalID         string   `json:"goal_id,omitempty"`
-	Objective      string   `json:"objective"`
-	Approach       string   `json:"approach"`
-	Surface        string   `json:"surface,omitempty"`
-	Question       string   `json:"question,omitempty"`
-	Technique      string   `json:"technique,omitempty"`
-	PayloadFamily  string   `json:"payload_family,omitempty"`
-	AuthContext    string   `json:"auth_context,omitempty"`
-	TargetIDs      []string `json:"target_ids,omitempty"`
-	Technologies   []string `json:"technologies,omitempty"`
-	Expected       string   `json:"expected,omitempty"`
-	StopCondition  string   `json:"stop_condition,omitempty"`
+	ID            string   `json:"id"`
+	CampaignID    string   `json:"campaign_id"`
+	CompanyID     string   `json:"company_id"`
+	GoalID        string   `json:"goal_id,omitempty"`
+	Objective     string   `json:"objective"`
+	Approach      string   `json:"approach"`
+	Surface       string   `json:"surface,omitempty"`
+	Question      string   `json:"question,omitempty"`
+	Technique     string   `json:"technique,omitempty"`
+	PayloadFamily string   `json:"payload_family,omitempty"`
+	AuthContext   string   `json:"auth_context,omitempty"`
+	TargetIDs     []string `json:"target_ids,omitempty"`
+	Technologies  []string `json:"technologies,omitempty"`
+	Expected      string   `json:"expected,omitempty"`
+	StopCondition string   `json:"stop_condition,omitempty"`
 	// EvidenceExpectation (C2 decision contract): the evidence kind the
 	// planner promised this attempt would bind on success (http_exchange,
 	// tool_output, differential, oob_callback, observation). The lab scores
 	// promise-vs-delivery against it.
 	EvidenceExpectation string `json:"evidence_expectation,omitempty"`
 	ChangedBecause      string `json:"changed_because,omitempty"`
+	// EvidenceNew / EvidenceDup (C4 yield): what this attempt committed vs
+	// what was a duplicate of already-recorded evidence for the same asset.
+	// The eighth fetch of the same 200 OK commits zero NEW evidence - the
+	// progress ledger counts novelty, not activity.
+	EvidenceNew int `json:"evidence_new,omitempty"`
+	EvidenceDup int `json:"evidence_dup,omitempty"`
 	// PremiseRefs (Phase 3B) are the structured ids the planner cites as
 	// the changed premise behind a repeat attempt: evidence, entity,
 	// hypothesis or attempt records. Additive, backward-compatible JSON.
