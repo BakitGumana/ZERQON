@@ -12,8 +12,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/bench"
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/bench"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // CoverageReport is one run's surface-coverage outcome.

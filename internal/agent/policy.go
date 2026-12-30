@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // Probe limits. Tier 1 (6a) is GET-only: exploration without side effects.

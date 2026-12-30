@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/policy"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // v2List decodes a bare-array response into out.

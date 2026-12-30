@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // Gate bounds + contracts.

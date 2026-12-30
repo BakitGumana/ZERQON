@@ -13,7 +13,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // Grammar is one platform's API shape.

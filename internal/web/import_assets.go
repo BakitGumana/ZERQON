@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/graph"
 )
 
 // maxCorpusLines bounds one import request.

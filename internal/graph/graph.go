@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // ErrNotFound is returned when a task, goal or asset does not exist.

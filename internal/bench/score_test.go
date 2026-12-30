@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 func TestProbeURLsOfEvidence(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // Candidate is one queued request. Depth 0 = seeded/free proposals;

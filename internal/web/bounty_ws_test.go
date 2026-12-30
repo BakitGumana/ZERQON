@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 func readAll(t *testing.T, rr *http.Response) string {

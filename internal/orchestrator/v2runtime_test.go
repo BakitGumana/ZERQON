@@ -1,8 +1,10 @@
 package orchestrator
 
-// Stage 1 tests: heuristic planner ladder, exploiter worker delegation, and
-// one end-to-end engine run with the REAL planner + worker (fake model, fake
-// executor - no Docker in unit tests).
+// Runtime tests: exploiter worker delegation and one end-to-end engine run
+// with the REAL planner + worker (fake model, fake executor - no Docker in
+// unit tests). The campaign is AI-planned only: the model is the sole
+// decision maker and there is no deterministic planner behind it - a model
+// that keeps failing ends the campaign honestly.
 
 import (
 	"context"
@@ -13,77 +15,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
-	"github.com/IloveSinigang666/zerqon/internal/policy"
-	"github.com/IloveSinigang666/zerqon/internal/remediation"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
-	"github.com/IloveSinigang666/zerqon/internal/tools"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/remediation"
+	"github.com/BakitGumana/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/tools"
 )
-
-func TestHeuristicPlannerLadder(t *testing.T) {
-	p := &HeuristicPlanner{}
-	ctx := context.Background()
-
-	// 1. empty view → recon intent.
-	d, err := p.Decide(ctx, &PlanView{TokensLeft: 100_000})
-	if err != nil || d.Kind != DecisionAddIntent || d.Intent == nil {
-		t.Fatalf("step 1: %v %+v", err, d)
-	}
-	if k := kindOf(*d.Intent); k != IntentKindRecon {
-		t.Fatalf("first intent kind: %q", k)
-	}
-
-	// 2. recon done, no exploit → exploit seeded with the recon summary.
-	d, err = p.Decide(ctx, &PlanView{
-		TokensLeft: 100_000,
-		Intents: []core.Intent{
-			{Objective: IntentObjective(IntentKindRecon, "map"), State: core.IntentDone,
-				ResultSummary: "12 assets, 3 secrets"},
-		},
-	})
-	if err != nil || d.Kind != DecisionAddIntent {
-		t.Fatalf("step 2: %v %+v", err, d)
-	}
-	if k := kindOf(*d.Intent); k != IntentKindExploit {
-		t.Fatalf("second intent kind: %q", k)
-	}
-	if !strings.Contains(d.Intent.Objective, "12 assets, 3 secrets") {
-		t.Fatalf("exploit objective not seeded by recon: %q", d.Intent.Objective)
-	}
-
-	// 3. exploit done → finish, goal proved.
-	d, err = p.Decide(ctx, &PlanView{
-		TokensLeft: 100_000,
-		Intents: []core.Intent{
-			{Objective: IntentObjective(IntentKindRecon, "map"), State: core.IntentDone, ResultSummary: "ok"},
-			{Objective: IntentObjective(IntentKindExploit, "prove"), State: core.IntentDone, ResultSummary: "1 finding"},
-		},
-	})
-	if err != nil || d.Kind != DecisionFinish || d.Reason != core.ReasonGoalProved {
-		t.Fatalf("step 3: %v %+v", err, d)
-	}
-
-	// 4. work still claimed → noop.
-	d, err = p.Decide(ctx, &PlanView{
-		TokensLeft: 100_000,
-		Intents: []core.Intent{
-			{Objective: IntentObjective(IntentKindExploit, "prove"), State: core.IntentClaimed},
-		},
-	})
-	if err != nil || d.Kind != DecisionNoop {
-		t.Fatalf("step 4: %v %+v", err, d)
-	}
-}
-
-func TestHeuristicPlannerBudgetGuard(t *testing.T) {
-	p := &HeuristicPlanner{}
-	d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100})
-	if err != nil || d.Kind != DecisionFinish || d.Reason != core.ReasonBudget {
-		t.Fatalf("budget guard: %v %+v", err, d)
-	}
-}
 
 // fatFakeModel satisfies the full llm.ChatClient for BuildRuntime; the Chat
 // script drives the exploiter passes, the planner script (planJSON) drives
@@ -310,7 +249,7 @@ func TestEngineV2EndToEnd(t *testing.T) {
 	// boundary, by design).
 	t.Setenv("ZERQON_WORKER_NET", "open")
 	// Reachable target: the recon ladder must complete (and fast) so the
-	// campaign sequencing - recon intent → exploit intent → finish - is
+	// campaign sequencing - recon intent â†’ exploit intent â†’ finish - is
 	// what's under test, not DNS failure timing.
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><head><title>e2e</title></head><body>ok</body></html>`))

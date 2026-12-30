@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/graph"
 )
 
 // ErrNoIntent is returned by a non-blocking claim when the queue is empty.

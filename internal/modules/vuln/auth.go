@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // Auth analyzes JWTs found in pages and cookies for structural weaknesses.

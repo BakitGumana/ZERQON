@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/evidence"
-	"github.com/IloveSinigang666/zerqon/internal/graph"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 func putExchange(t *testing.T, st traffic.Store, id, method, url string, status int, reqRaw, respRaw []byte) {

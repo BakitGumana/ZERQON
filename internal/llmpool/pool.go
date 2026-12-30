@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // Format is the provider wire protocol.

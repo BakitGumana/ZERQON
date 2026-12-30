@@ -12,9 +12,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/IloveSinigang666/zerqon/internal/agent"
-	"github.com/IloveSinigang666/zerqon/internal/report"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/agent"
+	"github.com/BakitGumana/zerqon/internal/report"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // ---- workspaces (3a) ----

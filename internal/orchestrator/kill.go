@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // registerIntentPass wires a pass's cancelable context into the kill map.

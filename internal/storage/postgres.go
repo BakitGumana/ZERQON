@@ -21,8 +21,8 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver in postgres mode
 
-	dbschema "github.com/IloveSinigang666/zerqon/db"
-	"github.com/IloveSinigang666/zerqon/internal/storage/migrate"
+	dbschema "github.com/BakitGumana/zerqon/db"
+	"github.com/BakitGumana/zerqon/internal/storage/migrate"
 )
 
 type dialect int

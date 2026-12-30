@@ -14,7 +14,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 // ---- webfetch -------------------------------------------------------------

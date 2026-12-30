@@ -16,8 +16,8 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 
-	dbschema "github.com/IloveSinigang666/zerqon/db"
-	"github.com/IloveSinigang666/zerqon/internal/storage/migrate"
+	dbschema "github.com/BakitGumana/zerqon/db"
+	"github.com/BakitGumana/zerqon/internal/storage/migrate"
 )
 
 // tables is ordered so foreign keys resolve: parents before children.

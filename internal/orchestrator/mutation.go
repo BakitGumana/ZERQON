@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // normalizeHost reduces a URL, host:port or bare hostname to the lowercase

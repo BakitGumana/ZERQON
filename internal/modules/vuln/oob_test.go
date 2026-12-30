@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/oob"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/oob"
 )
 
 // TestHTTPOOBFinding verifies the full flow: canary injected into a param,

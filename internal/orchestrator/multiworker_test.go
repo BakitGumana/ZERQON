@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/scraper"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/scraper"
 )
 
 func TestMultiWorkerCampaignClaimsOnceAndSurvivesFailure(t *testing.T) {

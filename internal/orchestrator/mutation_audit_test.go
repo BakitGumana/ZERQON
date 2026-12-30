@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/graph"
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 // auditEnv is the shared rig: a graph service with one task and a live

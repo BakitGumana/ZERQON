@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 func TestOffensiveRegistryShape(t *testing.T) {

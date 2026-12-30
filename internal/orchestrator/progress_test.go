@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
 func mkAttempt(seq int, kind string, valid bool, ev, findings int) knowledge.Attempt {

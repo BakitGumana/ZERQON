@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/egress"
 )
 
 // egressFactTitle is the title the denial poller stamps on every fact - the

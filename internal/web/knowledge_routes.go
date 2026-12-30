@@ -11,7 +11,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
 func (s *Server) registerKnowledgeRoutes(mux *http.ServeMux) {

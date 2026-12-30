@@ -17,7 +17,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/bench"
+	"github.com/BakitGumana/zerqon/internal/bench"
 )
 
 // Category is the evaluation dimension a case measures.

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/graph"
 )
 
 // ErrNotFound is returned for an unknown traffic id.

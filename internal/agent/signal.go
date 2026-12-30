@@ -21,7 +21,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/google/uuid"
 )
 

@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/BakitGumana/zerqon/internal/httpclient"
 )
 
 // FetchDigest fetches one URL through the given client and returns its

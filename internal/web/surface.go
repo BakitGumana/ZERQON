@@ -20,10 +20,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/evidence"
-	"github.com/IloveSinigang666/zerqon/internal/graph"
-	"github.com/IloveSinigang666/zerqon/internal/remediation"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/remediation"
 )
 
 // surfaceLane is one column of the Surface graph.

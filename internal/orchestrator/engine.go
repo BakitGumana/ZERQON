@@ -20,10 +20,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/egress"
-	"github.com/IloveSinigang666/zerqon/internal/graph"
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
 // ErrNotWired is returned when Run is called without dependencies.
@@ -1559,8 +1559,8 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 
 		case DecisionAddIntent:
 			// Batched decisions queue several intents per wake; a single
-			// Intent (heuristic ladder, one-at-a-time callers) is a batch of
-			// one. Each candidate passes the guardrails alone - one bad
+			// Intent (one-at-a-time callers) is a batch of one. Each
+			// candidate passes the guardrails alone - one bad
 			// reference must not sink its batch.
 			batch := decision.Intents
 			if len(batch) == 0 && decision.Intent != nil {

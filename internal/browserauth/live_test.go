@@ -19,7 +19,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
-	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
+	"github.com/BakitGumana/zerqon/internal/modules/vuln"
 )
 
 func liveOnly(t *testing.T) {

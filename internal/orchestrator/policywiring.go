@@ -19,14 +19,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/evidence"
-	"github.com/IloveSinigang666/zerqon/internal/graph"
-	"github.com/IloveSinigang666/zerqon/internal/mcp"
-	"github.com/IloveSinigang666/zerqon/internal/policy"
-	"github.com/IloveSinigang666/zerqon/internal/remediation"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
-	"github.com/IloveSinigang666/zerqon/internal/tools"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/mcp"
+	"github.com/BakitGumana/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/remediation"
+	"github.com/BakitGumana/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/tools"
 )
 
 // TraceAppender is the trace seam the wiring needs - *graph.Service and the

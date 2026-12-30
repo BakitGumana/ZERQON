@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/IloveSinigang666/zerqon/internal/detection"
+	"github.com/BakitGumana/zerqon/internal/detection"
 )
 
 var (

@@ -9,8 +9,11 @@ package httpclient
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"sync"
+
+	"github.com/BakitGumana/zerqon/internal/egress"
 )
 
 type dnsPinner struct {
@@ -18,8 +21,11 @@ type dnsPinner struct {
 	pins map[string]string // host → first-resolved IP
 }
 
-// dial resolves once, pins, and dials the pinned address.
-func (p *dnsPinner) dial(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
+// dial resolves once, pins, and dials the pinned address. The pinned IP
+// goes through the egress guard before a socket opens: a pin is only as
+// trustworthy as the resolution it captured - a rebinding answer that
+// pinned the metadata service must not dial.
+func (p *dnsPinner) dial(ctx context.Context, d *net.Dialer, network, addr string, guard *egress.Guard) (net.Conn, error) {
 	if p == nil {
 		return d.DialContext(ctx, network, addr)
 	}
@@ -43,6 +49,13 @@ func (p *dnsPinner) dial(ctx context.Context, d *net.Dialer, network, addr strin
 		p.mu.Lock()
 		p.pins[host] = pinned
 		p.mu.Unlock()
+	}
+	if guard != nil {
+		if pip := net.ParseIP(pinned); pip != nil {
+			if gerr := guard.CheckIP(host, pip); gerr != nil {
+				return nil, fmt.Errorf("httpclient: pinned %s: %w", host, gerr)
+			}
+		}
 	}
 	return d.DialContext(ctx, network, net.JoinHostPort(pinned, port))
 }

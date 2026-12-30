@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/doh"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/doh"
 )
 
 // EmailSecurity checks the domain's email spoofing protections via DNS:

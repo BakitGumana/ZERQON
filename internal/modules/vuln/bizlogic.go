@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/brain"
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/brain"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // BizLogic probes checkout/order/cart forms for missing input validation:

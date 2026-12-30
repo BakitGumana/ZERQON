@@ -24,10 +24,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/evidence"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
-	"github.com/IloveSinigang666/zerqon/internal/web"
+	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/web"
 )
 
 const (

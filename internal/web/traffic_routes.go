@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 // bodyCap caps each raw body rendered to the console: blobs can carry whole

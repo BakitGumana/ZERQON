@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // MemoryStore is the in-memory Store used by tests and the offline engine.

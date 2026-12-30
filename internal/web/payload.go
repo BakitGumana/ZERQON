@@ -9,8 +9,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/IloveSinigang666/zerqon/internal/analyst"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/analyst"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // postSuggestPayload handles POST /api/findings/{id}/suggest-payload.

@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // Bounty renders the impact-first submission template for one scan.

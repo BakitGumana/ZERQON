@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 func TestRecordCoverageUntestableNeedsACell(t *testing.T) {

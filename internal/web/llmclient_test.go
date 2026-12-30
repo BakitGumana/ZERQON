@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/llm"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 func TestAdvisoryClientPrefersProfileChain(t *testing.T) {

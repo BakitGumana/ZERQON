@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 func jsonDecodeBody(rr *http.Response, v any) error {

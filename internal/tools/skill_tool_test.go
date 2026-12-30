@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/skills"
+	"github.com/BakitGumana/zerqon/internal/skills"
 )
 
 func writeSkillPack(t *testing.T, dir, name, content string) {

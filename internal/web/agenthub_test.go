@@ -14,8 +14,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/IloveSinigang666/zerqon/internal/agent"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/agent"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // wsURL converts an httptest server URL + path into a ws:// URL (the

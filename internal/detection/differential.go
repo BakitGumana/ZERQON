@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // OracleKind names HOW the mutation's effect is detected. Part of the

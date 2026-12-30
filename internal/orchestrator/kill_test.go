@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // runKill runs the engine with a generous deadline: the kill flow hops

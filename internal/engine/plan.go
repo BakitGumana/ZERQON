@@ -8,7 +8,7 @@ package engine
 import (
 	"sort"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // modeRank mirrors core.engine's mode ordering (passive < safe < active <

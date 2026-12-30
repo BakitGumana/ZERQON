@@ -11,10 +11,10 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/spf13/cobra"
 
-	dbschema "github.com/IloveSinigang666/zerqon/db"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
-	"github.com/IloveSinigang666/zerqon/internal/storage/importer"
-	"github.com/IloveSinigang666/zerqon/internal/storage/migrate"
+	dbschema "github.com/BakitGumana/zerqon/db"
+	"github.com/BakitGumana/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/storage/importer"
+	"github.com/BakitGumana/zerqon/internal/storage/migrate"
 )
 
 var (

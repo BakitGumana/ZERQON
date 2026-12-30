@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/policy"
-	"github.com/IloveSinigang666/zerqon/internal/tools"
+	"github.com/BakitGumana/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/tools"
 )
 
 // fakeShaped stands in for the recon/discovery wrappers: a command-shaped

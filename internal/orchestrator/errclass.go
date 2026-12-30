@@ -26,7 +26,7 @@ package orchestrator
 import (
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // ErrClass is the failure class of an intent outcome. "" = not a failure.

@@ -16,7 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/graph"
 )
 
 var importAssetsOpts struct {

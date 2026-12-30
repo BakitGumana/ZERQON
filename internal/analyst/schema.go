@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // Field limits for model output (chars).

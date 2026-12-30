@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/detection"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/detection"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // TestCompareScans: two scans sharing fingerprints produce new/resolved

@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/auth"
+	"github.com/BakitGumana/zerqon/internal/auth"
 )
 
 // sessionStore lazily opens the machine-local sealed session store. Tests

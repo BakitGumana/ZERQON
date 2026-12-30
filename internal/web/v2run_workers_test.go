@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/orchestrator"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 func TestV2RunWorkersFixedAtFive(t *testing.T) {

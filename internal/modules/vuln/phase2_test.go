@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // TestPollutionDetected: a server that 500s with a prototype-related error

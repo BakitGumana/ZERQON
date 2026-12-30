@@ -17,10 +17,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/egress"
-	webembed "github.com/IloveSinigang666/zerqon/web"
+	"github.com/BakitGumana/zerqon/internal/egress"
+	webembed "github.com/BakitGumana/zerqon/web"
 
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // LaunchInteractive is the double-click experience on Windows: ask to open

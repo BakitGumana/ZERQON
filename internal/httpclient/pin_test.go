@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 func TestDNSPinBypassesLaterResolution(t *testing.T) {
@@ -33,14 +33,14 @@ func TestDNSPinBypassesLaterResolution(t *testing.T) {
 	}}
 	d := &net.Dialer{Timeout: 5 * time.Second}
 
-	conn, err := p.dial(context.Background(), d, "tcp", "pinned.invalid:"+port)
+	conn, err := p.dial(context.Background(), d, "tcp", "pinned.invalid:"+port, nil)
 	if err != nil {
 		t.Fatalf("pinned host must dial the recorded address without resolving: %v", err)
 	}
 	conn.Close()
 
 	// the pin is per-host: an unpinned unresolvable host still fails
-	if _, err := p.dial(context.Background(), d, "tcp", "unknown.invalid:"+port); err == nil {
+	if _, err := p.dial(context.Background(), d, "tcp", "unknown.invalid:"+port, nil); err == nil {
 		t.Fatal("unpinned host must not magically dial")
 	}
 	if _, ok := p.pins["unknown.invalid"]; ok {
@@ -56,7 +56,7 @@ func TestDNSPinNilPinnerIsPassthrough(t *testing.T) {
 	defer srv.Close()
 	var p *dnsPinner
 	d := &net.Dialer{Timeout: 5 * time.Second}
-	conn, err := p.dial(context.Background(), d, "tcp", srv.Listener.Addr().String())
+	conn, err := p.dial(context.Background(), d, "tcp", srv.Listener.Addr().String(), nil)
 	if err != nil {
 		t.Fatalf("nil pinner must be a passthrough: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestTransportPinningWiring(t *testing.T) {
 	// settings.EnforceScope builds transports that dial through the pinner
 	st := enforcedTestSettings(t)
 	pins := &dnsPinner{pins: map[string]string{}}
-	tr, err := newTransport(st, "", pins)
+	tr, err := newTransport(st, "", pins, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestTransportPinningWiring(t *testing.T) {
 	}
 	// unenforced: no pinning dialer (stealth path untouched)
 	st.EnforceScope = false
-	tr2, err := newTransport(st, "", nil)
+	tr2, err := newTransport(st, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

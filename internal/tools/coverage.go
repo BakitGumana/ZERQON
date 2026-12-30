@@ -16,8 +16,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 // recordCoverageTool is record_coverage: declare a cell untestable (waived

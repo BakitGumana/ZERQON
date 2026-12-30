@@ -8,15 +8,15 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/IloveSinigang666/zerqon/internal/auth"
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
-	"github.com/IloveSinigang666/zerqon/internal/llmpool"
-	"github.com/IloveSinigang666/zerqon/internal/oob"
-	"github.com/IloveSinigang666/zerqon/internal/orchestrator"
-	"github.com/IloveSinigang666/zerqon/internal/sandbox"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
-	"github.com/IloveSinigang666/zerqon/internal/tools"
+	"github.com/BakitGumana/zerqon/internal/auth"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llmpool"
+	"github.com/BakitGumana/zerqon/internal/oob"
+	"github.com/BakitGumana/zerqon/internal/orchestrator"
+	"github.com/BakitGumana/zerqon/internal/sandbox"
+	"github.com/BakitGumana/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/tools"
 )
 
 // checkEngine validates --engine. v2 is live since the v2-runtime stage 1:

@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/graph"
 )
 
 // Resolver is the DNS seam (tests fake it; production wraps

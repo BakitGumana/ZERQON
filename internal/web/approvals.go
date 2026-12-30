@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/egress"
-	"github.com/IloveSinigang666/zerqon/internal/policy"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // approvalsSink adapts the intercept store to the policy PendingSink seam

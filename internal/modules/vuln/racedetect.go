@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/IloveSinigang666/zerqon/internal/brain"
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/brain"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // RaceDetect tests state-changing forms for missing idempotency: N

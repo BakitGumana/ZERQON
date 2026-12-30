@@ -59,7 +59,7 @@ jobs:
         run: |
           mkdir -p out
           go build -trimpath \
-            -ldflags "-s -w -X github.com/IloveSinigang666/zerqon/internal/cli.Version=${TAG}" \
+            -ldflags "-s -w -X github.com/BakitGumana/zerqon/internal/cli.Version=${TAG}" \
             -o "out/zerqon-${GOOS}-${GOARCH}${{ matrix.goos == 'windows' && '.exe' || '' }}" \
             ./cmd/zerqon
 

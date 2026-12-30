@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
-	"github.com/IloveSinigang666/zerqon/internal/scraper"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/browserfetch"
+	"github.com/BakitGumana/zerqon/internal/scraper"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // startScrape handles POST /api/scrape.

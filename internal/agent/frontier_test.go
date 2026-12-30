@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // pathRecorder is a plain target server recording every request path.

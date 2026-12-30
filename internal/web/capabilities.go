@@ -10,9 +10,9 @@ package web
 import (
 	"net/http"
 
-	"github.com/IloveSinigang666/zerqon/internal/agent"
-	"github.com/IloveSinigang666/zerqon/internal/skills"
-	"github.com/IloveSinigang666/zerqon/internal/tools"
+	"github.com/BakitGumana/zerqon/internal/agent"
+	"github.com/BakitGumana/zerqon/internal/skills"
+	"github.com/BakitGumana/zerqon/internal/tools"
 )
 
 func (s *Server) registerCapabilities(mux *http.ServeMux) {

@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 var llmCmd = &cobra.Command{

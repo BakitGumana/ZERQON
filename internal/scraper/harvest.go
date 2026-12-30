@@ -27,7 +27,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // harvest record kinds.

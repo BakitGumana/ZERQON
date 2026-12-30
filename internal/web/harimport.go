@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 // harImportBody carries the HAR document inline (the console reads the file

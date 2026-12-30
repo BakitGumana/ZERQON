@@ -10,8 +10,8 @@ package report
 import (
 	"context"
 
-	"github.com/IloveSinigang666/zerqon/internal/evidence"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // BuildWithEvidence assembles the report for one scan and merges the v2

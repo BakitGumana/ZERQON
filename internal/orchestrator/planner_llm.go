@@ -26,9 +26,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // LLMPlanner decides via the run's model.
@@ -932,7 +932,8 @@ func snippetOf(err error) string {
 	return s
 }
 
-// budgetFloor mirrors the heuristic planner's guard.
+// budgetFloor is the planner's own guard: never plan work the engine
+// cannot afford, whatever the model asked for.
 func (p *LLMPlanner) budgetFloor() int64 {
 	if p.BudgetFloor > 0 {
 		return p.BudgetFloor
@@ -943,7 +944,7 @@ func (p *LLMPlanner) budgetFloor() int64 {
 // normalizePlannerKind maps the kind vocabulary a model actually emits onto
 // the engine's three kinds. Discarding an intent because the model wrote
 // "reconnaissance" (or "enumeration", "attack", "review") starved entire
-// campaigns into the heuristic ladder. Unknown non-empty kinds become
+// campaigns of queued work. Unknown non-empty kinds become
 // exploit - the engine always has a worker for it.
 func normalizePlannerKind(k string) string {
 	k = strings.ToLower(strings.TrimSpace(k))

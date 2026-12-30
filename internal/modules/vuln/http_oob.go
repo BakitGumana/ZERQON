@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/oob"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/oob"
 )
 
 // HTTPOOB detects out-of-band interactions: it injects unique canary URLs

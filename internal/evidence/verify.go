@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/graph"
-	"github.com/IloveSinigang666/zerqon/internal/remediation"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/remediation"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 // Verifier binds evidence to findings and decides verdicts. Agents never set

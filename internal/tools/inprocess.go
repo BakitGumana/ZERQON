@@ -12,7 +12,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 // InProcessRunner adapts the registry to the pipeline's in-process lane.

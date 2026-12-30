@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // LivePass is one claimed pass as it is running. The rendered section

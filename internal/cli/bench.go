@@ -11,8 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/IloveSinigang666/zerqon/internal/bench"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/bench"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 var benchOpts struct {

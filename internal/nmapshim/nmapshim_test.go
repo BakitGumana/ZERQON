@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/egress"
 )
 
 func TestParseArgvAcceptsTheScanShapedFlags(t *testing.T) {

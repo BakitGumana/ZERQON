@@ -12,7 +12,7 @@ import (
 	"context"
 	"log"
 
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // ProfileStore is the slice of the console's profile registry the pool

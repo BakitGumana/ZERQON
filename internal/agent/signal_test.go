@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 func obs(t *testing.T, tr *signalTracker, method, url string, status int, body string, header map[string]string, dur time.Duration) []Signal {

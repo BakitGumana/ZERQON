@@ -7,8 +7,8 @@ package web
 import (
 	"net/http"
 
-	"github.com/IloveSinigang666/zerqon/internal/analyst"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/analyst"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // postScanPlan handles POST /api/scans/{id}/plan.

@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/graph"
 )
 
 // PostgresStore is the production evidence store.

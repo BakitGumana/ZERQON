@@ -1,17 +1,23 @@
 package httpclient
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"math/rand"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
+
+	"github.com/BakitGumana/zerqon/internal/egress"
 )
 
 // TLS/JA3 fingerprint rotation (--tls-rotate). Each TLS connection picks a
@@ -116,7 +122,7 @@ func raceDial(ctx context.Context, addrs []string, dial func(context.Context, st
 // stack. Installed on direct (non-proxied, non-rotated) transports. allowH2
 // controls ALPN: the default transport may upgrade to h2, the forced-1.1
 // transport must not offer it.
-func dialPlainTLSContext(allowH2 bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
+func dialPlainTLSContext(allowH2 bool, guard *egress.Guard) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if network != "tcp" {
 			return nil, fmt.Errorf("httpclient: tls dial supports tcp only, got %s", network)
@@ -130,9 +136,21 @@ func dialPlainTLSContext(allowH2 bool) func(ctx context.Context, network, addr s
 		}
 		addrs := resolveAddrs(ctx, host, addr)
 		if addrs == nil {
+			if gerr := guardCheckAddr(guard, host, addr); gerr != nil {
+				return nil, gerr
+			}
 			return dial(ctx, addr)
 		}
-		return raceDial(ctx, addrs, dial)
+		filtered := make([]string, 0, len(addrs))
+		for _, a := range addrs {
+			if gerr := guardCheckAddr(guard, host, a); gerr == nil {
+				filtered = append(filtered, a)
+			}
+		}
+		if len(filtered) == 0 {
+			return nil, fmt.Errorf("httpclient: %s: every resolved address is denied by the egress guard", host)
+		}
+		return raceDial(ctx, filtered, dial)
 	}
 }
 
@@ -157,7 +175,7 @@ func plainTLSDial(ctx context.Context, addr, host string, insecure, allowH2 bool
 // dialTLSContext builds a DialTLSContext that rotates fingerprints. When
 // insecure is true (tests, self-signed targets) verification is skipped.
 // proxied requests tunnel through CONNECT before the handshake.
-func dialTLSContext(rng *rand.Rand, insecure bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
+func dialTLSContext(rng *rand.Rand, insecure bool, guard *egress.Guard) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if network != "tcp" {
 			return nil, fmt.Errorf("httpclient: tls-rotate supports tcp only, got %s", network)
@@ -177,44 +195,77 @@ func dialTLSContext(rng *rand.Rand, insecure bool) func(ctx context.Context, net
 		}
 		addrs := resolveAddrs(ctx, host, addr)
 		if addrs == nil {
+			if gerr := guardCheckAddr(guard, host, addr); gerr != nil {
+				return nil, gerr
+			}
 			return dial(ctx, addr)
 		}
-		return raceDial(ctx, addrs, dial)
+		// Race-dial only the addresses the guard allows: a rebinding answer
+		// that lists the metadata service among the A records loses here.
+		filtered := make([]string, 0, len(addrs))
+		for _, a := range addrs {
+			if gerr := guardCheckAddr(guard, host, a); gerr == nil {
+				filtered = append(filtered, a)
+			}
+		}
+		if len(filtered) == 0 {
+			return nil, fmt.Errorf("httpclient: %s: every resolved address is denied by the egress guard", host)
+		}
+		return raceDial(ctx, filtered, dial)
 	}
 }
 
 // dialTLSViaProxy tunnels through an HTTP proxy with CONNECT, then wraps
 // the tunnel in a rotating utls connection.
-func dialTLSViaProxy(rng *rand.Rand, proxyURL string, insecure bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
+func dialTLSViaProxy(rng *rand.Rand, proxyURL string, insecure bool, guard *egress.Guard) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		pu, err := url.Parse(proxyURL)
 		if err != nil {
 			return nil, err
 		}
 		proxyAddr := pu.Host
-		if !hasPort(proxyAddr) {
+		// hasPort via SplitHostPort: the old last-char-digit heuristic broke
+		// BOTH ways - "proxy:8080" ended in a digit and got ":80" appended
+		// ("proxy:8080:80"), and a bare hostname got no port at all.
+		if _, _, portErr := net.SplitHostPort(proxyAddr); portErr != nil {
 			if pu.Scheme == "https" {
-				proxyAddr += ":443"
+				proxyAddr = net.JoinHostPort(proxyAddr, "443")
 			} else {
-				proxyAddr += ":80"
+				proxyAddr = net.JoinHostPort(proxyAddr, "80")
 			}
 		}
 		d := &net.Dialer{Timeout: 15 * time.Second}
-		conn, err := d.DialContext(ctx, "tcp", proxyAddr)
+		conn, err := guardedDialer(guard, d)(ctx, "tcp", proxyAddr)
 		if err != nil {
 			return nil, fmt.Errorf("httpclient: proxy dial: %w", err)
 		}
-		// CONNECT host:port HTTP/1.1
-		req := "CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\n\r\n"
+		// CONNECT host:port HTTP/1.1, with Proxy-Authorization when the
+		// proxy URL carries credentials (http://user:pass@proxy:8080) -
+		// an authenticated proxy silently failed before this header
+		// existed.
+		req := "CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\n"
+		if pu.User != nil {
+			if pass, ok := pu.User.Password(); ok {
+				req += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(pu.User.Username()+":"+pass)) + "\r\n"
+			}
+		}
+		req += "\r\n"
 		if _, err := conn.Write([]byte(req)); err != nil {
 			_ = conn.Close()
 			return nil, err
 		}
-		br := make([]byte, 4096)
-		n, _ := conn.Read(br)
-		if !containsStatusOK(br[:n]) {
+		// Read the FULL CONNECT response head: a proxy may deliver it
+		// across several TCP segments, so read until the blank line (the
+		// old single read answered "refused" for proxies whose header
+		// arrived split).
+		head, rerr := readProxyHead(conn, 4096, 15*time.Second)
+		if rerr != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("httpclient: proxy CONNECT refused: %q", string(br[:min(n, 40)]))
+			return nil, fmt.Errorf("httpclient: proxy CONNECT read: %w", rerr)
+		}
+		if !connectAccepted(head) {
+			_ = conn.Close()
+			return nil, fmt.Errorf("httpclient: proxy CONNECT refused: %q", string(head[:min(len(head), 40)]))
 		}
 		host, _, err2 := net.SplitHostPort(addr)
 		if err2 != nil {
@@ -277,24 +328,58 @@ func pickFingerprint(rng *rand.Rand) utls.ClientHelloID {
 
 // applyTLSRotate force-enables HTTP/1.1 and installs the rotating dialer on
 // a transport. Used for both the direct and proxied cases.
-func applyTLSRotate(t *http.Transport, rng *rand.Rand, insecure bool) {
+func applyTLSRotate(t *http.Transport, rng *rand.Rand, insecure bool, guard *egress.Guard) {
 	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{} // HTTP/1.1 only
-	t.DialTLSContext = dialTLSContext(rng, insecure)
+	t.DialTLSContext = dialTLSContext(rng, insecure, guard)
 }
 
 // applyTLSRotateProxy installs a CONNECT-tunneling rotating dialer.
-func applyTLSRotateProxy(t *http.Transport, proxyURL string, rng *rand.Rand, insecure bool) {
+func applyTLSRotateProxy(t *http.Transport, proxyURL string, rng *rand.Rand, insecure bool, guard *egress.Guard) {
 	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
-	t.DialTLSContext = dialTLSViaProxy(rng, proxyURL, insecure)
+	t.DialTLSContext = dialTLSViaProxy(rng, proxyURL, insecure, guard)
 }
 
-func hasPort(host string) bool {
-	return len(host) > 0 && (host[len(host)-1] < '0' || host[len(host)-1] > '9')
+// readProxyHead reads a proxy's response head: full HTTP semantics need the
+// header terminator (\r\n\r\n), which may arrive across several TCP
+// segments. Some minimal proxies close right after the head, so a
+// timeout/EOF with bytes in hand still returns what arrived.
+func readProxyHead(conn net.Conn, max int, wait time.Duration) ([]byte, error) {
+	_ = conn.SetReadDeadline(time.Now().Add(wait))
+	var head []byte
+	buf := make([]byte, 1024)
+	for len(head) < max {
+		n, err := conn.Read(buf)
+		if n > 0 {
+			head = append(head, buf[:n]...)
+			if i := bytes.Index(head, []byte("\r\n\r\n")); i >= 0 {
+				return head[:i+4], nil
+			}
+		}
+		if err != nil {
+			if len(head) > 0 {
+				return head, nil // closed/timeout after delivering bytes
+			}
+			return nil, err
+		}
+	}
+	return head, nil
 }
 
-func containsStatusOK(b []byte) bool {
-	s := string(b)
-	return len(s) >= 12 && (s[9:12] == "200" || s[9:12] == "20")
+// connectAccepted parses a CONNECT response head's status line properly
+// ("HTTP/1.1 200 Connection established") instead of hardcoding byte
+// offsets that only hold for one exact version/spacing. Any 2xx accepts.
+func connectAccepted(head []byte) bool {
+	line := head
+	if i := bytes.IndexByte(head, '\n'); i >= 0 {
+		line = head[:i]
+	}
+	line = bytes.TrimSuffix(bytes.TrimRight(line, "\r"), []byte(" "))
+	parts := strings.Split(string(line), " ")
+	if len(parts) < 2 {
+		return false
+	}
+	code, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+	return err == nil && code >= 200 && code < 300
 }
 
 func min(a, b int) int {

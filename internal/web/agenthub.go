@@ -19,8 +19,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/IloveSinigang666/zerqon/internal/agent"
-	"github.com/IloveSinigang666/zerqon/internal/detection"
+	"github.com/BakitGumana/zerqon/internal/agent"
+	"github.com/BakitGumana/zerqon/internal/detection"
 )
 
 const agentRingSize = 500

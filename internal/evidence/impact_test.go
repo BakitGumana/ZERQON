@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 // impactFixture is one finding with bound exchanges, reported through the

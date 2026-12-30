@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
+	"github.com/BakitGumana/zerqon/internal/browserfetch"
 )
 
 func sharedTestBrowser(t *testing.T) *browserfetch.SharedBrowser {

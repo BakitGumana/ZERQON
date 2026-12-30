@@ -10,8 +10,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // StorageFinding converts one evidence finding into the classic findings

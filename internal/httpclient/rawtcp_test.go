@@ -117,3 +117,91 @@ func TestSendRawPairDesyncHangs(t *testing.T) {
 		t.Fatalf("desynced B must NOT complete within the window (got %d %q)", respB.Status, respB.Body)
 	}
 }
+
+// B4: the pair timeout CONTRACT the smuggling module keys on. Two distinct
+// outcomes, never mixed:
+//   - A answered, B never completes  -> (A, nil, nil)  = the desync signature
+//   - the target never answers at all -> (nil, nil, err) = transport failure
+//
+// The module reads (A, nil, nil) as a desync candidate and skips on error;
+// a regression that turns one into the other lies to the scorer.
+func TestSendRawPairContract(t *testing.T) {
+	t.Run("dead target errors", func(t *testing.T) {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		go func() {
+			for {
+				conn, aerr := l.Accept()
+				if aerr != nil {
+					return
+				}
+				go func(c net.Conn) {
+					defer c.Close()
+					// read the bytes, answer NOTHING
+					_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+					buf := make([]byte, 512)
+					for {
+						if _, rerr := c.Read(buf); rerr != nil {
+							return
+						}
+					}
+				}(conn)
+			}
+		}()
+
+		a := []byte("POST / HTTP/1.1\r\nHost: t\r\nContent-Length: 4\r\n\r\nzqab")
+		b := []byte("POST / HTTP/1.1\r\nHost: t\r\nContent-Length: 6\r\n\r\nzqdone")
+		respA, respB, err := SendRawPair(context.Background(), "http://"+l.Addr().String(), a, b, 500*time.Millisecond, true)
+		if err == nil {
+			t.Fatalf("a target that never answers must produce an error, got A=%v B=%v", respA, respB)
+		}
+		if respA != nil || respB != nil {
+			t.Fatalf("transport failure must not fabricate responses: A=%v B=%v", respA, respB)
+		}
+	})
+
+	t.Run("A answered then close is the B-nil signature", func(t *testing.T) {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		go func() {
+			for {
+				conn, aerr := l.Accept()
+				if aerr != nil {
+					return
+				}
+				go func(c net.Conn) {
+					defer c.Close()
+					r := bufio.NewReader(c)
+					_, _ = r.ReadString('\n')
+					for {
+						line, rerr := r.ReadString('\n')
+						if rerr != nil || line == "\r\n" {
+							break
+						}
+					}
+					_, _ = c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"))
+					// then CLOSE: B is never answered, not even a hang
+				}(conn)
+			}
+		}()
+
+		a := []byte("POST / HTTP/1.1\r\nHost: t\r\nContent-Length: 4\r\n\r\nzqab")
+		b := []byte("POST / HTTP/1.1\r\nHost: t\r\nContent-Length: 6\r\n\r\nzqdone")
+		respA, respB, err := SendRawPair(context.Background(), "http://"+l.Addr().String(), a, b, 800*time.Millisecond, true)
+		if err != nil {
+			t.Fatalf("A answered - the pair must not surface a transport error: %v", err)
+		}
+		if respA == nil || respA.Status != 200 {
+			t.Fatalf("A must arrive: %+v", respA)
+		}
+		if respB != nil {
+			t.Fatalf("B closed mid-pair must normalize to the nil signature, got %+v", respB)
+		}
+	})
+}

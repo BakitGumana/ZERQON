@@ -1,10 +1,12 @@
-module github.com/IloveSinigang666/zerqon
+module github.com/BakitGumana/zerqon
 
-go 1.27.3
+go 1.27
 
 // toolchain pinned to the first patch with the current stdlib security
 // fixes (GO-2026-6859, GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052);
 // govulncheck in CI scans against this stdlib, so the pin is the fix.
+// The go directive stays minor-level so 1.27.0-1.27.2 toolchains can still
+// build the module; the toolchain line upgrades them to the pinned patch.
 toolchain go1.27.5
 
 require (

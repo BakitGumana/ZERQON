@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/auth"
+	"github.com/BakitGumana/zerqon/internal/auth"
 )
 
 func bodyString(t *testing.T, r io.Reader) string {

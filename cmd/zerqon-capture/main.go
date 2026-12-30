@@ -24,7 +24,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 func main() {

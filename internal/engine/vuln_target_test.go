@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/detection"
-	"github.com/IloveSinigang666/zerqon/internal/httpclient"
-	"github.com/IloveSinigang666/zerqon/internal/templates"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/detection"
+	"github.com/BakitGumana/zerqon/internal/httpclient"
+	"github.com/BakitGumana/zerqon/internal/templates"
 )
 
 // vulnTarget: one deliberately vulnerable app with a planted finding for

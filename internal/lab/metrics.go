@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/bench"
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/bench"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
 // Rate is a binomial proportion with its denominator and Wilson bounds.

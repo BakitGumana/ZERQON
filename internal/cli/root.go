@@ -16,7 +16,7 @@ var Version = "2.0.0-dev"
 
 // Source is the canonical project home, shown in --version and the console:
 // copies that strip this line are license violations.
-const Source = "github.com/IloveSinigang666/zerqon"
+const Source = "github.com/BakitGumana/zerqon"
 
 var rootCmd = &cobra.Command{
 	Use:   "zerqon",

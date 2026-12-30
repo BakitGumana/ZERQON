@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/sandbox"
+	"github.com/BakitGumana/zerqon/internal/sandbox"
 )
 
 func main() {

@@ -6,8 +6,8 @@ import (
 	"net"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/doh"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/doh"
 )
 
 // DNS collects A, MX, NS and TXT records for the target host.

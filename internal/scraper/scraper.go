@@ -33,8 +33,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/httpclient"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/httpclient"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // Options are the operator-tunable limits for one scrape. Zero values

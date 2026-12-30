@@ -21,10 +21,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/detection"
-	"github.com/IloveSinigang666/zerqon/internal/engine"
-	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/detection"
+	"github.com/BakitGumana/zerqon/internal/engine"
+	"github.com/BakitGumana/zerqon/internal/httpclient"
 )
 
 // Planted is one labeled expectation in a case file.

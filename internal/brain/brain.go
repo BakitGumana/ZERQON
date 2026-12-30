@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // Profiler implements core.TargetModelBuilder. Runners wire it into the

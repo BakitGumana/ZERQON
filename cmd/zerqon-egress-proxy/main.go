@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/egress"
 )
 
 func main() {

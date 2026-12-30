@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/auth"
-	"github.com/IloveSinigang666/zerqon/internal/hammer"
+	"github.com/BakitGumana/zerqon/internal/auth"
+	"github.com/BakitGumana/zerqon/internal/hammer"
 )
 
 func newHandoffServer(t *testing.T) (*Server, *httptest.Server, string) {

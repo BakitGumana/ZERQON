@@ -18,8 +18,8 @@ import (
 	"log"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
 // oobFactTitle is the title the poller stamps on every OOB fact. It is the

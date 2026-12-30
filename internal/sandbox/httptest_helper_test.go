@@ -4,7 +4,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 func startRunner(t *testing.T, backend Backend, token string) *httptest.Server {

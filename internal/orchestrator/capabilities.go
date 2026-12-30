@@ -19,7 +19,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // Capability facts carry this title contract; the structured payload rides

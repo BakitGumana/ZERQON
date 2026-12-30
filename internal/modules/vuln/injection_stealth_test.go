@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // TestInjectionParamPollution verifies --param-pollution sends the parameter

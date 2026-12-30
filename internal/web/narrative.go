@@ -12,9 +12,9 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/IloveSinigang666/zerqon/internal/analyst"
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/analyst"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // generateScanNarrative runs the advisory report-narrative pass for one scan

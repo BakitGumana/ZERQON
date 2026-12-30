@@ -29,7 +29,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
 // reconMapBounds keep the map briefing and the planner section small even on

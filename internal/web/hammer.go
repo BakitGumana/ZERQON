@@ -23,9 +23,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/hammer"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/hammer"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // hammerMaxWordlistBytes caps wordlist uploads (plan: ≤ 10 MB).

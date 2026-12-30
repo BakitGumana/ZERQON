@@ -7,9 +7,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/brain"
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/detection"
+	"github.com/BakitGumana/zerqon/internal/brain"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/detection"
 )
 
 // APIBolaDeep (v4 F1, register partial-7 "api_bola_deep"): collection-level

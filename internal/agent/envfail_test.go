@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 const dockerNoImage = "docker: Error response from daemon: pull access denied for zerqon-sandbox, repository does not exist or may require 'docker login'"

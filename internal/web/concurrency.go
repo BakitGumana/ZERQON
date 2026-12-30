@@ -20,7 +20,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/IloveSinigang666/zerqon/internal/oob"
+	"github.com/BakitGumana/zerqon/internal/oob"
 )
 
 // MaxConcurrentCampaigns is the concurrent-task ceiling: above this, concurrent campaigns

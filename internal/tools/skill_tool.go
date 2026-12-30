@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/skills"
+	"github.com/BakitGumana/zerqon/internal/skills"
 )
 
 // SkillTool serves one pack corpus.

@@ -262,3 +262,27 @@ func untrustedMarker(framed string) string {
 	}
 	return rest[:j]
 }
+
+// B7 regression: fd redirection written into ONE token ("2>&1",
+// "1>/dev/null") starts with a digit, so the bare-token and prefix cases
+// missed it - a compound command matched an argv deny rule as if it were a
+// plain command. On a control surface that is the wrong direction to err.
+func TestHasShellMetacharCatchesFDRedirectionTokens(t *testing.T) {
+	cases := []struct {
+		argv []string
+		want bool
+	}{
+		{[]string{"curl", "-s", "http://x", "2>&1"}, true},
+		{[]string{"curl", "-s", "http://x", "1>/dev/null"}, true},
+		{[]string{"nmap", "-p", "80", "0<&x"}, true},
+		{[]string{"curl", "http://x"}, false},
+		{[]string{"nmap", "-p", "1-65535", "10.0.0.1"}, false},
+		{[]string{"grep", "2026-01-01", "log.txt"}, false}, // digit-led, no operator
+		{[]string{"jq", ".items[0].id", "f.json"}, false},  // brackets+dot, no fd redirect
+	}
+	for _, c := range cases {
+		if got := hasShellMetachar(c.argv); got != c.want {
+			t.Errorf("hasShellMetachar(%q) = %v, want %v", c.argv, got, c.want)
+		}
+	}
+}

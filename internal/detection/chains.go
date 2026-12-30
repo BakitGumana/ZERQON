@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // The chaining engine: the pentester's most valuable skill, automated.

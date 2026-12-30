@@ -23,7 +23,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 // urlTemplate is one placeholder-bearing path harvested from page source.

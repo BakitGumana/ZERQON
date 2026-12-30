@@ -11,8 +11,8 @@ import (
 	"log"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/llm"
-	"github.com/IloveSinigang666/zerqon/internal/llmpool"
+	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llmpool"
 )
 
 // noAIConfigured is the operator-facing "nothing configured" message.

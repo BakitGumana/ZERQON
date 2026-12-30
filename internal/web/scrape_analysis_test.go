@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // seedAnnotateScrape creates one scrape with a page, a bundle and an API path.

@@ -18,21 +18,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/egress"
-	"github.com/IloveSinigang666/zerqon/internal/enrich"
-	"github.com/IloveSinigang666/zerqon/internal/evidence"
-	"github.com/IloveSinigang666/zerqon/internal/exploiter"
-	"github.com/IloveSinigang666/zerqon/internal/graph"
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
-	"github.com/IloveSinigang666/zerqon/internal/policy"
-	"github.com/IloveSinigang666/zerqon/internal/sandbox"
-	"github.com/IloveSinigang666/zerqon/internal/skills"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
-	"github.com/IloveSinigang666/zerqon/internal/tools"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/browserfetch"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/enrich"
+	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/exploiter"
+	"github.com/BakitGumana/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/sandbox"
+	"github.com/BakitGumana/zerqon/internal/skills"
+	"github.com/BakitGumana/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/tools"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 	"github.com/google/uuid"
 )
 
@@ -421,10 +421,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 			planner = &LLMPlanner{Model: rc.Model}
 		default:
 			// AI-only campaigns (the operator's requirement): there is no
-			// deterministic planner mode to fall back to. The flag remains
-			// for the bench harness's model-comparison tooling, which
-			// constructs HeuristicPlanner explicitly; a runtime caller
-			// asking for it gets an honest error, never a silent ladder.
+			// deterministic planner mode and no fallback behind the LLM. A
+			// caller asking for one gets an honest error, never a silent
+			// ladder.
 			return nil, nil, fmt.Errorf("campaigns are AI-planned: %q is not a planner mode (no model behind the model)", rc.PlannerMode)
 		}
 	}

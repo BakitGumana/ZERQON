@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-const modulePrefix = "github.com/IloveSinigang666/zerqon/"
+const modulePrefix = "github.com/BakitGumana/zerqon/"
 
 type rule struct {
 	pkg       string

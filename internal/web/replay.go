@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/httpclient"
 )
 
 // The Repeater: interactive request replay from the console. Rails that
@@ -95,6 +96,15 @@ func (s *Server) replay(w http.ResponseWriter, r *http.Request) {
 	if cerr != nil {
 		writeErr(w, http.StatusInternalServerError, cerr.Error())
 		return
+	}
+	// The replayed URL is the OPERATOR's explicit choice (cross-host replay
+	// is allowed by design): register it as named intent with the dial
+	// guard. The absolute rules still hold - even an operator cannot point
+	// the console at the cloud metadata service.
+	if g := client.EgressGuard(); g != nil {
+		if ru, rerr := url.Parse(body.URL); rerr == nil {
+			g.TargetHost(ru.Hostname())
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)

@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // planKey is the metadata slot for the advisory plan.

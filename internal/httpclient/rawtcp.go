@@ -23,7 +23,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/egress"
 )
 
 // RawResponse is the parsed head + raw bytes of one wire-level response.
@@ -53,6 +54,19 @@ func SendRawOneShot(ctx context.Context, rawURL string, rawRequest []byte, timeo
 		}
 		host = net.JoinHostPort(host, port)
 	}
+	// Same guard as the pair transport: the raw URL's host is the named
+	// target; a rebinding answer pointing at metadata does not dial.
+	guard, gerr := egress.NewGuard()
+	if gerr != nil {
+		return nil, fmt.Errorf("rawtcp: egress guard: %w", gerr)
+	}
+	guard.TargetHost(u.Hostname())
+	dialHost, dialPort, _ := net.SplitHostPort(host)
+	dialAddr, gcheck := resolveAndCheck(ctx, guard, dialHost)
+	if gcheck != nil {
+		return nil, fmt.Errorf("rawtcp: %w", gcheck)
+	}
+	host = net.JoinHostPort(dialAddr, dialPort)
 	dialer := &net.Dialer{Timeout: timeout}
 	var conn net.Conn
 	if u.Scheme == "https" {
@@ -112,6 +126,21 @@ func SendRawPair(ctx context.Context, rawURL string, requestA, requestB []byte, 
 		}
 		host = net.JoinHostPort(host, port)
 	}
+	// The raw transport dials the host NIC directly - the same never-list
+	// rules the proxy enforces for workers apply to what the SCANNER dials.
+	// The raw URL's host is the operator's named target (private space is
+	// intent); a rebinding answer pointing at metadata is not.
+	guard, gerr := egress.NewGuard()
+	if gerr != nil {
+		return nil, nil, fmt.Errorf("rawtcp: egress guard: %w", gerr)
+	}
+	guard.TargetHost(u.Hostname())
+	dialHost, dialPort, _ := net.SplitHostPort(host)
+	dialAddr, gcheck := resolveAndCheck(ctx, guard, dialHost)
+	if gcheck != nil {
+		return nil, nil, fmt.Errorf("rawtcp: %w", gcheck)
+	}
+	host = net.JoinHostPort(dialAddr, dialPort)
 	dialer := &net.Dialer{Timeout: timeout}
 	var conn net.Conn
 	if u.Scheme == "https" {

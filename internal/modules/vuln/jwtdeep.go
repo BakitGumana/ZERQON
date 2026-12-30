@@ -21,8 +21,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/brain"
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/brain"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // JWTDeep runs after auth (phase 1); it reuses the same token discovery

@@ -13,8 +13,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // Sentinel errors returned by SuggestPayload so the HTTP layer can map them

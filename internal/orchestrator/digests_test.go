@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 func coldIntent(state core.IntentState, goal, objective, approach, summary string) core.Intent {

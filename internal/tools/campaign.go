@@ -17,7 +17,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
 // knowledgeService is what the campaign graph tools write through. Nil

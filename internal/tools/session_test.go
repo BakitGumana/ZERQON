@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 // trafficStoreForTest seeds one captured GET exchange against the target.

@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/llmpool"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/llmpool"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 func (s *Server) llmProfiles() storage.LLMProfileStore {

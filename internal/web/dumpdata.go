@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/scraper"
+	"github.com/BakitGumana/zerqon/internal/scraper"
 )
 
 // Dump caps: a runaway route or a giant target cannot hang the console or

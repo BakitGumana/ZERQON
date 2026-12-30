@@ -14,9 +14,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // Per-run caps. A dump can hold hundreds of pages; the analyst labels the

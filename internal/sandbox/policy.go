@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/egress"
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 // ErrNoEgress is returned when a live egress change reaches a runner with
@@ -69,6 +69,15 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 	}
 	if req == nil || req.Call == nil || len(req.Call.Command) == 0 {
 		return nil, fmt.Errorf("sandbox: tool %q has no command shape (HTTP tools run through the traffic pipeline)", req.Call.Tool)
+	}
+	// The task dir IS the mount boundary: a TaskID carrying path structure
+	// would bind-mount an arbitrary host directory into the worker
+	// (filepath.Join does not protect - it happily joins "..\..\etc").
+	// Callers sanitize their ids; the boundary ENFORCES it - reject
+	// anything that is not a bare id, never rewrite silently (a rewritten
+	// id would mount a DIFFERENT directory than the caller recorded).
+	if err := validTaskID(req.TaskID); err != nil {
+		return nil, err
 	}
 	net := r.Net
 	if net == "" {
@@ -513,4 +522,25 @@ func WorkerNetFromEnv() NetMode {
 	default:
 		return NetAllowlist
 	}
+}
+
+// validTaskID enforces the mount boundary's id grammar: bare
+// [A-Za-z0-9_-]+, bounded length. The callers (orchestrator, CLI) sanitize
+// their ids before they get here; the boundary does not trust that - a
+// model-influenced id with path structure must be REJECTED, not joined
+// into an arbitrary host directory.
+func validTaskID(id string) error {
+	if id == "" {
+		return fmt.Errorf("sandbox: empty task id")
+	}
+	if len(id) > 128 {
+		return fmt.Errorf("sandbox: task id too long (%d chars)", len(id))
+	}
+	for _, r := range id {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_'
+		if !ok {
+			return fmt.Errorf("sandbox: task id %q contains %q - ids are [A-Za-z0-9_-]+", id, string(r))
+		}
+	}
+	return nil
 }

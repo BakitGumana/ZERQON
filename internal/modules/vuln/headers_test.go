@@ -3,7 +3,7 @@ package vuln
 import (
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 func TestHeadersMissingAndCookies(t *testing.T) {

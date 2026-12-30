@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // PutFindingAnalysis upserts one analysis row (re-analysis replaces it).

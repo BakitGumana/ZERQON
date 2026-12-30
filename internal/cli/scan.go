@@ -11,20 +11,20 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/brain"
+	"github.com/BakitGumana/zerqon/internal/brain"
 
 	"github.com/spf13/cobra"
 
-	"github.com/IloveSinigang666/zerqon/internal/analyst"
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/detection"
-	"github.com/IloveSinigang666/zerqon/internal/engine"
-	"github.com/IloveSinigang666/zerqon/internal/httpclient"
-	"github.com/IloveSinigang666/zerqon/internal/llm"
-	"github.com/IloveSinigang666/zerqon/internal/notify"
-	"github.com/IloveSinigang666/zerqon/internal/oob"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
-	"github.com/IloveSinigang666/zerqon/internal/templates"
+	"github.com/BakitGumana/zerqon/internal/analyst"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/detection"
+	"github.com/BakitGumana/zerqon/internal/engine"
+	"github.com/BakitGumana/zerqon/internal/httpclient"
+	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/notify"
+	"github.com/BakitGumana/zerqon/internal/oob"
+	"github.com/BakitGumana/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/templates"
 )
 
 type scanOptions struct {
@@ -132,10 +132,10 @@ func executeScan(target string, opts *scanOptions) error {
 	if err := checkEngine(opts.engine); err != nil {
 		return err
 	}
-	// v2 runtime (roadmap v2-runtime stage 1): the orchestrator drives the
-	// campaign - heuristic planner, exploiter worker, same pipeline and
-	// sandbox as every other tier. Model config is required; findings and
-	// the report flow through the normal store.
+	// v2 runtime: the orchestrator drives the campaign - AI planner (the
+	// model is the only decision maker), exploiter worker, same pipeline
+	// and sandbox as every other tier. Model config is required; findings
+	// and the report flow through the normal store.
 	if strings.EqualFold(strings.TrimSpace(opts.engine), "v2") {
 		return runEngineV2(target, opts)
 	}

@@ -8,7 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/egress"
 )
 
 // TestAPIDiscoveryExposedSpec verifies an open OpenAPI spec is flagged.
@@ -55,6 +56,12 @@ func TestCloudBucketListing(t *testing.T) {
 	s := core.DefaultSettings()
 	s.Target = "https://myshop.com"
 	mc, rec := vulnHarnessWithSettings(t, &s)
+	// The bucket probes dial the local fake S3 (127.0.0.1) while the scan
+	// target is the named myshop.com - register the fixture host with the
+	// dial guard, exactly as a runner registers a multi-host scope.
+	if hg, ok := mc.Client.(interface{ EgressGuard() *egress.Guard }); ok {
+		hg.EgressGuard().TargetHost("127.0.0.1")
+	}
 	if err := (Cloud{}).Run(context.Background(), mc); err != nil {
 		t.Fatal(err)
 	}

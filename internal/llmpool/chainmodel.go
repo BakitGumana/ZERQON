@@ -16,7 +16,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // chainSource is the slice of Pool the adapter needs. An interface so tests

@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // llmConfigResponse is what GET /api/llm returns: the effective config and

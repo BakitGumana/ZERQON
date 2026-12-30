@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/storage"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 func jsonNewDecoder(r *http.Request) *json.Decoder {

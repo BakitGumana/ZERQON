@@ -20,7 +20,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
-	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
+	"github.com/BakitGumana/zerqon/internal/modules/vuln"
 )
 
 // enableNetworkAction switches on the Network domain so the login window's

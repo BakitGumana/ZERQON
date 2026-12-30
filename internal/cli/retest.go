@@ -11,9 +11,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/IloveSinigang666/zerqon/internal/evidence"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
-	"github.com/IloveSinigang666/zerqon/internal/web"
+	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/web"
 )
 
 var retestOpts struct {

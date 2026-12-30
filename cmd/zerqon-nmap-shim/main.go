@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/IloveSinigang666/zerqon/internal/nmapshim"
+	"github.com/BakitGumana/zerqon/internal/nmapshim"
 )
 
 func main() {

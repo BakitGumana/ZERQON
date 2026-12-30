@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/archive"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/archive"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 // v2TaskArchive streams the task's archive zip (Content-Disposition set;

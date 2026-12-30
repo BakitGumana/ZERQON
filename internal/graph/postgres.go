@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // PostgresStore is a Store backed by the engine PostgreSQL schema. Construct

@@ -11,11 +11,11 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/IloveSinigang666/zerqon/internal/browserfetch"
-	"github.com/IloveSinigang666/zerqon/internal/evidence"
-	"github.com/IloveSinigang666/zerqon/internal/graph"
-	"github.com/IloveSinigang666/zerqon/internal/policy"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/browserfetch"
+	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 // Risk is a tool's declared danger level (plan section 5).

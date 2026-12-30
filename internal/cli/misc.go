@@ -11,13 +11,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
-	"github.com/IloveSinigang666/zerqon/internal/egress"
-	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
-	"github.com/IloveSinigang666/zerqon/internal/report"
-	"github.com/IloveSinigang666/zerqon/internal/sandbox"
-	"github.com/IloveSinigang666/zerqon/internal/templates"
-	"github.com/IloveSinigang666/zerqon/internal/tui"
-	"github.com/IloveSinigang666/zerqon/internal/web"
+	"github.com/BakitGumana/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/modules/vuln"
+	"github.com/BakitGumana/zerqon/internal/report"
+	"github.com/BakitGumana/zerqon/internal/sandbox"
+	"github.com/BakitGumana/zerqon/internal/templates"
+	"github.com/BakitGumana/zerqon/internal/tui"
+	"github.com/BakitGumana/zerqon/internal/web"
 )
 
 // newScanID generates a fresh scan identifier.

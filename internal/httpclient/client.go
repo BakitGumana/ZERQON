@@ -21,7 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/egress"
 )
 
 const (
@@ -61,7 +62,8 @@ type Client struct {
 
 	scope *core.Scope // optional: when set, redirects may not leave the scope
 
-	pins *dnsPinner // DNS pinning, enforced runs only (C9)
+	pins  *dnsPinner    // DNS pinning, enforced runs only (C9)
+	guard *egress.Guard // dial guard: resolved addresses vs the never-list
 
 	reauthMu sync.Mutex
 	reauthed bool // session re-login ran at most once per scan (auth.go)
@@ -73,6 +75,15 @@ func (c *Client) SetScope(sc *core.Scope) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.scope = sc
+}
+
+// EgressGuard exposes the client's dial guard so runners can register
+// operator-named hosts beyond the configured target (a scope that spans
+// several hosts, a test fixture the probes legitimately dial). Hosts
+// registered here pass the PRIVATE-class never rules - never the absolute
+// ones (metadata, link-local).
+func (c *Client) EgressGuard() *egress.Guard {
+	return c.guard
 }
 
 // SetCookies feeds an external session (a real browser's jar) into every
@@ -219,7 +230,9 @@ func (c *Client) isTargetHost(rawURL string) bool {
 }
 
 // newTransport builds an http.Transport for one proxy URL ("" = direct).
-func newTransport(settings *core.ScanSettings, proxyURL string, pins *dnsPinner) (*http.Transport, error) {
+// guard (nil = unchecked, tests only) enforces the egress never-list on
+// every resolved address the transport dials.
+func newTransport(settings *core.ScanSettings, proxyURL string, pins *dnsPinner, guard *egress.Guard) (*http.Transport, error) {
 	t := &http.Transport{
 		MaxIdleConns:        settings.Concurrency * 2,
 		MaxConnsPerHost:     settings.Concurrency,
@@ -241,8 +254,13 @@ func newTransport(settings *core.ScanSettings, proxyURL string, pins *dnsPinner)
 	if pins != nil {
 		d := &net.Dialer{Timeout: 15 * time.Second}
 		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return pins.dial(ctx, d, network, addr)
+			return pins.dial(ctx, d, network, addr, guard)
 		}
+	} else {
+		// Every direct dial resolves through the guard: a redirect, a
+		// rebinding answer or a discovered asset can never open a socket
+		// to the never-list.
+		t.DialContext = guardedDialer(guard, &net.Dialer{Timeout: 15 * time.Second})
 	}
 	if proxyURL != "" {
 		u, err := url.Parse(proxyURL)
@@ -254,7 +272,7 @@ func newTransport(settings *core.ScanSettings, proxyURL string, pins *dnsPinner)
 		// direct + no rotation: race every resolved address on the standard
 		// stack (multi-A-record targets may list a dead address); h2 stays
 		// available as before
-		t.DialTLSContext = dialPlainTLSContext(true)
+		t.DialTLSContext = dialPlainTLSContext(true, guard)
 	}
 	return t, nil
 }
@@ -294,8 +312,16 @@ func New(settings *core.ScanSettings) (*Client, error) {
 		pins = &dnsPinner{pins: map[string]string{}}
 	}
 	c.pins = pins
+	// Egress guard: every resolved address the client dials is checked
+	// against the never-list (the named target is exempt from the
+	// private-class rules - naming it IS the intent; metadata and
+	// link-local stay denied for everyone). Closes the in-process half of
+	// the egress asymmetry: the sandbox dialed through the proxy, the
+	// scanner dialed the host NIC.
+	guard := newEgressGuard(&st)
+	c.guard = guard
 	for _, p := range pool {
-		t, err := newTransport(&st, p, pins)
+		t, err := newTransport(&st, p, pins, guard)
 		if err != nil {
 			return nil, err
 		}
@@ -303,9 +329,9 @@ func New(settings *core.ScanSettings) (*Client, error) {
 			// JA3 rotation runs over HTTP/1.1 only (see ja3.go); proxied
 			// requests tunnel through CONNECT first.
 			if p != "" {
-				applyTLSRotateProxy(t, p, c.rng, false)
+				applyTLSRotateProxy(t, p, c.rng, false, guard)
 			} else {
-				applyTLSRotate(t, c.rng, false)
+				applyTLSRotate(t, c.rng, false, guard)
 			}
 		}
 		// HTTP/1.1-forced transport: a non-empty TLSNextProto map disables h2
@@ -325,13 +351,13 @@ func New(settings *core.ScanSettings) (*Client, error) {
 		} else if !st.TLSRotate {
 			// direct + no rotation: race addresses, but HTTP/1.1 only (see
 			// TLSNextProto above) so no h2 in ALPN
-			t11.DialTLSContext = dialPlainTLSContext(false)
+			t11.DialTLSContext = dialPlainTLSContext(false, guard)
 		}
 		if st.TLSRotate {
 			if p != "" {
-				applyTLSRotateProxy(t11, p, c.rng, false)
+				applyTLSRotateProxy(t11, p, c.rng, false, guard)
 			} else {
-				applyTLSRotate(t11, c.rng, false)
+				applyTLSRotate(t11, c.rng, false, guard)
 			}
 		}
 		redirPolicy := func(req *http.Request, via []*http.Request) error {

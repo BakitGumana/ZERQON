@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/egress"
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 // okEgressCLI answers every docker call successfully, returning parseable
@@ -177,5 +177,32 @@ func TestExecContainerNameIsSweepable(t *testing.T) {
 	other := execContainerName(&Spec{TaskID: "task-1"})
 	if name == other {
 		t.Fatal("two execs of one task must not collide on the container name")
+	}
+}
+
+// B10 regression: the mount boundary. A TaskID with path structure
+// ("../../etc", "a/b", "a..b") used to flow into filepath.Join and would
+// bind-mount an arbitrary host directory into the worker - callers
+// sanitize, but the boundary itself did not. The boundary rejects, it
+// never rewrites (a rewritten id would mount a DIFFERENT directory than
+// the caller recorded).
+func TestPolicyRunnerRejectsPathStructuredTaskID(t *testing.T) {
+	t.Setenv("ZERQON_SANDBOX", "off")
+	off, _ := NewOff()
+	r := &PolicyRunner{Backend: off, TaskRoot: t.TempDir()}
+	for _, id := range []string{"../../etc", "a/b", "a..b", "a\\b", "..", "x y", "id;ls"} {
+		req := &policy.Request{TaskID: id, IntentID: "i1",
+			Call: &policy.Call{Tool: "bash", Command: []string{"echo", "hi"}}}
+		_, err := r.Exec(context.Background(), req)
+		if err == nil || !strings.Contains(err.Error(), "task id") {
+			t.Errorf("task id %q must be rejected at the boundary, got: %v", id, err)
+		}
+	}
+	// Bare ids pass the grammar (the run then fails honestly elsewhere -
+	// the off backend still executes, so just check no id error).
+	req := policyRequest("bash", "http://x")
+	req.TaskID = "bench-v2-det-case_1"
+	if _, err := r.Exec(context.Background(), req); err != nil && strings.Contains(err.Error(), "task id") {
+		t.Fatalf("bare id must pass the grammar: %v", err)
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // Authentication support: either a raw cookie (simplest, covers SSO and

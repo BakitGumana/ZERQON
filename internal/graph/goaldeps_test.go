@@ -8,7 +8,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 func TestAddGoalStoresDependencies(t *testing.T) {

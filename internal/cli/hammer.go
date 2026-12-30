@@ -20,8 +20,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/IloveSinigang666/zerqon/internal/hammer"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/hammer"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 var hammerOpts struct {

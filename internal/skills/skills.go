@@ -26,7 +26,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // Skill is one loaded pack.

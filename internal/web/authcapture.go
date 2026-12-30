@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/browserauth"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/browserauth"
+	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 // startCapture opens a headed browser window at the login page. With

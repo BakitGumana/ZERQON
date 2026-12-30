@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // BrowserResponse is one rendered navigation: the DOM a real browser got,

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // writeModel scripts a write-enabled run: two POST probes, then a summary.

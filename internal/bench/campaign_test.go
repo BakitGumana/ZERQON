@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // campaignFakeModel satisfies the full llm.ChatClient the runtime needs.

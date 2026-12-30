@@ -23,9 +23,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/brain"
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/httpclient"
+	"github.com/BakitGumana/zerqon/internal/brain"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/httpclient"
 )
 
 type RequestSmuggling struct {
@@ -77,6 +77,23 @@ func (RequestSmuggling) Run(ctx context.Context, mc *core.ModuleContext) error {
 
 	brain.Reason(mc, "hypothesis", fmt.Sprintf("smuggling: CL.TE + TE.CL timing differentials on %s (control: consistent framing)", base))
 
+	// Baselines first: a directly-issued plain POST and plain GET define
+	// what "normal" looks like on this path. Without them a static server
+	// answering 405 to every POST would classify as a smuggled-B signature
+	// and report CRITICAL request smuggling on a site that cannot desync.
+	postBase := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: 5\r\n\r\nzqabc", path, host)
+	getBase := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\n\r\n", path, host)
+	postResp, perr := httpclient.SendRawOneShot(ctx, base, []byte(postBase), timeout, true)
+	getResp, gerr := httpclient.SendRawOneShot(ctx, base, []byte(getBase), timeout, true)
+	if perr != nil || gerr != nil || statusOf(postResp) == 0 || statusOf(getResp) == 0 {
+		brain.Reason(mc, "suppressed", fmt.Sprintf("smuggling: the target did not answer plain baseline requests (POST %v, GET %v) - not probeable", perr, gerr))
+		mc.Logf("smuggling: baselines failed on %s - skipping", base)
+		return nil
+	}
+	postNormal := statusOf(postResp)
+	getNormal := statusOf(getResp)
+	brain.Reason(mc, "observation", fmt.Sprintf("smuggling: baselines - plain POST %d, plain GET %d", postNormal, getNormal))
+
 	cases := []struct {
 		name  string
 		build func(string, string) ([]byte, []byte)
@@ -84,9 +101,10 @@ func (RequestSmuggling) Run(ctx context.Context, mc *core.ModuleContext) error {
 		{"CL.TE", BuildCLTE},
 		{"TE.CL", BuildTECL},
 	}
+	reported := 0
 	for _, c := range cases {
 		if !mc.CanRequest(ctx) {
-			return nil
+			break
 		}
 		a, b := c.build(host, path)
 		// 1. the poisoned pair
@@ -99,30 +117,38 @@ func (RequestSmuggling) Run(ctx context.Context, mc *core.ModuleContext) error {
 		// 2. the control pair: consistent framing through the same path
 		ca, cb := BuildConsistent(host, path)
 		cStart := time.Now()
-		_, _, cerr := httpclient.SendRawPair(ctx, base, ca, cb, timeout, true)
+		ctrlA, ctrlB, cerr := httpclient.SendRawPair(ctx, base, ca, cb, timeout, true)
 		cElapsed := time.Since(cStart)
 
-		// signature 1: the desynced pair TIMED OUT (back-end waiting for
+		// The control MUST answer in its baseline class for any signature
+		// to mean desync: transport success alone is not enough (a 405
+		// control is a normal answer for a static host - and it must stay
+		// a NORMAL answer, not "anything that didn't error").
+		controlNormal := cerr == nil && statusOf(ctrlA) == postNormal && statusOf(ctrlB) == getNormal
+
+		// Signature 1: the desynced pair TIMED OUT (back-end waiting for
 		// body bytes the front-end already consumed) while the control
-		// answered - the strongest signal
-		timedOut := err == nil && respB == nil && cerr == nil
-		// signature 2: B's response is an anomalous status (the smuggled
-		// bytes were interpreted as a request)
-		wrongB := err == nil && respB != nil && respB.Status >= 400 && cerr == nil
+		// answered quickly. A uniform latency floor matters: a target that
+		// takes ~timeout for EVERYTHING must not read as a desync, so the
+		// pair must be several times slower than the control AND exceed a
+		// floor.
+		timedOut := err == nil && respB == nil && controlNormal &&
+			cElapsed > 0 && elapsed > 2*cElapsed && elapsed >= 1500*time.Millisecond
+		// Signature 2: B's response is an anomalous status (the smuggled
+		// bytes were interpreted as a request) - anomalous means it
+		// differs from what the SAME path answers to a plain POST. A 405
+		// static host answers 405 to the baseline too, so it never fires.
+		wrongB := err == nil && respB != nil && respB.Status >= 400 &&
+			respB.Status != postNormal && controlNormal
 		if !timedOut && !wrongB {
-			brain.Reason(mc, "belief", fmt.Sprintf("smuggling: %s pair answered normally (A %d, B %d, %.0fms) - no desync", c.name, statusOf(respA), statusOf(respB), elapsed.Seconds()*1000))
-			continue
-		}
-		// the control MUST answer cleanly for the signature to mean desync
-		if cerr != nil {
-			brain.Reason(mc, "suppressed", fmt.Sprintf("smuggling: %s looked anomalous but the CONTROL pair also failed (%v) - target instability, not desync", c.name, cerr))
+			brain.Reason(mc, "belief", fmt.Sprintf("smuggling: %s pair answered normally (A %d, B %d, %.0fms; control %.0fms) - no desync", c.name, statusOf(respA), statusOf(respB), elapsed.Seconds()*1000, cElapsed.Seconds()*1000))
 			continue
 		}
 		signal := fmt.Sprintf("desync pair timed out after %.0fms (control %.0fms)", elapsed.Seconds()*1000, cElapsed.Seconds()*1000)
 		verdict := core.VerdictSuspected
 		conf := 0.6
 		if wrongB {
-			signal = fmt.Sprintf("smuggled request B answered as its own request (B=%d, control clean)", respB.Status)
+			signal = fmt.Sprintf("smuggled request B answered as its own request (B=%d, plain POST %d, control clean)", respB.Status, postNormal)
 			verdict = core.VerdictVulnerable
 			conf = 0.8
 		}
@@ -131,14 +157,14 @@ func (RequestSmuggling) Run(ctx context.Context, mc *core.ModuleContext) error {
 			Title:    fmt.Sprintf("HTTP request smuggling (%s desync) - %s", c.name, base),
 			Severity: core.SevCritical,
 			Asset:    base, URL: base, Kind: "smuggling:" + strings.ToLower(c.name),
-			Description: fmt.Sprintf("The %s framing pair desynchronized the front-end/back-end chain on %s: %s. A desync lets an attacker smuggle a request past front-end controls (WAF, routing, rate limits) and poison the next user's response on the shared connection. Confirmed with the consistent-framing control.", c.name, base, signal),
+			Description: fmt.Sprintf("The %s framing pair desynchronized the front-end/back-end chain on %s: %s. A desync lets an attacker smuggle a request past front-end controls (WAF, routing, rate limits) and poison the next user's response on the shared connection. Confirmed with the consistent-framing control against directly-issued POST/GET baselines.", c.name, base, signal),
 			Remediation: "Normalize framing at the front-end (reject CL+TE pairs, forbid ambiguous duplicates); end-to-end HTTP/2; disable reuse of back-end connections after ambiguous requests.",
 			Prior:       conf,
-			Baseline:    &core.Probe{Status: statusOf(respA), Body: ""},
+			Baseline:    &core.Probe{Status: postNormal, Body: ""},
 			Payload:     &core.Probe{Status: statusOf(respB), Body: signal},
 			Reasoning: []string{
 				"observation: " + signal,
-				"observation: control pair answered normally",
+				"observation: plain POST baseline " + fmt.Sprint(postNormal) + ", control pair answered in its baseline class",
 				"conclusion: front-end/back-end framing disagreement",
 			},
 		}
@@ -148,8 +174,9 @@ func (RequestSmuggling) Run(ctx context.Context, mc *core.ModuleContext) error {
 			// suspected (timing): the resend re-fires the pair so the
 			// reproducibility rounds confirm the same signature
 			probeSignal := signal
+			pairA, pairB := a, b
 			cand.Resend = func(rctx context.Context) (*core.Probe, error) {
-				_, rb, rerr := httpclient.SendRawPair(rctx, base, a, b, timeout, true)
+				_, rb, rerr := httpclient.SendRawPair(rctx, base, pairA, pairB, timeout, true)
 				if rerr != nil {
 					return nil, rerr
 				}
@@ -162,9 +189,15 @@ func (RequestSmuggling) Run(ctx context.Context, mc *core.ModuleContext) error {
 		if err := mc.AddFinding(ctx, cand); err != nil {
 			return err
 		}
-		return nil
+		reported++
+		// B1 fix: keep going - CL.TE firing must not suppress TE.CL. Both
+		// desync classes are distinct findings; dedup keys on the kind.
 	}
-	mc.Logf("smuggling: no desync confirmed on %s", base)
+	if reported == 0 {
+		mc.Logf("smuggling: no desync confirmed on %s", base)
+	} else {
+		mc.Logf("smuggling: %d desync finding(s) on %s", reported, base)
+	}
 	return nil
 }
 

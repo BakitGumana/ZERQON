@@ -14,10 +14,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/IloveSinigang666/zerqon/internal/archive"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
-	"github.com/IloveSinigang666/zerqon/internal/traffic"
-	"github.com/IloveSinigang666/zerqon/internal/web"
+	"github.com/BakitGumana/zerqon/internal/archive"
+	"github.com/BakitGumana/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/traffic"
+	"github.com/BakitGumana/zerqon/internal/web"
 )
 
 var archiveOpts struct {

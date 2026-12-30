@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/graph"
 )
 
 // seedGraphChain builds: goal A → intent (node) → fact (node, anchored to an

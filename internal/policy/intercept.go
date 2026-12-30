@@ -189,6 +189,12 @@ func hasShellMetachar(argv []string) bool {
 		case strings.HasPrefix(tok, "|"), strings.HasPrefix(tok, ";"),
 			strings.HasPrefix(tok, "&"), strings.HasPrefix(tok, ">"), strings.HasPrefix(tok, "<"):
 			return true
+		case len(tok) > 1 && tok[0] >= '0' && tok[0] <= '9' && strings.ContainsAny(tok, "><"):
+			// fd redirection written into ONE token: "2>&1", "1>/dev/null",
+			// "0<&x". It starts with a digit, so none of the operator
+			// prefixes above catch it - and a compound command must never
+			// match an argv rule as if it were a plain command.
+			return true
 		case strings.Contains(tok, "$("), strings.Contains(tok, "${"), strings.Contains(tok, "`"):
 			return true
 		case i > 0 && isAssignment(tok):

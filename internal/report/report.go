@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/detection"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/detection"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 // Data is everything a renderer needs.
@@ -834,7 +834,7 @@ func renderSARIF(d *Data) ([]byte, error) {
 			"tool": map[string]any{
 				"driver": map[string]any{
 					"name":           "ZERQON",
-					"informationUri": "https://github.com/IloveSinigang666/zerqon",
+					"informationUri": "https://github.com/BakitGumana/zerqon",
 					"rules":          rules,
 				},
 			},

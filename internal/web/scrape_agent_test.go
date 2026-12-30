@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 func seedCrawlWeb(t *testing.T, st *storage.Store, target string) string {

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
 func newWiredTools(t *testing.T) (fact *factTool, insert *insertAssetsTool, rel *addRelationTool, overview *graphOverviewTool, node *getNodeTool) {

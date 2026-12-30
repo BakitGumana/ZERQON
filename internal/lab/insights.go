@@ -16,8 +16,8 @@ import (
 	"encoding/json"
 	"sort"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
 // promptStats is the per-run prompt-economics read.

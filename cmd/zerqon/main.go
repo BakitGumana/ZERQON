@@ -19,9 +19,9 @@ import (
 
 	"github.com/inconshreveable/mousetrap"
 
-	"github.com/IloveSinigang666/zerqon/internal/cli"
-	"github.com/IloveSinigang666/zerqon/internal/logx"
-	"github.com/IloveSinigang666/zerqon/internal/web"
+	"github.com/BakitGumana/zerqon/internal/cli"
+	"github.com/BakitGumana/zerqon/internal/logx"
+	"github.com/BakitGumana/zerqon/internal/web"
 )
 
 func main() {

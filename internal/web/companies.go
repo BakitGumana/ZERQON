@@ -8,7 +8,7 @@ package web
 import (
 	"net/http"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 func (s *Server) registerCompanies(mux *http.ServeMux) {

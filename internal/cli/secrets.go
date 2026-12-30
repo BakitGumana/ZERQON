@@ -14,7 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/IloveSinigang666/zerqon/internal/auth"
+	"github.com/BakitGumana/zerqon/internal/auth"
 )
 
 var secretsCmd = &cobra.Command{

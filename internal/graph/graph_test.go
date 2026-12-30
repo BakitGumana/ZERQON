@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/core"
 )
 
 // TestDeleteTaskClearsTaskScopedData pins the Clear-task contract at the

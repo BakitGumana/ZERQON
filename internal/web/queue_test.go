@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/core"
-	"github.com/IloveSinigang666/zerqon/internal/modules/vuln"
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/modules/vuln"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 func TestQueueLifecycleAndAutoLaunch(t *testing.T) {

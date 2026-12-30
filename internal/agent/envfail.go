@@ -17,7 +17,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/IloveSinigang666/zerqon/internal/policy"
+	"github.com/BakitGumana/zerqon/internal/policy"
 )
 
 // envSignatures are the docker/egress layer's own failure lines. Matched

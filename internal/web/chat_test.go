@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/storage"
+	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
 func newChatServer(t *testing.T) (*Server, storage.ChatStore, storage.LLMProfileStore) {

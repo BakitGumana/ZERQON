@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IloveSinigang666/zerqon/internal/scraper"
+	"github.com/BakitGumana/zerqon/internal/scraper"
 )
 
 // CrawlPromptVersion pins the crawl-agent prompt contract.

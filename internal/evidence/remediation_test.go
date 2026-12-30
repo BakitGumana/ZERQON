@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IloveSinigang666/zerqon/internal/remediation"
+	"github.com/BakitGumana/zerqon/internal/remediation"
 )
 
 func TestReportFillsEmptyRemediation(t *testing.T) {
