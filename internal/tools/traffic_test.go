@@ -53,6 +53,9 @@ func TestTrafficSearchGetBlob(t *testing.T) {
 	if !strings.Contains(string(res.Output), "GET https://t.example/api/users") {
 		t.Fatalf("search output: %s", res.Output)
 	}
+	if !strings.Contains(string(res.Output), "aaaa1111-0000") {
+		t.Fatalf("search output lacks the full id: %s", res.Output)
+	}
 
 	// Get renders the decoded body but REDACTS credentials.
 	res, err = TrafficGet{}.Run(ctx, env, json.RawMessage(`{"id":"aaaa1111-0000"}`))
@@ -78,6 +81,19 @@ func TestTrafficSearchGetBlob(t *testing.T) {
 	// bytes explicitly, same trust level as the console's evidence drawer).
 	if !strings.Contains(string(res.Output), "Cookie: secret-cookie-value") {
 		t.Fatalf("raw request blob incomplete: %q", res.Output)
+	}
+
+	// A short prefix copied from a compact listing still resolves.
+	res, err = TrafficGet{}.Run(ctx, env, json.RawMessage(`{"id":"aaaa1111"}`))
+	if err != nil {
+		t.Fatalf("prefix get: %v", err)
+	}
+	if !strings.Contains(string(res.Output), `{"users"`) {
+		t.Fatalf("prefix get body missing: %s", res.Output)
+	}
+	// A malformed / invented id fails cleanly as not found, never SQL.
+	if _, err := (TrafficGet{}).Run(ctx, env, json.RawMessage(`{"id":"b7d89b092d44ac3e5c6f5bf4"}`)); err == nil {
+		t.Fatal("unknown id must fail")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -102,6 +103,49 @@ func TestMemoryStoreRoundTrip(t *testing.T) {
 	other, _ := st.List(ctx, "task-2", 10)
 	if len(other) != 0 {
 		t.Fatalf("task scoping leaked: %d", len(other))
+	}
+}
+
+func TestMemoryStoreGetResolvesUniquePrefix(t *testing.T) {
+	ctx := context.Background()
+	st := NewMemoryStore()
+	rec := &Record{ID: "1b3cd6c5-1111-4111-8111-111111111111", TaskID: "task-1", Method: "GET", URL: "https://example.com/a", Status: 200}
+	if err := st.Put(ctx, rec, []byte("GET /a HTTP/1.1\r\nHost: example.com\r\n\r\n"), rawResponse("", "hello")); err != nil {
+		t.Fatal(err)
+	}
+	// Second record sharing the prefix makes the prefix ambiguous.
+	rec2 := &Record{ID: "1b3cd6c5-2222-4222-8222-222222222222", TaskID: "task-1", Method: "GET", URL: "https://example.com/b", Status: 200}
+	if err := st.Put(ctx, rec2, []byte("GET /b HTTP/1.1\r\nHost: example.com\r\n\r\n"), rawResponse("", "world")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := st.Get(ctx, "1b3cd6c5"); !errors.Is(err, ErrAmbiguous) {
+		t.Fatalf("ambiguous prefix err = %v", err)
+	}
+	if got, _, _, err := st.Get(ctx, "1b3cd6c5-1111"); err != nil || got.ID != rec.ID {
+		t.Fatalf("unique prefix: %+v %v", got, err)
+	}
+	if _, _, _, err := st.Get(ctx, "deadbeef"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown prefix err = %v", err)
+	}
+}
+
+func TestUUIDIDHelpers(t *testing.T) {
+	valid := "3b09ceb3-475b-491c-bde5-2c446fd287c3"
+	if !isUUID(valid) {
+		t.Fatal("valid uuid rejected")
+	}
+	for _, bad := range []string{"", "1b3cd6c5", "3b09ceb3-475b-491c-bde5-2c446fd287cz", "3b09ceb3475b491cbde52c446fd287c3x"} {
+		if isUUID(bad) {
+			t.Fatalf("accepted malformed uuid %q", bad)
+		}
+	}
+	if !isUUIDPrefix("1b3cd6c5") || !isUUIDPrefix(valid) {
+		t.Fatal("valid prefix rejected")
+	}
+	for _, bad := range []string{"", "%", "1b3cd6c5%", "not-a-uuid", "zz"} {
+		if isUUIDPrefix(bad) {
+			t.Fatalf("accepted wildcard/invalid prefix %q", bad)
+		}
 	}
 }
 

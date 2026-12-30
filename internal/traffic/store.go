@@ -16,6 +16,9 @@ import (
 // ErrNotFound is returned for an unknown traffic id.
 var ErrNotFound = errors.New("traffic: not found")
 
+// ErrAmbiguous is returned when an id prefix matches more than one exchange.
+var ErrAmbiguous = errors.New("traffic: ambiguous id prefix - pass the full id")
+
 // Store persists the traffic index and the raw request/response blobs.
 // Get returns the index row plus both raw bodies; quote verification and
 // replay read from here.
@@ -90,12 +93,35 @@ func (m *MemoryStore) Put(ctx context.Context, rec *Record, rawReq, rawResp []by
 func (m *MemoryStore) Get(ctx context.Context, id string) (*Record, []byte, []byte, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	rec, ok := m.byID[id]
-	if !ok {
+	id = strings.TrimSpace(id)
+	if id == "" {
 		return nil, nil, nil, ErrNotFound
 	}
+	resolved := id
+	if _, ok := m.byID[resolved]; !ok {
+		// Unique-prefix resolution mirrors the Postgres store so short
+		// ids handed back by compact listings still open.
+		var matches []string
+		for full := range m.byID {
+			if strings.HasPrefix(full, id) {
+				matches = append(matches, full)
+				if len(matches) > 1 {
+					break
+				}
+			}
+		}
+		switch len(matches) {
+		case 0:
+			return nil, nil, nil, ErrNotFound
+		case 1:
+			resolved = matches[0]
+		default:
+			return nil, nil, nil, ErrAmbiguous
+		}
+	}
+	rec := m.byID[resolved]
 	cp := *rec
-	return &cp, m.rawReq[id], m.rawResp[id], nil
+	return &cp, m.rawReq[resolved], m.rawResp[resolved], nil
 }
 
 func (m *MemoryStore) List(ctx context.Context, taskID string, limit int) ([]Record, error) {

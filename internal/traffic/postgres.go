@@ -65,20 +65,53 @@ ON CONFLICT (id) DO NOTHING`
 }
 
 func (p *PostgresStore) Get(ctx context.Context, id string) (*Record, []byte, []byte, error) {
-	const qry = `
-SELECT id, task_id, intent_id, method, url, status, req_blob, resp_blob, started_at, duration_ms
-FROM engine.traffic_index WHERE id = $1`
-	row := p.db.QueryRowContext(ctx, qry, id)
-	rec := &Record{}
-	var task, intent, reqBlob, respBlob sql.NullString
-	if err := row.Scan(&rec.ID, &task, &intent, &rec.Method, &rec.URL,
-		&rec.Status, &reqBlob, &respBlob, &rec.StartedAt, &rec.DurationMS); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, nil, nil, ErrNotFound
+	}
+	const cols = `id, task_id, intent_id, method, url, status, req_blob, resp_blob, started_at, duration_ms`
+	const from = ` FROM engine.traffic_index `
+	qry := `SELECT ` + cols + from + `WHERE id = $1`
+	arg := id
+	if !isUUID(id) {
+		// The id column is a uuid: feeding an arbitrary string (or a short
+		// display id) into "id = $1" made Postgres throw "invalid input
+		// syntax for type uuid". Resolve hex prefixes via id::text and
+		// return ErrNotFound for non-matching/malformed ids instead.
+		if !isUUIDPrefix(id) {
 			return nil, nil, nil, ErrNotFound
 		}
+		qry = `SELECT ` + cols + from + `WHERE id::text LIKE $1 ORDER BY id LIMIT 2`
+		arg = strings.ToLower(id) + "%"
+	}
+	rows, err := p.db.QueryContext(ctx, qry, arg)
+	if err != nil {
 		return nil, nil, nil, err
 	}
-	rec.TaskID, rec.IntentID, rec.ReqBlob, rec.RespBlob = task.String, intent.String, reqBlob.String, respBlob.String
+	var recs []*Record
+	for rows.Next() {
+		rec := &Record{}
+		var task, intent, reqBlob, respBlob sql.NullString
+		if err := rows.Scan(&rec.ID, &task, &intent, &rec.Method, &rec.URL,
+			&rec.Status, &reqBlob, &respBlob, &rec.StartedAt, &rec.DurationMS); err != nil {
+			_ = rows.Close()
+			return nil, nil, nil, err
+		}
+		rec.TaskID, rec.IntentID, rec.ReqBlob, rec.RespBlob = task.String, intent.String, reqBlob.String, respBlob.String
+		recs = append(recs, rec)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, nil, nil, err
+	}
+	_ = rows.Close()
+	if len(recs) == 0 {
+		return nil, nil, nil, ErrNotFound
+	}
+	if len(recs) > 1 {
+		return nil, nil, nil, ErrAmbiguous
+	}
+	rec := recs[0]
 	rawReq, err := p.blobs.Get(rec.ReqBlob)
 	if err != nil {
 		return nil, nil, nil, err
@@ -88,6 +121,46 @@ FROM engine.traffic_index WHERE id = $1`
 		return nil, nil, nil, err
 	}
 	return rec, rawReq, rawResp, nil
+}
+
+// isUUID reports whether s is a canonical 36-char UUID string.
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !isHexByte(c) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isUUIDPrefix reports whether s could be a prefix of a UUID string
+// (hex digits and hyphens only). It guards the LIKE pattern from wildcards.
+func isUUIDPrefix(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] == '-' || isHexByte(s[i]) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isHexByte(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 func (p *PostgresStore) List(ctx context.Context, taskID string, limit int) ([]Record, error) {

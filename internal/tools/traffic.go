@@ -95,7 +95,10 @@ func (t TrafficSearch) Run(ctx context.Context, env *Env, raw json.RawMessage) (
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d exchange(s)\n", len(recs))
 	for _, r := range recs {
-		fmt.Fprintf(&b, "%s  %s %s → %d (%dms)\n", shortID(r.ID), r.Method, r.URL, r.Status, r.DurationMS)
+		// Full id: traffic_get/traffic_blob/traffic_replay resolve the
+		// exact exchange, and a truncated display id made every follow-up
+		// call fail (observed live: the model copied 8-char ids).
+		fmt.Fprintf(&b, "%s  %s %s → %d (%dms)\n", r.ID, r.Method, r.URL, r.Status, r.DurationMS)
 	}
 	return &Result{Summary: fmt.Sprintf("%d exchanges", len(recs)), Output: []byte(b.String())}, nil
 }
@@ -602,7 +605,7 @@ func (t GetFindingTraffic) Run(ctx context.Context, env *Env, raw json.RawMessag
 	fmt.Fprintf(&b, "%d evidence row(s)\n", len(rows))
 	for _, e := range rows {
 		fmt.Fprintf(&b, "%s  traffic=%s poe=%s %s quote=%q\n",
-			shortID(e.ID), shortID(e.TrafficID), e.POE, e.VerifyStatus, truncate(e.Quote, 120))
+			e.ID, e.TrafficID, e.POE, e.VerifyStatus, truncate(e.Quote, 120))
 		if rec, _, _, gerr := env.Traffic.Get(ctx, e.TrafficID); gerr == nil {
 			fmt.Fprintf(&b, "    %s %s → %d\n", rec.Method, rec.URL, rec.Status)
 		}
