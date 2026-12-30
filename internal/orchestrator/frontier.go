@@ -48,14 +48,30 @@ type FrontierCell struct {
 	Host      string `json:"host"`
 	Mechanism string `json:"mechanism"` // injection | auth | transport | info | ...
 	Surface   string `json:"surface"`   // the objective/path the seed named
-	State     string `json:"state"`
-	Outcome   string `json:"outcome,omitempty"` // the closing evidence line
+	// Auth (M1): the auth-state dimension the intent declared
+	// (anonymous, session, admin...) - "IDOR on /api/users as anonymous"
+	// and "as admin" are DIFFERENT cells, not one covered twice.
+	Auth    string `json:"auth,omitempty"`
+	State   string `json:"state"`
+	Outcome string `json:"outcome,omitempty"` // the closing evidence line
 }
 
 // frontierKey identifies a cell.
 func frontierKey(host, mechanism, surface string) string {
 	return strings.ToLower(strings.TrimSpace(host)) + "|" + strings.ToLower(strings.TrimSpace(mechanism)) +
 		"|" + strings.TrimSpace(surface)
+}
+
+// frontierKeyAuth is the auth-aware key (M1): the auth-state dimension
+// participates in placement. An intent without auth_context (or with the
+// chassis default) keys the same cell as an anonymous one, so the legacy
+// shape stays compatible.
+func frontierKeyAuth(host, mechanism, surface, auth string) string {
+	k := frontierKey(host, mechanism, surface)
+	if a := strings.ToLower(strings.TrimSpace(auth)); a != "" && a != "default" && a != "anonymous" {
+		return k + "|" + a
+	}
+	return k
 }
 
 // mechanismClasses: the closed vocabulary the matrix keys on. A seeded
@@ -122,7 +138,7 @@ func (f *Frontier) SeedFromIntent(in *core.Intent, targetHost string) {
 	if len(surface) > 80 {
 		surface = surface[:80]
 	}
-	key := frontierKey(host, classifyMechanism(in.Objective), surface)
+	key := frontierKeyAuth(host, classifyMechanism(in.Objective), surface, in.AuthContext)
 	if _, ok := f.cells[key]; ok {
 		return
 	}
@@ -130,7 +146,7 @@ func (f *Frontier) SeedFromIntent(in *core.Intent, targetHost string) {
 		return // bounded: a runaway planner cannot grow the matrix forever
 	}
 	f.cells[key] = &FrontierCell{Host: host, Mechanism: classifyMechanism(in.Objective),
-		Surface: surface, State: CellUntested}
+		Surface: surface, Auth: strings.ToLower(strings.TrimSpace(in.AuthContext)), State: CellUntested}
 	f.order = append(f.order, key)
 }
 

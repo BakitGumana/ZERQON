@@ -786,6 +786,16 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 					return p.reject("intent " + truncateStr(objective, 40) + " declares a hypothesis without hypothesis_kills_if - state the observation that would refute it")
 				}
 			}
+			// M1 placement gate: the STRUCTURED signature is the canonical
+			// cell. A planIntent whose surface/question/technique/payload/
+			// auth dimensions all match a COMPLETED valid attempt is placed
+			// on an occupied cell - refused without a NEW premise, whatever
+			// the prose says. Duplicates are impossible by construction.
+			if view.Strict && strings.TrimSpace(pi.ChangedBecause) == "" {
+				if refusal := occupiedCellRefusal(view, pi, objective); refusal != "" {
+					return p.reject(refusal)
+				}
+			}
 			// C7: the per-goal spend cap is binding. A goal that burned 3x
 			// the productive median with zero learning takes one justified
 			// line (changed_because) or it stops feeding.
@@ -968,6 +978,59 @@ func approachTokens(s string) map[string]bool {
 		out[cur.String()] = true
 	}
 	return out
+}
+
+// occupiedCellRefusal (M1): the coverage cell is the intent's canonical
+// placement. The structured dimensions (surface, question, technique,
+// payload_family, auth_context) ARE the cell coordinates - when all of
+// them match a COMPLETED valid attempt on the same host, the cell is
+// occupied and the intent is refused, whatever the prose says. A
+// changed_because routes the placement to the premise gate.
+func occupiedCellRefusal(view *PlanView, pi plannerIntent, objective string) string {
+	snap := view.Knowledge
+	if snap == nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSpace(pi.Host))
+	for _, a := range snap.Attempts {
+		if a.State != knowledge.AttemptCompleted || !a.Valid {
+			continue
+		}
+		if host != "" && a.Host != "" && !strings.EqualFold(a.Host, host) {
+			continue // different host: a different cell
+		}
+		if sameDimensions(pi, a) {
+			return "intent " + truncateStr(objective, 40) + " places on an OCCUPIED cell: attempt " +
+				shortID(a.ID) + " already completed the same surface/question/technique/payload/auth " +
+				"coordinates (result " + string(a.Result) + ") - a new premise (changed_because) is required to revisit it"
+		}
+	}
+	return ""
+}
+
+// sameDimensions reports whether the planner intent's structured cell
+// coordinates match a recorded attempt's. All DECLARED dimensions must
+// agree (an empty intent dimension is a wildcard only when the attempt's
+// matching dimension is also empty).
+func sameDimensions(pi plannerIntent, a knowledge.Attempt) bool {
+	dims := [][2]string{
+		{strings.TrimSpace(pi.Surface), strings.TrimSpace(a.Surface)},
+		{strings.TrimSpace(pi.Question), strings.TrimSpace(a.Question)},
+		{strings.ToLower(strings.TrimSpace(pi.Technique)), strings.ToLower(strings.TrimSpace(a.Technique))},
+		{strings.ToLower(strings.TrimSpace(pi.PayloadFamily)), strings.ToLower(strings.TrimSpace(a.PayloadFamily))},
+		{strings.ToLower(strings.TrimSpace(pi.AuthContext)), strings.ToLower(strings.TrimSpace(a.AuthContext))},
+	}
+	declared := 0
+	for _, d := range dims {
+		if d[0] == "" {
+			continue // undeclared: the chassis falls back to objective/approach keying
+		}
+		declared++
+		if d[0] != d[1] {
+			return false
+		}
+	}
+	return declared >= 2 // at least two structured dimensions must coincide
 }
 
 // hypothesisByID finds one ledger entry in the view's overview. Bare

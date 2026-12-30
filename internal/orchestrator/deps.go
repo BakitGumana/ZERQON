@@ -496,6 +496,12 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		if w, can := entry.Tool.(interface{ SetScope(*policy.ScopeGate) }); can {
 			w.SetScope(rc.Scope)
 		}
+		if w, can := entry.Tool.(interface{ SetRegistry(*tools.Registry) }); can {
+			// make_tool registers its authored tools into the SAME task
+			// registry the exploiter loop reads - the overlay dies with
+			// the campaign.
+			w.SetRegistry(reg)
+		}
 	}
 	worker := &dispatchWorker{byKind: map[string]Worker{
 		IntentKindRecon:   reconWorker,
