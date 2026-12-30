@@ -66,6 +66,7 @@ var labOpts struct {
 	budget        int64
 	timeout       int
 	planner       string
+	pace          int
 }
 
 var labCmd = &cobra.Command{
@@ -134,6 +135,7 @@ var labCmd = &cobra.Command{
 			Budget:      labOpts.budget,
 			Planner:     labOpts.planner,
 			Model:       model,
+			Pace:        time.Duration(labOpts.pace) * time.Second,
 		})
 		if err != nil {
 			return err
@@ -185,6 +187,7 @@ func init() {
 	labCmd.Flags().Int64Var(&labOpts.budget, "budget", 0, "override task token budget (0 = case/default)")
 	labCmd.Flags().IntVar(&labOpts.timeout, "timeout", 900, "per-run timeout in seconds")
 	labCmd.Flags().StringVar(&labOpts.planner, "planner", "auto", "planner mode: llm|auto (AI-only)")
+	labCmd.Flags().IntVar(&labOpts.pace, "pace", 20, "minimum pause between repetitions in seconds (doubles automatically after provider failures - keeps a corpus from tripping the provider's rate limit)")
 	rootCmd.AddCommand(labCmd)
 }
 

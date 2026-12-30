@@ -25,6 +25,11 @@ type RunOptions struct {
 	Goal        string
 	Planner     string
 	Model       llm.ChatClient
+	// Pace (operational fix) is the minimum pause BETWEEN repetitions -
+	// the backoff that keeps a 27-run corpus from tripping the provider's
+	// rate limit and recording 429 storms as campaign failures. 0 = no
+	// pacing.
+	Pace time.Duration
 	// OnRunStart / OnRunDone are progress hooks for long-running callers
 	// (the console's lab screen). They observe; they never influence what
 	// the harness runs or how it scores. Nil = ignored.
@@ -135,12 +140,38 @@ func RunCase(ctx context.Context, c Case, opts RunOptions) ([]RunResult, error) 
 		reps = 3
 	}
 	out := make([]RunResult, 0, reps)
+	// Adaptive pace: the base pause, doubled (up to 4x) after a run that
+	// saw provider failures, reset after a clean one.
+	pace := opts.Pace
 	for i := 1; i <= reps; i++ {
+		// Provider pacing (operational fix): the 2026-12-30 baseline's
+		// reliability tier died in a 429 storm - 27 back-to-back runs
+		// exhausted the provider's rate limit and 12 runs recorded 0
+		// tokens. A run that saw provider failures backs off before the
+		// next one, so the TIER is measured instead of the rate limiter.
+		if pace > 0 && i > 1 {
+			select {
+			case <-time.After(pace):
+			case <-ctx.Done():
+				return out, ctx.Err()
+			}
+		}
 		if opts.OnRunStart != nil {
 			opts.OnRunStart(c, i)
 		}
 		res := runOnce(ctx, c, opts, i)
 		out = append(out, res)
+		// Adaptive: provider failures double the next wait (capped at 4x
+		// the base); a clean run resets it.
+		if opts.Pace > 0 {
+			if res.ModelFailures > 0 {
+				if pace < opts.Pace*4 {
+					pace *= 2
+				}
+			} else {
+				pace = opts.Pace
+			}
+		}
 		if opts.OnRunDone != nil {
 			opts.OnRunDone(c, i, res)
 		}
