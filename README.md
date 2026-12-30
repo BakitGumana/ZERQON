@@ -6,7 +6,7 @@
 
 **Autonomous offensive security that keeps its receipts.**
 
-AI-driven: ZERQON plans goals, runs parallel recon, exploit and audit passes, steers live work, and ties every finding to the evidence that proves it - with a 59-module scanner, verification engine, tool-using chat, built-in evaluation lab, and local console.
+AI-driven offensive security in one local console: autonomous campaigns plan goals, run parallel recon, exploit and audit passes, steer live work, and tie every finding to the evidence that proves it - joined by a 59-module scanner with verification, tool-using chat, a dedicated Scraper with exposed-data extraction, Hammer content discovery, Repeater, a traffic workbench with replay and rewrite rules, live browser view, Surface board, built-in evaluation Lab, and reporting/export.
 
 [![Release](https://badgen.net/github/release/BakitGumana/ZERQON?label=release&color=6b34db)](https://github.com/BakitGumana/ZERQON/releases)
 [![License](https://img.shields.io/github/license/BakitGumana/ZERQON?color=6b34db)](LICENSE)
@@ -24,12 +24,16 @@ AI-driven: ZERQON plans goals, runs parallel recon, exploit and audit passes, st
 
 ---
 
-ZERQON is an authorized-security-testing toolkit that runs locally. It is not a chat wrapper around a scanner: modules probe, the verification engine judges, and the autonomous engine plans, executes and records. Every finding carries the evidence that earned its verdict - request/response proof, re-send reproducibility, and an honest severity.
+ZERQON is an authorized-security-testing toolkit that runs locally. It is not a chat wrapper around a scanner: the AI engine plans, executes and records autonomous campaigns, the 59-module scanner and verification engine cover deterministic checks, and the operator workbench - chat, scraper, hammer, repeater, traffic replay, browser and Surface - shares the same evidence store. Every finding carries the evidence that earned its verdict - request/response proof, re-send reproducibility, and an honest severity.
 
 - **Evidence-first.** Findings are `vulnerable`, `suspected`, `inconclusive` or `filtered`, with confidence and proof attached. The scanner side runs a verification pass - baseline diffing, soft-404 suppression, WAF honesty, re-send reproducibility - before a candidate becomes a finding.
+- **Autonomous campaigns.** The model decomposes the task goal and plans every move: parallel recon, exploit and audit passes; a leased intent queue; the coverage denominator; evidence-cited facts, hypotheses and findings; live steering and kill; failure classification and recovery; checkpoints and resume; multi-provider failover; and raw model reasoning streamed to the dedicated Model output screen. There is no deterministic planner in v2.
+- **Full operator workbench.** Dedicated Scraper (crawl + exposed-data extraction), Hammer content discovery with wordlists, Repeater, traffic workbench with replay and rewrite rules, live browser view, target/recon/extracted/brain views, Surface board, workspaces, history and compare, AI analyst, reasoning traces, logs, templates and agent registry.
+- **Tool-using chat.** Chat directly with the model against the same evidence store, with a callable catalog spanning HTTP, browser, recon, discovery and verification tools under the same governance pipeline.
+- **Reports and archives.** HTML / JSON / Markdown / SARIF reports, exports, engagement archives (local zip or S3/R2/MinIO), retest reproducibility, and PostgreSQL or SQLite storage.
 - **Autonomy with brakes.** Commands execute inside a disposable sandbox container (no host execution, ever), network egress rides a per-task allowlisted proxy with a never-list and DNS pinning, risky calls wait for operator approval, and an opt-in scope gate asks before touching any host outside the approved scope. The planner keeps a coverage ledger you can inspect and waive by name.
 - **Evaluation built in.** The autonomous engine is measurable, not vibes: a declarative lab (detection, reasoning and reliability cases with fault injection) scores every engine change against committed real-model baselines, the console streams the models' raw reasoning and answers live during a run, and architecture tests keep the evaluation out of the runtime.
-- **Bring your own model.** ZERQON ships with no LLM provider, endpoint, model or API key configured. Local Ollama or hosted OpenAI/Anthropic-compatible providers are opt-in; multi-provider chains rotate across intents with failover. The scanner works with zero models configured.
+- **Bring your own model.** ZERQON ships with no LLM provider, endpoint, model or API key configured. Local Ollama or hosted OpenAI/Anthropic-compatible providers are opt-in; multi-provider chains rotate across intents with failover. MCP servers, skills, YAML templates and an optional Ghidra sidecar extend the catalog under the same policy pipeline. The scanner works with zero models configured.
 - **Local by default.** The console binds to `127.0.0.1` with a per-launch token, secrets are sealed at rest with AES-256-GCM, and nothing leaves your machine unless a target you pointed it at answers.
 
 > **Authorized use only.** ZERQON sends real requests to real targets. Run it only against systems you own or have written permission to test. See [Security](#security) and [docs/safety.md](docs/safety.md).
