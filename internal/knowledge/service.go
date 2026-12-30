@@ -110,7 +110,10 @@ type BeginAttemptInput struct {
 	Technologies   []string
 	Expected       string
 	StopCondition  string
-	ChangedBecause string
+	// EvidenceExpectation (C2): the evidence kind the planner promises this
+	// attempt binds on success.
+	EvidenceExpectation string
+	ChangedBecause      string
 	// PremiseRefs (Phase 3B): the record ids the planner cites as the
 	// changed premise for a repeat attempt.
 	PremiseRefs  []string
@@ -830,7 +833,8 @@ func (s *Service) BeginAttempt(ctx context.Context, campaignID string, in BeginA
 			TargetIDs:    append([]string(nil), in.TargetIDs...),
 			Technologies: append([]string(nil), in.Technologies...),
 			Expected:     in.Expected, StopCondition: in.StopCondition,
-			ChangedBecause: in.ChangedBecause, HypothesisID: in.HypothesisID,
+			EvidenceExpectation: in.EvidenceExpectation,
+			ChangedBecause:      in.ChangedBecause, HypothesisID: in.HypothesisID,
 			PremiseRefs: append([]string(nil), in.PremiseRefs...),
 			Mutation:    in.Mutation, Host: in.Host, State: AttemptRunning,
 			Seq: seq, StartedAt: now}

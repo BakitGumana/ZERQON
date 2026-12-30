@@ -132,6 +132,15 @@ func writeReconMap(b *strings.Builder, entities []knowledge.Entity) {
 		if name == "" {
 			name = e.Key
 		}
+		// Per-value hard cap + entity source ref: every value here
+		// originated in target-controlled content, so each renders
+		// bounded and traceable to its graph record - a suspicious line
+		// can always be walked back to ent_<id>, never mistaken for the
+		// engine's own instructions.
+		name = truncateReconValue(name, 120)
+		if e.ID != "" {
+			name += " [ent:" + shortID(e.ID) + "]"
+		}
 		switch e.Kind {
 		case knowledge.EntityAsset:
 			assets = append(assets, name)
@@ -190,6 +199,23 @@ func hostOfAsset(ref string) string {
 		return ""
 	}
 	return ref
+}
+
+// truncateReconValue bounds one RECON MAP value and strips line
+// structure: a value is a host, path, fingerprint or principal - never
+// multi-line prose.
+func truncateReconValue(v string, n int) string {
+	v = strings.TrimSpace(v)
+	v = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' || r < 0x20 {
+			return ' '
+		}
+		return r
+	}, v)
+	if len(v) <= n {
+		return v
+	}
+	return v[:n-1] + "…"
 }
 
 // passAllowWrites decides a pass's write posture: recon never writes,

@@ -105,6 +105,11 @@ type Intent struct {
 	// (tested, not proven), one with a finding SUPPORTS it, an errored
 	// pass leaves it open (inconclusive - the test never ran).
 	Hypothesis string
+	// EvidenceExpectation (C2 decision contract, transient): the evidence
+	// kind the planner promises this attempt binds on success. Validated at
+	// planning time against the kinds the ledger can emit; carried to the
+	// attempt record so promise-vs-delivery is scoreable.
+	EvidenceExpectation string
 	// HypothesisRef (transient) reopens an existing ledger entry: the
 	// planner cites a refuted hypothesis it wants to re-test with a NEW
 	// approach. The planner's validation rejects re-testing a refuted

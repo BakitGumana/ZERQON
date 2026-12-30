@@ -103,8 +103,8 @@ func TestV2RunLifecycle(t *testing.T) {
 	model := fakeOllamaV2(t,
 		[]string{
 			`{"goals":[{"title":"Map the attack surface","body":"the recon inventory is recorded"}]}`,
-			`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface","approach":"run the passive recon ladder"}],"reason":"start"}`,
-			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove impact","approach":"probe the discovered routes"}],"reason":"recon done"}`,
+			`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface","approach":"run the passive recon ladder","expected":"a definitive observable signal","evidence_expectation":"http_exchange"}],"reason":"start"}`,
+			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove impact","approach":"probe the discovered routes","expected":"a definitive observable signal","evidence_expectation":"http_exchange"}],"reason":"recon done"}`,
 			`{"action":"finish","reason":"goal proved"}`,
 		},
 		[]llm.ChatReply{
@@ -290,10 +290,10 @@ func TestV2RunLoopDeadEndsReplanAutonomously(t *testing.T) {
 			// An exploit-kind intent reaches the exploiter worker (recon
 			// kinds ride the deterministic module ladder and never see the
 			// tool loop).
-			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure","approach":"probe the root directly"}],"reason":"start"}`,
+			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure","approach":"probe the root directly","expected":"a definitive observable signal","evidence_expectation":"http_exchange"}],"reason":"start"}`,
 			// The AI-only replan: same objective, NEW approach - the dedupe
 			// contract's whole point. A repeat would be dropped.
-			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure","approach":"pivot through the api"}],"reason":"the first approach dead-ended"}`,
+			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove exposure","approach":"pivot through the api","expected":"a definitive observable signal","evidence_expectation":"http_exchange"}],"reason":"the first approach dead-ended"}`,
 			// The first finish is bounced (open frontier cells from the two
 			// dead-ended passes); the model consciously repeats it with
 			// accept - the documented contract.

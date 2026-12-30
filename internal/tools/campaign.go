@@ -15,6 +15,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 
 	"github.com/BakitGumana/zerqon/internal/knowledge"
@@ -121,6 +123,71 @@ func (t *insertAssetsTool) Describe() json.RawMessage {
 }`)
 }
 
+// canonicalAssetKey validates one claimed asset against the canonical
+// grammar for its kind: assets are URLs or host[:port], endpoints are
+// paths or URLs, technologies and identities are short single-line
+// values. Anything that does not parse is rejected with the reason - the
+// graph record is chassis-canonicalized before it can render anywhere.
+func canonicalAssetKey(kind knowledge.EntityKind, key string) (string, error) {
+	if len(key) > 300 {
+		return "", fmt.Errorf("key exceeds 300 chars - an asset is a host/url, not prose")
+	}
+	for _, r := range key {
+		if r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("key contains control characters")
+		}
+	}
+	switch kind {
+	case knowledge.EntityAsset:
+		if strings.ContainsAny(key, " \t") {
+			return "", fmt.Errorf("asset key must be a url or host[:port], not prose")
+		}
+		if strings.Contains(key, "://") {
+			u, err := url.Parse(key)
+			if err != nil || u.Host == "" {
+				return "", fmt.Errorf("asset url %q does not parse", key)
+			}
+			return key, nil
+		}
+		host := key
+		if h, _, err := net.SplitHostPort(key); err == nil {
+			host = h
+		}
+		if host == "" || strings.ContainsAny(host, "/?#") {
+			return "", fmt.Errorf("asset key %q is not a host[:port] or url", key)
+		}
+		return key, nil
+	case knowledge.EntityEndpoint:
+		if strings.ContainsAny(key, " \t") {
+			return "", fmt.Errorf("endpoint key must be a path (/...) or a full url")
+		}
+		if !strings.HasPrefix(key, "/") && !strings.Contains(key, "://") {
+			return "", fmt.Errorf("endpoint key %q must be a path (/...) or a full url", key)
+		}
+		return key, nil
+	case knowledge.EntityTechnology, knowledge.EntityIdentity:
+		if len(key) > 200 {
+			return "", fmt.Errorf("key exceeds 200 chars for %s", kind)
+		}
+		return key, nil
+	}
+	return "", fmt.Errorf("unknown entity kind %q", kind)
+}
+
+// canonicalDisplayName bounds the optional display name: single-line,
+// bounded, no control characters.
+func canonicalDisplayName(name string) error {
+	if len(name) > 200 {
+		return fmt.Errorf("exceeds 200 chars")
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("contains control characters")
+		}
+	}
+	return nil
+}
+
 func (t *insertAssetsTool) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
 	if t.kg == nil {
 		return nil, fmt.Errorf("insert_assets: not wired to a campaign knowledge graph")
@@ -153,9 +220,22 @@ func (t *insertAssetsTool) Run(ctx context.Context, env *Env, raw json.RawMessag
 		if !validKinds[in.Kind] {
 			return nil, fmt.Errorf("insert_assets: asset %d has invalid kind %q (asset|endpoint|technology|identity)", i, in.Kind)
 		}
+		// Canonical grammar AT INSERT: everything an entity carries
+		// originates in target-controlled content (HTML, JS, response
+		// bodies) - an asset is a host:port/url, not 400 bytes of prose,
+		// and an instruction-shaped string must never become a graph
+		// record that renders in every planner turn. Sanitize here, not
+		// at render.
+		key, kerr := canonicalAssetKey(knowledge.EntityKind(in.Kind), key)
+		if kerr != nil {
+			return nil, fmt.Errorf("insert_assets: asset %d: %w", i, kerr)
+		}
 		name := strings.TrimSpace(in.Name)
 		if name == "" {
 			name = key
+		}
+		if nerr := canonicalDisplayName(name); nerr != nil {
+			return nil, fmt.Errorf("insert_assets: asset %d: name: %w", i, nerr)
 		}
 		ent, err := t.kg.AddEntity(ctx, env.TaskID, knowledge.EntityInput{
 			Kind:     knowledge.EntityKind(in.Kind),

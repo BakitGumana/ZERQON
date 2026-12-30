@@ -257,7 +257,12 @@ type Attempt struct {
 	Technologies   []string `json:"technologies,omitempty"`
 	Expected       string   `json:"expected,omitempty"`
 	StopCondition  string   `json:"stop_condition,omitempty"`
-	ChangedBecause string   `json:"changed_because,omitempty"`
+	// EvidenceExpectation (C2 decision contract): the evidence kind the
+	// planner promised this attempt would bind on success (http_exchange,
+	// tool_output, differential, oob_callback, observation). The lab scores
+	// promise-vs-delivery against it.
+	EvidenceExpectation string `json:"evidence_expectation,omitempty"`
+	ChangedBecause      string `json:"changed_because,omitempty"`
 	// PremiseRefs (Phase 3B) are the structured ids the planner cites as
 	// the changed premise behind a repeat attempt: evidence, entity,
 	// hypothesis or attempt records. Additive, backward-compatible JSON.

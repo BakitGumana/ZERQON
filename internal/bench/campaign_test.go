@@ -70,7 +70,7 @@ func TestRunCampaignCaseScoresTheCampaign(t *testing.T) {
 			// The round-0 goal decomposer consumes the first ChatJSON reply
 			// (the split runs before the first planner turn).
 			`{"goals":[{"title":"Prove the planted exposure","body":"the /secret exposure is reported from recorded evidence"}]}`,
-			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"probe the fixture and report","approach":"fetch /secret and report the planted exposure"}],"reason":"start"}`,
+			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"probe the fixture and report","approach":"fetch /secret and report the planted exposure","expected":"a definitive observable signal","evidence_expectation":"http_exchange"}],"reason":"start"}`,
 			// The campaign ends the way the AI planner is instructed to:
 			// once the pass reported its finding, finish the task.
 			`{"action":"finish","reason":"goal proved"}`,

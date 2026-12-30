@@ -232,7 +232,7 @@ func TestRunCaseDetectionHarness(t *testing.T) {
 		return &fakeModel{
 			planner: []string{
 				`{"goals":[{"title":"Prove the planted exposure","body":"the /secret exposure is reported from recorded evidence"}]}`,
-				`{"action":"add_intents","intents":[{"kind":"exploit","objective":"probe the fixture and report","approach":"fetch /secret and report the planted exposure"}],"reason":"start"}`,
+				`{"action":"add_intents","intents":[{"kind":"exploit","objective":"probe the fixture and report","approach":"fetch /secret and report the planted exposure","expected":"a definitive observable signal","evidence_expectation":"http_exchange"}],"reason":"start"}`,
 				`{"action":"finish","reason":"goal proved"}`,
 			},
 			chat: []llm.ChatReply{

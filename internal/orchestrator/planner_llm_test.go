@@ -548,7 +548,7 @@ func TestLLMPlannerAcceptsNumericGoalRefs(t *testing.T) {
 
 func TestLLMPlannerStructuredIntentSignatureFields(t *testing.T) {
 	m := &scriptedPlannerModel{replies: []string{
-		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"test login","approach":"error-based quote probe",` +
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"test login","approach":"error-based quote probe","expected":"a definitive observable signal","evidence_expectation":"http_exchange",` +
 			`"surface":"https://app.example.test/login","question":"login is SQL injectable","technique":"error-based",` +
 			`"payload_family":"single-quote","auth_context":"anonymous","expected":"SQL error leak",` +
 			`"stop_condition":"error or two clean responses","changed_because":"new /login endpoint discovered"}]}`,

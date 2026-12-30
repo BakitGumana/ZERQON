@@ -94,7 +94,7 @@ func TestV2RunSteeringEndpoints(t *testing.T) {
 			// The pass itself is the steering window: hint + goal edit +
 			// pause + resume + drain all land while the slow dials run.
 			`{"goals":[{"title":"Probe the slow endpoint","body":"the pass report proves it"}]}`,
-			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"probe the slow endpoint","approach":"http GET the root and /admin"}],"reason":"start"}`,
+			`{"action":"add_intents","intents":[{"kind":"exploit","objective":"probe the slow endpoint","approach":"http GET the root and /admin","expected":"a definitive observable signal","evidence_expectation":"http_exchange"}],"reason":"start"}`,
 			`{"action":"finish","reason":"goal proved"}`,
 		},
 		[]llm.ChatReply{

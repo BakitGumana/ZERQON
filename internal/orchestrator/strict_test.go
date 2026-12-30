@@ -799,7 +799,7 @@ func TestLLMPlannerStrictRidingGoalAndUnknownGoalRef(t *testing.T) {
 	// attach the attempt to it in one turn.
 	m := &scriptedPlannerModel{replies: []string{
 		`{"action":"add_intents","goal":{"title":"hold an admin session","body":"admin panel access"},` +
-			`"intents":[{"kind":"exploit","objective":"log in as admin","approach":"default creds","goal":"hold an admin session"}]}`,
+			`"intents":[{"kind":"exploit","objective":"log in as admin","approach":"default creds","expected":"a definitive observable signal","evidence_expectation":"http_exchange","goal":"hold an admin session"}]}`,
 	}}
 	p := &LLMPlanner{Model: m}
 	d, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000, Strict: true})
@@ -818,7 +818,7 @@ func TestLLMPlannerStrictRidingGoalAndUnknownGoalRef(t *testing.T) {
 
 	// A riding goal that repeats an existing goal is refused.
 	m2 := &scriptedPlannerModel{replies: []string{
-		`{"action":"add_intents","goal":{"title":"hold an admin session"},"intents":[{"objective":"x","approach":"y"}]}`,
+		`{"action":"add_intents","goal":{"title":"hold an admin session"},"intents":[{"objective":"x","approach":"y","expected":"a definitive observable signal","evidence_expectation":"http_exchange"}]}`,
 	}}
 	p2 := &LLMPlanner{Model: m2}
 	view := &PlanView{TokensLeft: 100_000, Strict: true,
@@ -831,7 +831,7 @@ func TestLLMPlannerStrictRidingGoalAndUnknownGoalRef(t *testing.T) {
 	// Strict mode: an unresolvable goal reference is refused with the
 	// reason instead of silently dropping the intent.
 	m3 := &scriptedPlannerModel{replies: []string{
-		`{"action":"add_intents","intents":[{"objective":"x","approach":"y","goal":"no such goal"}]}`,
+		`{"action":"add_intents","intents":[{"objective":"x","approach":"y","expected":"a definitive observable signal","evidence_expectation":"http_exchange","goal":"no such goal"}]}`,
 	}}
 	p3 := &LLMPlanner{Model: m3}
 	d3, err := p3.Decide(context.Background(), &PlanView{TokensLeft: 100_000, Strict: true})
@@ -842,7 +842,7 @@ func TestLLMPlannerStrictRidingGoalAndUnknownGoalRef(t *testing.T) {
 	// Legacy mode keeps its documented skip behaviour (no silent strict
 	// change): the unusable intent is skipped and the batch is refused.
 	m4 := &scriptedPlannerModel{replies: []string{
-		`{"action":"add_intents","intents":[{"objective":"x","approach":"y","goal":"no such goal"}]}`,
+		`{"action":"add_intents","intents":[{"objective":"x","approach":"y","expected":"a definitive observable signal","evidence_expectation":"http_exchange","goal":"no such goal"}]}`,
 	}}
 	p4 := &LLMPlanner{Model: m4}
 	d4, err := p4.Decide(context.Background(), &PlanView{TokensLeft: 100_000})
