@@ -64,6 +64,48 @@ document.cookie = "sid=42; path=/";
 	}
 }
 
+func TestFormatBrowserEvalHandlesAllJSONTypes(t *testing.T) {
+	cases := []struct {
+		in   any
+		want string
+	}{
+		{"plain text", "plain text"},
+		{map[string]any{"b": 2, "a": "x"}, `{"a":"x","b":2}`},
+		{[]any{1, "two", true}, `[1,"two",true]`},
+		{float64(42), "42"},
+		{true, "true"},
+		{nil, "null"},
+	}
+	for _, c := range cases {
+		if got := string(formatBrowserEval(c.in)); got != c.want {
+			t.Fatalf("formatBrowserEval(%#v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestBrowserEvalReturnsObjectsAndNumbers(t *testing.T) {
+	sb := sharedTestBrowser(t)
+	env := &Env{TaskID: "t", SharedBrowser: sb}
+	res, err := (&Browser{}).Run(context.Background(), env, json.RawMessage(`{"action":"eval","js":"({count: 3, ok: true})"}`))
+	if err != nil {
+		t.Fatalf("eval object: %v", err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(res.Output, &obj); err != nil {
+		t.Fatalf("eval object output is not JSON: %s (%v)", res.Output, err)
+	}
+	if obj["ok"] != true || obj["count"] != float64(3) {
+		t.Fatalf("eval object = %v", obj)
+	}
+	res, err = (&Browser{}).Run(context.Background(), env, json.RawMessage(`{"action":"eval","js":"1 + 2"}`))
+	if err != nil {
+		t.Fatalf("eval number: %v", err)
+	}
+	if strings.TrimSpace(string(res.Output)) != "3" {
+		t.Fatalf("eval number = %q", res.Output)
+	}
+}
+
 func TestBrowserMetaActionReportsTruth(t *testing.T) {
 	sb := sharedTestBrowser(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

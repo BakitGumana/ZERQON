@@ -157,11 +157,12 @@ func (b *Browser) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Resu
 		if strings.TrimSpace(a.JS) == "" {
 			return nil, fmt.Errorf("browser: eval needs js")
 		}
-		out, err := chromedp.Run[string](tabCtx, chromedp.Evaluate[string](a.JS))
+		v, err := chromedp.Run[any](tabCtx, chromedp.Evaluate[any](a.JS))
 		if err != nil {
 			return nil, fmt.Errorf("browser: eval: %w", err)
 		}
-		return &Result{Summary: fmt.Sprintf("eval -> %d chars", len(out)), Output: []byte(out)}, nil
+		out := formatBrowserEval(v)
+		return &Result{Summary: fmt.Sprintf("eval -> %d chars", len(out)), Output: out}, nil
 	case "click":
 		if a.Selector == "" {
 			return nil, fmt.Errorf("browser: click needs selector")
@@ -409,11 +410,12 @@ func (b *Browser) runShared(ctx context.Context, env *Env, a browserArgs) (*Resu
 		if strings.TrimSpace(a.JS) == "" {
 			return nil, fmt.Errorf("browser: eval needs js")
 		}
-		out, err := sharedTabRun(sb, ctx, chromedp.Evaluate[string](a.JS))
+		v, err := sharedTabRun(sb, ctx, chromedp.Evaluate[any](a.JS))
 		if err != nil {
 			return fail(err, "browser: eval: %w")
 		}
-		return &Result{Summary: fmt.Sprintf("eval -> %d chars", len(out)), Output: []byte(out)}, nil
+		out := formatBrowserEval(v)
+		return &Result{Summary: fmt.Sprintf("eval -> %d chars", len(out)), Output: out}, nil
 	case "click":
 		if a.Selector == "" {
 			return nil, fmt.Errorf("browser: click needs selector")
@@ -495,6 +497,25 @@ func (b *Browser) runShared(ctx context.Context, env *Env, a browserArgs) (*Resu
 // sharedTabRun runs one typed chromedp action on the shared tab under the
 // session lock (see SharedBrowser.WithTab). A free function because Go
 // methods cannot have type parameters.
+// formatBrowserEval renders a JS evaluation result for the model. Strings
+// pass through unquoted (JSON.stringify output keeps its old shape); any
+// other JSON value (object, array, number, bool, null) is serialized as
+// JSON. Evaluating into string before failed on every non-string expression
+// ("json: cannot unmarshal object into Go value of type string").
+func formatBrowserEval(v any) []byte {
+	if v == nil {
+		return []byte("null")
+	}
+	if s, ok := v.(string); ok {
+		return []byte(s)
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return []byte(fmt.Sprint(v))
+	}
+	return b
+}
+
 func sharedTabRun[T any](sb *browserfetch.SharedBrowser, ctx context.Context, a chromedp.Action[T]) (T, error) {
 	var out T
 	err := sb.WithTab(ctx, func(tabCtx context.Context) error {
