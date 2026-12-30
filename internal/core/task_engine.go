@@ -17,6 +17,10 @@ type Goal struct {
 	TaskID     string     `json:"task_id"`
 	Title      string     `json:"title"`
 	Body       string     `json:"body,omitempty"`
+	// DoneWhen (C7): the goal's positive termination predicate - the
+	// observable state that ENDS this goal's work. Rendered with the
+	// todolist so prove_goal checks the deliverable, not the activity.
+	DoneWhen   string     `json:"done_when,omitempty"`
 	Status     GoalStatus `json:"status"`
 	Priority   int        `json:"priority,omitempty"`
 	DependsOn  []string   `json:"depends_on,omitempty"`

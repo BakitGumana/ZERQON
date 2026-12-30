@@ -117,9 +117,12 @@ type plannerIntent struct {
 }
 
 type plannerGoal struct {
-	Title string       `json:"title"`
-	Body  string       `json:"body"`
-	After []flexString `json:"after"` // goals this one waits for (index or title)
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	// DoneWhen (C7): the positive termination predicate - the observable
+	// state that ends this goal's work.
+	DoneWhen string       `json:"done_when,omitempty"`
+	After    []flexString `json:"after"` // goals this one waits for (index or title)
 	// GoalRef captures a prove_goal reference the model nested inside the
 	// goal object (an easy shape to reach for when the reply contract is
 	// read literally). The prove_goal resolution falls back to it.
@@ -598,7 +601,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		}
 		return Decision{Kind: DecisionAddGoal, Goal: &core.Goal{
 			Title: title, Body: strings.TrimSpace(d.Goal.Body),
-			Status: core.GoalOpen, DependsOn: deps,
+			DoneWhen: strings.TrimSpace(d.Goal.DoneWhen),
+			Status:   core.GoalOpen, DependsOn: deps,
 		}}, nil
 	case "prove_goal":
 		// The reference is documented at the top level, but models reach
@@ -651,7 +655,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			}
 			rideGoal = &core.Goal{
 				Title: title, Body: strings.TrimSpace(d.Goal.Body),
-				Status: core.GoalOpen, DependsOn: deps,
+				DoneWhen: strings.TrimSpace(d.Goal.DoneWhen),
+				Status:   core.GoalOpen, DependsOn: deps,
 			}
 		}
 		// Up to MaxPlannerIntents intents per wake: the model plans a small
@@ -761,6 +766,14 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 			if h := strings.TrimSpace(pi.Hypothesis); h != "" && view.Strict {
 				if kills := strings.TrimSpace(pi.HypothesisKillsIf); kills == "" {
 					return p.reject("intent " + truncateStr(objective, 40) + " declares a hypothesis without hypothesis_kills_if - state the observation that would refute it")
+				}
+			}
+			// C7: the per-goal spend cap is binding. A goal that burned 3x
+			// the productive median with zero learning takes one justified
+			// line (changed_because) or it stops feeding.
+			if view.Strict && goalID != "" {
+				if refusal := goalSpendCapRefusal(view, goalID, pi.ChangedBecause); refusal != "" {
+					return p.reject(refusal)
 				}
 			}
 			// Gate constants (Phase 4.2): an intent targeting a gated
@@ -1055,7 +1068,8 @@ func (p *LLMPlanner) reject(why string) (Decision, error) {
 // (Phase 2A) so the decision trace and the evaluation lab carry the true
 // prompt economics.
 func (p *LLMPlanner) caseFile(view *PlanView) string {
-	s, telemetry := plannerCaseFileBudgeted(view, p.caseBudget())
+	routed := routedContinuation(view)
+	s, telemetry := plannerCaseFileBudgeted(view, p.caseBudget(), routed)
 	view.Prompt = telemetry
 	if c := p.correction; c != "" {
 		p.correction = ""
@@ -1227,7 +1241,7 @@ func dedupeTrim(ids []string) []string {
 // plannerCaseFile renders the full case file at the default budget - the
 // shape every test and the legacy renderer contract expect.
 func plannerCaseFile(view *PlanView) string {
-	s, _ := plannerCaseFileBudgeted(view, defaultCaseBudget)
+	s, _ := plannerCaseFileBudgeted(view, defaultCaseBudget, false)
 	return s
 }
 
@@ -1236,8 +1250,11 @@ func plannerCaseFile(view *PlanView) string {
 // are never touched - only the READ MODEL shrinks, every shrink is named
 // in the trailing budget note with the inspect selectors that read it
 // back, and mandatory sections always render.
-func plannerCaseFileBudgeted(view *PlanView, budget int) (string, *PromptTelemetry) {
+func plannerCaseFileBudgeted(view *PlanView, budget int, routed bool) (string, *PromptTelemetry) {
 	sections := caseFileSections(view)
+	if routed {
+		sections = filterCompactSections(sections, view)
+	}
 	out, omitted := assembleCaseFile(sections, budget)
 	telemetry := &PromptTelemetry{
 		Chars: len(out), EstTokens: estTokens(out), Sections: len(sections), Omitted: omitted,
@@ -1327,6 +1344,11 @@ func caseFileSections(view *PlanView) []caseSection {
 			line := fmt.Sprintf("  %d. [%s] %s", i+1, g.Status, g.Title)
 			if g.Body != "" {
 				line += " | " + truncateStr(g.Body, 120)
+			}
+			if g.DoneWhen != "" {
+				// C7: the positive termination predicate - what ENDS this
+				// goal's work. prove_goal checks the deliverable.
+				line += "\n      DONE WHEN: " + truncateStr(g.DoneWhen, 140)
 			}
 			if len(g.DependsOn) > 0 {
 				var deps []string

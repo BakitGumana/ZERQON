@@ -58,7 +58,7 @@ func TestPlannerCaseFileBudgetedKeepsBannersAndTelemetry(t *testing.T) {
 	}
 	// A tiny budget still keeps every banner: a case file that loses its
 	// banners lies about what the model is deciding.
-	out, telemetry := plannerCaseFileBudgeted(view, 500)
+	out, telemetry := plannerCaseFileBudgeted(view, 500, false)
 	for _, banner := range []string{"STRICT LOOP", "STALLED", "FINAL REVIEW", "TASK GOAL", "Reply with exactly one JSON object"} {
 		if !strings.Contains(out, banner) {
 			t.Fatalf("banner %q missing under the tiny budget:\n%s", banner, out)
