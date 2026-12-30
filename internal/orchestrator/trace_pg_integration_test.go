@@ -41,7 +41,7 @@ func TestRuntimeTracePersistenceWithPostgresQueue(t *testing.T) {
 	gs := graph.New(graph.NewPostgresStore(st.SQL()))
 	eng, task, err := BuildRuntime(ctx, RuntimeConfig{
 		Target: "https://trace-integration.test", Mode: "v2", Store: st, Model: &fatFakeModel{},
-		Graph: gs, PlannerMode: "heuristic", TaskID: graph.NewID(),
+		Graph: gs, PlannerMode: "llm", TaskID: graph.NewID(),
 	})
 	if err != nil {
 		t.Fatalf("build runtime: %v", err)
