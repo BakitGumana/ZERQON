@@ -2,6 +2,7 @@
 package report
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/detection"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
@@ -32,6 +34,13 @@ type Data struct {
 	// what the engine actually changed on the target, recorded at the policy
 	// boundary. Absent on v1-only scans and empty when nothing mutated.
 	Mutations []core.MutationRecord `json:"mutations,omitempty"`
+
+	// TestedClean (P2) is the honest-negatives section: the coverage cells
+	// the campaign closed with valid no-signal results - proof of absence
+	// for exactly the stated scope and method, derived from the canonical
+	// record, never self-declared. Nil when no knowledge snapshot exists
+	// (v1-only scans).
+	TestedClean []knowledge.NegativeRecord `json:"tested_clean,omitempty"`
 
 	// Analyses (phase 3) are the advisory local-model annotations, keyed by
 	// finding ID. Renderers must always label them as a second opinion;
@@ -97,6 +106,21 @@ func (d *Data) assetsByType() ([]string, map[string][]string) {
 	}
 	sort.Strings(rest)
 	return append(order, rest...), byType
+}
+
+// AttachTestedClean (P2) loads the campaign's knowledge snapshot and
+// derives the honest-negatives section: the coverage cells the v2 campaign
+// closed with valid no-signal results. Absence is normal (v1-only scans,
+// no knowledge store) - the section just stays empty.
+func AttachTestedClean(d *Data, ks *knowledge.Service, scanID string) {
+	if d == nil || ks == nil || strings.TrimSpace(scanID) == "" {
+		return
+	}
+	snap, err := ks.Snapshot(context.Background(), scanID)
+	if err != nil {
+		return
+	}
+	d.TestedClean = knowledge.TestedCleanRecords(snap)
 }
 
 // Build assembles report data from the store.
@@ -489,6 +513,10 @@ func renderMarkdown(d *Data) string {
 		}
 	}
 
+	// ---- tested and clean (P2): the honest-negatives section ----
+	if section := knowledge.RenderTestedClean(d.TestedClean); section != "" {
+		b.WriteString("\n" + section + "\n")
+	}
 	// ---- methodology appendix ----
 	b.WriteString("\n## Methodology\n\n")
 	b.WriteString("Every candidate finding passed a verification pipeline before reaching this report: ")

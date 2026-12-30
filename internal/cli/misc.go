@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/BakitGumana/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 	"github.com/BakitGumana/zerqon/internal/modules/vuln"
 	"github.com/BakitGumana/zerqon/internal/report"
 	"github.com/BakitGumana/zerqon/internal/sandbox"
@@ -48,6 +49,12 @@ var reportCmd = &cobra.Command{
 		d, err := report.Build(st, scanID)
 		if err != nil {
 			return err
+		}
+		// P2 honest negatives: the v2 campaign's tested-and-clean cells
+		// ride the report when the knowledge store is present (Postgres).
+		if st.IsPostgres() {
+			ks := knowledge.New(knowledge.NewPostgresStore(st.SQL()))
+			report.AttachTestedClean(d, ks, scanID)
 		}
 		out, err := report.Render(d, format)
 		if err != nil {
