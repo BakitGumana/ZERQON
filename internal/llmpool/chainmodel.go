@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/BakitGumana/zerqon/internal/llm"
 )
@@ -30,6 +31,13 @@ type chainSource interface {
 // ChainModel implements llm.ChatClient over a profile chain.
 type ChainModel struct {
 	src chainSource
+
+	// lastServed (C8): the profile/model that answered the most recent
+	// call - rotation means the case file is sometimes read by a weaker
+	// model, and nothing recorded which. Guarded by the pool's own
+	// locking discipline via a small mutex here.
+	mu         sync.Mutex
+	lastServed string
 }
 
 // NewChainModel adapts the pool to the engine's llm.ChatClient contract.
@@ -111,8 +119,94 @@ func (m *ChainModel) ChatJSON(ctx context.Context, system, user string, out any)
 	if err != nil {
 		return llm.Usage{}, err
 	}
+	m.noteServed(resp)
 	uerr := decodeChainJSON(resp.Text, out)
 	return chainUsage(resp), uerr
+}
+
+// noteServed records which profile/model actually answered, so the engine
+// can put the serving model on the trace (C8: rotation is a correctness
+// risk only while it is invisible).
+func (m *ChainModel) noteServed(resp *Response) {
+	if m == nil || resp == nil {
+		return
+	}
+	served := resp.Profile
+	if resp.Model != "" {
+		served = resp.Profile + "/" + resp.Model
+	}
+	m.mu.Lock()
+	m.lastServed = served
+	m.mu.Unlock()
+}
+
+// LastServed reports the profile/model that answered the most recent call
+// ("" before the first success). The engine puts it on the planner's trace.
+func (m *ChainModel) LastServed() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.lastServed
+}
+
+// Primary returns a client pinned to the operator's starred profile: no
+// failover, an honest error when it fails. Round-0 goal decomposition runs
+// here - decomposition determines every downstream intent, and the worst
+// place to silently downgrade is the decision everything else inherits.
+func (m *ChainModel) Primary() llm.ChatClient {
+	if m == nil {
+		return nil
+	}
+	primary := m.Model()
+	return &pinnedModel{src: m.src, pin: primary}
+}
+
+// pinnedModel serves one profile only (C8): the decomposition contract.
+type pinnedModel struct {
+	src chainSource
+	pin string
+}
+
+func (p *pinnedModel) Model() string { return p.pin }
+
+func (p *pinnedModel) ChatJSON(ctx context.Context, system, user string, out any) (llm.Usage, error) {
+	resp, err := p.src.Complete(ctx, &Request{
+		System: system, Prompt: user, JSON: true, Temperature: 0.1,
+		PinProfile: p.pin,
+	})
+	if err != nil {
+		return llm.Usage{}, err
+	}
+	uerr := decodeChainJSON(resp.Text, out)
+	return chainUsage(resp), uerr
+}
+
+func (p *pinnedModel) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatReply, llm.Usage, error) {
+	return nil, llm.Usage{}, errors.New("llmpool: the pinned primary client serves decomposition (ChatJSON) only")
+}
+
+func (p *pinnedModel) Health(ctx context.Context) error {
+	var fails []string
+	for _, h := range p.src.Health(ctx) {
+		if h.OK {
+			return nil
+		}
+		if h.Error != "" {
+			fails = append(fails, h.Profile+": "+h.Error)
+		}
+	}
+	if len(fails) == 0 {
+		return errors.New("llmpool: no profiles configured")
+	}
+	return fmt.Errorf("llmpool: pinned profile health: %s", strings.Join(fails, "; "))
+}
+func (p *pinnedModel) Tags(ctx context.Context) ([]string, error) {
+	return nil, errors.New("llmpool: the pinned primary client serves decomposition only")
+}
+func (p *pinnedModel) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return nil, errors.New("llmpool: embeddings are not available over the profile chain")
 }
 
 // Chat runs one tool-loop round trip on the chain. Failover is the pool's

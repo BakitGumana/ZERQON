@@ -70,6 +70,10 @@ type Request struct {
 	// providers that support native tools use it instead of System/Prompt.
 	Messages []Message
 	Tools    []ToolSpec
+	// PinProfile (C8): serve ONLY this profile (name or model id) - no
+	// failover, honest error when it fails. Round-0 decomposition pins to
+	// the starred profile: decomposition determines every downstream intent.
+	PinProfile string
 }
 
 // Message is one native chat message in a tool-calling loop.
@@ -360,6 +364,22 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 	if len(chain) == 0 {
 		return nil, ErrNoProvider
 	}
+	// Pinned request (C8): serve ONLY the named profile - no failover. The
+	// round-0 goal decomposition pins to the starred profile: decomposition
+	// determines every downstream intent, and the worst place to silently
+	// downgrade is the decision everything else inherits.
+	if pin := strings.TrimSpace(req.PinProfile); pin != "" {
+		chain = nil
+		for _, prof := range p.profiles {
+			if strings.EqualFold(prof.Name, pin) || strings.EqualFold(prof.Model, pin) {
+				chain = []Profile{prof}
+				break
+			}
+		}
+		if chain == nil {
+			return nil, fmt.Errorf("llmpool: pinned profile %q not found in the chain", pin)
+		}
+	}
 
 	var attempts []string
 	// Rotation order first, then the offline-cooldown filter: a profile that
@@ -485,7 +505,14 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 		}
 		attempts = append(attempts, fmt.Sprintf("%s: %v", prof.Name, err))
 	}
-	return nil, fmt.Errorf("%w: %s", ErrAllFailed, strings.Join(attempts, " | "))
+	chainErr := fmt.Errorf("%w: %s", ErrAllFailed, strings.Join(attempts, " | "))
+	if pin := strings.TrimSpace(req.PinProfile); pin != "" {
+		// C8: a pinned request fails CLOSED and names the pin - the
+		// caller (round-0 decomposition) surfaces the card, it does not
+		// quietly take the weak model's answer.
+		return nil, fmt.Errorf("llmpool: pinned profile %q failed (no failover): %w", pin, chainErr)
+	}
+	return nil, chainErr
 }
 
 // llmRetryBackoff is the base wait before retrying the starred profile on a

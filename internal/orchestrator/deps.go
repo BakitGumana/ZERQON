@@ -27,6 +27,7 @@ import (
 	"github.com/BakitGumana/zerqon/internal/graph"
 	"github.com/BakitGumana/zerqon/internal/knowledge"
 	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/llmpool"
 	"github.com/BakitGumana/zerqon/internal/policy"
 	"github.com/BakitGumana/zerqon/internal/sandbox"
 	"github.com/BakitGumana/zerqon/internal/skills"
@@ -566,9 +567,16 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// Round-0 goal decomposition (goal decomposition stage): the LLM
 		// planner splits the task goal into its final deliverables before
 		// the first planning turn, so the split fans out on the Surface and
-		// the worker pool runs independent directions in parallel.
+		// the worker pool runs independent directions in parallel. C8: the
+		// decomposer is PINNED to the operator's starred profile - no
+		// failover. Decomposition determines every downstream intent, and
+		// the worst place to silently downgrade is the decision everything
+		// else inherits; a failed pinned call fails closed with a card.
 		GoalSplitter: func(ctx context.Context, task *core.Task) ([]*core.Goal, error) {
 			if lp, ok := planner.(*LLMPlanner); ok {
+				if cm, ok := rc.Model.(*llmpool.ChainModel); ok {
+					lp.SplitModel = cm.Primary()
+				}
 				return lp.SplitGoal(ctx, task)
 			}
 			return nil, nil

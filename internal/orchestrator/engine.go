@@ -154,6 +154,10 @@ type Decision struct {
 	GoalID  string
 	Hint    string
 	Reason  core.TerminalReason
+	// ServedModel (C8): the profile/model that actually answered this
+	// decision - rotation means the case file is sometimes read by a
+	// failover model, and the trace records which one it was.
+	ServedModel string
 	// FrontierAccept (Phase 3.3) marks a finish the model REPEATED after a
 	// frontier rejection: "I know the listed cells are open; the task goal
 	// is achieved without them". The engine accepts the conscious skip -
@@ -1505,6 +1509,11 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			"stagnant":    e.stagnant,
 			"intents":     len(view.Intents),
 			"tokens_left": view.TokensLeft,
+		}
+		if decision.ServedModel != "" {
+			// C8: WHICH model read this case file - rotation is a
+			// correctness risk only while it is invisible.
+			decisionPayload["model"] = decision.ServedModel
 		}
 		if view.Prompt != nil {
 			decisionPayload["prompt_chars"] = view.Prompt.Chars

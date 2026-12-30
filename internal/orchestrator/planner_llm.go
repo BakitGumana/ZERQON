@@ -33,8 +33,11 @@ import (
 
 // LLMPlanner decides via the run's model.
 type LLMPlanner struct {
-	Model       llm.Client // ChatJSON is all it needs
-	BudgetFloor int64      // 0 = 25_000
+	Model llm.Client // ChatJSON is all it needs
+	// SplitModel (C8, optional): the PINNED client for round-0 goal
+	// decomposition - the starred profile, no failover. Nil = Model.
+	SplitModel  llm.Client
+	BudgetFloor int64 // 0 = 25_000
 	// correction is the feedback for the model's LAST rejected reply. It
 	// renders once into the next case file so the model can fix its own
 	// decision - the AI-native retry loop. Engine code never substitutes
@@ -407,7 +410,7 @@ Rules:
 // keeps failing ends the campaign honestly with an error. Engine code
 // never substitutes its own plan - the operator asked for an AI campaign,
 // and a secret deterministic campaign is not one.
-func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, error) {
+func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decision, err error) {
 	if p.Model == nil {
 		return Decision{}, errors.New("llm planner: no model wired")
 	}
@@ -435,6 +438,16 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (Decision, erro
 		return Decision{Kind: DecisionNoop, Hint: "model call failed (retrying next wake): " + snippetOf(rawErr), Retry: true}, nil
 	}
 	p.failStreak = 0
+	// C8: record WHICH model served this decision - the profile chain may
+	// have failed over, and the trace says so. Named returns + the defer
+	// stamp every decision path without touching each return site.
+	servedModel := ""
+	if ls, ok := p.Model.(interface{ LastServed() string }); ok {
+		servedModel = ls.LastServed()
+	} else if p.Model.Model() != "" {
+		servedModel = p.Model.Model()
+	}
+	defer func() { decision.ServedModel = servedModel }()
 	if view.Prompt != nil && usage.PromptTokens > 0 {
 		// The provider's own count of what the decision actually cost to
 		// read - the calibration pair for the deterministic estimate.
@@ -1114,8 +1127,12 @@ func (p *LLMPlanner) SplitGoal(ctx context.Context, task *core.Task) ([]*core.Go
 			Body  string `json:"body"`
 		} `json:"goals"`
 	}
-	if _, err := p.Model.ChatJSON(ctx, goalDecomposePrompt, "Task goal:\n"+goal, &out); err != nil {
-		return nil, fmt.Errorf("goal decomposer: %w", err)
+	decomposeModel := p.Model
+	if p.SplitModel != nil {
+		decomposeModel = p.SplitModel
+	}
+	if _, err := decomposeModel.ChatJSON(ctx, goalDecomposePrompt, "Task goal:\n"+goal, &out); err != nil {
+		return nil, fmt.Errorf("goal decomposer (pinned %s): %w", decomposeModel.Model(), err)
 	}
 	seen := map[string]bool{}
 	var goals []*core.Goal
