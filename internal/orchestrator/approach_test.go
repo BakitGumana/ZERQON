@@ -28,10 +28,14 @@ type approachPlannerModel struct {
 	replies []string
 	users   []string
 	i       int
+	onUser  func(n int)
 }
 
 func (m *approachPlannerModel) ChatJSON(_ context.Context, _, user string, out any) (llm.Usage, error) {
 	m.users = append(m.users, user)
+	if m.onUser != nil {
+		m.onUser(len(m.users))
+	}
 	reply := `{"action":"noop"}`
 	if m.i < len(m.replies) {
 		reply = m.replies[m.i]
@@ -251,6 +255,19 @@ func TestWorkerFindingFeedsTheNextPlannerDecision(t *testing.T) {
 		{ToolCalls: []llm.ToolCall{{ID: "c3", Name: "finish",
 			Args: json.RawMessage(`{"summary":"user data listed"}`)}}, FinishReason: llm.FinishToolCalls},
 	}}
+	// Pin the second planner decision to the running pass: under the race
+	// detector the worker can report and finish before the planner gets its
+	// waiting turn, which would collapse decide#2 and decide#3 into one
+	// case file. Hold the worker's first model call until decide#2 has
+	// captured its view.
+	decide2 := make(chan struct{})
+	var gateOnce sync.Once
+	pm.onUser = func(n int) {
+		if n == 2 {
+			gateOnce.Do(func() { close(decide2) })
+		}
+	}
+	wm.beforeChat = func() { <-decide2 }
 
 	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "feedback.db"))
 	if err != nil {

@@ -89,15 +89,19 @@ func TestHeuristicPlannerBudgetGuard(t *testing.T) {
 // script drives the exploiter passes, the planner script (planJSON) drives
 // the AI planner's decisions. Requests are recorded for assertions.
 type fatFakeModel struct {
-	script   []llm.ChatReply
-	planJSON []string // ChatJSON replies: the planner's decisions, in order
-	requests []*llm.ChatRequest
-	i        int
-	pi       int
-	promptTk int
+	script     []llm.ChatReply
+	planJSON   []string // ChatJSON replies: the planner's decisions, in order
+	requests   []*llm.ChatRequest
+	i          int
+	pi         int
+	promptTk   int
+	beforeChat func()
 }
 
 func (f *fatFakeModel) Chat(_ context.Context, req *llm.ChatRequest) (*llm.ChatReply, llm.Usage, error) {
+	if f.beforeChat != nil {
+		f.beforeChat()
+	}
 	f.requests = append(f.requests, req)
 	var reply llm.ChatReply
 	if f.i < len(f.script) {
