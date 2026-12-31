@@ -140,6 +140,11 @@ func (g *Guard) CheckHosts(host string, ips []net.IP) (net.IP, error) {
 // Metadata and link-local are NOT here on purpose - naming a target never
 // licenses dialing the metadata service.
 func isPrivateIntent(ip net.IP) bool {
+	for _, m := range metadataInPrivateSpace {
+		if m.Equal(ip) {
+			return false
+		}
+	}
 	if v4 := ip.To4(); v4 != nil {
 		private := []*net.IPNet{
 			{IP: net.ParseIP("127.0.0.0").To4(), Mask: net.CIDRMask(8, 32)},    // loopback

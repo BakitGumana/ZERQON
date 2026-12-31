@@ -61,6 +61,16 @@ var defaultNeverRules = []builtinNever{
 	{"::1/128", "IPv6 loopback"},
 	{"fe80::/10", "IPv6 link-local"},
 	{"fd00:ec2::254/128", "IPv6 cloud metadata"},
+	{"fd20:ce::254/128", "IPv6 cloud metadata"},
+}
+
+// metadataInPrivateSpace lists the cloud metadata endpoints that sit inside
+// ranges an operator may otherwise target by name (CGNAT, ULA). Naming a
+// target never licenses dialing them.
+var metadataInPrivateSpace = []net.IP{
+	net.ParseIP("100.100.100.200"),
+	net.ParseIP("fd00:ec2::254"),
+	net.ParseIP("fd20:ce::254"),
 }
 
 // NeverList is the set of denied ranges. Entries are append-only: a running
