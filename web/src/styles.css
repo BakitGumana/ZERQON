@@ -2746,8 +2746,21 @@ select:disabled {
 .sf-card.opens:hover, .sf-card.on, .sf-card.picked { border-color: var(--text); }
 .sf-card:focus-visible, .sf-f:focus-visible, .sf-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sf-card.running { border-color: var(--g-goal); }
-.sf-card.ghost { border-style: dashed; color: var(--muted); box-shadow: none; }
-.sf-card.plan { background: linear-gradient(var(--panel-2), var(--panel-2)), var(--surface); }
+/* who a card belongs to; kept apart from the status and severity hues */
+.sf-in { --r-start: #9aa7b8; --r-plan: #b49af0; --r-work: #4fc1c7; --r-report: #e08fc4; }
+:root[data-theme="light"] .sf-in { --r-start: #56647a; --r-plan: #6d4bc0; --r-work: #0f7480; --r-report: #a83e86; }
+.r-start { --role: var(--r-start); }
+.r-plan { --role: var(--r-plan); }
+.r-work { --role: var(--r-work); }
+.r-report { --role: var(--r-report); }
+.sf-card {
+  background: linear-gradient(color-mix(in srgb, var(--role) 9%, transparent), color-mix(in srgb, var(--role) 4%, transparent)), var(--surface);
+  box-shadow: inset 0 3px 0 var(--role), var(--card-shadow);
+}
+.sf-card .sf-ic { background: var(--role); color: var(--bg); }
+.sf-card.ghost { border-style: dashed; color: var(--muted); background: var(--surface); box-shadow: none; }
+.sf-who { color: var(--role); font-size: 12px; font-weight: 600; }
+.sf-card > .sf-who { margin-bottom: 3px; }
 .sf-card p { margin-top: 5px; font-size: 12px; color: var(--muted); }
 .sf-cap, .sf-plan { display: flex; gap: 10px; align-items: center; }
 .sf-cap > :last-child, .sf-plan > :nth-child(2) { flex: 1; min-width: 0; }

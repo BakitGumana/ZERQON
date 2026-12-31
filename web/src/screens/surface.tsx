@@ -36,6 +36,8 @@ const PANEL_W = 520;
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// "worker-2" is how the engine names the loop that ran a test
+const workerName = (owner?: string) => (owner ? cap(owner.replace("-", " ")) : "Worker");
 const when = (s?: string) => (s ? new Date(s).toLocaleString() : "");
 const sevClass = (s?: string) => `sf-${SEVERITIES.includes(s ?? "") ? s : "info"}`;
 
@@ -107,19 +109,19 @@ function Workflow({ run, target, home, selected, onSelect, matches, folded, onFo
   const { stages, links, lit } = useMemo(() => {
     const cardOf = (t: Test) => { const r = run.rounds[t.round - 1]; return folded.has(r.key) ? `fold:${r.key}` : t.node.id; };
     const planOf = (r: Round) => `round:${r.key}`;
-    const out: Card[][] = [[{ id: "start", w: 210, open: "start", body: <Cap icon="shield" title="Start" sub={target} /> }]];
+    const out: Card[][] = [[{ id: "start", w: 210, cls: "r-start", open: "start", body: <Cap icon="shield" title="Start" sub={target} /> }]];
     const ls: Link[] = [];
     const seen = (t: Test) => !matches || matches(t.node) || t.findings.some(matches);
     let last = ["start"];
     run.rounds.forEach((r, i) => {
       const isFolded = folded.has(r.key);
       out.push([{
-        id: planOf(r), w: 300, cls: `plan ${r.state}`, open: planOf(r),
+        id: planOf(r), w: 300, cls: `plan r-plan ${r.state}`, open: planOf(r),
         body: (
           <>
             <div className="sf-plan">
               <span className="sf-ic" aria-hidden="true"><Icon name="brain" size={16} /></span>
-              <span><small>Round {r.n} · {r.state}</small><b className="sf-2">{oneLine(r.title)}</b></span>
+              <span><small><span className="sf-who">Planner</span> · round {r.n} · {r.state}</small><b className="sf-2">{oneLine(r.title)}</b></span>
               <button type="button" className="sf-fold" aria-expanded={!isFolded} aria-label={`${isFolded ? "Open" : "Fold"} round ${r.n}`}
                 title={isFolded ? "Show its tests" : "Fold its tests into one card"} onClick={(e) => { e.stopPropagation(); onFold(r.key); }}>
                 {isFolded ? "▸" : "▾"}
@@ -135,9 +137,10 @@ function Workflow({ run, target, home, selected, onSelect, matches, folded, onFo
         const fs = r.tests.flatMap((t) => t.findings);
         const bad = r.tests.filter((t) => t.state === "failed").length;
         out.push([{
-          id: `fold:${r.key}`, w: 250, dim: !r.tests.some(seen),
+          id: `fold:${r.key}`, w: 250, cls: "r-work", dim: !r.tests.some(seen),
           body: (
             <>
+              <div className="sf-who">Workers</div>
               <div className="sf-t"><b>{count(r.tests.length, "test")}{bad > 0 && ` · ${bad} failed`}</b></div>
               {fs.length === 0 && <p>No findings</p>}
               {fs.map((f) => <FindingButton key={f.id} f={f} run={run} dim={!!matches && !matches(f)} selected={selected === f.id} onSelect={onSelect} />)}
@@ -149,9 +152,10 @@ function Workflow({ run, target, home, selected, onSelect, matches, folded, onFo
         return;
       }
       out.push(r.tests.map((t) => ({
-        id: t.node.id, w: 226, cls: t.state, open: t.node.id, dim: !seen(t),
+        id: t.node.id, w: 226, cls: `r-work ${t.state}`, open: t.node.id, dim: !seen(t),
         body: (
           <>
+            <div className="sf-who">{workerName(t.node.owner)}</div>
             <div className="sf-t">
               <span className="sf-mk" role="img" aria-label={STATE[t.state].word}>{STATE[t.state].mark}</span>
               <b className="sf-3">{oneLine(t.node.label)}</b>
@@ -169,7 +173,7 @@ function Workflow({ run, target, home, selected, onSelect, matches, folded, onFo
       last = (before.length ? before : r.tests).map((t) => t.node.id);
     });
     const end = endCard(run);
-    out.push([{ id: "end", w: 250, cls: end.cls, open: run.ended ? "end" : undefined, body: <Cap icon={end.icon} title={end.title} sub={end.sub} /> }]);
+    out.push([{ id: "end", w: 250, cls: `${run.ended ? "r-report" : "r-plan"} ${end.cls}`, open: run.ended ? "end" : undefined, body: <Cap icon={end.icon} title={end.title} sub={end.sub} /> }]);
     last.forEach((from) => ls.push({ from, to: "end", look: run.ended ? undefined : "wait" }));
 
     // light the recorded path behind the selected card
