@@ -263,30 +263,47 @@ function Workflow({ run, target, home, selected, onSelect, matches, folded, onFo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
 
-  // zooming keeps the middle of the view where it was
-  const zoomTo = useCallback((z: number) => {
+  // Zooming keeps one point of the picture still: the one under the pointer,
+  // or the middle of the view for the buttons. `drawn` is what is on screen,
+  // `goal` the zoom already asked for, as the wheel can outrun the drawing.
+  const drawn = useRef({ scale, offX, offY });
+  const goal = useRef(zoom);
+  const hold = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
+  useLayoutEffect(() => {
+    drawn.current = { scale, offX, offY };
     const c = view.current;
-    if (!c) return;
-    setZoom((old) => {
-      const next = Math.min(1.5, Math.max(0.2, z));
-      const k = next / old;
-      const x = (c.scrollLeft + c.clientWidth / 2) * k - c.clientWidth / 2;
-      const y = (c.scrollTop + c.clientHeight / 2) * k - c.clientHeight / 2;
-      requestAnimationFrame(() => { c.scrollLeft = x; c.scrollTop = y; });
-      return next;
-    });
+    const h = hold.current;
+    if (!c || !h) return;
+    hold.current = null;
+    c.scrollLeft = h.x * scale + offX - h.cx;
+    c.scrollTop = h.y * scale + offY - h.cy;
+  }, [scale, offX, offY]);
+  const zoomTo = useCallback((z: number, at?: { clientX: number; clientY: number }) => {
+    const c = view.current;
+    const next = Math.min(1.5, Math.max(0.2, z));
+    if (!c || next === goal.current) return;
+    const v = c.getBoundingClientRect();
+    const cx = at ? at.clientX - v.left : c.clientWidth / 2;
+    const cy = at ? at.clientY - v.top : c.clientHeight / 2;
+    const d = drawn.current;
+    hold.current = { x: (c.scrollLeft + cx - d.offX) / d.scale, y: (c.scrollTop + cy - d.offY) / d.scale, cx, cy };
+    goal.current = next;
+    setZoom(next);
   }, []);
-  const zoomRef = useRef({ zoom, zoomTo, phone, onMove });
-  useEffect(() => { zoomRef.current = { zoom, zoomTo, phone, onMove }; });
+  const zoomRef = useRef({ zoomTo, phone, onMove });
+  useEffect(() => { zoomRef.current = { zoomTo, phone, onMove }; });
   useEffect(() => {
     const c = view.current;
     if (!c) return;
     const onWheel = (e: WheelEvent) => {
       const z = zoomRef.current;
       z.onMove();
-      if (!e.ctrlKey || z.phone) return;
-      e.preventDefault(); // otherwise the browser zooms the whole page
-      z.zoomTo(z.zoom - Math.sign(e.deltaY) * 0.1);
+      // Shift or a sideways swipe still scrolls; dragging moves the picture.
+      if (z.phone || e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault(); // otherwise the page scrolls or zooms as well
+      const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+      const step = Math.min(120, Math.max(-120, px)) * (e.ctrlKey && Math.abs(px) < 50 ? 5 : 1); // a pinch sends small steps
+      z.zoomTo(goal.current * Math.exp(-step / 1000), e);
     };
     c.addEventListener("wheel", onWheel, { passive: false });
     return () => c.removeEventListener("wheel", onWheel);
@@ -348,7 +365,7 @@ function Workflow({ run, target, home, selected, onSelect, matches, folded, onFo
         </div>
       </div>
       {!phone && (
-        <div className="sf-tools" role="group" aria-label="View">
+        <div className="sf-tools" role="group" aria-label="View" title="Scroll to zoom, drag to move">
           <button type="button" className={`b sm${dir === "down" ? " active" : ""}`} aria-pressed={dir === "down"} onClick={() => setDir("down")}>Down</button>
           <button type="button" className={`b sm${dir === "across" ? " active" : ""}`} aria-pressed={dir === "across"} onClick={() => setDir("across")}>Across</button>
           <button type="button" className="b sm" aria-label="Zoom out" onClick={() => { onMove(); zoomTo(zoom - 0.1); }}>−</button>
