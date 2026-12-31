@@ -29,7 +29,7 @@ Requires [Go 1.22+](https://go.dev/dl/). The web console additionally
 needs Node.js/npm once to build its UI.
 
 ```bash
-git clone https://github.com/IloveSinigang666/zerqon.git
+git clone https://github.com/BakitGumana/zerqon.git
 cd zerqon
 cd web && npm install && npm run build && cd ..   # web console UI only
 go build -o dist/zerqon ./cmd/zerqon

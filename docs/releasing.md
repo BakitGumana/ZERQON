@@ -18,7 +18,7 @@ with an honest "UI not built" message instead.
 npm --prefix web ci && npm --prefix web run build
 
 go build -trimpath \
-  -ldflags "-X github.com/IloveSinigang666/zerqon/internal/cli.Version=vX.Y.Z" \
+  -ldflags "-X github.com/BakitGumana/zerqon/internal/cli.Version=vX.Y.Z" \
   -o dist/zerqon ./cmd/zerqon
 ```
 
@@ -41,8 +41,8 @@ The tag push runs `.github/workflows/release.yml`, which publishes:
 - **CycloneDX SBOM** (`zerqon-sbom.cdx.json`) over the built artifacts.
 - **Build provenance attestations** (`actions/attest-build-provenance`)
   for the archives, the checksums and the SBOM; verify with
-  `gh attestation verify <artifact> -R IloveSinigang666/zerqon`.
-- **GHCR image** (`ghcr.io/IloveSinigang666/zerqon`) for linux/amd64 and
+  `gh attestation verify <artifact> -R BakitGumana/zerqon`.
+- **GHCR image** (`ghcr.io/BakitGumana/zerqon`) for linux/amd64 and
   linux/arm64, tagged `{version}`, `{major}.{minor}` and (for non-prerelease
   tags) `latest`. The image carries the same embedded UI.
 

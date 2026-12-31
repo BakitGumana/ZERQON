@@ -27,13 +27,13 @@ Reconnaissance and vulnerability checks for targets you own or have
 explicit written permission to test. Run with no arguments for the
 interactive console.
 
-Licensed under AGPL-3.0. Copyright 2026 IloveSinigang666.`,
+Licensed under AGPL-3.0. Copyright 2026 BakitGumana.`,
 	SilenceUsage: true,
 }
 
 func init() {
 	rootCmd.Version = Version
-	rootCmd.SetVersionTemplate("zerqon {{.Version}} · " + Source + " · AGPL-3.0 © 2026 IloveSinigang666\n")
+	rootCmd.SetVersionTemplate("zerqon {{.Version}} · " + Source + " · AGPL-3.0 © 2026 BakitGumana\n")
 	rootCmd.CompletionOptions.DisableDefaultCmd = true
 }
 

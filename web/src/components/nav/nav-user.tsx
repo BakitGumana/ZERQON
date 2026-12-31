@@ -122,7 +122,7 @@ export function NavUser({
             <kbd>[</kbd>
           </button>
           <div className="nav-user-sep" />
-          <a role="menuitem" href="https://github.com/IloveSinigang666/zerqon" target="_blank" rel="noreferrer">
+          <a role="menuitem" href="https://github.com/BakitGumana/zerqon" target="_blank" rel="noreferrer">
             <span>Source on GitHub</span>
             <span className="nav-user-ext" aria-hidden="true"><Icon name="external" size={14} /></span>
           </a>
