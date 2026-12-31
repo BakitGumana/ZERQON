@@ -51,12 +51,13 @@ type RuntimeConfig struct {
 	Store *storage.Store // findings + scan row (required)
 	Model llm.ChatClient // the exploiter workers' model (required)
 
-	Session     *tools.SessionCreds // optional: authed runs
-	Skills      []string            // optional: pack names for the briefing
-	MaxSteps    int                 // optional: exploiter steps per pass
-	Traffic     traffic.Store       // optional: nil = in-memory
-	Planner     Planner             // optional: explicit planner override (tests inject scripted ones)
-	PlannerMode string              // optional: llm|auto (auto = llm; the campaign is AI-planned - anything else errors)
+	Session     *tools.SessionCreds    // optional: authed runs
+	Reauth      *tools.SessionReauther // optional: live re-login when the session expires mid-run
+	Skills      []string               // optional: pack names for the briefing
+	MaxSteps    int                    // optional: exploiter steps per pass
+	Traffic     traffic.Store          // optional: nil = in-memory
+	Planner     Planner                // optional: explicit planner override (tests inject scripted ones)
+	PlannerMode string                 // optional: llm|auto (auto = llm; the campaign is AI-planned - anything else errors)
 	// Graph and Findings override the engine's graph service and finding
 	// sink - the console passes its Postgres-backed ones so campaigns are
 	// observable in the v2 endpoints and findings land in the evidence
@@ -212,6 +213,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	env := &tools.Env{
 		TaskID: taskID, TaskDir: taskDir, Traffic: trafficStore,
 		Session:       rc.Session,
+		Reauth:        rc.Reauth,
 		SharedBrowser: rc.SharedBrowser,
 	}
 	// campaignGraph lands after its construction below; the tools that read

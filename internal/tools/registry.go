@@ -50,6 +50,10 @@ type Env struct {
 	// persisted). In-process request tools apply it; command-shaped tools
 	// never see it (secrets must not ride argv).
 	Session *SessionCreds
+	// Reauth (optional) re-mints the session when a worker's authenticated
+	// request comes back 401/403 mid-campaign (the captured login expired).
+	// nil = no live re-login; the request's result stands as-is.
+	Reauth *SessionReauther
 	// Evidence (B1) lets the worker bind proof to its findings; Graph (B2)
 	// gives the worker trace memory over its peers. Both may be nil - the
 	// traffic tools report honestly when their store is absent.

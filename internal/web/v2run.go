@@ -418,6 +418,15 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		if session.Empty() {
 			session = inputs.Session // from the import; nil when it had none
 		}
+		// Live re-login: when a worker's authenticated request is rejected
+		// (401/403) mid-campaign because the captured login expired, mint a
+		// fresh session from the operator's stored credentials and carry it on
+		// from there. Only wired for an authenticated run; the callback no-ops
+		// without a stored credential for the host.
+		var reauth *tools.SessionReauther
+		if !session.Empty() {
+			reauth = tools.NewSessionReauther(session.CookieA, s.retestRelogin())
+		}
 		// Out-of-band listener (Phase 2.1 + 5.3): campaigns SHARE one
 		// listener per (domain, addr) from the server's registry - canary
 		// ids namespace the callbacks, and the operator's port-forward
@@ -436,7 +445,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		}
 		rc := orchestrator.RuntimeConfig{
 			Target: target, Goal: goal, Mode: mode,
-			Store: s.Store, Model: model, Session: session,
+			Store: s.Store, Model: model, Session: session, Reauth: reauth,
 			TaskID: taskID, WorkspaceID: workspaceID,
 			// Planner is not a choice: console campaigns are AI-planned
 			// (the run endpoint already refuses to start without a model).

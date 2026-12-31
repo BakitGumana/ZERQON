@@ -12,8 +12,73 @@ package tools
 // way).
 
 import (
+	"context"
 	"strings"
+	"sync"
+	"time"
 )
+
+// SessionReauther re-mints a run's session when its login expires mid-campaign.
+// A worker's authenticated request that comes back 401/403 asks it for a fresh
+// Cookie header, which later requests then carry. It is the synchronized owner
+// of the evolving cookie: the shared SessionCreds is never mutated in place
+// (several workers read it concurrently), so there is no data race. nil on the
+// Env means no live re-login.
+type SessionReauther struct {
+	mu       sync.Mutex
+	relogin  func(ctx context.Context, host string) (cookie string, err error)
+	cookie   string               // authoritative current Cookie header
+	last     map[string]time.Time // per-host cooldown, so parallel 401s do not stampede the login
+	cooldown time.Duration
+}
+
+// NewSessionReauther owns the run's cookie (seeded from the initial session)
+// and re-mints it through relogin. relogin returns "" to decline (no stored
+// credential for the host). Returns nil when relogin is nil.
+func NewSessionReauther(initialCookie string, relogin func(ctx context.Context, host string) (string, error)) *SessionReauther {
+	if relogin == nil {
+		return nil
+	}
+	return &SessionReauther{
+		relogin:  relogin,
+		cookie:   initialCookie,
+		last:     map[string]time.Time{},
+		cooldown: 30 * time.Second,
+	}
+}
+
+// Cookie returns the current Cookie header (locked).
+func (r *SessionReauther) Cookie() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cookie
+}
+
+// Reauth mints a fresh cookie for host and adopts it as the run's session.
+// It single-flights per host with a cooldown: a second worker hitting the same
+// expiry inside the window gets the already-refreshed cookie instead of
+// triggering another browser login. ok is true when a fresh cookie is in hand
+// (whether this call minted it or the cooldown short-circuited to a prior one).
+func (r *SessionReauther) Reauth(ctx context.Context, host string) (cookie string, ok bool) {
+	if r == nil {
+		return "", false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if t, seen := r.last[host]; seen && time.Since(t) < r.cooldown {
+		return r.cookie, r.cookie != ""
+	}
+	r.last[host] = time.Now()
+	fresh, err := r.relogin(ctx, host)
+	if err != nil || strings.TrimSpace(fresh) == "" {
+		return "", false
+	}
+	r.cookie = fresh
+	return fresh, true
+}
 
 // SessionCreds is one run's authenticated view.
 type SessionCreds struct {

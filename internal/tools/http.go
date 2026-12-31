@@ -12,11 +12,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/BakitGumana/zerqon/internal/traffic"
 )
+
+// hostOfURL extracts a lowercase hostname from an absolute URL (empty when it
+// cannot be parsed), so a 401 can be mapped to the host to re-login to.
+func hostOfURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
 
 // HTTP is the request tool.
 type HTTP struct {
@@ -77,28 +88,6 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 			}
 		}
 	}
-	var body io.Reader
-	if args.Body != "" {
-		body = strings.NewReader(args.Body)
-	}
-	req, err := http.NewRequestWithContext(ctx, args.Method, args.URL, body)
-	if err != nil {
-		return nil, fmt.Errorf("http: %w", err)
-	}
-	for k, v := range args.Headers {
-		req.Header.Set(k, v)
-	}
-	// Session fill-in (never overrides explicit headers above): the run's
-	// authenticated view rides every request unless the model set its own.
-	if env != nil && !env.Session.Empty() {
-		sess := map[string]string{}
-		env.Session.Apply(sess)
-		for k, v := range sess {
-			if !hasHeader(args.Headers, k) {
-				req.Header.Set(k, v)
-			}
-		}
-	}
 	client := h.Client
 	if client == nil {
 		client = http.DefaultClient
@@ -116,26 +105,87 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 		return nil
 	}
 	client = &follower
-	start := time.Now().UTC()
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("http: %w", err)
+
+	// authSent reports whether this request carried the run's session (so a
+	// 401/403 means OUR login was rejected, not that the endpoint is simply
+	// protected). cookieOverride, when set, replaces the session's Cookie with
+	// a freshly re-minted one on the retry.
+	authSent := env != nil && !env.Session.Empty()
+	attempt := func(cookieOverride string) (*http.Response, []byte, []byte, error) {
+		hops = hops[:0]
+		var rbody io.Reader
+		if args.Body != "" {
+			rbody = strings.NewReader(args.Body)
+		}
+		req, rerr := http.NewRequestWithContext(ctx, args.Method, args.URL, rbody)
+		if rerr != nil {
+			return nil, nil, nil, fmt.Errorf("http: %w", rerr)
+		}
+		for k, v := range args.Headers {
+			req.Header.Set(k, v)
+		}
+		// Session fill-in (never overrides explicit headers above): the run's
+		// authenticated view rides every request unless the model set its own.
+		if authSent {
+			sess := map[string]string{}
+			env.Session.Apply(sess)
+			for k, v := range sess {
+				if !hasHeader(args.Headers, k) {
+					req.Header.Set(k, v)
+				}
+			}
+		}
+		// A live-refreshed cookie (from the reauther) wins over the initial
+		// session's, so after a mid-campaign re-login every request carries the
+		// current session - unless the model set Cookie itself.
+		if !hasHeader(args.Headers, "Cookie") {
+			live := cookieOverride
+			if live == "" && env != nil {
+				live = env.Reauth.Cookie()
+			}
+			if live != "" {
+				req.Header.Set("Cookie", live)
+			}
+		}
+		resp, derr := client.Do(req)
+		if derr != nil {
+			return nil, nil, nil, fmt.Errorf("http: %w", derr)
+		}
+		rb, rerr2 := io.ReadAll(io.LimitReader(resp.Body, httpBodyLimit+1))
+		_ = resp.Body.Close()
+		if rerr2 != nil {
+			return nil, nil, nil, fmt.Errorf("http: read: %w", rerr2)
+		}
+		raw, derr2 := traffic.DumpRequestBytes(req)
+		if derr2 != nil {
+			return nil, nil, nil, derr2
+		}
+		return resp, rb, raw, nil
 	}
-	defer func() { _ = resp.Body.Close() }()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, httpBodyLimit+1))
+
+	start := time.Now().UTC()
+	resp, respBody, rawReq, err := attempt("")
 	if err != nil {
-		return nil, fmt.Errorf("http: read: %w", err)
+		return nil, err
+	}
+	// Mid-campaign re-login: our session was rejected (401/403) and a reauther
+	// is wired. Mint a fresh session for the host and retry once; later
+	// requests then carry the refreshed cookie too.
+	if authSent && env.Reauth != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		if host := hostOfURL(args.URL); host != "" {
+			if fresh, ok := env.Reauth.Reauth(ctx, host); ok {
+				if r2, b2, raw2, err2 := attempt(fresh); err2 == nil {
+					resp, respBody, rawReq = r2, b2, raw2
+				}
+			}
+		}
 	}
 	truncated := int64(len(respBody)) > httpBodyLimit
 	if truncated {
 		respBody = respBody[:httpBodyLimit]
 	}
 
-	// Capture both directions in wire format.
-	rawReq, err := traffic.DumpRequestBytes(req)
-	if err != nil {
-		return nil, err
-	}
+	// rawReq was captured by attempt(); build the response wire form here.
 	respCopy := *resp
 	respCopy.Body = io.NopCloser(bytes.NewReader(respBody))
 	// The capped body is shorter than the server's Content-Length; leaving
