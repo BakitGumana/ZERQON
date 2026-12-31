@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, authedURL, type Category, type CoverageLedger, type DumpPrefill, type DumpPrefillEntity, type EgressView, type FrontierLedger, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
+import { EngagementFields, engagementBody, noEngagement } from "../components/engagement";
 import { ReportDrawer } from "../components/report";
 
 // activeWorkspaceID reads the console's active workspace (same key the App
@@ -217,6 +218,7 @@ type V2RunJob = {
   paused?: boolean; // operator pause: waiting on resume
   tokens_used?: number; // the campaign's own spend counter (live)
   budget_tokens?: number; // the spend cap from the run form (default 2M)
+  notes?: string[]; // operator inputs in force: scope, time box, import, memory
   allow_writes?: boolean; // run-form choice: risk:write/destructive tools unlocked (pipeline still gates)
   turbo_on?: boolean; // live switch: asks auto-accepted, deny rules still always refuse
 };
@@ -298,6 +300,8 @@ export function AutonomousScreen() {
   // this machine. Passes expose canary URLs under it; a callback that
   // lands mid-campaign becomes a planner-waking fact.
   const [oobDomain, setOobDomain] = useState("");
+  // Signed scope, time limits, imports and memory for the next run.
+  const [engagement, setEngagement] = useState(noEngagement);
   // Mid-run steering: a hint lands in the planner's case file; the goal
   // edit repoints the live campaign.
   const [steerHint, setSteerHint] = useState("");
@@ -485,24 +489,15 @@ export function AutonomousScreen() {
     try {
       // The task row carries the target/goal (the run endpoint reads the
       // body first, then the scan row, then needs these).
-      const budgetNum = Number(budget) || 0;
       // Engagement labels (F) ride the run: category/template attach to
       // the task before the campaign starts.
       if (categoryID || templateID) {
         await api.setTaskLabels(id, categoryID, templateID).catch(() => undefined);
       }
-      const ws = activeWorkspaceID();
       await v2Post<{ task_id: string }>(`tasks/${id}/run`, {
         target: t.target,
         goal: t.goal,
-        budget: budgetNum,
-        allow_writes: allowWrites,
-        turbo,
-        scope_gate: scopeGate,
-        ...(ws ? { workspace_id: ws } : {}),
-        ...(notifyWebhook.trim() ? { notify_webhook: notifyWebhook.trim(), notify_kind: notifyKind } : {}),
-        ...(oobDomain.trim() ? { oob_domain: oobDomain.trim() } : {}),
-        ...sessionBody(),
+        ...runOptions(),
       });
       setScope(null);
       setCoverage(null);
@@ -736,14 +731,7 @@ export function AutonomousScreen() {
       setGoal("");
       if (!created.id) throw new Error("task created without an id");
       setSelected(created.id);
-      const budgetNum = Number(budget) || 0;
-      const ws = activeWorkspaceID();
-      await v2Post<{ task_id: string }>(`tasks/${created.id}/run`, {
-        budget: budgetNum,
-        allow_writes: allowWrites,
-        ...(ws ? { workspace_id: ws } : {}),
-        ...sessionBody(),
-      });
+      await v2Post<{ task_id: string }>(`tasks/${created.id}/run`, runOptions());
       await refresh();
     } catch (e) {
       setError(String(e));
@@ -767,6 +755,22 @@ export function AutonomousScreen() {
       };
     }
     return savedSessionID ? { session_id: savedSessionID } : {};
+  };
+
+  // Every way to start a campaign sends the same options.
+  const runOptions = () => {
+    const ws = activeWorkspaceID();
+    return {
+      budget: Number(budget) || 0,
+      allow_writes: allowWrites,
+      turbo,
+      scope_gate: scopeGate,
+      ...(ws ? { workspace_id: ws } : {}),
+      ...(notifyWebhook.trim() ? { notify_webhook: notifyWebhook.trim(), notify_kind: notifyKind } : {}),
+      ...(oobDomain.trim() ? { oob_domain: oobDomain.trim() } : {}),
+      ...engagementBody(engagement),
+      ...sessionBody(),
+    };
   };
 
   const loadSavedSessions = useCallback(() => {
@@ -952,6 +956,7 @@ export function AutonomousScreen() {
             started {new Date(run.started_at || "").toLocaleString()}
             {run.finished_at && ` · finished ${new Date(run.finished_at).toLocaleString()}`}
           </p>
+          {run.notes?.map((n) => <p key={n} className="muted small wrap-anywhere" style={{ margin: "2px 0 0" }}>{n}</p>)}
           <div className="row-actions" style={{ marginTop: 8 }}>
             <button
               className="btn-primary"
@@ -1038,6 +1043,7 @@ export function AutonomousScreen() {
               Report
             </button>
           </div>
+          {!runActive && <EngagementFields value={engagement} onChange={setEngagement} />}
           {runActive && (
             <div style={{ marginTop: 10, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
               <div className="form-2" style={{ alignItems: "end" }}>
@@ -1181,6 +1187,7 @@ export function AutonomousScreen() {
               </>
             )}
           </div>
+          <EngagementFields value={engagement} onChange={setEngagement} />
         </div>
       )}
 
