@@ -23,6 +23,12 @@ type Verifier struct {
 	traffic traffic.Store
 	graph   *graph.Service // optional: links findings to their URL asset
 
+	// relogin (optional): when set, a retest that proves nothing because the
+	// captured login expired mints a fresh session through it and measures
+	// again. The certificate path and RetestFindingAuto both honor it; the
+	// console wires it directly. nil means no auto re-login.
+	relogin ReloginFunc
+
 	// decoy cache (Phase 2.4): per-task host suspicion memo, guarded by its
 	// own mutex because Verify calls can arrive from several workers at
 	// once. See cachedDecoyHosts.
@@ -41,6 +47,12 @@ func NewVerifier(store Store, trafficStore traffic.Store, g *graph.Service) *Ver
 
 // Store exposes the repository for the console.
 func (v *Verifier) Store() Store { return v.store }
+
+// SetRelogin wires the optional auto re-login callback: a retest that proves
+// nothing because the captured login expired then mints a fresh session
+// through it and measures again. Honored by the certificate path and by
+// RetestFindingAuto when it is not given an explicit callback.
+func (v *Verifier) SetRelogin(r ReloginFunc) { v.relogin = r }
 
 // QuotePresent reports whether quote survives verbatim in the DECODED
 // response body of the bound traffic record.

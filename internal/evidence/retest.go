@@ -242,22 +242,34 @@ func (v *Verifier) RetestFinding(ctx context.Context, findingID string) (outcome
 // stays free of any browser or credential dependency.
 type ReloginFunc func(ctx context.Context, host string) (cookieHeader string, err error)
 
+// measureRetestAuto runs one retest and, when it proves nothing because the
+// captured login looks expired and relogin is wired, mints a fresh session for
+// the finding's host and measures once more under it. reloggedIn reports
+// whether the fresh login was actually used. It never changes what counts as a
+// fix - only which session the same check runs under. Shared by the lifecycle
+// retest and the signed certificate, so every retest surface recovers alike.
+func (v *Verifier) measureRetestAuto(ctx context.Context, findingID string, insecure bool, relogin ReloginFunc) (m retestMeasure, reloggedIn bool, err error) {
+	m, err = v.measureRetest(ctx, findingID, insecure, "")
+	if err == nil && m.Result == RetestCannotConfirm && m.LoginExpired && relogin != nil && m.Host != "" {
+		if cookie, lerr := relogin(ctx, m.Host); lerr == nil && strings.TrimSpace(cookie) != "" {
+			if m2, m2err := v.measureRetest(ctx, findingID, insecure, cookie); m2err == nil {
+				return m2, true, nil
+			}
+		}
+	}
+	return m, false, err
+}
+
 // RetestFindingAuto is RetestFinding with one recovery step: when the first
 // retest proves nothing because the captured login looks expired, and relogin
 // is wired, it mints a fresh session for the finding's host and retests once
 // under it. The lifecycle is applied to whichever measurement is used.
-// reloggedIn reports whether the fresh login was actually used. It never
-// changes what counts as a fix - only which session the same check runs under.
+// reloggedIn reports whether the fresh login was actually used.
 func (v *Verifier) RetestFindingAuto(ctx context.Context, findingID string, relogin ReloginFunc) (outcome RetestOutcome, reason string, reloggedIn bool, err error) {
-	m, merr := v.measureRetest(ctx, findingID, false, "")
-	if merr == nil && m.Result == RetestCannotConfirm && m.LoginExpired && relogin != nil && m.Host != "" {
-		if cookie, lerr := relogin(ctx, m.Host); lerr == nil && strings.TrimSpace(cookie) != "" {
-			if m2, m2err := v.measureRetest(ctx, findingID, false, cookie); m2err == nil {
-				m, merr = m2, nil
-				reloggedIn = true
-			}
-		}
+	if relogin == nil {
+		relogin = v.relogin
 	}
+	m, reloggedIn, merr := v.measureRetestAuto(ctx, findingID, false, relogin)
 	outcome, err = v.Retest(ctx, findingID, func(ctx context.Context) (bool, error) {
 		ok, cerr := measureToCheck(m, merr)
 		if cerr != nil {

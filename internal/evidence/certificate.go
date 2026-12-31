@@ -99,12 +99,15 @@ func BuildRetestCertificate(v *Verifier, findingID string, at time.Time, insecur
 		Severity: f.Severity, Verdict: f.Verdict, At: at.UTC(),
 		OriginalHash: hex.EncodeToString(hasher.Sum(nil)),
 	}
-	m, err := v.measureRetest(context.Background(), findingID, insecure, "")
+	m, reloggedIn, err := v.measureRetestAuto(context.Background(), findingID, insecure, v.relogin)
 	if err != nil {
 		return nil, fmt.Errorf("certificate: %w", err)
 	}
 	cert.Result, cert.Reason = m.Result, m.Reason
 	cert.Replayed, cert.ControlBound = m.Replayed, m.ControlBound
+	if reloggedIn {
+		cert.Reason += " (after a fresh login - the captured session had expired)"
+	}
 	if insecure {
 		cert.Reason += " (TLS certificate verification was disabled)"
 	}

@@ -12,10 +12,9 @@ import (
 	"time"
 
 	"github.com/BakitGumana/zerqon/internal/analyst"
-	"github.com/BakitGumana/zerqon/internal/auth"
-	"github.com/BakitGumana/zerqon/internal/browserauth"
 	"github.com/BakitGumana/zerqon/internal/evidence"
 	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/loginagent"
 )
 
 func (s *Server) registerV2Retest(mux *http.ServeMux) {
@@ -73,35 +72,12 @@ func (s *Server) v2RetestFinding(w http.ResponseWriter, r *http.Request) {
 // the host - the retest then simply stays inconclusive. The fresh session is
 // also saved so other runs can reuse it.
 func (s *Server) retestRelogin() evidence.ReloginFunc {
-	return func(ctx context.Context, host string) (string, error) {
-		cs := s.credStore()
-		if cs == nil {
-			return "", nil
-		}
-		cred, err := cs.GetLogin(ctx, host)
-		if err != nil || cred == nil {
-			return "", err
-		}
-		analyzer, _ := s.loginAnalyzer()
-		res, lerr := browserauth.CredentialedLogin(ctx, browserauth.CredLoginOptions{
-			Target: host, LoginURL: cred.LoginURL,
-			Username: cred.Username, Password: cred.Password,
-			Analyzer:         analyzer,
-			UsernameSelector: cred.UsernameSelector,
-			PasswordSelector: cred.PasswordSelector,
-			SubmitSelector:   cred.SubmitSelector,
-		})
-		if lerr != nil {
-			return "", lerr
-		}
-		if st := s.sessionStore(); st != nil {
-			_, _ = st.Save(ctx, &auth.SessionRecord{
-				Host: res.Host, Source: auth.SessionSourceCredentialed,
-				Cookie: res.CookieHeader, UA: res.UA,
-			})
-		}
-		return res.CookieHeader, nil
-	}
+	analyzer, _ := s.loginAnalyzer()
+	return loginagent.Deps{
+		Credentials: s.credStore(),
+		Sessions:    s.sessionStore(),
+		Analyzer:    analyzer,
+	}.Relogin()
 }
 
 // retestAdvice runs the advisory retest advisor for an inconclusive retest.

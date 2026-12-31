@@ -24,6 +24,7 @@ import (
 	"github.com/BakitGumana/zerqon/internal/auth"
 	"github.com/BakitGumana/zerqon/internal/browserauth"
 	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/loginagent"
 )
 
 // credStore lazily builds the sealed credential store over the engine's
@@ -43,25 +44,7 @@ func (s *Server) credStore() *auth.CredentialStore {
 	return s.cred
 }
 
-// loginFormAnalyzer adapts the analyst's login-form analyzer to the browser
-// driver's FormAnalyzer interface, keeping browserauth free of the model layer.
-type loginFormAnalyzer struct{ a *analyst.Analyzer }
-
-func (l loginFormAnalyzer) AnalyzeLoginForm(ctx context.Context, pageURL, formDOM string) (*browserauth.FormFields, error) {
-	lf, err := l.a.AnalyzeLoginForm(ctx, pageURL, formDOM)
-	if err != nil {
-		return nil, err
-	}
-	return &browserauth.FormFields{
-		SimpleForm:       lf.SimpleForm,
-		UsernameSelector: lf.UsernameSelector,
-		PasswordSelector: lf.PasswordSelector,
-		SubmitSelector:   lf.SubmitSelector,
-		Reason:           lf.Reason,
-	}, nil
-}
-
-// loginAnalyzer builds the advisory analyzer used to read a login form. It
+// loginAnalyzer builds the login-form analyzer used to read a login form. It
 // returns nil (no error) when no AI is configured, so the driver can still run
 // with operator-supplied selectors.
 func (s *Server) loginAnalyzer() (browserauth.FormAnalyzer, error) {
@@ -82,7 +65,7 @@ func (s *Server) loginAnalyzer() (browserauth.FormAnalyzer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return loginFormAnalyzer{a: a}, nil
+	return loginagent.FormAnalyzer(a), nil
 }
 
 func (s *Server) registerLogins(mux *http.ServeMux) {

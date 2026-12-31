@@ -18,13 +18,20 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/BakitGumana/zerqon/internal/analyst"
+	"github.com/BakitGumana/zerqon/internal/auth"
+	"github.com/BakitGumana/zerqon/internal/browserauth"
 	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/loginagent"
 	"github.com/BakitGumana/zerqon/internal/storage"
 	"github.com/BakitGumana/zerqon/internal/traffic"
 	"github.com/BakitGumana/zerqon/internal/web"
@@ -265,13 +272,49 @@ func (s *server) call(enc *json.Encoder, req rpcRequest) {
 		db := s.st.SQL()
 		ts := traffic.NewPostgresStore(db, traffic.NewBlobStore(web.DefaultTrafficBlobDir()))
 		v := evidence.NewVerifier(evidence.NewPostgresStore(db), ts, nil)
-		outcome, reason, err := v.RetestFinding(ctx, strings.TrimSpace(a.FindingID))
+		// Auto re-login: an expired captured login is re-minted from the
+		// operator's stored credentials before the retest concludes.
+		outcome, reason, reloggedIn, err := v.RetestFindingAuto(ctx, strings.TrimSpace(a.FindingID), s.retestRelogin(db))
 		if err != nil {
 			text(map[string]any{"error": err.Error()})
 			return
 		}
-		text(map[string]any{"outcome": string(outcome), "reason": reason})
+		text(map[string]any{"outcome": string(outcome), "reason": reason, "relogged_in": reloggedIn})
 	default:
 		writeErr(enc, req.ID, -32602, "unknown tool "+p.Name)
 	}
+}
+
+// retestRelogin builds the credentialed-login recovery for a retest: when the
+// captured login has expired, a fresh session is minted from the operator's
+// stored credentials. Best-effort - a missing secrets store or credential just
+// leaves the retest inconclusive.
+func (s *server) retestRelogin(db *sql.DB) evidence.ReloginFunc {
+	key, err := auth.LoadOrCreateKey(auth.DefaultKeysDir())
+	if err != nil {
+		return nil
+	}
+	secrets, err := auth.NewSecretsStore(db, key)
+	if err != nil {
+		return nil
+	}
+	var analyzer browserauth.FormAnalyzer
+	if cfg, cerr := llm.Resolve(); cerr == nil {
+		if a, aerr := analyst.NewFromConfig(s.st, cfg); aerr == nil {
+			analyzer = loginagent.FormAnalyzer(a)
+		}
+	}
+	var sessions *auth.SessionStore
+	base, berr := os.UserConfigDir()
+	if berr != nil {
+		base = "."
+	}
+	if ss, serr := auth.NewSessionStore(filepath.Join(base, "zerqon", "sessions"), auth.DefaultKeysDir()); serr == nil {
+		sessions = ss
+	}
+	return loginagent.Deps{
+		Credentials: auth.NewCredentialStore(secrets),
+		Sessions:    sessions,
+		Analyzer:    analyzer,
+	}.Relogin()
 }

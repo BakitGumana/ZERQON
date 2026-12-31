@@ -20,8 +20,13 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/BakitGumana/zerqon/internal/analyst"
 	"github.com/BakitGumana/zerqon/internal/auth"
+	"github.com/BakitGumana/zerqon/internal/browserauth"
 	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/llm"
+	"github.com/BakitGumana/zerqon/internal/loginagent"
+	"github.com/BakitGumana/zerqon/internal/storage"
 	"github.com/BakitGumana/zerqon/internal/traffic"
 	"github.com/BakitGumana/zerqon/internal/web"
 )
@@ -50,6 +55,36 @@ func init() {
 	rootCmd.AddCommand(retestCmd)
 }
 
+// openSessionStore opens the machine-local sealed session store (same home as
+// the console), so a credentialed re-login's fresh session is saved for reuse.
+// Returns nil on failure - saving is best-effort.
+func openSessionStore() *auth.SessionStore {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		base = "."
+	}
+	st, err := auth.NewSessionStore(filepath.Join(base, "zerqon", "sessions"), auth.DefaultKeysDir())
+	if err != nil {
+		return nil
+	}
+	return st
+}
+
+// retestFormAnalyzer builds the login-form analyzer when AI is configured, so
+// a credentialed re-login can read an unfamiliar login form. Returns nil when
+// AI is off - the driver then needs the stored credential's selectors.
+func retestFormAnalyzer(st *storage.Store) browserauth.FormAnalyzer {
+	cfg, err := llm.Resolve()
+	if err != nil {
+		return nil
+	}
+	a, err := analyst.NewFromConfig(st, cfg)
+	if err != nil {
+		return nil
+	}
+	return loginagent.FormAnalyzer(a)
+}
+
 func runRetest(cmd *cobra.Command, args []string) error {
 	if retestOpts.finding == "" && retestOpts.scan == "" {
 		return fmt.Errorf("zerqon retest needs --finding <id> or --scan <id>")
@@ -75,6 +110,18 @@ func runRetest(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("retest: signing key: %w", err)
 	}
 	signKey := sha256.Sum256(localKey)
+
+	// Auto re-login: when a retest proves nothing because the captured login
+	// expired, mint a fresh session from the operator's stored credentials and
+	// measure again. Best-effort - a missing secrets store or credential just
+	// leaves the retest inconclusive, as before.
+	if secrets, serr := auth.NewSecretsStore(db, localKey); serr == nil {
+		v.SetRelogin(loginagent.Deps{
+			Credentials: auth.NewCredentialStore(secrets),
+			Sessions:    openSessionStore(),
+			Analyzer:    retestFormAnalyzer(st),
+		}.Relogin())
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
