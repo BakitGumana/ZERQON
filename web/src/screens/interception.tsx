@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { useErrorToast } from "../components/toast";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, type BuiltInRule, type InterceptRule, type PendingApproval } from "../api";
 
 // Interception screens (gap-closure G1.1): the operator's side of the policy
@@ -44,9 +47,10 @@ export function InterceptRulesScreen() {
   const [defaults, setDefaults] = useState<BuiltInRule[] | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState("");
-  const [kind, setKind] = useState<InterceptRule["kind"]>("string");
-  const [pattern, setPattern] = useState("");
-  const [action, setAction] = useState<InterceptRule["action"]>("ask");
+  useErrorToast(error);
+  const [kind, setKind] = useKept<InterceptRule["kind"]>("rules.kind", "string");
+  const [pattern, setPattern] = useKept("rules.pattern", "");
+  const [action, setAction] = useKept<InterceptRule["action"]>("rules.action", "ask");
 
   const load = useCallback(async () => {
     try {
@@ -80,6 +84,7 @@ export function InterceptRulesScreen() {
   };
 
   const remove = async (id: string) => {
+    if (!(await confirmDelete("Delete this interception rule?"))) return;
     try {
       await api.deleteInterceptRule(id);
       await load();
@@ -201,11 +206,12 @@ const QUEUE_STATES = ["pending", "approved", "denied", "expired"] as const;
 type QueueState = (typeof QUEUE_STATES)[number];
 
 export function ApprovalsScreen() {
-  const [state, setState] = useState<QueueState>("pending");
+  const [state, setState] = useKept<QueueState>("approvals.state", "pending");
   const [items, setItems] = useState<PendingApproval[] | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  useErrorToast(error);
 
   const load = useCallback(async (s: QueueState) => {
     try {

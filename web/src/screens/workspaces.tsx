@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, type Scan, type Workspace } from "../api";
-import { showToast } from "../components/toast";
+import { showToast, useErrorToast } from "../components/toast";
 
 // Workspaces screen (Session 6): promoted from a Settings tab to a
 // first-class screen. A workspace groups one program's scans; its
@@ -18,16 +20,17 @@ export function WorkspacesScreen(props: {
   const [wss, setWss] = useState<Workspace[]>(props.workspaces ?? []);
   const [scans, setScans] = useState<Scan[]>([]);
   const [counts, setCounts] = useState<Record<string, { scans: number; notes: number; recon: number; eco: number }>>({});
-  const [editing, setEditing] = useState<string>(""); // workspace id being edited
-  const [name, setName] = useState("");
-  const [scopeDoc, setScopeDoc] = useState("");
-  const [assetCtx, setAssetCtx] = useState("");
-  const [scopeAllow, setScopeAllow] = useState("");
-  const [scopeDeny, setScopeDeny] = useState("");
-  const [scopeSub, setScopeSub] = useState(false);
-  const [scopeEnforce, setScopeEnforce] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useKept<string>("ws.editing", ""); // workspace id being edited
+  const [name, setName] = useKept("ws.name", "");
+  const [scopeDoc, setScopeDoc] = useKept("ws.scopeDoc", "");
+  const [assetCtx, setAssetCtx] = useKept("ws.assetCtx", "");
+  const [scopeAllow, setScopeAllow] = useKept("ws.scopeAllow", "");
+  const [scopeDeny, setScopeDeny] = useKept("ws.scopeDeny", "");
+  const [scopeSub, setScopeSub] = useKept("ws.scopeSub", false);
+  const [scopeEnforce, setScopeEnforce] = useKept("ws.scopeEnforce", false);
+  const [creating, setCreating] = useKept("ws.creating", false);
   const [err, setErr] = useState("");
+  useErrorToast(err);
   const [wsErr, setWsErr] = useState(false);
 
   useEffect(() => {
@@ -111,6 +114,8 @@ export function WorkspacesScreen(props: {
   };
 
   const remove = async (id: string) => {
+    const name = wss.find((w) => w.id === id)?.name ?? "this workspace";
+    if (!(await confirmDelete(`Delete the workspace "${name}"?`))) return;
     setErr("");
     try {
       await api.deleteWorkspace(id);
@@ -123,15 +128,15 @@ export function WorkspacesScreen(props: {
 // ImportSection (v3 C11): paste an OpenAPI/Postman/HAR document - parsed,
 // validated and stored; the agent's seeds regenerate from it every run.
 function ImportSection(props: { wsID: string }) {
-  const [format, setFormat] = useState<"openapi" | "postman" | "har">("openapi");
-  const [content, setContent] = useState("");
+  const [format, setFormat] = useKept<"openapi" | "postman" | "har">(`ws.import.${props.wsID}.format`, "openapi");
+  const [content, setContent] = useKept(`ws.import.${props.wsID}.content`, "");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
   const [tmpls, setTmpls] = useState<Array<{ id: string; name: string; method: string; url: string }>>([]);
   const [tmplErr, setTmplErr] = useState(false);
 
   useEffect(() => {
-    api.listTemplates(props.wsID).then(setTmpls).catch(() => { setTmplErr(true); });
+    api.listTemplates(props.wsID).then((t) => setTmpls(t ?? [])).catch(() => { setTmplErr(true); });
   }, [props.wsID]);
 
   const doImport = async () => {

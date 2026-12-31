@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, authedURL, type AgentCrawlJob, type AgentCrawlRow, type HarvestReport, type ScrapeAnnotateJob, type ScrapeAnnotation, type ScrapeDigest, type ScrapeItem, type ScrapePageMeta, type ScrapeRow, type ScrapeSearchHit, type ScrapeStatus } from "../api";
-import { showToast } from "../components/toast";
+import { showToast, useErrorToast } from "../components/toast";
 
 // Scraper screen (docs/scraper-plan.md): standalone read-only website dump.
 // Empty state = launch form; running = polled live progress; results =
@@ -49,21 +51,22 @@ export function ScraperScreen(props: {
   onSendToRepeater?: (seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string }) => void;
   onOpenAgents?: () => void;
 }) {
-  const [target, setTarget] = useState(props.lastTarget);
-  const [maxPages, setMaxPages] = useState(50);
-  const [rawHTML, setRawHTML] = useState(true);
-  const [probeAPIs, setProbeAPIs] = useState(true);
-  const [probeParams, setProbeParams] = useState(true);
-  const [dumpAPIs, setDumpAPIs] = useState(true);
-  const [dumpCap, setDumpCap] = useState(2000);
-  const [harvest, setHarvest] = useState(true);
-  const [downloadFiles, setDownloadFiles] = useState(false);
-  const [collSelect, setCollSelect] = useState("");
-  const [collViews, setCollViews] = useState("");
-  const [bearer, setBearer] = useState(""); // memory-only: never persisted
+  const [target, setTarget] = useKept("scraper.target", props.lastTarget);
+  const [maxPages, setMaxPages] = useKept("scraper.maxPages", 50);
+  const [rawHTML, setRawHTML] = useKept("scraper.rawHTML", true);
+  const [probeAPIs, setProbeAPIs] = useKept("scraper.probeAPIs", true);
+  const [probeParams, setProbeParams] = useKept("scraper.probeParams", true);
+  const [dumpAPIs, setDumpAPIs] = useKept("scraper.dumpAPIs", true);
+  const [dumpCap, setDumpCap] = useKept("scraper.dumpCap", 2000);
+  const [harvest, setHarvest] = useKept("scraper.harvest", true);
+  const [downloadFiles, setDownloadFiles] = useKept("scraper.downloadFiles", false);
+  const [collSelect, setCollSelect] = useKept("scraper.collSelect", "");
+  const [collViews, setCollViews] = useKept("scraper.collViews", "");
+  const [bearer, setBearer] = useKept("scraper.bearer", ""); // memory-only: never persisted
   const [live, setLive] = useState<ScrapeStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  useErrorToast(err);
 
   const [rows, setRows] = useState<ScrapeRow[]>([]);
   const [scrapeErr, setScrapeErr] = useState(false);
@@ -193,6 +196,7 @@ export function ScraperScreen(props: {
   };
 
   const remove = async (id: string) => {
+    if (!(await confirmDelete("Delete this scrape?", "Its pages, API records and AI labels are deleted too. This cannot be undone."))) return;
     try {
       await api.deleteScrape(id);
       if (openID === id) { setOpenID(""); setDetail(null); }
@@ -441,14 +445,14 @@ function ScrapeDetail(props: {
   const { scrape, pages, bundles, apis, configs, exposures, configleaks, dumps } = props.detail;
   const { harvest } = props;
   const [fKind, setFKind] = useState("");
-  const [fText, setFText] = useState("");
+  const [fText, setFText] = useKept(`scraper.${props.openID}.fText`, "");
 
   // ---- advisory AI annotations (phase 2) ----
   const [anns, setAnns] = useState<Record<string, ScrapeAnnotation>>({});
   const [annJob, setAnnJob] = useState<ScrapeAnnotateJob | null>(null);
   const [annBusy, setAnnBusy] = useState(false);
   const [indexed, setIndexed] = useState(0);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useKept(`scraper.${props.openID}.query`, "");
   const [hits, setHits] = useState<ScrapeSearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
@@ -456,7 +460,7 @@ function ScrapeDetail(props: {
   const [crawlJob, setCrawlJob] = useState<AgentCrawlJob | null>(null);
   const [crawlLog, setCrawlLog] = useState<AgentCrawlRow[]>([]);
   const [crawlSummary, setCrawlSummary] = useState("");
-  const [crawlSteps, setCrawlSteps] = useState(15);
+  const [crawlSteps, setCrawlSteps] = useKept("scraper.crawlSteps", 15);
   const [crawlOpen, setCrawlOpen] = useState(false);
 
   const annKey = (kind: string, ref: string) => `${kind}|${ref}`;
@@ -574,6 +578,7 @@ function ScrapeDetail(props: {
   };
 
   const clearCrawl = async () => {
+    if (!(await confirmDelete("Clear the crawl transcript?", "The fetched pages stay.", "Clear"))) return;
     try {
       await api.clearScrapeAgent(props.openID);
       setCrawlJob(null);
@@ -595,6 +600,7 @@ function ScrapeDetail(props: {
   };
 
   const clearAnnotations = async () => {
+    if (!(await confirmDelete("Clear the AI labels?", "The scrape itself stays.", "Clear"))) return;
     try {
       const r = await api.clearScrapeAnnotations(props.openID);
       setAnns({});

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useKept } from "../hooks/useKept";
 import { api, type TrafficBody, type TrafficRecord } from "../api";
 import { TrafficOpsSection } from "./trafficops";
 
@@ -36,8 +37,8 @@ function pathOf(url: string): string {
 export function TrafficScreen() {
   const [rows, setRows] = useState<TrafficRecord[] | null>(null);
   const [unavailable, setUnavailable] = useState(false);
-  const [method, setMethod] = useState("");
-  const [q, setQ] = useState("");
+  const [method, setMethod] = useKept("traffic.method", "");
+  const [q, setQ] = useKept("traffic.q", "");
   const [selected, setSelected] = useState<TrafficBody | null>(null);
   const [loadingBody, setLoadingBody] = useState(false);
 

@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { api, type TargetModel } from "../api";
+import { noModelText, useTargetModel } from "../hooks/useTargetModel";
 import { Skeleton } from "../components/skeleton";
 
 // Target screen (Session 6): the RECON half of the target model -
@@ -8,20 +7,7 @@ import { Skeleton } from "../components/skeleton";
 // live on the Brain screen; extracted loot (endpoints, secrets…) on
 // the Extracted screen.
 export function TargetScreen(props: { scanId: string | null; target: string }) {
-  const [model, setModel] = useState<TargetModel | null>(null);
-  const [missing, setMissing] = useState(false);
-
-  useEffect(() => {
-    if (!props.scanId) {
-      setMissing(true);
-      return;
-    }
-    setMissing(false);
-    setModel(null);
-    api.profile(props.scanId)
-      .then((r) => setModel(r.profile))
-      .catch(() => setMissing(true));
-  }, [props.scanId]);
+  const { model, state } = useTargetModel(props.scanId);
 
   const head = <header className="page-head"><div><h2>Target</h2></div></header>;
 
@@ -34,12 +20,12 @@ export function TargetScreen(props: { scanId: string | null; target: string }) {
       </>
     );
   }
-  if (missing) {
+  if (state === "building" || state === "missing") {
     return (
       <>
         {head}
-        <div className="panel soon"><p><b>No target model for this scan.</b></p>
-          <p className="muted">This scan ran before the reasoning layer, or the target was unreachable during profiling.</p></div>
+        <div className="panel soon"><p><b>{noModelText[state].title}</b></p>
+          <p className="muted">{noModelText[state].body}</p></div>
       </>
     );
   }

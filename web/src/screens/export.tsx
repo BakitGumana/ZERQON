@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { showToast } from "../components/toast";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, reqText, type Note, type Scan } from "../api";
 import { NarrativeCard, ReportDownloads } from "../components/report";
 import { Select } from "../components/select";
@@ -22,7 +25,7 @@ export function ExportScreen(props: {
   assetContext?: string;
   scans: Scan[];
 }) {
-  const [tab, setTab] = useState<Tab>("bounty");
+  const [tab, setTab] = useKept<Tab>("export.tab", "bounty");
   const scans = useMemo(() => props.scans.filter((s) => s.status === "completed"), [props.scans]);
 
   // ---- bounty tab state ----
@@ -231,7 +234,7 @@ export function ExportScreen(props: {
 
 function WorkspaceNotes(props: { workspaceId: string | null }) {
   const [notes, setNotes] = useState<Note[] | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useKept(`export.note.${props.workspaceId}`, "");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -246,6 +249,8 @@ function WorkspaceNotes(props: { workspaceId: string | null }) {
       await api.addWorkspaceNote(props.workspaceId, draft.trim());
       setNotes(await api.workspaceNotes(props.workspaceId));
       setDraft("");
+    } catch (e) {
+      showToast(String(e), "err");
     } finally {
       setSaving(false);
     }
@@ -253,8 +258,13 @@ function WorkspaceNotes(props: { workspaceId: string | null }) {
 
   const remove = async (id: string) => {
     if (!props.workspaceId) return;
-    await api.deleteNote(id);
-    setNotes((n) => (n ?? []).filter((x) => x.id !== id));
+    if (!(await confirmDelete("Delete this note?"))) return;
+    try {
+      await api.deleteNote(id);
+      setNotes((n) => (n ?? []).filter((x) => x.id !== id));
+    } catch (e) {
+      showToast(String(e), "err");
+    }
   };
 
   return (

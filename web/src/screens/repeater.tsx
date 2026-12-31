@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, type RepeaterHistoryEntry, type RepeaterTab } from "../api";
-import { showToast } from "../components/toast";
+import { showToast, useErrorToast } from "../components/toast";
 
 // Repeater workbench - the Burp Suite layout: tab strip on top, raw HTTP
 // request editor LEFT, raw response RIGHT, both filling all available
@@ -63,19 +65,39 @@ function parseRaw(raw: string, fallbackURL: string): { method: string; url: stri
   return { method: m[1], url: target, headers, body };
 }
 
+// Draft autosave, one timer per tab. The timers live outside the screen, so
+// switching tabs or leaving right after typing still saves.
+const saveTimers = new Map<string, number>();
+function saveSoon(t: RepeaterTab, raw: string) {
+  window.clearTimeout(saveTimers.get(t.id));
+  saveTimers.set(t.id, window.setTimeout(() => {
+    saveTimers.delete(t.id);
+    try {
+      const p = parseRaw(raw, t.url);
+      void api.updateRepeaterTab(t.id, {
+        name: t.name, method: p.method, url: p.url,
+        headers: JSON.stringify(p.headers), body: p.body,
+      }).catch(() => {});
+    } catch { /* unparseable draft: save nothing, Send will explain */ }
+  }, 900));
+}
+
 export function RepeaterScreen(props: {
   activeWs: string;
   seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string } | null;
   onSeedConsumed: () => void;
 }) {
   const [tabs, setTabs] = useState<RepeaterTab[]>([]);
-  const [activeID, setActiveID] = useState<string>("");
-  const [raw, setRaw] = useState("");
+  const [activeID, setActiveID] = useKept<string>("repeater.activeID", "");
+  // One draft per tab, so switching tabs or screens never loses an edit.
+  const [drafts, setDrafts] = useKept<Record<string, string>>("repeater.drafts", {});
+  const raw = drafts[activeID] ?? "";
+  const setRaw = (text: string, id = activeID) => setDrafts((d) => ({ ...d, [id]: text }));
   const [resp, setResp] = useState<{ status: number; duration_ms: number; headers: Record<string, string>; body: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState("");
+  useErrorToast(err);
   const [histOpen, setHistOpen] = useState(false);
-  const saveTimer = useRef<number | null>(null);
   const seededRef = useRef(false);
 
   const loadTabs = async (preferID?: string) => {
@@ -102,7 +124,7 @@ export function RepeaterScreen(props: {
       headers: JSON.stringify(hdrObj), body: props.seed.body ?? "",
     }).then(async (t) => {
       await loadTabs(t.id);
-      setRaw(rawFromTab(t));
+      setRaw(rawFromTab(t), t.id);
       props.onSeedConsumed();
       showToast("sent to repeater");
     }).catch((e) => showToast(String((e as Error).message || e)));
@@ -111,28 +133,16 @@ export function RepeaterScreen(props: {
   // load the active tab's draft when it changes
   useEffect(() => {
     const t = tabs.find((x) => x.id === activeID);
-    if (t) setRaw(rawFromTab(t));
+    if (t && drafts[t.id] === undefined) setRaw(rawFromTab(t), t.id);
   }, [activeID]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // draft autosave (debounced): parse the raw back into structured fields
-  useEffect(() => {
-    if (!activeID) return;
-    if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      const t = tabs.find((x) => x.id === activeID);
-      if (!t) return;
-      try {
-        const p = parseRaw(raw, t.url);
-        void api.updateRepeaterTab(activeID, {
-          name: t.name, method: p.method, url: p.url,
-          headers: JSON.stringify(p.headers), body: p.body,
-        }).catch(() => {});
-      } catch { /* unparseable draft: save nothing, Send will explain */ }
-    }, 900);
-    return () => { if (saveTimer.current) window.clearTimeout(saveTimer.current); };
-  }, [raw, activeID]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const active = tabs.find((t) => t.id === activeID) ?? null;
+
+  // an edit by the operator: keep it and save it to the tab
+  const edit = (text: string, t = active) => {
+    setRaw(text, t?.id ?? "");
+    if (t) saveSoon(t, text);
+  };
 
   const newTab = async () => {
     const t = await api.createRepeaterTab({ workspace_id: props.activeWs, name: `Tab ${tabs.length + 1}` }).catch((e) => {
@@ -143,17 +153,19 @@ export function RepeaterScreen(props: {
       await loadTabs(t.id);
       // seed an absolute-URL example: the Send parser resolves relative
       // paths against the tab's stored URL, which starts empty
-      setRaw("GET http://example.com/ HTTP/1.1\n\n");
+      edit("GET http://example.com/ HTTP/1.1\n\n", t);
     }
   };
 
   const closeTab = async (id: string) => {
-    try { await api.deleteRepeaterTab(id); } catch (e) { showToast(String((e as Error).message || e)); }
+    const name = tabs.find((t) => t.id === id)?.name ?? "this tab";
+    if (!(await confirmDelete(`Close "${name}"?`, "Its request and history are deleted. This cannot be undone.", "Close tab"))) return;
+    try { await api.deleteRepeaterTab(id); } catch (e) { showToast(String((e as Error).message || e), "err"); return; }
     const rest = tabs.filter((t) => t.id !== id);
     setTabs(rest);
     if (activeID === id) {
       setActiveID(rest[0]?.id ?? "");
-      if (!rest[0]) { setRaw(""); setResp(null); }
+      setResp(null);
     }
   };
 
@@ -192,7 +204,7 @@ export function RepeaterScreen(props: {
   };
 
   const loadFromHistory = (h: RepeaterHistoryEntry) => {
-    setRaw(`${h.method} ${h.url} HTTP/1.1\n` +
+    edit(`${h.method} ${h.url} HTTP/1.1\n` +
       Object.entries(safeObj(h.req_headers)).map(([k, v]) => `${k}: ${v}`).join("\n") +
       (h.req_body ? "\n\n" + h.req_body : "\n"));
     setResp({ status: h.status, duration_ms: h.duration_ms, headers: safeObj(h.resp_headers), body: h.resp_body });
@@ -255,7 +267,7 @@ export function RepeaterScreen(props: {
               className="rep-raw"
               spellCheck={false}
               value={raw}
-              onChange={(e) => setRaw(e.target.value)}
+              onChange={(e) => edit(e.target.value)}
             />
             {err && <div className="rep-err">✗ {err}</div>}
           </section>

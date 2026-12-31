@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useKept } from "../hooks/useKept";
 import { api, defaultScanOptions, type LLMConfig, type LLMTestResult, type SandboxPosture, type ScanOptions } from "../api";
 import { Select } from "../components/select";
 import { getTheme, setTheme, type ThemeName } from "../theme";
@@ -19,7 +20,7 @@ export function SettingsScreen(props: {
   setOpt: SetOpt;
   lastTarget: string;
 }) {
-  const [tab, setTab] = useState<Tab>("defaults");
+  const [tab, setTab] = useKept<Tab>("settings.tab", "defaults");
   const { opts, setOpt } = props;
 
   return (
@@ -643,14 +644,15 @@ function ModelPicks(props: { models: string[]; value: string; onPick: (m: string
 }
 
 function LocalAITab() {
-  const [cfg, setCfg] = useState<LLMConfig | null>(null);
+  const [cfg, setCfg] = useKept<LLMConfig | null>("settings.ai.cfg", null);
   const [path, setPath] = useState("");
   const [loadErr, setLoadErr] = useState("");
   const [saveMsg, setSaveMsg] = useState("");
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<LLMTestResult | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useKept("settings.ai.dirty", false);
+  const dirtyRef = useRef(dirty);
   // Installed tags from GET /api/llm/models. null = not asked yet, [] = the
   // endpoint answered with nothing (or refused); both keep the datalist usable.
   const [installed, setInstalled] = useState<string[] | null>(null);
@@ -672,7 +674,7 @@ function LocalAITab() {
     api.llmConfig()
       .then((r) => {
         if (!alive) return;
-        setCfg(r.config);
+        if (!dirtyRef.current) setCfg(r.config); // unsaved edits win
         setPath(r.path);
         if (r.config.base_url.trim() && r.config.model.trim()) void loadModels();
       })

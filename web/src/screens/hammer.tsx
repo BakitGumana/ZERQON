@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, authedURL, type HammerJob, type HammerResultRow, type HammerWordlistFile, type Scan } from "../api";
-import { showToast } from "../components/toast";
+import { showToast, useErrorToast } from "../components/toast";
 import { Select } from "../components/select";
 
 // HAMMER (v4.5): the ffuf-style content-discovery workbench. The operator
@@ -133,18 +135,19 @@ function lineText(r: HammerResultRow): string {
 }
 
 export function HammerScreen(props: { scans: Scan[] }) {
-  const [form, setForm] = useState<FormState>(INITIAL);
+  const [form, setForm] = useKept<FormState>("hammer.form", INITIAL);
   const [jobs, setJobs] = useState<HammerJob[]>([]);
-  const [selected, setSelected] = useState<string>("");
+  const [selected, setSelected] = useKept<string>("hammer.selected", "");
   const [liveJob, setLiveJob] = useState<HammerJob | null>(null);
   const [results, setResults] = useState<HammerResultRow[]>([]);
-  const [matchedOnly, setMatchedOnly] = useState(false);
+  const [matchedOnly, setMatchedOnly] = useKept("hammer.matchedOnly", false);
   const [counts, setCounts] = useState<{ matched: number; total: number }>({ matched: 0, total: 0 });
   const [wordlists, setWordlists] = useState<HammerWordlistFile[]>([]);
   const [wordlistDir, setWordlistDir] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [termFilter, setTermFilter] = useState<TermFilter>("all");
+  useErrorToast(err);
+  const [termFilter, setTermFilter] = useKept<TermFilter>("hammer.termFilter", "all");
   const [autoScroll, setAutoScroll] = useState(true);
   const [loadingAll, setLoadingAll] = useState(false);
   const [clock, setClock] = useState(() => Date.now());
@@ -334,6 +337,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
   };
 
   const remove = async (id: string) => {
+    if (!(await confirmDelete("Delete this job?", "Its results are deleted too. This cannot be undone."))) return;
     try {
       await api.deleteHammer(id);
       if (selected === id) setSelected("");

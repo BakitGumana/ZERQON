@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { useErrorToast } from "../components/toast";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, type LLMHealth, type LLMProbeResult, type LLMProfile, type LLMUsageRow } from "../api";
 
 // LLM profiles (gap-closure G2.1): the providers the v2 engine calls.
@@ -54,7 +57,8 @@ export function LLMScreen() {
   const [usage, setUsage] = useState<LLMUsageRow[] | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState("");
-  const [draft, setDraft] = useState<Draft | null>(null);
+  useErrorToast(error);
+  const [draft, setDraft] = useKept<Draft | null>("llm.draft", null);
   const [showKey, setShowKey] = useState(false);
   // Draft probe result (Test before save) and its model list.
   const [draftProbe, setDraftProbe] = useState<LLMProbeResult | null>(null);
@@ -149,6 +153,8 @@ export function LLMScreen() {
   };
 
   const remove = async (id: string) => {
+    const name = profiles?.find((p) => p.id === id)?.name ?? "this profile";
+    if (!(await confirmDelete(`Delete the model profile "${name}"?`, "Its saved key is deleted too. This cannot be undone."))) return;
     try {
       await api.deleteLLMProfile(id);
       await load();
@@ -195,7 +201,7 @@ export function LLMScreen() {
         </div>
         <div className="row-actions">
           <button className="btn-back" onClick={() => void probeAll()} disabled={probing}>{probing ? "probing…" : "Probe all"}</button>
-          <button className="btn-primary small" onClick={() => { setDraft({ ...emptyDraft }); setDraftProbe(null); }}>+ Add profile</button>
+          <button className="btn-primary small" onClick={() => { setDraft((d) => (d && !d.id ? d : { ...emptyDraft })); setDraftProbe(null); }}>+ Add profile</button>
         </div>
       </header>
 

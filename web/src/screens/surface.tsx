@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useErrorToast } from "../components/toast";
+import { useKept } from "../hooks/useKept";
 import {
   Background,
   BackgroundVariant,
@@ -674,10 +676,11 @@ function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, pa
 
 export function SurfaceScreen() {
   const [tasks, setTasks] = useState<V2TaskLite[] | null>(null);
-  const [taskId, setTaskId] = useState("");
+  const [taskId, setTaskId] = useKept("surface.taskId", "");
   const [graph, setGraph] = useState<SurfaceGraph | null>(null);
   const [selectedId, setSelectedId] = useState<string>("");
   const [error, setError] = useState("");
+  useErrorToast(error);
   const [unavailable, setUnavailable] = useState(false);
   const [live, setLive] = useState(true);
   const [view, setView] = useState<"chart" | "table">("chart");

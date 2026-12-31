@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useKept } from "../hooks/useKept";
 import { api, type Asset } from "../api";
 import { Select } from "../components/select";
 import { Skeleton } from "../components/skeleton";
@@ -12,8 +13,8 @@ const MAX_PER_TYPE = 200;
 
 export function ReconScreen(props: { scanId: string | null; target?: string }) {
   const [assets, setAssets] = useState<Asset[] | null>(null);
-  const [typeFilter, setTypeFilter] = useState("");
-  const [text, setText] = useState("");
+  const [typeFilter, setTypeFilter] = useKept("recon.typeFilter", "");
+  const [text, setText] = useKept("recon.text", "");
   // collapsible type panels: collapsed by default so a large endpoint
   // list never buries the smaller, higher-signal groups; a 2-value
   // preview shows what is inside without expanding

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useErrorToast } from "../components/toast";
+import { useKept } from "../hooks/useKept";
 import { api, type LabRunView, type LabState, type LabTraceHit } from "../api";
 
 // The evaluation lab (Phase 5): one big screen for the whole process. It
@@ -45,10 +47,11 @@ function statusPill(s: LabState): { label: string; color: string } {
 
 export function LabScreen() {
   const [st, setSt] = useState<LabState | null>(null);
-  const [corpus, setCorpus] = useState("lab/cases/dev");
-  const [reps, setReps] = useState(1);
+  const [corpus, setCorpus] = useKept("lab.corpus", "lab/cases/dev");
+  const [reps, setReps] = useKept("lab.reps", 1);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  useErrorToast(err);
   const timer = useRef<number | null>(null);
   const termRef = useRef<HTMLDivElement | null>(null);
 

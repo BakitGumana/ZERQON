@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useKept } from "../hooks/useKept";
 import { api, authedURL, type LogEntry } from "../api";
 
 // System logs (gap-closure G2.2): the live backend log stream - planner,
@@ -17,8 +18,8 @@ function levelChip(level: LogEntry["level"]): string {
 
 export function LogsScreen() {
   const [entries, setEntries] = useState<LogEntry[]>([]);
-  const [level, setLevel] = useState<Level>("all");
-  const [q, setQ] = useState("");
+  const [level, setLevel] = useKept<Level>("logs.level", "all");
+  const [q, setQ] = useKept("logs.q", "");
   const [paused, setPaused] = useState(false);
   const [live, setLive] = useState(false);
   const esRef = useRef<EventSource | null>(null);

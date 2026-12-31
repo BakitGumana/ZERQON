@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api, type TargetModel } from "../api";
+import { noModelText, useTargetModel } from "../hooks/useTargetModel";
+import { type TargetModel } from "../api";
 import { Skeleton } from "../components/skeleton";
 
 // Brain screen (Session 6): what the engine LEARNED about the target -
@@ -9,20 +9,7 @@ import { Skeleton } from "../components/skeleton";
 // calibrates every threshold. Split out of the Target screen, which keeps
 // the recon results (technology, authentication).
 export function BrainScreen(props: { scanId: string | null; target: string; mission?: string }) {
-  const [model, setModel] = useState<TargetModel | null>(null);
-  const [missing, setMissing] = useState(false);
-
-  useEffect(() => {
-    if (!props.scanId) {
-      setMissing(true);
-      return;
-    }
-    setMissing(false);
-    setModel(null);
-    api.profile(props.scanId)
-      .then((r) => setModel(r.profile))
-      .catch(() => setMissing(true));
-  }, [props.scanId]);
+  const { model, state } = useTargetModel(props.scanId);
 
   const head = <header className="page-head"><div><h2>Brain</h2></div></header>;
 
@@ -35,12 +22,12 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
       </>
     );
   }
-  if (missing) {
+  if (state === "building" || state === "missing") {
     return (
       <>
         {head}
-        <div className="panel soon"><p><b>No target model for this scan.</b></p>
-          <p className="muted">This scan ran before the reasoning layer, or the target was unreachable during profiling.</p></div>
+        <div className="panel soon"><p><b>{noModelText[state].title}</b></p>
+          <p className="muted">{noModelText[state].body}</p></div>
       </>
     );
   }

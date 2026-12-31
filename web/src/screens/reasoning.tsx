@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useKept } from "../hooks/useKept";
 import { api, type ReasonRow } from "../api";
 import { Select } from "../components/select";
 import { Skeleton } from "../components/skeleton";
@@ -9,9 +10,9 @@ import { Skeleton } from "../components/skeleton";
 // anything.
 export function ReasoningScreen(props: { scanId: string | null }) {
   const [rows, setRows] = useState<ReasonRow[] | null>(null);
-  const [moduleFilter, setModuleFilter] = useState("");
-  const [stepFilter, setStepFilter] = useState("");
-  const [text, setText] = useState("");
+  const [moduleFilter, setModuleFilter] = useKept("reasoning.moduleFilter", "");
+  const [stepFilter, setStepFilter] = useKept("reasoning.stepFilter", "");
+  const [text, setText] = useKept("reasoning.text", "");
   const [open, setOpen] = useState<string | null>(null); // null = all open
 
   useEffect(() => {

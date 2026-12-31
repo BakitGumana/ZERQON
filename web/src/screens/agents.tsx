@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useKept } from "../hooks/useKept";
 import { api, type AgentEvent, type AIResolve, type Scan, type ScrapeRow } from "../api";
 import { AgentTerminal } from "../components/terminal";
 import { showToast } from "../components/toast";
@@ -149,8 +150,8 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
 // SteerPanel: live steering for a running scan agent - pin frontier
 // candidates to the front and edit the objective mid-run (v3 C6).
 function SteerPanel(props: { runID: string; frontierQueued: number }) {
-  const [pin, setPin] = useState("");
-  const [obj, setObj] = useState("");
+  const [pin, setPin] = useKept(`agents.${props.runID}.pin`, "");
+  const [obj, setObj] = useKept(`agents.${props.runID}.obj`, "");
   const [busy, setBusy] = useState(false);
 
   const doPin = async () => {
@@ -215,34 +216,34 @@ function RunControls(props: { runs: RunTab[] }) {
 
 function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "scan" | "crawl", rate?: number) => void }) {
   // ---- scan agent form ----
-  const [scanId, setScanId] = useState(props.scans[0]?.id ?? "");
-  const [objective, setObjective] = useState("");
-  const [mode, setMode] = useState<"survey" | "deep">("survey");
-  const [rate, setRate] = useState(2);
-  const [steps, setSteps] = useState(40);
-  const [depth, setDepth] = useState(0); // 0 = per-mode default
-  const [writes, setWrites] = useState(false);
-  const [approveEach, setApproveEach] = useState(true);
-  const [resume, setResume] = useState(false);
-  const [notifyWebhook, setNotifyWebhook] = useState("");
-  const [oobDomain, setOobDomain] = useState(() => {
+  const [scanId, setScanId] = useKept("agents.scanId", props.scans[0]?.id ?? "");
+  const [objective, setObjective] = useKept("agents.objective", "");
+  const [mode, setMode] = useKept<"survey" | "deep">("agents.mode", "survey");
+  const [rate, setRate] = useKept("agents.rate", 2);
+  const [steps, setSteps] = useKept("agents.steps", 40);
+  const [depth, setDepth] = useKept("agents.depth", 0); // 0 = per-mode default
+  const [writes, setWrites] = useKept("agents.writes", false);
+  const [approveEach, setApproveEach] = useKept("agents.approveEach", true);
+  const [resume, setResume] = useKept("agents.resume", false);
+  const [notifyWebhook, setNotifyWebhook] = useKept("agents.notifyWebhook", "");
+  const [oobDomain, setOobDomain] = useKept("agents.oobDomain", () => {
     try { return localStorage.getItem("zerqon.oobDomain") ?? ""; } catch { return ""; }
   });
   // session (C8): the operator's own credentials, memory-only - never persisted
-  const [sessCookie, setSessCookie] = useState("");
-  const [sessCookieB, setSessCookieB] = useState("");
-  const [sessBearer, setSessBearer] = useState("");
-  const [loginURL, setLoginURL] = useState("");
-  const [loginUser, setLoginUser] = useState("");
-  const [loginPass, setLoginPass] = useState("");
-  const [roles, setRoles] = useState<"a" | "a,b" | "a,b,anon">("a");
+  const [sessCookie, setSessCookie] = useKept("agents.sessCookie", "");
+  const [sessCookieB, setSessCookieB] = useKept("agents.sessCookieB", "");
+  const [sessBearer, setSessBearer] = useKept("agents.sessBearer", "");
+  const [loginURL, setLoginURL] = useKept("agents.loginURL", "");
+  const [loginUser, setLoginUser] = useKept("agents.loginUser", "");
+  const [loginPass, setLoginPass] = useKept("agents.loginPass", "");
+  const [roles, setRoles] = useKept<"a" | "a,b" | "a,b,anon">("agents.roles", "a");
   const [busyScan, setBusyScan] = useState(false);
 
   // ---- crawl agent form ----
   const [scrapes, setScrapes] = useState<ScrapeRow[]>([]);
-  const [scrapeId, setScrapeId] = useState("");
-  const [crawlSteps, setCrawlSteps] = useState(80);
-  const [crawlCookie, setCrawlCookie] = useState("");
+  const [scrapeId, setScrapeId] = useKept("agents.scrapeId", "");
+  const [crawlSteps, setCrawlSteps] = useKept("agents.crawlSteps", 80);
+  const [crawlCookie, setCrawlCookie] = useKept("agents.crawlCookie", "");
   const [busyCrawl, setBusyCrawl] = useState(false);
 
   useEffect(() => {
@@ -254,7 +255,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
 
   useEffect(() => {
     if (!scanId && props.scans.length > 0) setScanId(props.scans[0].id);
-  }, [props.scans, scanId]);
+  }, [props.scans, scanId, setScanId]);
 
   const startScanAgent = async () => {
     if (!scanId) return;

@@ -43,7 +43,7 @@ export function HistoryScreen(props: {
                         ■
                       </button>
                     ) : (
-                      <button className="btn-icon" aria-label="delete scan" title="delete scan" onClick={(e) => { e.stopPropagation(); props.onDelete(s.id); }}>✕</button>
+                      <button className="btn-icon" aria-label={`Delete the scan of ${s.target}`} title="Delete scan" onClick={(e) => { e.stopPropagation(); props.onDelete(s.id); }}>✕</button>
                     )}
                   </div>
                 </td>

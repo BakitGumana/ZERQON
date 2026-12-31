@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useErrorToast } from "../components/toast";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, type RewriteRule } from "../api";
 
 // Traffic operations (governance D1-D3): replay rewrite rules (CRUD),
@@ -21,15 +24,16 @@ function actionHint(a: RewriteRule["action"]): string {
 export function TrafficOpsSection() {
   const [rules, setRules] = useState<RewriteRule[] | null>(null);
   const [err, setErr] = useState("");
+  useErrorToast(err);
   const [busy, setBusy] = useState("");
   // create form
-  const [name, setName] = useState("");
-  const [action, setAction] = useState<RewriteRule["action"]>("set-header");
-  const [header, setHeader] = useState("");
-  const [value, setValue] = useState("");
-  const [find, setFind] = useState("");
-  const [replace, setReplace] = useState("");
-  const [matchPath, setMatchPath] = useState("");
+  const [name, setName] = useKept("rewrites.name", "");
+  const [action, setAction] = useKept<RewriteRule["action"]>("rewrites.action", "set-header");
+  const [header, setHeader] = useKept("rewrites.header", "");
+  const [value, setValue] = useKept("rewrites.value", "");
+  const [find, setFind] = useKept("rewrites.find", "");
+  const [replace, setReplace] = useKept("rewrites.replace", "");
+  const [matchPath, setMatchPath] = useKept("rewrites.matchPath", "");
   // HAR import
   const fileRef = useRef<HTMLInputElement>(null);
   const [importNote, setImportNote] = useState("");
@@ -68,6 +72,7 @@ export function TrafficOpsSection() {
   };
 
   const remove = async (id: string) => {
+    if (!(await confirmDelete("Delete this rewrite rule?"))) return;
     setBusy(id); setErr("");
     try { await api.deleteRewrite(id); await load(); }
     catch (e) { setErr(String(e)); }
@@ -86,6 +91,7 @@ export function TrafficOpsSection() {
   };
 
   const prune = async () => {
+    if (!(await confirmDelete("Delete old captured traffic?", "Everything older than the retention limit is deleted. This cannot be undone."))) return;
     setBusy("prune"); setPruneNote(""); setErr("");
     try {
       const res = await api.pruneTraffic();

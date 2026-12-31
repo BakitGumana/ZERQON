@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useErrorToast } from "../components/toast";
+import { useKept } from "../hooks/useKept";
 import { api, type CorpusReport, type CoverageRow, type GraphAsset, type GraphGoal, type GraphNode, type GraphTrace, type V2TaskLite } from "../api";
 
 // Graph views (gap-closure G3): the v2 engine's exploration graph and the
@@ -317,7 +319,7 @@ function layoutGraph(items: SimNode[], links: EdgeSpec[], width: number): GraphL
 
 export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
   const [tasks, setTasks] = useState<V2TaskLite[]>([]);
-  const [taskId, setTaskId] = useState("");
+  const [taskId, setTaskId] = useKept("graph.taskId", "");
   const [mode, setMode] = useState<ViewMode>("exploration");
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [goals, setGoals] = useState<GraphGoal[]>([]);
@@ -329,10 +331,11 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
   const [traces, setTraces] = useState<GraphTrace[]>([]);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
+  useErrorToast(error);
   // Corpus import (reference parity): paste a list, preview, then import.
-  const [corpusText, setCorpusText] = useState("");
-  const [corpusContain, setCorpusContain] = useState("");
-  const [corpusOpen, setCorpusOpen] = useState(false);
+  const [corpusText, setCorpusText] = useKept("graph.corpusText", "");
+  const [corpusContain, setCorpusContain] = useKept("graph.corpusContain", "");
+  const [corpusOpen, setCorpusOpen] = useKept("graph.corpusOpen", false);
   const [corpusBusy, setCorpusBusy] = useState(false);
   const [corpusReport, setCorpusReport] = useState<CorpusReport | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);

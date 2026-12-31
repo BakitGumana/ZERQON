@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ConfirmHost, confirmDelete } from "./components/confirm";
+import { useKept } from "./hooks/useKept";
 import { api, authedURL, defaultScanOptions, MISSIONS, type Finding, type ModuleInfo, type NextStepPlan, type Note, type PayloadDraft, type Scan, type ScanOptions, type Stats, type SuppressedCandidate, type TemplateT, type Workspace } from "./api";
 import { LiveScan, useScans } from "./live";
 import Landing from "./landing";
@@ -36,7 +38,7 @@ import { SurfaceScreen } from "./screens/surface";
 import { ChatScreen } from "./screens/chat";
 import { WorkspacesScreen } from "./screens/workspaces";
 import { ExportScreen } from "./screens/export";
-import { Toasts, showToast } from "./components/toast";
+import { Toasts, showToast, useErrorToast } from "./components/toast";
 import { Palette } from "./components/palette";
 import { Redacted } from "./components/redacted";
 import { Select } from "./components/select";
@@ -335,7 +337,14 @@ function EvidenceDrawer({
 }) {
   const [tab, setTab] = useState<string>("reasoning");
   const [copied, setCopied] = useState(false);
-  const [noteDraft, setNoteDraft] = useState("");
+  const asideRef = useRef<HTMLElement>(null);
+  // Focus moves into the panel, and back to the row it came from on close.
+  useEffect(() => {
+    const from = document.activeElement as HTMLElement | null;
+    asideRef.current?.focus({ preventScroll: true });
+    return () => from?.focus({ preventScroll: true });
+  }, []);
+  const [noteDraft, setNoteDraft] = useKept(`note.${finding.id}`, "");
 
   const evidence = finding.evidence ?? [];
   const evFor = (kind: string) => evidence.filter((e) => e.kind === kind);
@@ -348,6 +357,8 @@ function EvidenceDrawer({
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // Enter on a focused button or row belongs to that control
+      if (e.key === "Enter" && t?.closest("button, a, summary, tr, [role=button]")) return;
       if (e.key === "Escape") onClose();
       else if (e.key.toLowerCase() === "c") void copyAsCurl(finding).then(() => setCopied(true));
       else if (e.key.toLowerCase() === "f") onTriage(finding.fingerprint, "false_positive");
@@ -365,8 +376,9 @@ function EvidenceDrawer({
   const effectiveTab = tabs.includes(tab) ? tab : tabs[0] ?? "request";
 
   return (
-    <aside className="drawer">
+    <aside className="drawer" ref={asideRef} tabIndex={-1} role="dialog" aria-label={`Finding: ${finding.title}`}>
       <div className="drawer-head">
+        <button type="button" className="btn-icon drawer-close" aria-label="Close" title="Close (Esc)" onClick={onClose}>✕</button>
         <div className="row1">
           <SevChip sev={finding.severity} />
           <VerdictBadge v={finding.verdict} />
@@ -585,6 +597,7 @@ export default function App() {
   const [target, setTarget] = useState("");
   const [mission, setMission] = useState("analyst");
   const [error, setError] = useState("");
+  useErrorToast(error);
   const [runningId, setRunningId] = useState("");
   const [liveTarget, setLiveTarget] = useState("");
   const [liveMode, setLiveMode] = useState("safe");
@@ -813,7 +826,7 @@ export default function App() {
   // stored plan and hydrates analyses on open.
 
   const removePlan = async () => {
-    if (!openScan) return;
+    if (!openScan || !(await confirmDelete("Clear the next-step plan?", "The findings stay.", "Clear"))) return;
     try {
       await api.clearPlan(openScan.id);
       setPlan(null);
@@ -946,7 +959,6 @@ export default function App() {
       await api.stopScan(id);
       showToast("scan stop requested", "info");
     } catch (e) {
-      setError(String(e));
       showToast(String(e), "err");
     }
     setRefresh((n) => n + 1);
@@ -955,6 +967,8 @@ export default function App() {
   // delete a completed/failed scan and all its children (audit P3:
   // history could previously only grow)
   const deleteScanById = async (id: string) => {
+    const target = scans.find((s) => s.id === id)?.target ?? "";
+    if (!(await confirmDelete("Delete this scan?", `${target ? target + ": its" : "Its"} findings and evidence are deleted too. This cannot be undone.`))) return;
     try {
       await api.deleteScan(id);
       showToast("scan deleted", "ok");
@@ -1063,6 +1077,7 @@ export default function App() {
       />
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
       <Toasts />
+      <ConfirmHost />
       {guard && (
         <div className="modal-back" onClick={() => setGuard(false)}>
           <div className="modal panel guard" onClick={(e) => e.stopPropagation()}>
@@ -1568,10 +1583,10 @@ export default function App() {
                               setBulkSel(next);
                             }} /></th>
                             <th className="sortable" onClick={() => { setSortKey("severity"); setSortDir(sortKey === "severity" && sortDir === 1 ? -1 : 1); }}>Severity{arrow("severity")}</th>
+                            <th className="sortable" onClick={() => { setSortKey("title"); setSortDir(sortKey === "title" && sortDir === 1 ? -1 : 1); }}>Title{arrow("title")}</th>
                             <th>Verdict</th>
                             <th className="sortable" onClick={() => { setSortKey("confidence"); setSortDir(sortKey === "confidence" && sortDir === 1 ? -1 : 1); }}>Confidence{arrow("confidence")}</th>
                             <th className="sortable" title="advisory local-AI priority (1-5) - a second opinion, never the verdict" onClick={() => { setSortKey("ai"); setSortDir(sortKey === "ai" && sortDir === 1 ? -1 : 1); }}>AI{arrow("ai")}</th>
-                            <th className="sortable" onClick={() => { setSortKey("title"); setSortDir(sortKey === "title" && sortDir === 1 ? -1 : 1); }}>Title{arrow("title")}</th>
                             <th className="sortable" onClick={() => { setSortKey("module"); setSortDir(sortKey === "module" && sortDir === 1 ? -1 : 1); }}>Module{arrow("module")}</th>
                           </tr>
                         </thead>
@@ -1581,11 +1596,17 @@ export default function App() {
                               key={f.id}
                               className={`clickable ${selected?.id === f.id ? "selected" : ""}`}
                               onClick={() => setSelected(f)}
+                              tabIndex={0}
+                              onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) setSelected(f); }}
                             >
                               <td onClick={(e) => e.stopPropagation()}>
                                 <input type="checkbox" checked={Boolean(bulkSel[f.id])} onChange={(e) => setBulkSel({ ...bulkSel, [f.id]: e.target.checked })} />
                               </td>
                               <td><SevChip sev={f.severity} /></td>
+                              <td>
+                                <div>{f.title}</div>
+                                <div className="mono small asset">{f.asset}</div>
+                              </td>
                               <td><VerdictBadge v={f.verdict} /></td>
                               <td className="mono" title="calibrated 0-1: body difference + reproducibility + status delta blended with the module's prior - full breakdown in the Confidence tab">
                                 {Math.round(f.confidence * 100)}%
@@ -1601,10 +1622,6 @@ export default function App() {
                                 ) : (
                                   <span className="muted small">-</span>
                                 )}
-                              </td>
-                              <td>
-                                <div>{f.title}</div>
-                                <div className="mono small asset">{f.asset}</div>
                               </td>
                               <td className="mono muted">{f.module}</td>
                             </tr>

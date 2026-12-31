@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useErrorToast } from "../components/toast";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, authedURL, type ChatMessage, type ChatSession, type PendingApproval, type ToolCapability } from "../api";
 import { CapabilitiesList } from "../components/capabilities";
 import { Md } from "../md";
@@ -21,8 +24,8 @@ export type ChatSeed = { title: string; workspaceId: string; message: string };
 
 export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSeedDone?: () => void }) {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [showArchived, setShowArchived] = useState(false);
-  const [activeId, setActiveId] = useState("");
+  const [showArchived, setShowArchived] = useKept("chat.showArchived", false);
+  const [activeId, setActiveId] = useKept("chat.activeId", "");
   const [dumpBusy, setDumpBusy] = useState(false);
   const [dumpNote, setDumpNote] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -30,19 +33,20 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
   // a navigation): navigating away never stops it - the transcript here
   // refreshes until it lands.
   const [turnRunning, setTurnRunning] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useKept("chat.draft", "");
   // Session credentials (C8, memory-only): the operator's authenticated
   // view for this turn's request tools - the target's 401s are honest
   // without them. React state ONLY, never localStorage, never the store;
   // a reload clears them (the same discipline as the exploiter's drawer).
-  const [sessCookie, setSessCookie] = useState("");
-  const [sessCookieB, setSessCookieB] = useState("");
-  const [sessBearer, setSessBearer] = useState("");
-  const [sessOpen, setSessOpen] = useState(false);
+  const [sessCookie, setSessCookie] = useKept("chat.sessCookie", "");
+  const [sessCookieB, setSessCookieB] = useKept("chat.sessCookieB", "");
+  const [sessBearer, setSessBearer] = useKept("chat.sessBearer", "");
+  const [sessOpen, setSessOpen] = useKept("chat.sessOpen", false);
   const [stream, setStream] = useState<StreamState>({ phase: "idle" });
   const [liveEvents, setLiveEvents] = useState<Array<{ kind: string; text: string }>>([]);
   const [pending, setPending] = useState<PendingApproval[]>([]);
   const [error, setError] = useState("");
+  useErrorToast(error);
   const [caps, setCaps] = useState<ToolCapability[] | null>(null);
   const [capsOpen, setCapsOpen] = useState(false);
   // Sessions rail: collapsible so the conversation claims the full width.
@@ -300,6 +304,7 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
   };
 
   const remove = async (s: ChatSession) => {
+    if (!(await confirmDelete(`Delete the chat "${s.title || "Untitled"}"?`, "Its messages are deleted too. This cannot be undone."))) return;
     try {
       await api.deleteChatSession(s.id);
       await loadSessions();

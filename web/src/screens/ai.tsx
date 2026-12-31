@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, type AgentLogRow, type AgentPendingProbe, type AgentRunJob, type AIResolve, type AnalysisJob, type Finding, type NextStepPlan, type Scan } from "../api";
 import { Select } from "../components/select";
 import { showToast } from "../components/toast";
@@ -55,11 +57,11 @@ export function AIScreen(props: {
     if (props.activeScanId) setScanId(props.activeScanId);
   }, [props.activeScanId]);
 
-  const [pass, setPass] = useState<Pass>("triage");
+  const [pass, setPass] = useKept<Pass>("ai.pass", "triage");
   const [findings, setFindings] = useState<Finding[]>([]);
   const [job, setJob] = useState<AnalysisJob | null>(null);
-  const [all, setAll] = useState(false);
-  const [force, setForce] = useState(false);
+  const [all, setAll] = useKept("ai.all", false);
+  const [force, setForce] = useKept("ai.force", false);
 
   const [plan, setPlan] = useState<NextStepPlan | null>(null);
   const [planBusy, setPlanBusy] = useState(false);
@@ -68,9 +70,9 @@ export function AIScreen(props: {
   const [agentJob, setAgentJob] = useState<AgentRunJob | null>(null);
   const [agentLog, setAgentLog] = useState<AgentLogRow[]>([]);
   const [agentSummary, setAgentSummary] = useState("");
-  const [agentSteps, setAgentSteps] = useState(25);
-  const [agentWrites, setAgentWrites] = useState(false);
-  const [agentApproveEach, setAgentApproveEach] = useState(true);
+  const [agentSteps, setAgentSteps] = useKept("ai.agentSteps", 25);
+  const [agentWrites, setAgentWrites] = useKept("ai.agentWrites", false);
+  const [agentApproveEach, setAgentApproveEach] = useKept("ai.agentApproveEach", true);
   const [agentPending, setAgentPending] = useState<AgentPendingProbe | null>(null);
 
   // Which model the passes will ACTUALLY use. /api/ai/resolve is the
@@ -230,7 +232,7 @@ export function AIScreen(props: {
   };
 
   const clearAgent = async () => {
-    if (!scanId) return;
+    if (!scanId || !(await confirmDelete("Clear the agent transcript?", "Its findings stay.", "Clear"))) return;
     try {
       await api.clearAgent(scanId);
       setAgentJob(null);
@@ -253,7 +255,7 @@ export function AIScreen(props: {
   };
 
   const clearAI = async () => {
-    if (!scanId) return;
+    if (!scanId || !(await confirmDelete("Clear the AI notes on this scan?", "The findings stay.", "Clear"))) return;
     try {
       const { deleted } = await api.clearAnalysis(scanId);
       setJob(null);
@@ -278,7 +280,7 @@ export function AIScreen(props: {
   };
 
   const removePlan = async () => {
-    if (!scanId) return;
+    if (!scanId || !(await confirmDelete("Clear the next-step plan?", "The findings stay.", "Clear"))) return;
     try {
       await api.clearPlan(scanId);
       setPlan(null);

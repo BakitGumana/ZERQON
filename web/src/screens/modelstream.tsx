@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useKept } from "../hooks/useKept";
 import { api, authedURL, type V2StreamChunk } from "../api";
 
 // Live model output (Phase 5): the raw text the AI models write during an
@@ -152,7 +153,7 @@ type V2Task = {
 // the whole viewport is the terminal - one slim header row, no gaps.
 export function ModelStreamScreen() {
   const [tasks, setTasks] = useState<V2Task[]>([]);
-  const [taskId, setTaskId] = useState("");
+  const [taskId, setTaskId] = useKept("modelstream.taskId", "");
   const { chunks, state } = useModelStream(taskId, 1500);
 
   useEffect(() => {

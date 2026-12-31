@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { useErrorToast } from "../components/toast";
+import { confirmDelete } from "../components/confirm";
+import { useKept } from "../hooks/useKept";
 import { api, authedURL, type Category, type CoverageLedger, type DumpPrefill, type DumpPrefillEntity, type EgressView, type FrontierLedger, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
 import { EngagementFields, engagementBody, noEngagement } from "../components/engagement";
 import { ReportDrawer } from "../components/report";
@@ -266,49 +269,49 @@ export function AutonomousScreen() {
   const [dumpOpen, setDumpOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [tasks, setTasks] = useState<V2Task[]>([]);
-  const [selected, setSelected] = useState<string>("");
+  const [selected, setSelected] = useKept<string>("auto.selected", "");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [traces, setTraces] = useState<Trace[]>([]);
   // Server-side trace search: null = the latest traces, an array = the hits
   // for the current query (the list is capped at 100 rows per request).
-  const [traceQuery, setTraceQuery] = useState("");
+  const [traceQuery, setTraceQuery] = useKept("auto.traceQuery", "");
   const [traceHits, setTraceHits] = useState<Trace[] | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [retesting, setRetesting] = useState("");
   const [retestNote, setRetestNote] = useState<Record<string, string>>({});
   const [traffic, setTraffic] = useState<TrafficRow[]>([]);
-  const [target, setTarget] = useState("");
-  const [goal, setGoal] = useState("");
-  const [budget, setBudget] = useState("0");
+  const [target, setTarget] = useKept("auto.target", "");
+  const [goal, setGoal] = useKept("auto.goal", "");
+  const [budget, setBudget] = useKept("auto.budget", "0");
   // Allow write-risk / destructive tools in the workers' passes (bash,
   // sqli, xss_scan...). Off by default = read-only loop gate; on = the
   // pipeline still gates every call (rules, approvals, sandbox).
-  const [allowWrites, setAllowWrites] = useState(false);
+  const [allowWrites, setAllowWrites] = useKept("auto.allowWrites", false);
   // Turbo auto-accepts ask-rules (deny rules still refuse, decisions
   // attributed "turbo"); off by default like every governed switch.
-  const [turbo, setTurbo] = useState(false);
+  const [turbo, setTurbo] = useKept("auto.turbo", false);
   // OPT-IN target scope gate: when the run starts with it, out-of-scope
   // targets ask first; entries grow via POST /scope while it runs.
-  const [scopeGate, setScopeGate] = useState(false);
-  const [scopeEntry, setScopeEntry] = useState("");
+  const [scopeGate, setScopeGate] = useKept("auto.scopeGate", false);
+  const [scopeEntry, setScopeEntry] = useKept("auto.scopeEntry", "");
   const [scope, setScope] = useState<string[] | null>(null);
   // Campaign notifications: a loop pause or a terminal state fires the
   // operator's webhook (same fire pattern as the agent tier).
-  const [notifyWebhook, setNotifyWebhook] = useState("");
-  const [notifyKind, setNotifyKind] = useState("generic");
+  const [notifyWebhook, setNotifyWebhook] = useKept("auto.notifyWebhook", "");
+  const [notifyKind, setNotifyKind] = useKept("auto.notifyKind", "generic");
   // Out-of-band callbacks (Phase 2.1): the wildcard domain resolving to
   // this machine. Passes expose canary URLs under it; a callback that
   // lands mid-campaign becomes a planner-waking fact.
-  const [oobDomain, setOobDomain] = useState("");
+  const [oobDomain, setOobDomain] = useKept("auto.oobDomain", "");
   // Signed scope, time limits, imports and memory for the next run.
-  const [engagement, setEngagement] = useState(noEngagement);
+  const [engagement, setEngagement] = useKept("auto.engagement", noEngagement);
   // Mid-run steering: a hint lands in the planner's case file; the goal
   // edit repoints the live campaign.
-  const [steerHint, setSteerHint] = useState("");
-  const [steerGoal, setSteerGoal] = useState("");
+  const [steerHint, setSteerHint] = useKept("auto.steerHint", "");
+  const [steerGoal, setSteerGoal] = useKept("auto.steerGoal", "");
   // Live egress control: the operator's revoke/deny inputs and the
   // allowlist the boundary is currently serving.
-  const [egressEntry, setEgressEntry] = useState("");
+  const [egressEntry, setEgressEntry] = useKept("auto.egressEntry", "");
   const [egressAllowlist, setEgressAllowlist] = useState<string[] | null>(null);
   // Coverage ledger: the run's commitments and their outcomes.
   const [coverage, setCoverage] = useState<CoverageLedger | null>(null);
@@ -322,19 +325,20 @@ export function AutonomousScreen() {
   const [templateID, setTemplateID] = useState("");
   const [categoryID, setCategoryID] = useState("");
   const [relations, setRelations] = useState<TaskRelation[]>([]);
-  const [relatedInput, setRelatedInput] = useState("");
-  const [relationKind, setRelationKind] = useState("related");
+  const [relatedInput, setRelatedInput] = useKept("auto.relatedInput", "");
+  const [relationKind, setRelationKind] = useKept("auto.relationKind", "related");
   const [egress, setEgress] = useState<EgressView | null>(null);
   // Session credentials ride with the run only (memory-only, never stored).
   // A challenged host or a login wall needs the operator's own session.
-  const [sessCookie, setSessCookie] = useState("");
-  const [sessBearer, setSessBearer] = useState("");
+  const [sessCookie, setSessCookie] = useKept("auto.sessCookie", "");
+  const [sessBearer, setSessBearer] = useKept("auto.sessBearer", "");
   // Saved sessions (encrypted at rest): the run sends the id and the server
   // loads the secrets, so a stored cookie never detours through the form.
   const [savedSessions, setSavedSessions] = useState<SavedSessionSummary[]>([]);
-  const [savedSessionID, setSavedSessionID] = useState("");
+  const [savedSessionID, setSavedSessionID] = useKept("auto.savedSessionID", "");
   const [run, setRun] = useState<V2RunJob | null>(null);
   const [error, setError] = useState("");
+  useErrorToast(error);
   const [unavailable, setUnavailable] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -696,7 +700,7 @@ export function AutonomousScreen() {
 
   const clearTask = async (id: string) => {
     setError("");
-    if (!window.confirm("Clear this task? The campaign, its graph/traces/evidence and the linked scan are deleted. This cannot be undone.")) return;
+    if (!(await confirmDelete("Delete this task?", "The campaign, its evidence and the linked scan are deleted too. This cannot be undone."))) return;
     try {
       await v2Delete<{ deleted: string }>(`tasks/${id}`);
       if (selected === id) {
@@ -781,6 +785,7 @@ export function AutonomousScreen() {
   useEffect(() => { loadSavedSessions(); }, [loadSavedSessions]);
 
   const dropSavedSession = async (id: string) => {
+    if (!(await confirmDelete("Delete this saved session?", "Its cookies are removed from this machine. This cannot be undone."))) return;
     try {
       await api.deleteSession(id);
       if (savedSessionID === id) setSavedSessionID("");
@@ -1228,7 +1233,7 @@ export function AutonomousScreen() {
                         onClick={(e) => { e.stopPropagation(); void clearTask(t.id); }}
                         disabled={!!runningThis}
                       >
-                        Clear
+                        Delete
                       </button>
                     </div>
                   </td>
