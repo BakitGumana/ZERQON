@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,11 +40,25 @@ type strictHarness struct {
 	workEvents chan string
 	mu         sync.Mutex
 	finished   map[string]bool
-	// meet, when set, holds every worker's first turn until this many are
-	// running at once: overlap is then proven, not left to the scheduler.
-	meet    int32
-	met     chan struct{}
-	arrived atomic.Int32
+	// onStart, when set, runs at the start of every attempt.
+	onStart func(objective string)
+}
+
+// meetUp returns an onStart hook that holds attempts until n of them run at
+// once, so overlap is proven rather than left to the scheduler.
+func meetUp(t *testing.T, n int32) func(string) {
+	var arrived atomic.Int32
+	met := make(chan struct{})
+	return func(objective string) {
+		if arrived.Add(1) == n {
+			close(met)
+		}
+		select {
+		case <-met:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%q never overlapped with %d attempts", objective, n)
+		}
+	}
 }
 
 func newStrictHarness(t *testing.T, planner Planner) *strictHarness {
@@ -71,15 +86,8 @@ func newStrictHarness(t *testing.T, planner Planner) *strictHarness {
 			h.attempts.Add(-1)
 		}()
 		if w.Turn == 0 {
-			if h.meet > 0 {
-				if h.arrived.Add(1) == h.meet {
-					close(h.met)
-				}
-				select {
-				case <-h.met:
-				case <-time.After(5 * time.Second):
-					t.Errorf("%q ran alone: the batch was not dispatched in parallel", w.Intent.Objective)
-				}
+			if h.onStart != nil {
+				h.onStart(w.Intent.Objective)
 			}
 			return Action{Kind: ActionTool, Name: "http_probe", Args: json.RawMessage(`{}`), Tokens: 10}, nil
 		}
@@ -216,7 +224,7 @@ func TestStrictLoopRunsBatchInParallel(t *testing.T) {
 		}
 	})
 	h = newStrictHarness(t, planner)
-	h.meet, h.met = 2, make(chan struct{})
+	h.onStart = meetUp(t, 2)
 	if err := h.eng.Run(ctx, &core.Task{ID: "strict-batch", Target: "https://app.example.test", Goal: "batch test"}); err != nil {
 		t.Fatal(err)
 	}
@@ -965,5 +973,70 @@ func TestStrictLoopResumeSkipsDecomposition(t *testing.T) {
 	}
 	if roots != 1 {
 		t.Fatalf("Task started nodes = %d, want 1 (resume must not duplicate the root)", roots)
+	}
+}
+
+// Resume must release every loop a pause parked. With every worker and
+// the planner parked, a single shared wake reached only one of them and
+// the campaign could sleep forever.
+func TestResumeReleasesPlannerAndEveryWorker(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	batch := func(round string) Decision {
+		d := Decision{Kind: DecisionAddIntent}
+		for i := range strictMaxBatch {
+			name := fmt.Sprintf("%s%d", round, i)
+			d.Intents = append(d.Intents, &core.Intent{Objective: name, Approach: name})
+		}
+		return d
+	}
+	var h *strictHarness
+	var round atomic.Int32
+	h = newStrictHarness(t, PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		if p, c, _ := h.queue.Counts(ctx, view.Task.ID); p+c > 0 {
+			return Decision{Kind: DecisionWait, Wait: time.Minute}, nil
+		}
+		switch round.Add(1) {
+		case 1:
+			return batch("a"), nil
+		case 2:
+			return batch("b"), nil
+		}
+		return Decision{Kind: DecisionFinish}, nil
+	}))
+	// The first batch is held until the pause is in place. The second only
+	// completes when all workers came back.
+	h.eng.cfg.Workers = strictMaxBatch
+	var first atomic.Int32
+	paused := make(chan struct{})
+	all := meetUp(t, strictMaxBatch)
+	h.onStart = func(objective string) {
+		if strings.HasPrefix(objective, "a") {
+			first.Add(1)
+			<-paused
+			return
+		}
+		all(objective)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- h.eng.Run(ctx, &core.Task{ID: "strict-resume", Target: "https://app.example.test", Goal: "resume"})
+	}()
+	waitFor(t, func() bool { return first.Load() == strictMaxBatch })
+	h.eng.Pause()
+	close(paused)
+	waitFor(t, func() bool {
+		return h.tools.calls.Load() == strictMaxBatch && !h.eng.strictWorkInFlight(ctx, "strict-resume")
+	})
+	time.Sleep(50 * time.Millisecond) // let every loop reach the pause
+	if round.Load() != 1 {
+		t.Fatalf("planner ran while paused: round %d", round.Load())
+	}
+	h.eng.Resume()
+	if err := <-done; err != nil || ctx.Err() != nil {
+		t.Fatalf("campaign did not continue after Resume: err=%v round=%d", err, round.Load())
+	}
+	if h.tools.calls.Load() != 2*strictMaxBatch {
+		t.Fatalf("tool calls=%d, want %d", h.tools.calls.Load(), 2*strictMaxBatch)
 	}
 }

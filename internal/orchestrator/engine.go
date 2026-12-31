@@ -681,6 +681,10 @@ type Engine struct {
 	// final state change of a burst (e.g. Queue.Complete) could be dropped
 	// and the planner would sleep forever with no work claimable.
 	pendingWake bool
+	// resumed is closed by Resume. A pause parks the planner and every
+	// worker, so its end must reach all of them; wake has one token and
+	// belongs to the planner alone. Guarded by mu.
+	resumed chan struct{}
 	// completing counts worker completions whose canonical bookkeeping
 	// (knowledge attempt, hypothesis ledger, journal) is still in flight.
 	// strictPlannerLoop waits while it is nonzero, and wakePlanner defers
@@ -1193,6 +1197,7 @@ func (e *Engine) Pause() {
 		return
 	}
 	e.status = core.TaskPaused
+	e.resumed = make(chan struct{})
 	taskID := e.task.ID
 	e.mu.Unlock()
 	_ = e.deps.Graph.SetStatus(context.Background(), taskID, core.TaskPaused, "")
@@ -1279,6 +1284,7 @@ func (e *Engine) Resume() {
 		return
 	}
 	e.status = core.TaskRunning
+	close(e.resumed)
 	taskID := e.task.ID
 	e.mu.Unlock()
 	_ = e.deps.Graph.SetStatus(context.Background(), taskID, core.TaskRunning, "")
@@ -2699,19 +2705,23 @@ func (e *Engine) currentStatus() core.TaskStatus {
 	return e.status
 }
 
-// waitIfPaused parks a loop until Resume wakes it. Pause, Resume and Drain
-// all send a wake, so there is no polling here. Only an operator pause holds
+// waitIfPaused parks a loop until Resume releases all of them at once. Only an operator pause holds
 // a loop - the loop guard's dead ends complete their intents and never park
 // the campaign.
 func (e *Engine) waitIfPaused(ctx context.Context) bool {
-	for e.campaignHeld() {
+	for {
+		e.mu.Lock()
+		held, resumed := e.status == core.TaskPaused, e.resumed
+		e.mu.Unlock()
+		if !held {
+			return ctx.Err() == nil
+		}
 		select {
 		case <-ctx.Done():
 			return false
-		case <-e.wake:
+		case <-resumed:
 		}
 	}
-	return ctx.Err() == nil
 }
 
 func (e *Engine) budgetExhausted() (core.TerminalReason, bool) {
