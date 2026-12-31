@@ -168,10 +168,14 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	if err != nil {
 		return nil, err
 	}
-	// Mid-campaign re-login: our session was rejected (401/403) and a reauther
-	// is wired. Mint a fresh session for the host and retry once; later
-	// requests then carry the refreshed cookie too.
-	if authSent && env.Reauth != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+	// Mid-campaign re-login: our session looks unauthenticated (401) and a
+	// reauther is wired. Mint a fresh session for the host and retry once;
+	// later requests then carry the refreshed cookie too. We deliberately do
+	// NOT trigger on 403: that means authenticated-but-not-permitted, so the
+	// session is alive and re-login won't help. 403 is also a routine, expected
+	// response during access-control / IDOR testing, and silently retrying it
+	// post-relogin would mask the very signal the worker is probing for.
+	if authSent && env.Reauth != nil && resp.StatusCode == http.StatusUnauthorized {
 		if host := hostOfURL(args.URL); host != "" {
 			if fresh, ok := env.Reauth.Reauth(ctx, host); ok {
 				if r2, b2, raw2, err2 := attempt(fresh); err2 == nil {
