@@ -11,7 +11,6 @@
     "check:i18n": "node scripts/check-i18n.mjs"
   },
   "dependencies": {
-    "@xyflow/react": "^13.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

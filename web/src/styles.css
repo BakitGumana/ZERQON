@@ -2681,172 +2681,139 @@ select:disabled {
   min-height: var(--control-h, 42px);
 }
 
-/* ---- Surface: full-bleed React Flow whiteboard ---- */
-/* The host fills the content column exactly (the live-full pattern): the
-   header, task picker and error line take what they need, the canvas gets
-   every remaining pixel - the whole screen is the picture. */
+/* ---- Surface: one run as a workflow of connected cards ---- */
+/* The host fills the content column: header and filters take what they need,
+   the workflow gets every remaining pixel. */
 .content:has(> .surface-host) {
   overflow: hidden; padding: 12px 16px 16px;
   display: flex; flex-direction: column;
 }
 .surface-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .surface-host > * { flex: none; }
-.surface-host .surface-canvas { flex: 1 1 0; min-height: 320px; }
-/* the table view (and the empty-tasks panel) fill the same space */
-.surface-host > .panel { flex: 1 1 0; min-height: 0; overflow: auto; }
-.surface-canvas {
-  position: relative;
-  border: 1px solid var(--glass-border); border-radius: var(--radius); overflow: hidden;
-  background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
-  box-shadow: var(--shadow);
+.surface-host > .panel, .surface-host > .sf-table { flex: 1 1 0; min-height: 0; overflow: auto; }
+.surface-host > .scr-filter { margin-bottom: 12px; }
+.surface-host > .scr-filter select { min-width: 0; max-width: min(340px, 100%); }
+.sf-table tr.sel td { background: var(--nav-active); }
+.sf-critical { --sev: var(--crit); }
+.sf-high { --sev: var(--high); }
+.sf-medium { --sev: var(--med); }
+.sf-low { --sev: var(--low); }
+.sf-info { --sev: var(--info); }
+.sf-sev { color: var(--sev); }
+.sf-error { align-self: flex-start; white-space: normal; }
+.sf-status { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.sf-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--muted); }
+.sf-status.done .sf-dot { background: var(--ok); }
+.sf-status.failed .sf-dot, .sf-status.cancelled .sf-dot { background: var(--crit); }
+.sf-status.running .sf-dot, .sf-status.draining .sf-dot { background: var(--g-goal); animation: sf-pulse 1.6s infinite; }
+.sf-follow { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sf-follow input { width: auto; min-height: 0; margin: 0; }
+.surface-host > .scr-filter.picks > .scr-tabs { margin: 0 0 -1px auto; }
+.sf-sum {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; padding: 8px 16px; margin-bottom: 12px;
+  background: var(--surface); border: 1px solid var(--glass-border); border-radius: var(--radius);
 }
-.surface-canvas .react-flow { background: transparent; }
-.surface-canvas .react-flow__node { cursor: pointer; }
-.surface-canvas .react-flow__controls {
-  box-shadow: var(--card-shadow); border: 1px solid var(--glass-border);
-  border-radius: var(--radius-sm); overflow: hidden;
+.sf-sum strong { font-size: 20px; letter-spacing: -0.015em; }
+.sf-sevs { display: flex; flex-wrap: wrap; gap: 2px 16px; min-width: 0; }
+.sf-why1 { max-width: 44ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-right { margin-left: auto; }
+
+.surface-host > .sf-wrap { flex: 1 1 0; min-height: 280px; }
+.sf-wrap { position: relative; border: 1px solid var(--glass-border); border-radius: var(--radius); overflow: hidden; background: var(--bg); }
+.sf-view {
+  position: absolute; inset: 0; overflow: auto; cursor: grab; outline-offset: -2px;
+  background: radial-gradient(var(--glass-border) 1px, transparent 1.3px) 0 0 / 20px 20px local;
 }
-.surface-canvas .react-flow__controls-button {
-  background: var(--surface); border-bottom: 1px solid var(--glass-border);
-  color: var(--text); fill: var(--text); width: 28px; height: 28px;
+.sf-view.drag { cursor: grabbing; user-select: none; }
+.sf-in { position: relative; width: 0; height: 0; transform-origin: 0 0; }
+.sf-lines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.sf-lines > path { fill: none; stroke: var(--edge-spawns); stroke-width: 1.75; }
+.sf-lines > .live { stroke: var(--g-goal); stroke-dasharray: 6 5; animation: sf-flow 1s linear infinite; }
+.sf-lines > .wait { stroke-dasharray: 3 5; }
+.sf-lines > .on { stroke: var(--text); stroke-width: 2.75; }
+#sf-arrow path { fill: var(--edge-spawns); }
+#sf-arrow-on path { fill: var(--text); }
+.sf-in.traced .sf-lines > path:not(.on) { opacity: 0.3; }
+.sf-in.traced .sf-card:not(.on), .sf-card.dim, .sf-f.dim { opacity: 0.42; }
+@keyframes sf-flow { to { stroke-dashoffset: -11; } }
+@keyframes sf-pulse { 50% { opacity: 0.35; } }
+
+.sf-card {
+  position: absolute; padding: 11px 13px; border-radius: 12px; cursor: default; font-size: 13px; line-height: 1.4;
+  background: var(--surface); border: 1px solid var(--glass-border-strong); box-shadow: var(--card-shadow);
 }
-.surface-canvas .react-flow__controls-button:hover { background: var(--glass-soft); }
-.surface-canvas .react-flow__controls-button svg { fill: currentColor; max-width: 12px; max-height: 12px; }
-.surface-canvas .react-flow__controls-button:last-child { border-bottom: none; }
-.surface-canvas .react-flow__minimap {
-  background: var(--surface); border: 1px solid var(--glass-border);
-  border-radius: var(--radius-sm); overflow: hidden; box-shadow: var(--card-shadow);
+.sf-card.opens { cursor: pointer; }
+.sf-card.opens:hover, .sf-card.on, .sf-card.picked { border-color: var(--text); }
+.sf-card:focus-visible, .sf-f:focus-visible, .sf-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sf-card.running { border-color: var(--g-goal); }
+.sf-card.ghost { border-style: dashed; color: var(--muted); box-shadow: none; }
+.sf-card.plan { background: linear-gradient(var(--panel-2), var(--panel-2)), var(--surface); }
+.sf-card p { margin-top: 5px; font-size: 12px; color: var(--muted); }
+.sf-cap, .sf-plan { display: flex; gap: 10px; align-items: center; }
+.sf-cap > :last-child, .sf-plan > :nth-child(2) { flex: 1; min-width: 0; }
+.sf-card b { font-weight: 600; overflow-wrap: anywhere; }
+.sf-cap b, .sf-cap small, .sf-plan small { display: block; }
+.sf-card small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.sf-2, .sf-3, .sf-ft { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.sf-3, .sf-ft { -webkit-line-clamp: 3; }
+.sf-ic { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 9px; background: var(--primary); color: var(--on-primary); }
+.sf-card .sf-why { margin: 8px 0 0 42px; }
+.sf-fold { width: 28px; height: 28px; flex: none; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+.sf-fold:hover { background: var(--nav-active); }
+.sf-t { display: flex; align-items: flex-start; gap: 8px; }
+.sf-t i { flex: none; margin-left: auto; font-style: normal; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.sf-mk {
+  width: 17px; height: 17px; flex: none; margin-top: 1px; display: grid; place-items: center; border-radius: 50%;
+  font-size: 11px; font-weight: 700; line-height: 1; color: var(--bg); background: var(--muted);
 }
-/* React Flow attribution stays visible (the project is not a Pro
-   subscriber; hiding it draws a console warning) - just quiet and on-theme */
-.surface-canvas .react-flow__attribution {
-  background: var(--glass-strong); border-radius: 6px 0 0 0; padding: 2px 8px 2px 6px;
-  font-size: 10px; color: var(--muted);
+.done .sf-mk { background: var(--ok); }
+.failed .sf-mk { background: var(--crit); }
+.running .sf-mk { background: var(--g-goal); animation: sf-pulse 1.6s infinite; }
+.sf-f {
+  display: flex; gap: 9px; width: 100%; margin-top: 8px; padding: 7px 9px; text-align: left; cursor: pointer;
+  border: 1px solid var(--glass-border); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; line-height: 1.35;
 }
-.surface-canvas .react-flow__attribution a { color: var(--muted); }
-.surface-canvas .react-flow__handle {
-  width: 8px; height: 8px; border-radius: 999px; background: var(--surface);
-  border: 1px solid var(--glass-border-strong); opacity: 0; pointer-events: none;
-  transition: opacity .12s ease;
+.sf-f:hover, .sf-f[aria-pressed=true] { border-color: var(--text); }
+.sf-f > :last-child { min-width: 0; overflow-wrap: anywhere; }
+.sf-f small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.sf-f small b { color: var(--sev); }
+.sf-bar { width: 4px; flex: none; border-radius: 2px; background: var(--sev); }
+.sf-tools { position: absolute; left: 12px; bottom: 16px; display: flex; gap: 6px; }
+.sf-tools .b { box-shadow: var(--card-shadow); }
+.sf-tools .b.active { background: var(--primary); color: var(--on-primary); }
+.sf-pct { width: 56px; padding: 0; }
+.sf-loose { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; max-height: 130px; overflow: auto; }
+.sf-loose .sf-f { width: 260px; margin: 0; }
+.sf-details { font-size: 13px; line-height: 1.5; }
+.sf-details h4 { display: flex; align-items: center; gap: 8px; margin: 20px 0 4px; font-size: 13px; font-weight: 600; }
+.sf-details > h4:first-child { margin-top: 0; }
+.sf-details h4 .b { margin-left: auto; }
+.sf-details p { overflow-wrap: anywhere; }
+.sf-details p + p { margin-top: 6px; }
+.sf-details .pre { white-space: pre-wrap; }
+.sf-details > p.muted.small:last-child, .sf-details details { margin-top: 20px; }
+.sf-details summary { cursor: pointer; }
+.sf-trail, .sf-list { padding-left: 20px; }
+.sf-trail li, .sf-list li { margin: 3px 0; }
+/* phone rows: severity, round and proof on one line, the finding under it */
+@media (max-width: 900px) {
+  .content .sf-table td:nth-child(1) { grid-area: 1 / 1; }
+  .content .sf-table td:nth-child(2) { grid-area: 2 / 1 / 3 / -1; }
+  .content .sf-table td:nth-child(3) { grid-area: 1 / 2; }
+  .content .sf-table td:nth-child(4) { grid-area: 1 / 3; display: block; }
 }
-.surface-canvas .react-flow__node:hover .react-flow__handle,
-.surface-canvas .react-flow__node.selected .react-flow__handle,
-.surface-canvas .react-flow__node.dragging .react-flow__handle { opacity: 1; }
-.surface-canvas .react-flow__edge-path { stroke-linecap: round; }
-/* every edge flows (animated: true on all surface edges); the library's
-   0.5s dash strobe reads frantic across a full campaign graph, so pace it
-   down to a calm stream. Unlayered, so it wins over the @layer xyflow rule. */
-.surface-canvas .react-flow__edge.animated .react-flow__edge-path {
-  stroke-dasharray: 6 9;
-  animation-duration: 1.4s;
+/* room for the floating menu button, as on every other screen */
+@media (max-width: 900px) { .content:has(> .surface-host) { padding-top: 58px; } }
+@media (max-width: 760px) {
+  .content:has(> .surface-host) { overflow: auto; }
+  .surface-host { flex: none; }
+  .surface-host > .sf-wrap { flex: none; height: 70vh; }
+  .surface-host > .panel, .surface-host > .sf-table { flex: none; }
+  .sf-right { margin-left: 0; }
 }
-.surface-card {
-  width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column;
-  justify-content: center; gap: 4px; padding: 8px 10px; text-align: left;
-  /* kind identity: the whole card takes its lane's color - a quiet wash
-     across the glass, strongest top-left where the eye lands, plus a border
-     pulled toward the hue. Both mix from the same theme-aware tokens the
-     legend dots and minimap use, and stay quiet so the canvas keeps its
-     greyscale-first read with color only as signal. */
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--kind, transparent) 9%, transparent), transparent 62%),
-    var(--surface);
-  border: 1px solid color-mix(in srgb, var(--kind, var(--glass-border)) 45%, var(--glass-border));
-  border-radius: 10px; box-shadow: var(--card-shadow); color: var(--text);
-  transition: opacity .12s ease, border-color .12s ease, box-shadow .12s ease;
-}
-/* one token per kind (same mapping as the legend) */
-.surface-card.kind-goal { --kind: var(--g-goal); }
-.surface-card.kind-intent { --kind: var(--g-intent); }
-.surface-card.kind-finding { --kind: var(--g-finding); }
-.surface-card.kind-asset { --kind: var(--g-out); }
-.surface-card.kind-proof { --kind: var(--edge-evidenced-by); }
-.surface-card.kind-decision { --kind: var(--g-hint); }
-.surface-card.kind-report { --kind: var(--g-fact); }
-.surface-card:hover { border-color: color-mix(in srgb, var(--kind, var(--glass-border-strong)) 80%, var(--glass-border)); }
-.surface-card.selected { border-color: var(--kind, var(--edge-found-on)); box-shadow: var(--card-ring), var(--card-shadow); }
-.surface-card.dim { opacity: 0.3; }
-/* layered card anatomy: icon-tile header, bold title, clamped body, and
-   a mono node id. The tile takes the kind hue; the body clamps to three
-   lines so the model's words stay on the board without flooding the card. */
-.surface-card-head {
-  display: flex; gap: 5px; align-items: center; min-width: 0;
-}
-.surface-ico {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 18px; height: 18px; border-radius: 6px;
-  background: color-mix(in srgb, var(--kind, var(--glass-border-strong)) 30%, transparent);
-  color: color-mix(in srgb, var(--kind, var(--text)) 72%, var(--text));
-}
-.surface-kind {
-  flex: none; font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
-  text-transform: uppercase; color: color-mix(in srgb, var(--kind, var(--text)) 65%, var(--muted));
-}
-.surface-title {
-  font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.surface-body {
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden; line-height: 1.3; overflow-wrap: anywhere;
-}
-.surface-nid {
-  flex: none; font-size: 9px; color: var(--muted); opacity: 0.75;
-}
-.surface-card .surface-live-dot { margin-left: 2px; }
-/* a running card breathes: a soft ring of its own hue pulses outward from
-   the border, in step with the live dot and the flowing edges */
-.surface-card.live {
-  border-color: color-mix(in srgb, var(--kind, var(--g-intent)) 75%, var(--glass-border));
-  animation: surface-card-live 1.8s ease-in-out infinite;
-}
-@keyframes surface-card-live {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--kind, var(--g-intent)) 0%, transparent), var(--card-shadow); }
-  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--kind, var(--g-intent)) 20%, transparent), var(--card-shadow); }
-}
-/* new nodes pop in: React keys keep existing node DOM mounted across
-   polls, so this animation only plays for nodes that genuinely appeared */
-@keyframes surface-node-in {
-  from { opacity: 0; transform: translateY(5px) scale(0.985); }
-  to { opacity: 1; transform: none; }
-}
-.surface-card { animation: surface-node-in 260ms ease-out; }
 @media (prefers-reduced-motion: reduce) {
-  .surface-card { animation: none; }
-  /* no breathing under reduced motion: hold a static ring of the same hue */
-  .surface-card.live {
-    animation: none;
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--kind, var(--g-intent)) 22%, transparent), var(--card-shadow);
-  }
-  .surface-live-dot::before { animation: none; }
+  .sf-lines > .live, .sf-mk, .sf-dot { animation: none !important; }
 }
-/* compact chips inside cards: the card is fixed-height, so every pixel of
-   chip padding is a pixel of label/remediation lost to ellipsis */
-.surface-card .chip { padding: 1px 6px; font-size: 10px; line-height: 1.5; flex: none; }
-/* planner-decision chip: the plan lane's accent (theme-aware text color) */
-.surface-card .chip.decision {
-  color: var(--g-hint); border-color: rgba(195, 155, 224, 0.4); background: rgba(195, 155, 224, 0.1);
-}
-.surface-live-dot { position: relative; display: inline-flex; width: 8px; height: 8px; flex: none; }
-.surface-live-dot::before {
-  content: ""; position: absolute; inset: 0; border-radius: 99px;
-  background: var(--med); opacity: .6; animation: surface-ping 1.4s cubic-bezier(0, 0, .2, 1) infinite;
-}
-.surface-live-dot::after {
-  content: ""; position: relative; display: block; width: 8px; height: 8px;
-  border-radius: 99px; background: var(--med);
-}
-@keyframes surface-ping { 75%, 100% { transform: scale(2); opacity: 0; } }
-.surface-legend {
-  display: flex; flex-direction: column; gap: 7px; padding: 9px 11px; border-radius: 10px;
-  background: var(--glass-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
-  border: 1px solid var(--glass-border); box-shadow: var(--card-shadow);
-  font-size: 11px; color: var(--muted);
-}
-.surface-legend-row { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; max-width: 330px; }
-.surface-legend-sep { border-top: 1px solid var(--glass-border); padding-top: 7px; }
-.surface-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.surface-legend-dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
-.surface-legend-line { width: 14px; height: 2px; border-radius: 1px; display: inline-block; }
 
 /* ==== console frame ====
    Redesigned screens wrap themselves in .scr and use only these parts.

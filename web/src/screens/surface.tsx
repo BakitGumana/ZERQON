@@ -1,39 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useErrorToast } from "../components/toast";
-import { useKept } from "../hooks/useKept";
-import {
-  Background,
-  BackgroundVariant,
-  Controls,
-  Handle,
-  MarkerType,
-  MiniMap,
-  Panel,
-  Position,
-  ReactFlow,
-  ReactFlowProvider,
-  type Edge as RFEdge,
-  type Node as RFNode,
-  type NodeProps,
-  useEdgesState,
-  useNodesInitialized,
-  useNodesState,
-  useReactFlow,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import { api, type SurfaceEdge, type SurfaceGraph, type SurfaceNode, type V2TaskLite } from "../api";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, type SurfaceGraph, type SurfaceNode, type V2TaskLite } from "../api";
+import { Menu, SidePanel, Tabs } from "../components/frame";
 import { Icon } from "../components/nav/icons";
 import type { IconName } from "../navigation/sidebar";
 import { ReportDrawer } from "../components/report";
+import { useErrorToast } from "../components/toast";
+import { useKept } from "../hooks/useKept";
+import { buildRun, fedBy, placeCards, sevRank, traceBack, type Dir, type Link, type Mode, type Placed, type Round, type Run, type Step, type Test, type TestState } from "./surfaceflow";
 
-// Session Surface: a workflow graph of what the AI did on one task and how
-// it led to vulnerabilities, drawn on a React Flow canvas (drag nodes, pan /
-// zoom, minimap, fit view). Nodes flow left to right: goals spawn intents,
-// intents yield findings, findings land on assets and carry bound proof.
-// Every edge is provenance from the projection endpoint (nothing inferred).
-// Clicking a node opens its detail drawer; every vulnerability carries a fix
-// recommendation and a source chip (tool | ai | catalog | generic); AI text
-// renders as plain text.
+// Surface: one autonomous run drawn as a workflow of connected cards. Start,
+// then a plan card, the tests it queued side by side, the next plan, and so
+// on to the report. Findings sit inside the test that found them. Every lit
+// line is a link the engine stored; nothing is inferred. AI text renders as
+// plain text.
 
 const SOURCE_LABELS: Record<string, string> = {
   tool: "tool fix",
@@ -41,783 +20,534 @@ const SOURCE_LABELS: Record<string, string> = {
   catalog: "curated",
   generic: "general guidance",
 };
-
-type EdgeKind = "spawns" | "yields" | "found_on" | "evidenced_by" | "informed";
-
-const EDGE_LABELS: Record<EdgeKind, string> = {
-  spawns: "spawns",
-  yields: "reported",
-  found_on: "found on",
-  evidenced_by: "proved by",
-  informed: "fed the plan",
+const STATE: Record<TestState, { mark: string; word: string }> = {
+  waiting: { mark: "…", word: "waiting" },
+  running: { mark: "•", word: "running" },
+  done: { mark: "✓", word: "done" },
+  failed: { mark: "✕", word: "failed" },
+  unfinished: { mark: "–", word: "not finished" },
 };
-
-// Card identity: each kind pulls its color from the same theme-aware token
-// the legend dot and minimap already use (CSS kind-* classes in styles.css).
-// Asset nodes carry their real kind (endpoint, subdomain, ip, ...) - they all
-// take the asset grey.
-const KIND_CLASS: Record<string, string> = {
-  decision: "decision",
-  goal: "goal",
-  intent: "intent",
-  finding: "finding",
-  proof: "proof",
-  report: "report",
-  root_domain: "asset",
-  subdomain: "asset",
-  ip: "asset",
-  service: "asset",
-  app: "asset",
-  endpoint: "asset",
+const STATUS_WORD: Record<string, string> = {
+  queued: "Queued", running: "Running", paused: "Paused", draining: "Finishing up", done: "Completed", failed: "Failed", cancelled: "Stopped",
 };
+const SEVERITIES = ["critical", "high", "medium", "low", "info"];
+const PANEL_W = 520;
 
-// Theme-aware colors: React Flow markers/minimap need resolved color values
-// (SVG presentation attributes do not accept var()), so read the CSS custom
-// properties off the root and refresh when the theme flips.
-type Palette = Record<EdgeKind | "goal" | "intent" | "finding" | "asset" | "proof" | "plan" | "report", string>;
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const when = (s?: string) => (s ? new Date(s).toLocaleString() : "");
+const sevClass = (s?: string) => `sf-${SEVERITIES.includes(s ?? "") ? s : "info"}`;
 
-const PALETTE_VARS: Record<keyof Palette, string> = {
-  spawns: "--edge-spawns",
-  yields: "--edge-yields",
-  found_on: "--edge-found-on",
-  evidenced_by: "--edge-evidenced-by",
-  informed: "--g-hint", // the feedback line flows into a plan card: planner color
-  goal: "--g-goal",
-  intent: "--g-intent",
-  finding: "--g-finding",
-  asset: "--g-out",
-  proof: "--edge-evidenced-by",
-  plan: "--g-hint",
-  report: "--g-fact",
-};
-
-const PALETTE_FALLBACK: Palette = {
-  spawns: "#8b949e",
-  yields: "#d29922",
-  found_on: "#4c9aff",
-  evidenced_by: "#3fb950",
-  informed: "#c39be0",
-  goal: "#6cb6ff",
-  intent: "#e5a455",
-  finding: "#e47474",
-  asset: "#9aa3ad",
-  proof: "#3fb950",
-  plan: "#c39be0",
-  report: "#4ead83",
-};
-
-function readPalette(): Palette {
-  const cs = getComputedStyle(document.documentElement);
-  const out = { ...PALETTE_FALLBACK };
-  for (const k of Object.keys(PALETTE_VARS) as Array<keyof Palette>) {
-    const v = cs.getPropertyValue(PALETTE_VARS[k]).trim();
-    if (v) out[k] = v;
-  }
-  return out;
+function took(n: SurfaceNode): string {
+  if (!n.started_at || !n.finished_at) return "";
+  const s = Math.max(0, Math.round((Date.parse(n.finished_at) - Date.parse(n.started_at)) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-function usePalette(): Palette {
-  const [palette, setPalette] = useState<Palette>(readPalette);
-  useEffect(() => {
-    const obs = new MutationObserver(() => setPalette(readPalette()));
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
-    return () => obs.disconnect();
-  }, []);
-  return palette;
-}
+// ---- cards -------------------------------------------------------------------
 
-// ---- layered layout (lineage tidy-tree placement) -------
-// The whiteboard reads left-to-right by DEPENDENCY DEPTH, not by arrival
-// time: each node's column is its longest-path distance from the origin
-// (cycle-safe DFS breaks back-edges), so a finding sits right of the intent
-// that yielded it, and a planner decision informed by those findings sits
-// right of them - the next wave opens rightward naturally. Within a column,
-// barycenter sweeps order nodes to minimize edge crossings, and every column
-// is centered on the shared midline, so the graph reads as a lens/wave that
-// grows and narrows instead of one vertical stack.
-
-const CARD_W: Record<string, number> = {
-  decision: 230, goal: 264, intent: 264, finding: 264, proof: 190, report: 200,
-  asset: 240, // default for every asset kind
-};
-const COL_W = 300; // fixed column advance (depth-driven x: never shifts other columns)
-const ROW_H = 122; // vertical slot: compact card + air
-const CARD_H = 96; // compact card: head + title + 2-line body
-const PAD_Y = 16;
-// The readable-zoom floor for the initial view: a big campaign cannot fit a
-// screen at readable zoom, so the first view frames the ACTIVE wave (the
-// right-most columns) instead of zooming out to a cramped overview.
-const ZOOM_FLOOR = 0.6;
-
-type Placement = { x: number; y: number; w: number };
-
-function cardWidth(n: SurfaceNode): number {
-  return CARD_W[n.kind] ?? CARD_W.asset;
-}
-
-function computeLayout(nodes: SurfaceNode[], edges: SurfaceEdge[]): Map<string, Placement> {
-  // Tidy-tree layout (rotated sideways): the board is organized by LINEAGE -
-  // who started what. Each planner decision owns a contiguous vertical band
-  // holding everything it created: its goal, the intents it dispatched, the
-  // findings those intents reported, the proofs and assets behind them. The
-  // decision spine flows left to right through the bands; children sit one
-  // column right of their parent; siblings stack in creation order.
-  //
-  // Structural parents (first match wins, parent must not be younger than
-  // the child - creation order makes the structure acyclic):
-  //   decision -> previous decision (the spine; first one under the root)
-  //   goal     -> the add_goal decision that created it
-  //   intent   -> the add_intent decision that dispatched it, else its goal
-  //   finding  -> the intent that reported it
-  //   proof    -> its finding
-  //   asset    -> the first finding that landed on it
-  // Feedback lines (informed) and duplicate provenance stay drawn but never
-  // influence positions.
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const chron = [...nodes].sort((a, b) => {
-    const d = Date.parse(a.created_at ?? "") - Date.parse(b.created_at ?? "");
-    return d !== 0 ? d : (a.id < b.id ? -1 : 1);
-  });
-  const rank = new Map(chron.map((n, i) => [n.id, i]));
-  const idset = new Set(nodes.map((n) => n.id));
-  const incoming = new Map<string, string[]>();
-  for (const e of edges) {
-    if (!idset.has(e.from) || !idset.has(e.to) || e.from === e.to) continue;
-    const a = incoming.get(e.to);
-    if (a) a.push(e.from);
-    else incoming.set(e.to, [e.from]);
-  }
-
-  const parent = new Map<string, string>();
-  const hasParent = new Set<string>();
-  const setParent = (child: string, cand?: string) => {
-    if (!cand || hasParent.has(child) || cand === child) return;
-    const pi = rank.get(cand) ?? Infinity;
-    const ci = rank.get(child) ?? 0;
-    if (pi > ci) return; // a parent cannot be younger than its child
-    parent.set(child, cand);
-    hasParent.add(child);
-  };
-  const earliestOf = (cands: string[], filter?: (id: string) => boolean) =>
-    cands
-      .filter((p) => idset.has(p) && (!filter || filter(p)))
-      .sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))[0];
-  const isPlan = (id: string) => id.startsWith("plan:");
-  const isGoal = (id: string) => byId.get(id)?.kind === "goal";
-  const isIntent = (id: string) => byId.get(id)?.kind === "intent";
-  const isFinding = (id: string) => byId.get(id)?.kind === "finding";
-
-  const root = chron.find((n) => n.kind === "goal" && n.created_by === "engine")?.id;
-  let prevDecision: string | undefined;
-  for (const n of chron) {
-    if (n.kind !== "decision") continue;
-    setParent(n.id, prevDecision ?? root);
-    prevDecision = n.id;
-  }
-  for (const n of chron) {
-    if (n.kind !== "goal" || hasParent.has(n.id)) continue;
-    setParent(n.id, earliestOf(incoming.get(n.id) ?? [], isPlan));
-  }
-  for (const n of chron) {
-    if (n.kind !== "intent" || hasParent.has(n.id)) continue;
-    const inc = incoming.get(n.id) ?? [];
-    setParent(n.id, earliestOf(inc, isPlan));
-    if (!hasParent.has(n.id)) setParent(n.id, earliestOf(inc, isGoal));
-  }
-  for (const n of chron) {
-    if (n.kind !== "finding" || hasParent.has(n.id)) continue;
-    const viaRef = n.refs?.intent_id && idset.has(n.refs.intent_id) ? n.refs.intent_id : undefined;
-    setParent(n.id, viaRef ?? earliestOf(incoming.get(n.id) ?? [], isIntent));
-  }
-  for (const n of chron) {
-    const inc = incoming.get(n.id) ?? [];
-    if (n.kind === "proof" && !hasParent.has(n.id)) setParent(n.id, earliestOf(inc, isFinding));
-    if (n.kind === "asset" && !hasParent.has(n.id)) setParent(n.id, earliestOf(inc, isFinding));
-  }
-
-  // Children lists in creation order; roots = nodes without a parent.
-  const children = new Map<string, string[]>();
-  for (const n of chron) {
-    const p = parent.get(n.id);
-    if (!p || p === n.id) continue;
-    const a = children.get(p);
-    if (a) a.push(n.id);
-    else children.set(p, [n.id]);
-  }
-
-  // Tidy assignment: depth-first over the forest. A leaf takes the next
-  // free row; a parent takes its FIRST child's row (top-aligned over its
-  // band) - subtrees stay contiguous and the wave cascades diagonally.
-  const rowOf = new Map<string, number>();
-  const depthOf = new Map<string, number>();
-  let cursor = 0;
-  const walk = (id: string, depth: number): number => {
-    if (rowOf.has(id)) return rowOf.get(id) as number; // defensive: cycle guard
-    depthOf.set(id, depth);
-    const kids = children.get(id) ?? [];
-    if (kids.length === 0) {
-      const r = cursor++;
-      rowOf.set(id, r);
-      return r;
-    }
-    let first = -1;
-    for (const k of kids) {
-      const r = walk(k, depth + 1);
-      if (first < 0) first = r;
-    }
-    rowOf.set(id, first);
-    return first;
-  };
-  for (const n of chron) {
-    if (!hasParent.has(n.id)) walk(n.id, 0);
-  }
-  for (const n of chron) {
-    if (rowOf.has(n.id)) continue;
-    // Unreached (defensive): park after everything at its parent's depth+1.
-    const r = cursor++;
-    rowOf.set(n.id, r);
-    depthOf.set(n.id, (depthOf.get(parent.get(n.id) ?? "") ?? -1) + 1);
-  }
-
-  // Positions: column = lineage depth (fixed advance), row = tidy assignment.
-  const pos = new Map<string, Placement>();
-  for (const n of nodes) {
-    pos.set(n.id, {
-      x: (depthOf.get(n.id) ?? 0) * COL_W,
-      y: PAD_Y + (rowOf.get(n.id) ?? 0) * ROW_H,
-      w: cardWidth(n),
-    });
-  }
-  return pos;
-}
-// ---- React Flow node card -------------------------------------------------
-
-type SurfaceNodeData = {
-  n: SurfaceNode;
-  dim: boolean;
-  hasProof: boolean;
-  collapsed?: WaveSummary;
-};
-
-type SurfaceRFNode = RFNode<SurfaceNodeData, "surface">;
-
-// Card identity per kind: ZERQON's own icon vocabulary (the console's one
-// authored icon set), one glyph per lane.
-const KIND_META: Record<string, { label: string; icon: IconName }> = {
-  decision: { label: "planner", icon: "brain" },
-  goal: { label: "goal", icon: "shield" },
-  intent: { label: "intent", icon: "agents" },
-  finding: { label: "finding", icon: "findings" },
-  asset: { label: "asset", icon: "assets" },
-  proof: { label: "proof", icon: "traffic" },
-  report: { label: "report", icon: "export" },
-};
-
-function SurfaceCard({ data, selected }: NodeProps<SurfaceRFNode>) {
-  const { n, dim, hasProof, collapsed } = data;
-  const meta = KIND_META[n.kind] ?? KIND_META.asset;
-  const isFinding = n.kind === "finding";
-  const isLive = n.kind === "intent" && n.state === "claimed";
-  // layered card anatomy: icon-tile header with the kind label, a bold
-  // one-line title, a clamped body (the model's words are the story - they
-  // get three lines, not one), and a mono node id in the corner. The kind
-  // wash, severity/proof chips and fix lines stay ZERQON.
+function FindingButton({ f, run, dim, selected, onSelect }: { f: SurfaceNode; run: Run; dim: boolean; selected: boolean; onSelect: (id: string) => void }) {
   return (
-    <div style={{ position: "relative", width: "100%", height: "100%" }}>
-      <div
-        className={`surface-card kind-${KIND_CLASS[n.kind] ?? "asset"}${selected ? " selected" : ""}${dim ? " dim" : ""}${isLive ? " live" : ""}`}
-        aria-label={`${n.kind}: ${n.label}`}
-      >
-        <div className="surface-card-head">
-          <span className={`surface-ico ico-${KIND_CLASS[n.kind] ?? "asset"}`} aria-hidden="true">
-            <Icon name={meta.icon} size={11} />
-          </span>
-          <span className="surface-kind">{meta.label}</span>
-          {isFinding && n.severity && <span className={sevClass(n.severity)}>{n.severity}</span>}
-          {n.kind === "intent" && n.state && <span className="chip muted">{STATE_LABELS[n.state] ?? n.state}</span>}
-          {n.kind === "intent" && n.owner && <span className="chip info mono">{n.owner}</span>}
-          {n.kind === "decision" && <span className="chip decision">{n.action ?? "decide"}</span>}
-          {collapsed && (
-            <span className="chip ok">
-              {collapsed.findings} {collapsed.findings === 1 ? "finding" : "findings"}
-              {collapsed.proofs > 0 && ` · ${collapsed.proofs} ${collapsed.proofs === 1 ? "proof" : "proofs"}`}
-            </span>
-          )}
-          {n.kind === "goal" && <span className="chip muted">{n.created_by === "engine" ? "start" : "goal"}</span>}
-          {n.kind === "proof" && <span className="chip ok">proof</span>}
-          {n.kind === "report" && <span className={`chip ${n.state === "written" ? "ok" : "muted"}`}>{n.state === "written" ? "written" : "pending"}</span>}
-          {(n.objectives?.length ?? 0) > 0 && (
-            <span className="chip muted">{n.objectives!.length} {n.objectives!.length === 1 ? "intent" : "intents"}</span>
-          )}
-          <span style={{ flex: 1 }} />
-          {isLive && <span className="surface-live-dot" aria-hidden="true" />}
-          <span className="surface-nid mono">#{n.id.replace(/^[a-z]+:/, "").slice(0, 8)}</span>
-        </div>
-        <b className="surface-title" style={{ lineHeight: 1.25 }}>{oneLine(n.label)}</b>
-        {isFinding ? (
-          <div className="surface-body muted small">
-            <span className={sourceClass(n.remediation_source)}>{SOURCE_LABELS[n.remediation_source ?? ""] ?? n.remediation_source}</span>{" "}
-            {oneLine(n.remediation ?? "")}
-            {hasProof === false && <span className="chip muted" style={{ marginLeft: 6 }}>no proof bound</span>}
-          </div>
-        ) : n.kind === "asset" ? (
-          <div className="surface-body muted small mono">{n.kind}</div>
-        ) : n.kind === "proof" && n.refs?.traffic_id ? (
-          <div className="surface-body muted small mono">traffic {n.refs.traffic_id.slice(0, 8)}</div>
-        ) : n.kind === "decision" && (n.objectives?.length ?? 0) > 0 ? (
-          <div className="surface-body muted small">{oneLine(n.objectives![0])}</div>
-        ) : n.kind === "report" ? (
-          <div className="surface-body muted small">{n.state === "written" ? "auto-written on completion" : "written when the campaign completes"}</div>
-        ) : n.detail ? (
-          <div className="surface-body muted small">{oneLine(n.detail)}</div>
-        ) : null}
-      </div>
-      {/* Connection anchors on every side: cross-column edges leave right and
-          enter left; same-column goal -> intent edges run bottom -> top. */}
-      <Handle type="target" id="t-left" position={Position.Left} isConnectable={false} />
-      <Handle type="target" id="t-right" position={Position.Right} isConnectable={false} />
-      <Handle type="target" id="t-top" position={Position.Top} isConnectable={false} />
-      <Handle type="target" id="t-bottom" position={Position.Bottom} isConnectable={false} />
-      <Handle type="source" id="s-left" position={Position.Left} isConnectable={false} />
-      <Handle type="source" id="s-right" position={Position.Right} isConnectable={false} />
-      <Handle type="source" id="s-top" position={Position.Top} isConnectable={false} />
-      <Handle type="source" id="s-bottom" position={Position.Bottom} isConnectable={false} />
+    <button type="button" className={`sf-f ${sevClass(f.severity)}${dim ? " dim" : ""}`} aria-pressed={selected}
+      onClick={(e) => { e.stopPropagation(); onSelect(f.id); }}>
+      <span className="sf-bar" aria-hidden="true" />
+      <span>
+        <span className="sf-ft">{oneLine(f.label)}</span>
+        <small><b>{cap(f.severity || "info")}</b>{run.proofs.has(f.id) ? " · ✓ proof" : " · no proof"}</small>
+      </span>
+    </button>
+  );
+}
+
+function Cap({ icon, title, sub }: { icon: IconName; title: string; sub: string }) {
+  return (
+    <div className="sf-cap">
+      <span className="sf-ic" aria-hidden="true"><Icon name={icon} size={16} /></span>
+      <span><b>{title}</b><small>{sub}</small></span>
     </div>
   );
 }
 
-const nodeTypes = { surface: SurfaceCard };
+type Card = { id: string; w: number; cls?: string; dim?: boolean; open?: string; body: ReactNode };
 
-// FitOnce frames the canvas when React Flow has measured the nodes. A big
-// campaign cannot fit a screen at readable zoom (a batch column stacks 10+
-// cards and fit-view lands at ~0.4 - a cramped wall of tiny cards), so when
-// the full fit drops below ZOOM_FLOOR the first view frames the ACTIVE wave
-// (the two right-most columns) instead; the operator pans left for history
-// and the minimap covers the rest.
-function FitOnce() {
-  const { fitView, getZoom, getNodes } = useReactFlow();
-  const initialized = useNodesInitialized();
-  const done = useRef(false);
-  useEffect(() => {
-    if (!initialized || done.current) return;
-    done.current = true;
-    const raf = requestAnimationFrame(() => {
-      void fitView({ padding: 0.08, duration: 300 }).then(() => {
-        if (getZoom() >= ZOOM_FLOOR) return;
-        const ns = getNodes();
-        if (ns.length === 0) return;
-        const maxX = Math.max(...ns.map((n) => n.position.x));
-        const wave = ns
-          .filter((n) => n.position.x >= maxX - 2 * COL_W)
-          .map((n) => ({ id: n.id }));
-        if (wave.length === 0) return;
-        void fitView({ padding: 0.12, nodes: wave, duration: 300 });
-      });
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [initialized, fitView, getZoom, getNodes]);
-  return null;
+function endCard(run: Run): { icon: IconName; title: string; sub: string; cls: string } {
+  if (!run.ended) {
+    const busy = run.tests.filter((t) => t.state === "running" || t.state === "waiting").length;
+    if (run.status === "paused") return { icon: "live", title: "Paused", sub: "Resume it on the Autonomous screen", cls: "ghost" };
+    if (run.status === "draining") return { icon: "live", title: "Finishing up", sub: busy ? `Waits for ${count(busy, "test")}` : "Closing the run", cls: "ghost" };
+    return { icon: "live", title: run.rounds.length ? "Next plan" : "First plan", sub: busy ? `Waits for ${count(busy, "test")}` : "The AI is planning", cls: "ghost" };
+  }
+  const written = run.report?.state === "written";
+  const title = run.status === "done" ? (written ? "Report ready" : "Run completed") : run.status === "failed" ? "Run failed" : "Run stopped";
+  return { icon: "export", title, sub: written ? "Open the report" : "Report not written yet", cls: run.status === "done" ? "" : "failed" };
 }
 
-// ---- finished-wave collapse ------------------------------------------------
+// ---- the workflow --------------------------------------------------------------
 
-// A finished intent (done/failed) whose report is fully recorded - findings
-// and proofs all terminal - collapses into ONE summary card: the intent card
-// carrying "N findings · M proofs" chips. Running intents stay expanded, and
-// asset cards stay out (they are provenance hubs shared across findings).
-// The toggle in the header expands everything again.
-type WaveSummary = { findings: number; proofs: number };
+function Workflow({ run, target, home, selected, onSelect, matches, folded, onFold, dir, setDir, follow, onMove, onReport }: {
+  run: Run; target: string; home: string; selected: string; onSelect: (id: string) => void;
+  matches: ((n: SurfaceNode) => boolean) | null;
+  folded: Set<string>; onFold: (key: string) => void; dir: Dir; setDir: (d: Dir) => void;
+  follow: boolean; onMove: () => void; onReport: () => void;
+}) {
+  const view = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [zoom, setZoom] = useState(1);
+  const [heights, setHeights] = useState<Record<string, number>>({});
+  const phone = size.w > 0 && size.w < 620;
+  const mode: Mode = phone ? "phone" : dir;
+  const scale = phone ? 1 : zoom;
 
-function buildCollapsedGraph(
-  g: SurfaceGraph,
-): { nodes: SurfaceNode[]; edges: SurfaceEdge[]; summaries: Map<string, WaveSummary> } {
-  const nodes = g.nodes ?? [];
-  const edges = g.edges ?? [];
-  const summaries = new Map<string, WaveSummary>();
-  const terminal = (s?: string) => s === "done" || s === "failed" || s === "dead";
+  const steps = useMemo(() => traceBack(run, selected), [run, selected]);
 
-  // Structural children: yields (intent -> finding), evidenced_by (finding -> proof).
-  const kids = new Map<string, string[]>();
-  for (const e of edges) {
-    if (e.kind !== "yields" && e.kind !== "evidenced_by") continue;
-    if (!idSetOf(nodes).has(e.from) || !idSetOf(nodes).has(e.to)) continue;
-    const a = kids.get(e.from);
-    if (a) a.push(e.to);
-    else kids.set(e.from, [e.to]);
-  }
-
-  // Collapse roots: terminal intents with at least one recorded finding.
-  const memberOf = new Map<string, string>(); // member id -> intent id
-  for (const n of nodes) {
-    if (n.kind !== "intent" || !terminal(n.state)) continue;
-    const members: string[] = [];
-    const stack = [n.id];
-    while (stack.length) {
-      const id = stack.pop() as string;
-      for (const k of kids.get(id) ?? []) {
-        const kn = byIdOf(nodes, k);
-        if (!kn) continue;
-        if (kn.kind === "finding" || kn.kind === "proof") {
-          if (!memberOf.has(k)) {
-            memberOf.set(k, n.id);
-            members.push(k);
-            stack.push(k);
-          }
-        }
+  const { stages, links, lit } = useMemo(() => {
+    const cardOf = (t: Test) => { const r = run.rounds[t.round - 1]; return folded.has(r.key) ? `fold:${r.key}` : t.node.id; };
+    const planOf = (r: Round) => `round:${r.key}`;
+    const out: Card[][] = [[{ id: "start", w: 210, open: "start", body: <Cap icon="shield" title="Start" sub={target} /> }]];
+    const ls: Link[] = [];
+    const seen = (t: Test) => !matches || matches(t.node) || t.findings.some(matches);
+    let last = ["start"];
+    run.rounds.forEach((r, i) => {
+      const isFolded = folded.has(r.key);
+      out.push([{
+        id: planOf(r), w: 300, cls: `plan ${r.state}`, open: planOf(r),
+        body: (
+          <>
+            <div className="sf-plan">
+              <span className="sf-ic" aria-hidden="true"><Icon name="brain" size={16} /></span>
+              <span><small>Round {r.n} · {r.state}</small><b className="sf-2">{oneLine(r.title)}</b></span>
+              <button type="button" className="sf-fold" aria-expanded={!isFolded} aria-label={`${isFolded ? "Open" : "Fold"} round ${r.n}`}
+                title={isFolded ? "Show its tests" : "Fold its tests into one card"} onClick={(e) => { e.stopPropagation(); onFold(r.key); }}>
+                {isFolded ? "▸" : "▾"}
+              </button>
+            </div>
+            {r.why && <p className="sf-why sf-3">{oneLine(r.why)}</p>}
+          </>
+        ),
+      }]);
+      last.forEach((from) => ls.push({ from, to: planOf(r) }));
+      const next = run.rounds[i + 1];
+      if (isFolded) {
+        const fs = r.tests.flatMap((t) => t.findings);
+        const bad = r.tests.filter((t) => t.state === "failed").length;
+        out.push([{
+          id: `fold:${r.key}`, w: 250, dim: !r.tests.some(seen),
+          body: (
+            <>
+              <div className="sf-t"><b>{count(r.tests.length, "test")}{bad > 0 && ` · ${bad} failed`}</b></div>
+              {fs.length === 0 && <p>No findings</p>}
+              {fs.map((f) => <FindingButton key={f.id} f={f} run={run} dim={!!matches && !matches(f)} selected={selected === f.id} onSelect={onSelect} />)}
+            </>
+          ),
+        }]);
+        ls.push({ from: planOf(r), to: `fold:${r.key}`, look: r.state === "running" ? "live" : undefined });
+        last = [`fold:${r.key}`];
+        return;
       }
-    }
-    if (members.length === 0) continue;
-    const findings = members.filter((m) => byIdOf(nodes, m)?.kind === "finding").length;
-    const proofs = members.filter((m) => byIdOf(nodes, m)?.kind === "proof").length;
-    summaries.set(n.id, { findings, proofs });
-    for (const m of members) memberOf.set(m, n.id);
-  }
-  if (summaries.size === 0) return { nodes, edges, summaries };
-
-  // Rewrite: member endpoints re-point at their summary intent; internal
-  // member-to-member edges drop; duplicates dedupe.
-  const kept = new Set(nodes.filter((n) => !memberOf.has(n.id)).map((n) => n.id));
-  const newNodes = nodes.filter((n) => !memberOf.has(n.id));
-  const seen = new Set<string>();
-  const newEdges: SurfaceEdge[] = [];
-  for (const e of edges) {
-    const from = memberOf.get(e.from) ?? e.from;
-    const to = memberOf.get(e.to) ?? e.to;
-    if (from === to) continue; // internal to the collapsed wave
-    if (!kept.has(from) || !kept.has(to)) continue;
-    const dk = `${e.kind}|${from}|${to}`;
-    if (seen.has(dk)) continue;
-    seen.add(dk);
-    newEdges.push({ ...e, from, to });
-  }
-  return { nodes: newNodes, edges: newEdges, summaries };
-}
-
-let idSetCache: { src: SurfaceNode[]; set: Set<string> } | null = null;
-function idSetOf(nodes: SurfaceNode[]): Set<string> {
-  if (!idSetCache || idSetCache.src !== nodes) idSetCache = { src: nodes, set: new Set(nodes.map((n) => n.id)) };
-  return idSetCache.set;
-}
-function byIdOf(nodes: SurfaceNode[], id: string): SurfaceNode | undefined {
-  return idSetOf(nodes).has(id) ? nodes.find((n) => n.id === id) : undefined;
-}
-
-// ---- canvas ---------------------------------------------------------------
-
-type CanvasProps = {
-  nodes: SurfaceNode[];
-  edges: SurfaceEdge[];
-  selectedId: string;
-  onSelect: (id: string) => void;
-  proven: Set<string>;
-  related: Set<string> | null;
-  palette: Palette;
-  summaries: Map<string, WaveSummary>;
-};
-
-// SurfaceCanvas owns the React Flow node/edge state. Only positions the
-// operator actually dragged are preserved across polls; every other node
-// snaps to the current layout - a sticky old position would collide with
-// fresh ones as columns shift while the campaign grows (overlapping cards).
-function SurfaceCanvas({ nodes, edges, selectedId, onSelect, proven, related, palette, summaries }: CanvasProps) {
-  const [rfNodes, setRfNodes, onNodesChange] = useNodesState<SurfaceRFNode>([]);
-  const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState<RFEdge>([]);
-  const draggedIds = useRef(new Set<string>());
-
-  const layout = useMemo(() => computeLayout(nodes, edges), [nodes, edges]);
-
-  useEffect(() => {
-    setRfNodes((prev) => {
-      const prevPos = new Map(prev.map((p) => [p.id, p.position]));
-      return nodes.map((n) => {
-        const slot = layout.get(n.id);
-        const position = draggedIds.current.has(n.id)
-          ? (prevPos.get(n.id) ?? { x: slot?.x ?? 0, y: slot?.y ?? 0 })
-          : { x: slot?.x ?? 0, y: slot?.y ?? 0 };
-        const sum = summaries.get(n.id);
-        return {
-          id: n.id,
-          type: "surface" as const,
-          position,
-          draggable: true,
-          selectable: true,
-          selected: n.id === selectedId,
-          style: { width: slot?.w ?? 240, height: CARD_H },
-          data: {
-            n,
-            dim: !!related && !related.has(n.id),
-            hasProof: proven.has(n.id) || !!sum,
-            collapsed: sum,
-          },
-        } satisfies SurfaceRFNode;
-      });
+      out.push(r.tests.map((t) => ({
+        id: t.node.id, w: 226, cls: t.state, open: t.node.id, dim: !seen(t),
+        body: (
+          <>
+            <div className="sf-t">
+              <span className="sf-mk" role="img" aria-label={STATE[t.state].word}>{STATE[t.state].mark}</span>
+              <b className="sf-3">{oneLine(t.node.label)}</b>
+              <i>{t.state === "done" || t.state === "failed" ? took(t.node) : STATE[t.state].word}</i>
+            </div>
+            {t.findings.length === 0 && (t.state === "done" || t.state === "failed") && <p>{t.state === "done" ? "No findings" : "Failed, no findings"}</p>}
+            {t.findings.map((f) => <FindingButton key={f.id} f={f} run={run} dim={!!matches && !matches(f)} selected={selected === f.id} onSelect={onSelect} />)}
+          </>
+        ),
+      })));
+      r.tests.forEach((t) => ls.push({ from: planOf(r), to: t.node.id, look: t.state === "running" ? "live" : undefined }));
+      // a test still running when the next plan was made did not lead to it
+      const nextAt = next?.tests[0].node.created_at;
+      const before = r.tests.filter((t) => !nextAt || (t.node.finished_at && t.node.finished_at <= nextAt));
+      last = (before.length ? before : r.tests).map((t) => t.node.id);
     });
-  }, [nodes, layout, selectedId, related, proven, setRfNodes]);
+    const end = endCard(run);
+    out.push([{ id: "end", w: 250, cls: end.cls, open: run.ended ? "end" : undefined, body: <Cap icon={end.icon} title={end.title} sub={end.sub} /> }]);
+    last.forEach((from) => ls.push({ from, to: "end", look: run.ended ? undefined : "wait" }));
 
+    // light the recorded path behind the selected card
+    const on = new Set<string>();
+    const light = (from: string, to: string) => {
+      const l = ls.find((x) => x.from === from && x.to === to);
+      if (l) l.on = true; else ls.push({ from, to, on: true });
+    };
+    steps.forEach((s, i) => {
+      const plan = planOf(run.rounds[s.test.round - 1]);
+      on.add(plan).add(cardOf(s.test));
+      light(plan, cardOf(s.test));
+      if (i > 0) light(cardOf(steps[i - 1].test), plan);
+      else if (s.test.round === 1) { on.add("start"); light("start", plan); }
+    });
+    return { stages: out, links: ls, lit: on };
+  }, [run, target, folded, matches, selected, steps, onFold, onSelect]);
+
+  // Card heights depend on their text, so they are measured, then placed.
+  const ids = stages.flat().map((c) => c.id).join("|");
+  useLayoutEffect(() => {
+    const box = view.current;
+    const host = inner.current;
+    if (!box || !host) return;
+    const measure = () => {
+      setSize((s) => (s.w === box.clientWidth && s.h === box.clientHeight ? s : { w: box.clientWidth, h: box.clientHeight }));
+      const now: Record<string, number> = {};
+      host.querySelectorAll<HTMLElement>("[data-card]").forEach((e) => { now[e.dataset.card!] = e.offsetHeight; });
+      setHeights((old) => (Object.keys(now).length === Object.keys(old).length && Object.keys(now).every((k) => now[k] === old[k]) ? old : now));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    host.querySelectorAll("[data-card]").forEach((e) => ro.observe(e));
+    return () => ro.disconnect();
+  }, [ids, phone]);
+
+  const ready = size.w > 0 && stages.every((s) => s.every((c) => heights[c.id]));
+  const placed: Placed = useMemo(
+    () => placeCards(stages.map((s) => s.map((c) => ({ id: c.id, w: c.w, h: heights[c.id] ?? 0 }))), links, mode),
+    [stages, links, heights, mode],
+  );
+  const width = phone ? size.w : placed.w;
+  const offX = Math.max(0, (size.w - width * scale) / 2);
+  const offY = mode === "across" ? Math.max(0, (size.h - placed.h * scale) / 2) : 0;
+
+  // reveal scrolls only as far as needed to bring a card into view
+  const reveal = useCallback((id: string) => {
+    const c = view.current;
+    const e = inner.current?.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
+    if (!c || !e) return;
+    const v = c.getBoundingClientRect();
+    const r = e.getBoundingClientRect();
+    const right = Math.min(v.right, document.querySelector(".drawer.over") && window.innerWidth > 900 ? window.innerWidth - PANEL_W : Infinity);
+    if (r.right > right - 20) c.scrollLeft += r.right - right + 20;
+    if (r.left < v.left + 20 || r.width > right - v.left) c.scrollLeft -= v.left + 20 - r.left;
+    if (r.bottom > v.bottom - 60) c.scrollTop += r.bottom - v.bottom + 60;
+    if (r.top < v.top + 20 || r.height > v.height) c.scrollTop -= v.top + 20 - r.top;
+  }, []);
+
+  const newest = run.rounds[run.rounds.length - 1];
+  const toNow = useCallback(() => { reveal("end"); if (newest) reveal(`round:${newest.key}`); }, [reveal, newest]);
+
+  // A run opens at its start, or at the current round while it is going.
+  const shown = useRef("");
+  const layoutKey = `${ids}|${placed.h}|${placed.w}`;
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const c = view.current!;
+    const key = `${home}|${mode}`;
+    if (shown.current !== key) {
+      shown.current = key;
+      c.scrollTop = 0;
+      c.scrollLeft = mode === "down" ? Math.max(0, (placed.w * scale - size.w) / 2) : 0;
+      if (!run.ended) toNow();
+    } else if (follow && !run.ended && !selected) toNow();
+    // only a changed picture may move the view, never a click or a filter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, layoutKey, home, mode, follow]);
+
+  // a picked card that the details panel would cover slides into view
+  useLayoutEffect(() => {
+    if (!selected || !ready) return;
+    const t = steps[steps.length - 1]?.test;
+    const r = t && run.rounds[t.round - 1];
+    reveal(r ? (folded.has(r.key) ? `fold:${r.key}` : t.node.id) : selected);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
+
+  // zooming keeps the middle of the view where it was
+  const zoomTo = useCallback((z: number) => {
+    const c = view.current;
+    if (!c) return;
+    setZoom((old) => {
+      const next = Math.min(1.5, Math.max(0.2, z));
+      const k = next / old;
+      const x = (c.scrollLeft + c.clientWidth / 2) * k - c.clientWidth / 2;
+      const y = (c.scrollTop + c.clientHeight / 2) * k - c.clientHeight / 2;
+      requestAnimationFrame(() => { c.scrollLeft = x; c.scrollTop = y; });
+      return next;
+    });
+  }, []);
+  const zoomRef = useRef({ zoom, zoomTo, phone, onMove });
+  useEffect(() => { zoomRef.current = { zoom, zoomTo, phone, onMove }; });
   useEffect(() => {
-    setRfEdges(
-      edges.map((e, i) => {
-        const a = layout.get(e.from);
-        const b = layout.get(e.to);
-        let sourceHandle = "s-right";
-        let targetHandle = "t-left";
-        if (a && b) {
-          if (a.x === b.x) {
-            if (b.y >= a.y) {
-              sourceHandle = "s-bottom";
-              targetHandle = "t-top";
-            } else {
-              sourceHandle = "s-top";
-              targetHandle = "t-bottom";
-            }
-          } else if (b.x < a.x) {
-            sourceHandle = "s-left";
-            targetHandle = "t-right";
-          }
-        }
-        const kind = (e.kind in EDGE_LABELS ? e.kind : "spawns") as EdgeKind;
-        const color = palette[kind] ?? PALETTE_FALLBACK.spawns;
-        const dim = related ? !(related.has(e.from) && related.has(e.to)) : false;
-        // the live-path rule: only edges INTO a running intent animate,
-        // so the canvas shows exactly where the campaign is working instead
-        // of every line pulsing at once.
-        const target = nodes.find((n) => n.id === e.to);
-        const live = target?.kind === "intent" && target.state === "claimed";
-        return {
-          id: `e:${e.kind}:${e.from}->${e.to}:${i}`,
-          source: e.from,
-          target: e.to,
-          sourceHandle,
-          targetHandle,
-          type: "default",
-          animated: live,
-          label: EDGE_LABELS[kind],
-          labelShowBg: false,
-          labelStyle: { fontSize: 10, fontWeight: 600, fill: color, opacity: dim ? 0.15 : 1 },
-          style: { stroke: color, strokeWidth: 1.8, strokeOpacity: dim ? 0.12 : 0.85 },
-          markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
-        } satisfies RFEdge;
-      }),
-    );
-  }, [edges, nodes, layout, related, palette, setRfEdges]);
+    const c = view.current;
+    if (!c) return;
+    const onWheel = (e: WheelEvent) => {
+      const z = zoomRef.current;
+      z.onMove();
+      if (!e.ctrlKey || z.phone) return;
+      e.preventDefault(); // otherwise the browser zooms the whole page
+      z.zoomTo(z.zoom - Math.sign(e.deltaY) * 0.1);
+    };
+    c.addEventListener("wheel", onWheel, { passive: false });
+    return () => c.removeEventListener("wheel", onWheel);
+  }, []);
 
+  const grab = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const drop = () => { grab.current = null; setDragging(false); };
+
+  const roomForPanel = selected && !phone ? offX + PANEL_W : 0;
+  const pick = (c: Card) => { if (c.open === "end") onReport(); else if (c.open) onSelect(c.open); };
   return (
-    <ReactFlow<SurfaceRFNode, RFEdge>
-      nodes={rfNodes}
-      edges={rfEdges}
-      nodeTypes={nodeTypes}
-      onNodesChange={onNodesChange}
-      onEdgesChange={onEdgesChange}
-      onNodeClick={(_, node) => onSelect(node.id)}
-      onNodeDragStop={(_, node) => draggedIds.current.add(node.id)}
-      onPaneClick={() => onSelect("")}
-      nodesConnectable={false}
-      deleteKeyCode={null}
-      fitView
-      fitViewOptions={{ padding: 0.08 }}
-      minZoom={0.15}
-      maxZoom={2}
-      onlyRenderVisibleElements
-    >
-      <FitOnce />
-      <Background variant={BackgroundVariant.Dots} gap={16} size={1} color={palette.asset} style={{ opacity: 0.35 }} />
-      <Controls showInteractive={false} />
-      <MiniMap
-        pannable
-        zoomable
-        nodeStrokeWidth={0}
-        nodeBorderRadius={4}
-        maskColor="rgba(120, 120, 120, 0.18)"
-        nodeColor={(n) => {
-          const sn = (n.data as SurfaceNodeData | undefined)?.n;
-          if (!sn) return palette.asset;
-          if (sn.kind === "goal") return palette.goal;
-          if (sn.kind === "intent") return palette.intent;
-          if (sn.kind === "finding") return palette.finding;
-          if (sn.kind === "proof") return palette.proof;
-          return palette.asset;
+    <div className="sf-wrap">
+      <div ref={view} className={`sf-view${dragging ? " drag" : ""}`} tabIndex={0} role="region" aria-label="Workflow of this run"
+        onPointerDown={(e) => {
+          onMove();
+          const c = e.currentTarget;
+          const r = c.getBoundingClientRect();
+          if (e.pointerType !== "mouse" || e.button !== 0 || (e.target as HTMLElement).closest("[data-card]")) return;
+          if (e.clientX > r.left + c.clientWidth || e.clientY > r.top + c.clientHeight) return; // its scrollbar
+          grab.current = { x: e.clientX, y: e.clientY, left: c.scrollLeft, top: c.scrollTop };
+          c.setPointerCapture(e.pointerId);
+          setDragging(true);
         }}
-      />
-      <Panel position="top-left">
-        <div className="surface-legend">
-          <div className="surface-legend-row">
-            {(
-              [
-                ["plan", "planner decision", palette.plan],
-                ["goal", "goal", palette.goal],
-                ["intent", "intent", palette.intent],
-                ["finding", "finding", palette.finding],
-                ["asset", "asset", palette.asset],
-                ["proof", "proof", palette.proof],
-                ["report", "report", palette.report],
-              ] as const
-            ).map(([key, label, color]) => (
-              <span key={key} className="surface-legend-item">
-                <span className="surface-legend-dot" style={{ background: color }} />
-                {label}
-              </span>
-            ))}
-          </div>
-          <div className="surface-legend-row surface-legend-sep">
-            {(Object.keys(EDGE_LABELS) as EdgeKind[]).map((k) => (
-              <span key={k} className="surface-legend-item">
-                <span className="surface-legend-line" style={{ background: palette[k] }} />
-                {EDGE_LABELS[k]}
-              </span>
-            ))}
+        onPointerMove={(e) => {
+          const g = grab.current;
+          if (!g) return;
+          e.currentTarget.scrollLeft = g.left + g.x - e.clientX;
+          e.currentTarget.scrollTop = g.top + g.y - e.clientY;
+        }}
+        onPointerUp={drop} onPointerCancel={drop}
+        onKeyDown={(e) => { if (/^(Arrow|Page|Home|End)/.test(e.key)) onMove(); }}>
+        <div style={{ width: width * scale + roomForPanel, height: placed.h * scale }}>
+          <div ref={inner} className={`sf-in${lit.size ? " traced" : ""}`} style={{ transform: `translate(${offX}px, ${offY}px) scale(${scale})`, visibility: ready ? undefined : "hidden" }}>
+            <svg className="sf-lines" width="1" height="1" aria-hidden="true">
+              <defs>
+                {["", "-on"].map((k) => (
+                  <marker key={k} id={`sf-arrow${k}`} markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="7" refY="5" orient="auto"><path d="M1 1L8 5L1 9z" /></marker>
+                ))}
+              </defs>
+              {placed.lines.map((l) => (
+                <path key={l.key} className={`${l.look ?? ""}${l.on ? " on" : ""}`} d={l.d} markerEnd={`url(#sf-arrow${l.on ? "-on" : ""})`} />
+              ))}
+            </svg>
+            {stages.flatMap((s, i) => s.map((c) => {
+              const p = placed.at.get(c.id);
+              const indent = i % 2 === 0 && i > 0 && i < stages.length - 1 ? 50 : 24;
+              return (
+                <div key={c.id} data-card={c.id} className={`sf-card ${c.cls ?? ""}${lit.has(c.id) ? " on" : ""}${selected === c.id ? " picked" : ""}${c.dim ? " dim" : ""}${c.open ? " opens" : ""}`}
+                  style={{ width: phone ? size.w - indent : c.w, left: p?.x, top: p?.y }}
+                  role={c.open ? "button" : undefined} tabIndex={c.open ? 0 : undefined}
+                  onClick={() => pick(c)}
+                  onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pick(c); } }}>
+                  {c.body}
+                </div>
+              );
+            }))}
           </div>
         </div>
-      </Panel>
-    </ReactFlow>
+      </div>
+      {!phone && (
+        <div className="sf-tools" role="group" aria-label="View">
+          <button type="button" className={`b sm${dir === "down" ? " active" : ""}`} aria-pressed={dir === "down"} onClick={() => setDir("down")}>Down</button>
+          <button type="button" className={`b sm${dir === "across" ? " active" : ""}`} aria-pressed={dir === "across"} onClick={() => setDir("across")}>Across</button>
+          <button type="button" className="b sm" aria-label="Zoom out" onClick={() => { onMove(); zoomTo(zoom - 0.1); }}>−</button>
+          <button type="button" className="b sm" aria-label="Zoom in" onClick={() => { onMove(); zoomTo(zoom + 0.1); }}>+</button>
+          <button type="button" className="b sm" title="Show the whole run" onClick={() => { onMove(); zoomTo(Math.min(1, size.w / placed.w, size.h / placed.h)); }}>Fit</button>
+          <button type="button" className="b sm sf-pct" title="Back to full size" onClick={() => { onMove(); zoomTo(1); }}>{Math.round(zoom * 100)}%</button>
+        </div>
+      )}
+    </div>
   );
 }
 
-// ---- screen ---------------------------------------------------------------
+// ---- details -------------------------------------------------------------------
+
+function Trail({ steps }: { steps: Step[] }) {
+  if (steps.length === 0) return <p className="muted small">No test was recorded for this finding.</p>;
+  return (
+    <>
+      <ol className="sf-trail">
+        {steps.map((s, i) => (
+          <li key={s.test.node.id}>
+            <b>Round {s.test.round}</b> {oneLine(s.test.node.label)}
+            {i < steps.length - 1 && s.finding && <span className="muted"> found “{oneLine(s.finding.label)}”, which was in view when round {steps[i + 1].test.round} was planned</span>}
+          </li>
+        ))}
+      </ol>
+      {steps[0].test.round > 1 && <p className="muted small">No link to a round before this was recorded.</p>}
+    </>
+  );
+}
+
+function Details({ id, run, graph, onSelect, onClose }: { id: string; run: Run; graph: SurfaceGraph; onSelect: (id: string) => void; onClose: () => void }) {
+  const steps = traceBack(run, id);
+  const names = (list: SurfaceNode[]) => <ul className="sf-list">{list.map((n) => <li key={n.id} className="wrap-anywhere">{oneLine(n.label)}</li>)}</ul>;
+
+  const f = run.findings.find((x) => x.id === id);
+  if (f) {
+    const proofs = run.proofs.get(f.id) ?? [];
+    return (
+      <SidePanel title={oneLine(f.label)} onClose={onClose}
+        sub={<><b className={`sf-sev ${sevClass(f.severity)}`}>{cap(f.severity || "info")}</b>{f.verdict && <span className="chip">{f.verdict}</span>}{f.status && f.status !== "open" && <span className="chip">{f.status}</span>}</>}>
+        <div className="sf-details">
+          <h4>How it got there</h4>
+          <Trail steps={steps} />
+          {f.refs?.url && <><h4>Where</h4><p className="mono wrap-anywhere">{f.refs.url}</p></>}
+          {f.detail && <><h4>What was found</h4><p className="pre">{f.detail}</p></>}
+          <h4>How to fix it <span className="chip">{SOURCE_LABELS[f.remediation_source ?? ""] ?? f.remediation_source}</span>
+            <button type="button" className="b sm" onClick={() => void navigator.clipboard?.writeText(f.remediation ?? "")}>Copy</button></h4>
+          <p className="pre">{f.remediation}</p>
+          <h4>Proof</h4>
+          {proofs.length === 0 && <p className="muted">No proof is saved for this finding. Treat it as unconfirmed.</p>}
+          {proofs.map((p) => (
+            <Fragment key={p.id}>
+              <p className="small">Traffic exchange <span className="mono wrap-anywhere">{p.refs?.traffic_id}</span>{p.verify_status && ` · ${p.verify_status}`}</p>
+              {p.quote && <pre className="evpre">{p.quote}</pre>}
+            </Fragment>
+          ))}
+          <p className="muted small">{f.module && <>Reported by <span className="mono">{f.module}</span>. </>}{f.created_at && `Found ${when(f.created_at)}.`}</p>
+        </div>
+      </SidePanel>
+    );
+  }
+
+  const t = run.tests.find((x) => x.node.id === id);
+  if (t) {
+    const assets = run.assetsOf.get(id) ?? [];
+    return (
+      <SidePanel title={oneLine(t.node.label)} onClose={onClose}
+        sub={<><span className="chip">{STATE[t.state].word}</span>{took(t.node) && <span className="chip">{took(t.node)}</span>}{t.node.owner && <span className="chip mono">{t.node.owner}</span>}</>}>
+        <div className="sf-details">
+          {t.node.detail && <><h4>Approach</h4><p className="pre">{t.node.detail}</p></>}
+          <h4>Findings</h4>
+          {t.findings.length === 0 ? <p className="muted">None{t.state === "running" || t.state === "waiting" ? " so far" : ""}.</p>
+            : t.findings.map((x) => <FindingButton key={x.id} f={x} run={run} dim={false} selected={false} onSelect={onSelect} />)}
+          <h4>How it got there</h4>
+          <Trail steps={steps} />
+          {assets.length > 0 && <><h4>What it tested</h4>{names(assets)}</>}
+          <p className="muted small">{[t.node.created_at && `Queued ${when(t.node.created_at)}`, t.node.started_at && `started ${when(t.node.started_at)}`, t.node.finished_at && `finished ${when(t.node.finished_at)}`].filter(Boolean).join(" · ")}</p>
+        </div>
+      </SidePanel>
+    );
+  }
+
+  const r = run.rounds.find((x) => `round:${x.key}` === id);
+  if (r) {
+    const news = fedBy(run, r);
+    return (
+      <SidePanel title={`Round ${r.n}: ${oneLine(r.title)}`} onClose={onClose} sub={<span className="chip">{r.state}</span>}>
+        <div className="sf-details">
+          <h4>Why</h4>
+          {r.plans.length === 0 && <p className="muted">No planner decision is linked to these tests.</p>}
+          {r.plans.map((p) => (
+            <Fragment key={p.id}>
+              <p className="pre">{p.reason || "The planner gave no reason."}</p>
+              {p.hint && <p className="pre muted">Hint: {p.hint}</p>}
+              <p className="muted small">{when(p.created_at)}</p>
+            </Fragment>
+          ))}
+          {news.length > 0 && <><h4>New results it was planned with</h4>{news.map((x) => <FindingButton key={x.id} f={x} run={run} dim={false} selected={false} onSelect={onSelect} />)}</>}
+          {r.goals.length > 0 && <><h4>{r.goals.length === 1 ? "Goal" : "Goals"}</h4>{r.goals.map((g) => <Fragment key={g.id}><p><b>{oneLine(g.label)}</b></p>{g.detail && <p className="pre muted">{g.detail}</p>}</Fragment>)}</>}
+          <h4>{cap(count(r.tests.length, "test"))}</h4>
+          {names(r.tests.map((x) => x.node))}
+          {r.steps.length > 0 && (
+            <details><summary>{count(r.steps.length, "other planner step")}</summary>
+              <ul className="sf-list">{r.steps.map((s) => <li key={s.id} className="wrap-anywhere"><b>{(s.action ?? s.label).replaceAll("_", " ")}</b> {s.reason ?? s.hint ?? ""} <span className="muted small">{when(s.created_at)}</span></li>)}</ul>
+            </details>
+          )}
+        </div>
+      </SidePanel>
+    );
+  }
+
+  if (id !== "start") return null;
+  return (
+    <SidePanel title={graph.task?.target ?? "This run"} onClose={onClose} sub={<span className="chip">{graph.task?.mode}</span>}>
+      <div className="sf-details">
+        {graph.task?.goal && <><h4>Goal</h4><p className="pre">{graph.task.goal}</p></>}
+        {run.goals.length > 0 && <><h4>Goals on the list</h4><ul className="sf-list">{run.goals.map((g) => <li key={g.id} className="wrap-anywhere">{oneLine(g.label)} {g.state && <span className="muted">({g.state})</span>}</li>)}</ul></>}
+        <h4>Targets reached</h4>
+        {run.assets.length === 0 ? <p className="muted">None recorded yet.</p> : names(run.assets)}
+      </div>
+    </SidePanel>
+  );
+}
+
+// ---- screen --------------------------------------------------------------------
+
+type View = "flow" | "table";
 
 export function SurfaceScreen() {
   const [tasks, setTasks] = useState<V2TaskLite[] | null>(null);
   const [taskId, setTaskId] = useKept("surface.taskId", "");
+  const [view, setView] = useKept<View>("surface.view", "flow");
+  const [dir, setDir] = useKept<Dir>("surface.dir", "down");
   const [graph, setGraph] = useState<SurfaceGraph | null>(null);
-  const [selectedId, setSelectedId] = useState<string>("");
+  const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
   useErrorToast(error);
   const [unavailable, setUnavailable] = useState(false);
-  const [live, setLive] = useState(true);
-  const [view, setView] = useState<"chart" | "table">("chart");
+  const [follow, setFollow] = useState(true);
+  const [folded, setFolded] = useState<Set<string>>(new Set());
+  const [q, setQ] = useState("");
+  const [sev, setSev] = useState("");
   const [reportOpen, setReportOpen] = useState(false);
-  const [compact, setCompact] = useState(true);
-  const palette = usePalette();
 
-  useEffect(() => {
-    let alive = true;
-    api.v2Tasks()
-      .then((ts) => {
-        if (!alive) return;
-        setTasks(ts);
-        setTaskId((cur) => cur || ts[0]?.id || "");
-      })
-      .catch((e) => {
-        if (String(e).includes("503")) setUnavailable(true);
-        else setError(String(e));
-      });
-    return () => { alive = false; };
+  const fail = useCallback((e: unknown) => {
+    if (String(e).includes("503")) setUnavailable(true);
+    else setError(String(e).replace(/^(Error: )?\d+: /, ""));
   }, []);
 
-  // the poll guard: a signature of the render-affecting fields; an
-  // unchanged poll skips the state update entirely, so the canvas never
-  // rebuilds (and the operator's pan/zoom/selection never jitter) while the
-  // campaign idles between steps.
-  const graphSig = useRef("");
+  const loadTasks = useCallback(async () => {
+    try {
+      const ts = await api.v2Tasks();
+      setTasks(ts);
+      setTaskId((cur) => cur || ts[0]?.id || "");
+    } catch (e) { fail(e); }
+  }, [fail, setTaskId]);
+  useEffect(() => { void loadTasks(); }, [loadTasks]);
+
+  // An unchanged poll skips the update, so nothing on the canvas is redrawn
+  // while the run idles. A late answer for a run that is no longer open is
+  // dropped.
+  const signature = useRef("");
+  const wanted = useRef("");
   const load = useCallback(async (id: string) => {
     if (!id) return;
     try {
       const g = await api.taskSurface(id);
-      const sig = JSON.stringify([
-        g.task?.status,
-        g.counts,
-        (g.nodes ?? []).map((n) => [n.id, n.kind, n.state, n.label, n.detail, n.severity, n.verdict]),
-        (g.edges ?? []).map((e) => [e.from, e.to, e.kind]),
-      ]);
-      if (sig === graphSig.current) return;
-      graphSig.current = sig;
-      setGraph(g);
+      if (wanted.current !== id) return;
+      const sig = JSON.stringify([g.task?.status, g.nodes, g.edges]);
       setError("");
-    } catch (e) {
-      if (String(e).includes("503")) setUnavailable(true);
-      else setError(String(e).replace(/^\d+: /, ""));
-    }
-  }, []);
+      if (sig === signature.current) return;
+      signature.current = sig;
+      setGraph(g);
+    } catch (e) { if (wanted.current === id) fail(e); }
+  }, [fail]);
 
   useEffect(() => {
-    graphSig.current = ""; // task switch: force the next refresh
-    setSelectedId("");
+    wanted.current = taskId;
+    signature.current = "";
+    setSelected("");
+    setFolded(new Set());
+    setFollow(true);
     setGraph(null);
     void load(taskId);
   }, [taskId, load]);
 
+  const run = useMemo(() => (graph ? buildRun(graph) : null), [graph]);
+  const going = !!run && !run.ended;
   useEffect(() => {
-    if (!live || !taskId) return;
-    const running = graph?.task?.status === "running" || graph?.task?.status === "queued" || graph?.task?.status === "draining";
-    if (!running) return;
+    if (!going || !taskId) return;
     const t = setInterval(() => void load(taskId), 5000);
     return () => clearInterval(t);
-  }, [live, taskId, graph?.task?.status, load]);
+  }, [going, taskId, load]);
 
-  // Escape closes the node detail drawer.
-  useEffect(() => {
-    if (!selectedId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSelectedId("");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId]);
-
-  // Finished-wave collapse: terminal intents fold into summary cards
-  // carrying their finding/proof counts. Running work stays expanded.
-  const shown = useMemo(() => {
-    if (!graph) return null;
-    if (!compact) return { nodes: graph.nodes, edges: graph.edges, summaries: new Map<string, WaveSummary>() };
-    return buildCollapsedGraph(graph);
-  }, [graph, compact]);
-
-  const nodes = shown?.nodes ?? [];
-  const edges = shown?.edges ?? [];
-  const summaries = shown?.summaries ?? new Map<string, WaveSummary>();
-  const byId = useMemo(() => {
-    const m = new Map<string, SurfaceNode>();
-    nodes.forEach((n) => m.set(n.id, n));
-    return m;
-  }, [nodes]);
-  const selectedNode = selectedId ? byId.get(selectedId) : undefined;
-
-  // Findings with a bound proof: an evidenced_by edge means a captured
-  // exchange is bound to that finding (the proof card reads it). Findings
-  // without one show "no proof bound" instead of a silently empty column.
-  const proven = useMemo(() => {
-    const s = new Set<string>();
-    for (const e of edges) if (e.kind === "evidenced_by") s.add(e.from);
-    return s;
-  }, [edges]);
-
-  // related: the selected node plus its direct neighbors (other nodes dim).
-  const related = useMemo(() => {
-    const s = new Set<string>();
-    if (!selectedId) return null;
-    s.add(selectedId);
-    for (const e of edges) {
-      if (e.from === selectedId) s.add(e.to);
-      if (e.to === selectedId) s.add(e.from);
-    }
-    return s;
-  }, [selectedId, edges]);
-
-  const chain = useMemo(() => {
-    if (!selectedNode) return [] as Array<{ kind: string; label: string; id: string }>;
-    const out: Array<{ kind: string; label: string; id: string }> = [];
-    const push = (id?: string) => {
-      if (!id) return;
-      const n = byId.get(id);
-      if (n) out.push({ kind: n.kind, label: n.label, id: n.id });
-    };
-    if (selectedNode.kind === "finding") {
-      for (const e of edges) if (e.to === selectedNode.id && e.kind === "yields") push(e.from);
-      const intentId = selectedNode.refs?.intent_id;
-      if (intentId) {
-        for (const e of edges) if (e.to === intentId && e.kind === "spawns") push(e.from);
-      }
-      for (const e of edges) if (e.from === selectedNode.id && e.kind === "found_on") push(e.to);
-      for (const e of edges) if (e.from === selectedNode.id && e.kind === "evidenced_by") push(e.to);
-    } else if (selectedNode.kind === "intent") {
-      for (const e of edges) if (e.to === selectedNode.id && e.kind === "spawns") push(e.from);
-      for (const e of edges) if (e.from === selectedNode.id && e.kind === "yields") push(e.to);
-    } else if (selectedNode.kind === "asset") {
-      for (const e of edges) if (e.to === selectedNode.id && e.kind === "found_on") push(e.from);
-    }
-    return out;
-  }, [selectedNode, edges, byId]);
-
-  const findings = nodes.filter((n) => n.kind === "finding");
+  const matches = useMemo(() => {
+    const words = q.trim().toLowerCase();
+    if (!words && !sev) return null;
+    return (n: SurfaceNode) => (!sev || n.severity === sev) && (!words || `${n.label} ${n.refs?.url ?? ""}`.toLowerCase().includes(words));
+  }, [q, sev]);
+  const foldRound = useCallback((key: string) => setFolded((old) => { const s = new Set(old); if (!s.delete(key)) s.add(key); return s; }), []);
+  const select = useCallback((id: string) => setSelected((cur) => (cur === id ? "" : id)), []);
+  const stopFollowing = useCallback(() => setFollow(false), []);
 
   if (unavailable) {
     return (
@@ -828,312 +558,113 @@ export function SurfaceScreen() {
     );
   }
 
+  const status = graph?.task?.status ?? "";
+  const started = tasks?.find((t) => t.id === taskId)?.created_at;
+  const rows = run ? run.findings.filter((f) => !matches || matches(f)) : [];
+  const proven = run ? run.findings.filter((f) => run.proofs.has(f.id)).length : 0;
+  const bad = run ? run.tests.filter((t) => t.state === "failed").length : 0;
+  const busy = run ? run.tests.filter((t) => t.state === "running").length : 0;
+  const bySev = run ? SEVERITIES.map((s) => [s, run.findings.filter((f) => sevRank(f.severity) === sevRank(s)).length] as const).filter(([, n]) => n > 0) : [];
+
   return (
-    <div className="surface-host">
+    <div className="surface-host scr">
       <header className="scr-head">
         <h2>Surface</h2>
+        {graph?.task && (
+          <span className={`sf-status ${status}`}><span className="sf-dot" aria-hidden="true" />{STATUS_WORD[status] ?? status}
+            {started && <span className="muted"> · started {when(started)}</span>}</span>
+        )}
         <div className="end">
-          <button
-            className="b"
-            disabled={!taskId}
-            onClick={() => { setSelectedId(""); setReportOpen(true); }}
-          >
-            Report
-          </button>
-          <button className="b" onClick={() => setView(view === "chart" ? "table" : "chart")}>
-            {view === "chart" ? "Table view" : "Graph view"}
-          </button>
-          {view === "chart" && (
-            <button
-              className={`b${compact ? " active" : ""}`}
-              title="Finished intents fold into summary cards carrying their finding and proof counts"
-              onClick={() => setCompact((v) => !v)}
-            >
-              {compact ? "Compact: on" : "Compact: off"}
-            </button>
-          )}
-          <button className="b" onClick={() => void load(taskId)}>Refresh</button>
+          <button type="button" className={`b${run?.ended ? " main" : ""}`} disabled={!taskId} onClick={() => { setSelected(""); setReportOpen(true); }}>Report</button>
+          <Menu about="this run" items={[
+            { label: "Fold all rounds", disabled: !run?.rounds.length, onPick: () => setFolded(new Set(run?.rounds.map((r) => r.key))) },
+            { label: "Open all rounds", disabled: folded.size === 0, onPick: () => setFolded(new Set()) },
+            { label: "Refresh", onPick: () => { void loadTasks(); void load(taskId); } },
+          ]} />
         </div>
       </header>
 
-      {tasks === null && <p className="muted small">loading…</p>}
-      {tasks !== null && tasks.length === 0 && (
-        <div className="panel">
-          <p className="muted small">No v2 tasks yet - run one from <b>Tasks → Autonomous</b> and its Surface appears here.</p>
-        </div>
+      {tasks === null && !error && <p className="muted small">Loading…</p>}
+      {tasks?.length === 0 && (
+        <div className="panel"><p className="none">No runs yet. Start one on the Autonomous screen and its workflow appears here.</p></div>
       )}
 
       {tasks !== null && tasks.length > 0 && (
-        <div style={{ marginBottom: 10, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-          <select value={taskId} onChange={(e) => setTaskId(e.target.value)} style={{ maxWidth: 420 }}>
-            {tasks.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.id.slice(0, 8)} · {t.target}{t.status ? ` · ${t.status}` : ""}
-              </option>
-            ))}
+        <div className="scr-filter picks">
+          <select aria-label="Run" value={taskId} onChange={(e) => setTaskId(e.target.value)}>
+            {tasks.map((t) => <option key={t.id} value={t.id}>{t.target} · {when(t.created_at) || t.id.slice(0, 8)}{t.status ? ` · ${t.status}` : ""}</option>)}
           </select>
-          {graph?.task && (
-            <span className="muted small">
-              {graph.task.mode} · {graph.task.status}
-              {graph.counts ? ` · ${graph.counts.findings ?? 0} findings (${graph.counts.verified ?? 0} verified)` : ""}
-            </span>
+          <input type="search" aria-label="Search tests and findings" placeholder="Search tests and findings" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select aria-label="Severity" value={sev} onChange={(e) => setSev(e.target.value)}>
+            <option value="">All severities</option>
+            {SEVERITIES.map((s) => <option key={s} value={s}>{cap(s)}</option>)}
+          </select>
+          {going && view === "flow" && (
+            <label className="sf-follow" title="Keeps the current round in view. Moving around the workflow turns it off.">
+              <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow live
+            </label>
           )}
-          <label className="muted small" style={{ display: "flex", gap: 4, alignItems: "center" }}>
-            <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> follow while running
-          </label>
+          <Tabs<View> label="View" active={view} onPick={(v) => { setSelected(""); setView(v); }} tabs={[{ key: "flow", label: "Workflow" }, { key: "table", label: "Table" }]} />
         </div>
       )}
 
-      {error && <p className="chip err" style={{ display: "inline-block", marginBottom: 8 }}>{error}</p>}
+      {error && !graph && <p className="chip err sf-error">{error}</p>}
 
-      {graph && view === "chart" && (
-        <div className="surface-canvas">
-          {nodes.length === 0 ? (
-            <p className="muted small" style={{ padding: 16 }}>
-              {graph.task?.status === "running" || graph.task?.status === "queued"
-                ? "Waiting for the planner to record its first goals and intents…"
-                : "This task recorded no goals, intents or findings yet."}
-            </p>
-          ) : (
-            <ReactFlowProvider>
-              <SurfaceCanvas
-                key={taskId}
-                nodes={nodes}
-                edges={edges}
-                selectedId={selectedId}
-                onSelect={setSelectedId}
-                proven={proven}
-                related={related}
-                palette={palette}
-                summaries={summaries}
-              />
-            </ReactFlowProvider>
-          )}
+      {run && graph && (
+        <div className="sf-sum">
+          <strong>{run.findings.length ? count(run.findings.length, "finding") : going ? "No findings yet" : "No findings"}</strong>
+          <span className="sf-sevs">
+            {bySev.map(([s, n]) => <b key={s} className={`sf-sev ${sevClass(s)}`}>{n} {s}</b>)}
+            {run.findings.length > 0 && <span className="muted">{proven} with proof{proven < run.findings.length && ` · ${run.findings.length - proven} without`}</span>}
+            {run.endReason && <span className="muted sf-why1" title={run.endReason}>Ended: {oneLine(run.endReason)}</span>}
+          </span>
+          <span className="sf-right">
+            {going && busy > 0 ? <b>Round {run.rounds.length}: {count(busy, "test")} running</b> : `${count(run.rounds.length, "round")} · ${count(run.tests.length, "test")}`}
+            {bad > 0 && ` · ${bad} failed`}
+          </span>
         </div>
       )}
 
-      {graph && view === "table" && (
-        <div className="panel">
-          <h3>Findings ({findings.length})</h3>
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%" }}>
-              <thead>
-                <tr><th>severity</th><th>finding</th><th>verdict</th><th>fix</th></tr>
-              </thead>
+      {run && graph && view === "flow" && (
+        <>
+          <Workflow run={run} target={graph.task?.target ?? ""} home={taskId} selected={selected} onSelect={select} matches={matches}
+            folded={folded} onFold={foldRound} dir={dir} setDir={setDir} follow={follow} onMove={stopFollowing}
+            onReport={() => { setSelected(""); setReportOpen(true); }} />
+          {run.loose.length > 0 && (
+            <div className="sf-loose"><b>{count(run.loose.length, "finding")} not linked to a test</b>
+              {run.loose.map((f) => <FindingButton key={f.id} f={f} run={run} dim={!!matches && !matches(f)} selected={selected === f.id} onSelect={select} />)}</div>
+          )}
+        </>
+      )}
+
+      {run && view === "table" && (
+        <div className="card scr-table sf-table">
+          {rows.length === 0 ? <p className="none">{run.findings.length ? "No findings match the filter." : "No findings."}</p> : (
+            <table>
+              <thead><tr><th>Severity</th><th>Finding</th><th>Round</th><th>Proof</th></tr></thead>
               <tbody>
-                {findings.map((n) => (
-                  <tr key={n.id} style={{ cursor: "pointer" }} onClick={() => { setSelectedId(n.id); setView("chart"); }}>
-                    <td><span className={sevClass(n.severity)}>{n.severity}</span></td>
-                    <td>
-                      <b>{n.label}</b>
-                      {n.module && <div className="muted small mono">{n.module}</div>}
-                    </td>
-                    <td className="small">{n.verdict}{n.status && n.status !== "open" ? ` · ${n.status}` : ""}</td>
-                    <td className="small">
-                      <span className={sourceClass(n.remediation_source)} style={{ marginRight: 6 }}>
-                        {SOURCE_LABELS[n.remediation_source ?? ""] ?? n.remediation_source}
-                      </span>
-                      <span className="muted">{oneLine(n.remediation ?? "").slice(0, 110)}{(n.remediation ?? "").length > 110 ? "…" : ""}</span>
-                    </td>
-                  </tr>
-                ))}
-                {findings.length === 0 && <tr><td colSpan={4} className="muted small">No findings yet.</td></tr>}
+                {rows.map((f) => {
+                  const t = run.tests.find((x) => x.findings.includes(f));
+                  return (
+                    <tr key={f.id} tabIndex={0} className={`clickable${selected === f.id ? " sel" : ""}`} onClick={() => select(f.id)}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(f.id); } }}>
+                      <td><b className={`sf-sev ${sevClass(f.severity)}`}>{cap(f.severity || "info")}</b></td>
+                      <td className="wrap-anywhere">{oneLine(f.label)}</td>
+                      <td>{t ? `Round ${t.round}` : <span className="muted">not recorded</span>}</td>
+                      <td>{run.proofs.has(f.id) ? "✓ proof" : <span className="muted">no proof</span>}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-          </div>
+          )}
         </div>
       )}
 
       {reportOpen && taskId && (
-        <ReportDrawer
-          scanId={taskId}
-          title={`Surface report - ${graph?.task?.target ?? taskId.slice(0, 8)}`}
-          onClose={() => setReportOpen(false)}
-        />
+        <ReportDrawer scanId={taskId} title={`Surface report - ${graph?.task?.target ?? taskId.slice(0, 8)}`} onClose={() => setReportOpen(false)} />
       )}
-
-      {selectedNode && (
-        <div className="scrape-drawer-overlay" onClick={() => setSelectedId("")} role="presentation">
-          <aside
-            className="drawer"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label={`${selectedNode.kind}: ${selectedNode.label}`}
-          >
-            <div className="drawer-head">
-              <div className="meta">
-                <b className="small" style={{ minWidth: 0, overflowWrap: "anywhere" }}>{selectedNode.label}</b>
-                {selectedNode.kind === "finding" && <span className={sevClass(selectedNode.severity)}>{selectedNode.severity}</span>}
-                {selectedNode.verdict && <span className="chip">{selectedNode.verdict}</span>}
-                {selectedNode.state && <span className="chip muted">{STATE_LABELS[selectedNode.state] ?? selectedNode.state}</span>}
-                {selectedNode.owner && <span className="chip info mono">{selectedNode.owner}</span>}
-                {selectedNode.kind === "decision" && selectedNode.action && <span className="chip">{selectedNode.action}</span>}
-                {selectedNode.kind === "proof" && selectedNode.verify_status && (
-                  <span className={`chip ${selectedNode.verify_status === "verified" ? "ok" : "muted"}`}>{selectedNode.verify_status}</span>
-                )}
-                <span className="chip muted">{selectedNode.kind}</span>
-                <button className="b sm" style={{ marginLeft: "auto" }} onClick={() => setSelectedId("")}>close</button>
-              </div>
-              {(selectedNode.started_at || selectedNode.finished_at || selectedNode.created_at) && (
-                <p className="muted small" style={{ margin: "8px 0 0" }}>
-                  {selectedNode.created_at && <>created {new Date(selectedNode.created_at).toLocaleString()} </>}
-                  {selectedNode.started_at && <>{" · "}started {new Date(selectedNode.started_at).toLocaleString()} </>}
-                  {selectedNode.finished_at && <>{" · "}finished {new Date(selectedNode.finished_at).toLocaleString()}</>}
-                </p>
-              )}
-            </div>
-            <div className="drawer-body">
-              {selectedNode.detail && (
-                <p className="small" style={{ whiteSpace: "pre-wrap" }}>
-                  {selectedNode.kind === "intent" && <b>Planner approach: </b>}
-                  {selectedNode.detail}
-                </p>
-              )}
-
-              {selectedNode.kind === "finding" && (
-                <>
-                  <h3 style={{ margin: "14px 0 4px" }}>Fix recommendation</h3>
-                  <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
-                    <span className={sourceClass(selectedNode.remediation_source)}>
-                      {SOURCE_LABELS[selectedNode.remediation_source ?? ""] ?? selectedNode.remediation_source}
-                    </span>
-                    {selectedNode.module && <span className="muted small mono">{selectedNode.module}</span>}
-                    {selectedNode.refs?.url && <span className="muted small mono wrap-anywhere">{selectedNode.refs.url}</span>}
-                    <button className="b sm" onClick={() => void navigator.clipboard?.writeText(selectedNode.remediation ?? "")}>
-                      copy
-                    </button>
-                  </div>
-                  <p className="small" style={{ whiteSpace: "pre-wrap" }}>{selectedNode.remediation}</p>
-                </>
-              )}
-
-              {selectedNode.kind === "decision" && (
-                <>
-                  <h3 style={{ margin: "14px 0 4px" }}>Planner decision</h3>
-                  <p className="muted small">
-                    The planner's recorded decision, verbatim from the plan trace
-                    {selectedNode.created_at && <> at {new Date(selectedNode.created_at).toLocaleString()}</>}.
-                  </p>
-                  {(selectedNode.objectives ?? []).length > 0 && (
-                    <>
-                      <p className="small" style={{ margin: "10px 0 4px" }}>
-                        <b>Objectives queued ({selectedNode.objectives!.length})</b>
-                      </p>
-                      <ol className="small" style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 4 }}>
-                        {selectedNode.objectives!.map((o, i) => (
-                          <li key={i} style={{ overflowWrap: "anywhere" }}>{o}</li>
-                        ))}
-                      </ol>
-                    </>
-                  )}
-                  {selectedNode.reason && (
-                    <p className="small" style={{ margin: "10px 0 0", whiteSpace: "pre-wrap" }}>
-                      <b>Reason:</b> {selectedNode.reason}
-                    </p>
-                  )}
-                  {selectedNode.hint && (
-                    <p className="small muted" style={{ margin: "6px 0 0", whiteSpace: "pre-wrap" }}>
-                      <b>Hint:</b> {selectedNode.hint}
-                    </p>
-                  )}
-                </>
-              )}
-
-              {selectedNode.kind === "report" && (
-                <>
-                  <h3 style={{ margin: "14px 0 4px" }}>Report</h3>
-                  <p className="muted small">
-                    {selectedNode.state === "written"
-                      ? "The campaign's narrative is written: one advisory model pass over the merged case file (v1 findings, chat drafts, v2 evidence), labelled AI-GENERATED in every download. It never changes a verdict."
-                      : "The narrative writes itself when the campaign completes - one advisory model pass over the merged case file. If it stays pending, no model is configured or the report feature is off; Generate works by hand."}
-                  </p>
-                  <button className="b sm main" style={{ marginTop: 8 }} onClick={() => setReportOpen(true)}>
-                    Open the report
-                  </button>
-                </>
-              )}
-
-              {selectedNode.kind === "proof" && selectedNode.refs?.traffic_id && (
-                <>
-                  <h3 style={{ margin: "14px 0 4px" }}>Bound proof</h3>
-                  <p className="muted small">
-                    Traffic exchange <span className="mono">{selectedNode.refs.traffic_id}</span> bound to finding{" "}
-                    <span className="mono">{selectedNode.refs.finding_id?.slice(0, 8)}</span> - open it on the Traffic screen.
-                  </p>
-                  {selectedNode.quote && (
-                    <blockquote
-                      className="small mono"
-                      style={{
-                        margin: "8px 0 0",
-                        padding: "8px 10px",
-                        borderRadius: "var(--radius-sm)",
-                        border: "1px solid var(--glass-border)",
-                        background: "var(--glass-soft)",
-                        whiteSpace: "pre-wrap",
-                        overflowWrap: "anywhere",
-                      }}
-                    >
-                      {selectedNode.quote}
-                    </blockquote>
-                  )}
-                </>
-              )}
-
-              {chain.length > 0 && (
-                <>
-                  <h3 style={{ margin: "14px 0 4px" }}>Provenance</h3>
-                  <div className="pchips">
-                    {chain.map((c) => (
-                      <button key={c.id} type="button" className="pchip" onClick={() => setSelectedId(c.id)}>
-                        {c.kind}: {oneLine(c.label).slice(0, 60)}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          </aside>
-        </div>
-      )}
+      {selected && run && graph && <Details id={selected} run={run} graph={graph} onSelect={select} onClose={() => setSelected("")} />}
     </div>
   );
-}
-
-function sevClass(sev?: string) {
-  switch (sev) {
-    case "critical":
-      return "chip err";
-    case "high":
-      return "chip err";
-    case "medium":
-      return "chip";
-    default:
-      return "chip muted";
-  }
-}
-
-function sourceClass(source?: string) {
-  switch (source) {
-    case "tool":
-      return "chip ok";
-    case "ai":
-      return "chip";
-    default:
-      return "chip muted";
-  }
-}
-
-const STATE_LABELS: Record<string, string> = {
-  pending: "pending",
-  claimed: "running",
-  done: "done",
-  failed: "failed",
-  dead: "dead",
-  open: "open",
-  proved: "proved",
-};
-
-function oneLine(s: string) {
-  return s.replace(/\s+/g, " ").trim();
 }
