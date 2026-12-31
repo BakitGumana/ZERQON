@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/BakitGumana/zerqon/internal/analyst"
+	"github.com/BakitGumana/zerqon/internal/auth"
+	"github.com/BakitGumana/zerqon/internal/browserauth"
 	"github.com/BakitGumana/zerqon/internal/evidence"
 	"github.com/BakitGumana/zerqon/internal/llm"
 )
@@ -32,9 +34,11 @@ func (s *Server) v2RetestFinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := evidence.NewVerifier(deps.Evidence, deps.Traffic, deps.Graph)
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	// The timeout allows for one credentialed re-login (a real browser) when
+	// the first retest proves nothing because the captured login expired.
+	ctx, cancel := context.WithTimeout(r.Context(), 150*time.Second)
 	defer cancel()
-	outcome, reason, err := v.RetestFinding(ctx, findingID)
+	outcome, reason, reloggedIn, err := v.RetestFindingAuto(ctx, findingID, s.retestRelogin())
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
@@ -46,9 +50,10 @@ func (s *Server) v2RetestFinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := map[string]any{
-		"outcome": string(outcome),
-		"reason":  reason,
-		"finding": f,
+		"outcome":     string(outcome),
+		"reason":      reason,
+		"finding":     f,
+		"relogged_in": reloggedIn,
 	}
 	// Retest advisor: only an inconclusive result needs human guidance, and
 	// only when AI is configured. Best-effort - advice never blocks or fails
@@ -59,6 +64,44 @@ func (s *Server) v2RetestFinding(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// retestRelogin wires the credentialed login agent to the retest's expired-
+// login recovery: given a host with a stored credential, it mints a fresh
+// session with the real browser and returns its Cookie header, so the retest
+// can run again authenticated. It returns ("", nil) when nothing is stored for
+// the host - the retest then simply stays inconclusive. The fresh session is
+// also saved so other runs can reuse it.
+func (s *Server) retestRelogin() evidence.ReloginFunc {
+	return func(ctx context.Context, host string) (string, error) {
+		cs := s.credStore()
+		if cs == nil {
+			return "", nil
+		}
+		cred, err := cs.GetLogin(ctx, host)
+		if err != nil || cred == nil {
+			return "", err
+		}
+		analyzer, _ := s.loginAnalyzer()
+		res, lerr := browserauth.CredentialedLogin(ctx, browserauth.CredLoginOptions{
+			Target: host, LoginURL: cred.LoginURL,
+			Username: cred.Username, Password: cred.Password,
+			Analyzer:         analyzer,
+			UsernameSelector: cred.UsernameSelector,
+			PasswordSelector: cred.PasswordSelector,
+			SubmitSelector:   cred.SubmitSelector,
+		})
+		if lerr != nil {
+			return "", lerr
+		}
+		if st := s.sessionStore(); st != nil {
+			_, _ = st.Save(ctx, &auth.SessionRecord{
+				Host: res.Host, Source: auth.SessionSourceCredentialed,
+				Cookie: res.CookieHeader, UA: res.UA,
+			})
+		}
+		return res.CookieHeader, nil
+	}
 }
 
 // retestAdvice runs the advisory retest advisor for an inconclusive retest.

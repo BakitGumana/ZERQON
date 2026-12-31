@@ -99,7 +99,7 @@ func BuildRetestCertificate(v *Verifier, findingID string, at time.Time, insecur
 		Severity: f.Severity, Verdict: f.Verdict, At: at.UTC(),
 		OriginalHash: hex.EncodeToString(hasher.Sum(nil)),
 	}
-	m, err := v.measureRetest(context.Background(), findingID, insecure)
+	m, err := v.measureRetest(context.Background(), findingID, insecure, "")
 	if err != nil {
 		return nil, fmt.Errorf("certificate: %w", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -27,6 +28,14 @@ type retestMeasure struct {
 	// ControlEchoes: the attack still fires, but the benign control now
 	// carries the quote too.
 	ControlEchoes bool
+	// LoginExpired: the test proved nothing because the captured login looks
+	// dead (no control with the same login still works, or both requests now
+	// get what looks like a sign-in page). A fresh login may let a re-run
+	// conclude.
+	LoginExpired bool
+	// Host is the attack exchange's host, so an auto re-login knows where to
+	// log in.
+	Host string
 }
 
 // boundExchange is an evidence row with the exchange it was captured from.
@@ -48,8 +57,10 @@ func (v *Verifier) loadExchange(ctx context.Context, id string) (*boundExchange,
 	return &boundExchange{rec: rec, rawReq: rawReq, body: body}, nil
 }
 
-// measureRetest replays the finding's bound attack and benign control.
-func (v *Verifier) measureRetest(ctx context.Context, findingID string, insecure bool) (retestMeasure, error) {
+// measureRetest replays the finding's bound attack and benign control. When
+// sessionCookie is non-empty it is sent as the Cookie header on every
+// replayed request, so a retest can run under a freshly minted login.
+func (v *Verifier) measureRetest(ctx context.Context, findingID string, insecure bool, sessionCookie string) (retestMeasure, error) {
 	rows, err := v.store.ListEvidence(ctx, findingID)
 	if err != nil {
 		return retestMeasure{}, err
@@ -84,6 +95,7 @@ func (v *Verifier) measureRetest(ctx context.Context, findingID string, insecure
 	if attack == nil {
 		return cannot("%s", reason)
 	}
+	m.Host = hostOfURL(attack.rec.URL)
 	var control *boundExchange
 	var controlErr error
 	for _, r := range rows {
@@ -102,8 +114,19 @@ func (v *Verifier) measureRetest(ctx context.Context, findingID string, insecure
 	}
 
 	replay := func(ex *boundExchange) (status int, body []byte, err error) {
-		raw, status, _, err := traffic.ReplayWith(ctx, ex.rawReq,
-			traffic.ReplayOptions{URL: ex.rec.URL, Insecure: insecure})
+		opts := traffic.ReplayOptions{URL: ex.rec.URL, Insecure: insecure}
+		var raw []byte
+		if sessionCookie != "" {
+			// Send the request under a freshly minted login by setting its
+			// Cookie header at replay time (the same seam the Repeater uses).
+			rule := traffic.RewriteRule{
+				Name: "retest session", Enabled: true,
+				Action: string(traffic.RewriteSetHeader), Header: "Cookie", Value: sessionCookie,
+			}
+			raw, status, _, _, err = traffic.ReplayWithRules(ctx, ex.rawReq, []traffic.RewriteRule{rule}, opts)
+		} else {
+			raw, status, _, err = traffic.ReplayWith(ctx, ex.rawReq, opts)
+		}
 		if err != nil {
 			return 0, nil, fmt.Errorf("replay failed: %w", err)
 		}
@@ -151,8 +174,10 @@ func (v *Verifier) measureRetest(ctx context.Context, findingID string, insecure
 	if login := credentials(attack.rawReq); len(login) > 0 {
 		switch {
 		case !slices.Equal(login, credentials(control.rawReq)) || cStatus < 200 || cStatus > 299:
+			m.LoginExpired = true
 			return cannot("the payload no longer fires but the request used a login, and no control with the same login shows it still works")
 		case bytes.Equal(body, cBody) && !bytes.Equal(cBody, control.body):
+			m.LoginExpired = true
 			return cannot("both requests now get the same new page - probably a sign-in page, not a fix")
 		}
 	}
@@ -176,21 +201,25 @@ func credentials(rawReq []byte) []string {
 	return out
 }
 
-// ReplayCheck returns the retest check for a finding's own proof. True means
-// the bug still reproduces, false that it is fixed; an error means the test
-// proved nothing and reaches the lifecycle as cannot_confirm.
+// measureToCheck turns one measurement into the lifecycle's (reproduces, err)
+// pair. True means the bug still reproduces, false that it is fixed; an error
+// means the test proved nothing and reaches the lifecycle as cannot_confirm.
+func measureToCheck(m retestMeasure, err error) (bool, error) {
+	switch {
+	case err != nil:
+		return false, err
+	case m.ControlEchoes:
+		return false, errors.New("the harmless control request now returns the quote too, so it no longer proves the bug")
+	case m.Result == RetestCannotConfirm:
+		return false, errors.New(m.Reason)
+	}
+	return m.Result == RetestStillReproducible, nil
+}
+
+// ReplayCheck returns the retest check for a finding's own proof.
 func (v *Verifier) ReplayCheck(findingID string) func(ctx context.Context) (bool, error) {
 	return func(ctx context.Context) (bool, error) {
-		m, err := v.measureRetest(ctx, findingID, false)
-		switch {
-		case err != nil:
-			return false, err
-		case m.ControlEchoes:
-			return false, errors.New("the harmless control request now returns the quote too, so it no longer proves the bug")
-		case m.Result == RetestCannotConfirm:
-			return false, errors.New(m.Reason)
-		}
-		return m.Result == RetestStillReproducible, nil
+		return measureToCheck(v.measureRetest(ctx, findingID, false, ""))
 	}
 }
 
@@ -206,4 +235,45 @@ func (v *Verifier) RetestFinding(ctx context.Context, findingID string) (outcome
 		return ok, cerr
 	})
 	return outcome, reason, err
+}
+
+// ReloginFunc mints a fresh session for host and returns its Cookie header.
+// The caller (the console) wires it to the credentialed login agent; evidence
+// stays free of any browser or credential dependency.
+type ReloginFunc func(ctx context.Context, host string) (cookieHeader string, err error)
+
+// RetestFindingAuto is RetestFinding with one recovery step: when the first
+// retest proves nothing because the captured login looks expired, and relogin
+// is wired, it mints a fresh session for the finding's host and retests once
+// under it. The lifecycle is applied to whichever measurement is used.
+// reloggedIn reports whether the fresh login was actually used. It never
+// changes what counts as a fix - only which session the same check runs under.
+func (v *Verifier) RetestFindingAuto(ctx context.Context, findingID string, relogin ReloginFunc) (outcome RetestOutcome, reason string, reloggedIn bool, err error) {
+	m, merr := v.measureRetest(ctx, findingID, false, "")
+	if merr == nil && m.Result == RetestCannotConfirm && m.LoginExpired && relogin != nil && m.Host != "" {
+		if cookie, lerr := relogin(ctx, m.Host); lerr == nil && strings.TrimSpace(cookie) != "" {
+			if m2, m2err := v.measureRetest(ctx, findingID, false, cookie); m2err == nil {
+				m, merr = m2, nil
+				reloggedIn = true
+			}
+		}
+	}
+	outcome, err = v.Retest(ctx, findingID, func(ctx context.Context) (bool, error) {
+		ok, cerr := measureToCheck(m, merr)
+		if cerr != nil {
+			reason = cerr.Error()
+		}
+		return ok, cerr
+	})
+	return outcome, reason, reloggedIn, err
+}
+
+// hostOfURL extracts a lowercase hostname from an absolute URL (empty when it
+// cannot be parsed).
+func hostOfURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
