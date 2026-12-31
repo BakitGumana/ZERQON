@@ -27,6 +27,21 @@ func hostOf(target string) (string, error) {
 	return strings.ToLower(h), nil
 }
 
+// withScheme returns a navigable URL: it prepends https:// when the value has
+// no scheme, so a bare host (e.g. "app.example.com") can be handed to
+// chromedp.Navigate, which rejects scheme-less URLs. An empty value is
+// returned unchanged.
+func withScheme(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return s
+	}
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	return s
+}
+
 // tempProfileDir creates a throwaway Chrome user-data directory so the
 // capture window never touches the operator's real browser profile.
 func tempProfileDir() string {

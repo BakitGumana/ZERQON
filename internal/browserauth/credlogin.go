@@ -96,6 +96,10 @@ func CredentialedLogin(ctx context.Context, opts CredLoginOptions) (Result, erro
 	if loginURL == "" {
 		loginURL = opts.Target
 	}
+	// A bare host (no scheme) reaches chromedp.Navigate as "app.example.com"
+	// and fails; the auto-relogin reauther always passes a scheme-less host as
+	// Target. Normalize to an absolute URL before navigating.
+	loginURL = withScheme(loginURL)
 	execPath, ok := vuln.BrowserPath()
 	if !ok {
 		return Result{}, fmt.Errorf("no Chrome/Edge installed - credentialed login needs a real browser")
