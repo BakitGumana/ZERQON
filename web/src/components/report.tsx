@@ -15,17 +15,54 @@ export const REPORT_FORMATS: Array<{ format: string; label: string }> = [
   { format: "docx", label: "DOCX (Word)" },
 ];
 
-// ReportDownloads: one link per report format for a single scan/v2 task.
+// saveReport downloads one export. A plain link would save the server's error
+// message as if it were the report, so a failure throws instead.
+export async function saveReport(path: string) {
+  const r = await fetch(authedURL(path));
+  if (!r.ok) {
+    const text = await r.text();
+    let why = text;
+    try { why = (JSON.parse(text) as { error?: string }).error || text; } catch { /* not JSON: show it as it is */ }
+    throw new Error(why || `the server answered ${r.status}`);
+  }
+  const name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") ?? "")?.[1] ?? "zerqon-report";
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+// ReportDownloads: one button per report format for a single scan/v2 task.
 export function ReportDownloads({ scanId }: { scanId: string }) {
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const save = async (label: string, path: string) => {
+    setBusy(label);
+    setErr("");
+    try {
+      await saveReport(path);
+    } catch (e) {
+      setErr(`${label} was not downloaded: ${(e as Error).message}`);
+    }
+    setBusy("");
+  };
+  const all = [
+    ...REPORT_FORMATS.map((f) => ({ label: f.label, path: `/api/scans/${scanId}/report?format=${f.format}` })),
+    { label: "Bounty (per-scan)", path: `/api/scans/${scanId}/bounty` },
+  ];
   return (
-    <div className="pill-row" style={{ flexWrap: "wrap", gap: 8 }}>
-      {REPORT_FORMATS.map((f) => (
-        <a key={f.format} className="b" href={authedURL(`/api/scans/${scanId}/report?format=${f.format}`)} download>
-          {f.label}
-        </a>
-      ))}
-      <a className="b" href={authedURL(`/api/scans/${scanId}/bounty`)} download>Bounty (per-scan)</a>
-    </div>
+    <>
+      <div className="pill-row" style={{ flexWrap: "wrap", gap: 8 }}>
+        {all.map((f) => (
+          <button key={f.label} type="button" className="b" disabled={busy !== ""} onClick={() => void save(f.label, f.path)}>
+            {busy === f.label ? "Preparing…" : f.label}
+          </button>
+        ))}
+      </div>
+      {err && <p className="small" role="alert" style={{ color: "var(--crit)", marginTop: 8 }}>{err}</p>}
+    </>
   );
 }
 

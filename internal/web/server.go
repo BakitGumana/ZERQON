@@ -589,7 +589,10 @@ func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, rerr.Error())
 			return
 		}
-		out, err = report.RenderPDF(html)
+		if out, err = report.RenderPDF(html); err != nil {
+			writeErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
 	} else {
 		out, err = report.Render(data, format)
 	}

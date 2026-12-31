@@ -26,12 +26,19 @@ func NeedsNoSandbox() bool {
 // The browser must already be installed (Edge on Windows, Chrome elsewhere);
 // when none is found the modules skip honestly rather than fake results.
 
-// browserExecPath finds an installed Chrome-family browser.
 // BrowserPath reports the path of an installed Chrome-family browser, for
 // the doctor command and tooling outside the modules package.
 func BrowserPath() (string, bool) { return browserExecPath() }
 
 func browserExecPath() (string, bool) {
+	if found := BrowserPaths(); len(found) > 0 {
+		return found[0], true
+	}
+	return "", false
+}
+
+// BrowserPaths lists every installed Chrome-family browser, preferred first.
+func BrowserPaths() []string {
 	var candidates []string
 	switch runtime.GOOS {
 	case "windows":
@@ -52,12 +59,13 @@ func browserExecPath() (string, bool) {
 			"/usr/bin/google-chrome", "/usr/bin/google-chrome-stable",
 		}
 	}
+	var found []string
 	for _, p := range candidates {
 		if path, err := exec.LookPath(p); err == nil {
-			return path, true
+			found = append(found, path)
 		}
 	}
-	return "", false
+	return found
 }
 
 // newAllocator builds a headless allocator bound to the found browser and

@@ -873,32 +873,53 @@ func renderSARIF(d *Data) ([]byte, error) {
 }
 
 const htmlTmpl = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>RMW Report - {{.Scan.Target}}</title>
+<html><head><meta charset="utf-8"><title>ZERQON report - {{.Scan.Target}}</title>
 <style>
- body { background:#0F172A; color:#E2E8F0; font-family: system-ui, sans-serif; margin: 0 auto; max-width: 940px; padding: 30px; }
- h1 { font-size: 20px; } h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color:#94A3B8; margin-top: 30px; } h3 { margin-top: 24px; font-size: 15px; }
- .meta { color:#94A3B8; font-size: 13px; }
- .risk { font-size: 34px; font-weight: 700; font-family: monospace; }
- table { width: 100%; border-collapse: collapse; margin-top: 16px; }
- th { text-align:left; color:#94A3B8; font-size: 11px; text-transform: uppercase; padding: 8px; border-bottom: 1px solid #273449; }
- td { padding: 10px 8px; border-bottom: 1px solid #273449; font-size: 13px; vertical-align: top; }
- .chip { padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; font-family: monospace; }
- .critical { background:#DC6262; color:#FFFFFF; } .high { background:#E58A45; color:#FFFFFF; }
- .medium { background:#D6A64F; color:#0F172A; } .low { background:#5B9BD5; color:#FFFFFF; }
- .info { background:transparent; color:#8493A8; border: 1px solid #273449; }
- .rem { color:#4EAD83; font-size: 12px; }
- .card { background:#172033; border:1px solid #273449; border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
+ :root { --page:#171717; --card:#1f1f1f; --line:#3a3a3a; --text:#e7e7e7; --soft:#b4b4b4; --fix:#4EAD83;
+   --critical:#f07f7f; --high:#e58a45; --medium:#d6a64f; --low:#5b9bd5; --info:#9aa7b8; }
+ /* paper: dark text on white, and severity colors dark enough for white text */
+ @media print { :root { --page:#fff; --card:#f6f6f4; --line:#cfcfca; --text:#161616; --soft:#4a4a46; --fix:#1f6448;
+   --critical:#a32020; --high:#a84a0c; --medium:#7a5b00; --low:#285f94; --info:#4f5d73; } }
+ * { box-sizing: border-box; }
+ body { background:var(--page); color:var(--text); font: 14px/1.5 "Segoe UI", system-ui, sans-serif; margin: 0 auto; max-width: 940px; padding: 30px; overflow-wrap: anywhere; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+ h1 { font-size: 22px; line-height: 1.3; margin: 0 0 4px; }
+ h2 { font-size: 16px; margin: 30px 0 10px; padding-bottom: 5px; border-bottom: 2px solid var(--line); }
+ h3 { font-size: 15px; line-height: 1.35; margin: 6px 0 4px; }
+ p { margin: 8px 0; } .text { white-space: pre-line; }
+ .meta { color:var(--soft); font-size: 12.5px; }
+ .risk { font-size: 32px; font-weight: 700; line-height: 1.1; }
+ table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+ th { text-align:left; color:var(--soft); font-size: 12px; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+ td { padding: 9px 8px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: top; }
+ .list th:first-child { width: 92px; } .list th:nth-child(2) { width: 100px; } .list th:nth-child(3) { width: 90px; }
+ .critical { --sev:var(--critical); } .high { --sev:var(--high); } .medium { --sev:var(--medium); } .low { --sev:var(--low); } .info { --sev:var(--info); }
+ .chip { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; text-transform: capitalize; white-space: nowrap; background:var(--sev, var(--info)); color:var(--page); }
+ .tally { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+ .tally > div { flex: 1; min-width: 92px; padding: 8px 10px; border: 1px solid var(--line); border-top: 4px solid var(--sev); border-radius: 6px; font-size: 12.5px; }
+ .tally b { display: block; font-size: 21px; line-height: 1.2; color:var(--sev); }
+ .finding { margin: 14px 0; padding: 12px 16px; border: 1px solid var(--line); border-left: 5px solid var(--sev, var(--info)); border-radius: 6px; }
+ .rem { margin: 12px 0 2px; padding: 8px 12px; border-left: 3px solid var(--fix); background:var(--card); }
+ .rem b { color:var(--fix); }
+ .card { background:var(--card); border:1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 12px 0; }
  ol li { margin-bottom: 6px; font-size: 13px; }
- .ribbon { font-size: 11px; color:#E58A45; border:1px solid rgba(229,138,69,.35); border-radius:6px; padding:6px 10px; margin: 8px 0; }
- .ai-box { border:1px dashed rgba(91,155,213,.5); border-radius:8px; padding:10px 14px; margin:10px 0; font-size:12.5px; background:rgba(91,155,213,.06); }
- .ai-box b.tag { color:#5B9BD5; }
+ .ribbon { font-size: 12.5px; color:var(--high); border:1px solid var(--high); border-radius:6px; padding:6px 10px; margin: 8px 0; }
+ .ai-box { border:1px dashed var(--low); border-radius:8px; padding:10px 14px; margin:10px 0; font-size:13px; }
+ .ai-box b.tag { color:var(--low); }
  details.assets { margin-top: 30px; }
- details.assets > summary { cursor: pointer; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color:#94A3B8; }
- details.assets > summary .meta { text-transform: none; letter-spacing: 0; font-weight: 400; }
- details.assets > summary:hover { color:#E2E8F0; }
- details.asset-type { margin: 10px 0 0 0; border-left: 2px solid #273449; padding-left: 12px; }
+ details.assets > summary { cursor: pointer; font-size: 16px; font-weight: 700; }
+ details.assets > summary .meta { font-weight: 400; }
+ details.asset-type { margin: 10px 0 0 0; border-left: 2px solid var(--line); padding-left: 12px; }
  details.asset-type > summary { cursor: pointer; padding: 2px 0; }
  details.asset-type[open] > summary { margin-bottom: 6px; }
+ @media print {
+   body { max-width: none; padding: 0; font-size: 12px; }
+   h2, h3, .finding > .chip, .finding > .meta { break-after: avoid; }
+   tr, .tally, .rem, .ribbon, .finding { break-inside: avoid; }
+   thead { display: table-header-group; }
+   .finding, .card { box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+   .screen { display: none; } summary { list-style: none; }
+   details::details-content { content-visibility: visible; block-size: auto; } /* paper cannot be clicked open */
+ }
 </style></head><body>
 <h1>Scan report - {{.Scan.Target}}</h1>
 <p class="meta">ID {{.Scan.ID}} · mode {{.Scan.Mode}}{{if .Mission}} · mission {{.Mission}}{{end}} · status {{.Scan.Status}} · {{len .Findings}} findings · generated {{.Now}}</p>
@@ -906,7 +927,9 @@ const htmlTmpl = `<!DOCTYPE html>
 <h2>Executive summary</h2>
 <div class="card">
   <span class="risk">{{.Risk}}/100</span>
-  <p class="meta">critical {{index .Counts "critical"}} · high {{index .Counts "high"}} · medium {{index .Counts "medium"}} · low {{index .Counts "low"}} · vulnerable {{index .Counts "verdict:vulnerable"}} · suspected {{index .Counts "verdict:suspected"}} · filtered {{index .Counts "verdict:filtered"}} · inconclusive {{index .Counts "verdict:inconclusive"}}</p>
+  <span class="meta">risk score</span>
+  <div class="tally">{{range $sev := severities}}<div class="{{$sev}}"><b>{{index $.Counts $sev}}</b>{{title $sev}}</div>{{end}}</div>
+  <p class="meta">vulnerable {{index .Counts "verdict:vulnerable"}} · suspected {{index .Counts "verdict:suspected"}} · filtered {{index .Counts "verdict:filtered"}} · inconclusive {{index .Counts "verdict:inconclusive"}}</p>
   {{with .AssetContext}}<p class="ribbon">What this target holds: {{.}} - findings are ranked by what an attacker would actually monetize here.</p>{{end}}
   {{if .Analyses}}<p class="ribbon">✦ Findings marked <b class="tag">AI-assisted analysis</b> carry an advisory annotation from a local model ({{aiModels .}}). It is a second opinion with provenance - it never changed a verdict, severity or confidence in this report.</p>{{end}}
 </div>
@@ -944,24 +967,9 @@ const htmlTmpl = `<!DOCTYPE html>
 </div>
 {{end}}
 
-{{if .Assets}}
-<details class="assets">
-<summary>Attack surface <span class="meta">- {{len .Assets}} recon assets mapped · collapsed, click to expand</span></summary>
-<div class="card">
-  <p class="meta">The full recon map: subdomains, stack, ports, DNS records, historical URLs. Kept collapsed so the findings above stay front and center.</p>
-  {{range assetTypes}}<details class="asset-type">
-    <summary><b>{{.}}</b> <span class="meta">({{assetTotal .}})</span></summary>
-    <ul>{{range assetsOfType .}}<li>{{.}}</li>{{end}}</ul>
-    {{if assetExtra .}}<p class="meta">… and {{assetExtra .}} more (full list: <code>zerqon report --format json</code>).</p>{{end}}
-  </details>
-  {{end}}
-</div>
-</details>
-{{end}}
-
-<h2>Kill chain - breach paths</h2>
 {{$chains := 0}}{{range .Findings}}{{if eq .Module "chaining"}}{{$chains = add $chains 1}}{{end}}{{end}}
 {{if gt $chains 0}}
+<h2>Kill chain - breach paths</h2>
 <div class="card">
   <p class="meta">
   <b>initial-access</b> (entry door): {{range .Findings}}{{if and (eq .Module "chaining") (eq (stageOf .) "initial-access")}}{{.Title}} · {{end}}{{end}}<br>
@@ -972,31 +980,35 @@ const htmlTmpl = `<!DOCTYPE html>
 {{end}}
 
 <h2>Findings</h2>
-<table><tr><th>Severity</th><th>Verdict</th><th>Conf.</th><th>Finding</th></tr>
+{{if not .Findings}}<p class="meta">No findings were recorded.</p>{{else}}
+<table class="list"><thead><tr><th>Severity</th><th>Verdict</th><th>Confidence</th><th>Finding</th></tr></thead>
 {{range .Findings}}
 <tr>
   <td><span class="chip {{.Severity}}">{{.Severity}}</span></td>
   <td>{{.Verdict}}</td>
-  <td>{{printf "%.0f%%" (mul .Confidence 100)}}</td>
+  <td>{{if .Confidence}}{{printf "%.0f%%" (mul .Confidence 100)}}{{else}}-{{end}}</td>
   <td><b>{{.Title}}</b><br><span class="meta">{{.Asset}} · {{.Module}}</span></td>
 </tr>
 {{end}}
 </table>
 
-<h2>Details</h2>
+<h2>Details</h2>{{end}}
 {{range .Findings}}
-<h3>{{.Title}} <span class="chip {{.Severity}}">{{.Severity}}</span> {{.Verdict}} {{printf "%.0f%%" (mul .Confidence 100)}}</h3>
-<p class="meta">{{.Asset}} · {{.Module}}</p>
-<p>{{.Description}}</p>
+<div class="finding {{.Severity}}">
+<span class="chip {{.Severity}}">{{.Severity}}</span> <span class="meta">{{.Verdict}}{{if .Confidence}} · {{printf "%.0f%%" (mul .Confidence 100)}} confidence{{end}}</span>
+<h3>{{.Title}}</h3>
+<p class="meta">{{.Asset}}{{if and .Asset .Module}} · {{end}}{{.Module}}</p>
+<p class="text">{{.Description}}</p>
 {{$attack := ""}}{{$reasoning := ""}}{{$conf := ""}}
-{{range .Evidence}}{{if eq .Kind "attack"}}{{$attack = .Content}}{{end}}{{if eq .Kind "reasoning"}}{{$reasoning = $reasoning .Content "\n"}}{{end}}{{if eq .Kind "confidence"}}{{$conf = .Content}}{{end}}{{end}}
+{{range .Evidence}}{{if eq .Kind "attack"}}{{$attack = .Content}}{{end}}{{if eq .Kind "reasoning"}}{{$reasoning = print $reasoning .Content "\n"}}{{end}}{{if eq .Kind "confidence"}}{{$conf = .Content}}{{end}}{{end}}
 {{if $attack}}
 <div class="ribbon">Attack path - authorised testing only, derived from this scan's evidence</div>
 <ol>{{range $line := splitList "\n" $attack}}{{if $line}}<li>{{$line}}</li>{{end}}{{end}}</ol>
 {{end}}
-{{if $reasoning}}<p class="meta">Reasoning: {{$reasoning}}</p>{{end}}
+{{if $reasoning}}<p class="meta text">Reasoning: {{$reasoning}}</p>{{end}}
 {{if $conf}}<p class="meta">{{$conf}}</p>{{end}}
-<p class="rem">Fix: {{.Remediation}}</p>
+{{if .Remediation}}<p class="rem text"><b>Fix</b>
+{{.Remediation}}</p>{{end}}
 {{with (aiFor .)}}
 <div class="ai-box">
   <b class="tag">✦ AI-assisted analysis</b> <span class="meta">(local model {{.Model}}{{if eq .Pass "deep"}}, deep review{{end}}, prompt v{{.PromptVer}}) - advisory only, not a verdict</span><br>
@@ -1007,6 +1019,22 @@ const htmlTmpl = `<!DOCTYPE html>
 </div>
 {{end}}
 {{range noteList .Fingerprint}}<div class="card"><span class="meta">Hunter's note</span><br>{{.}}</div>{{end}}
+</div>
+{{end}}
+
+{{if .Assets}}
+<details class="assets">
+<summary>Attack surface <span class="meta">- {{len .Assets}} recon assets mapped <span class="screen">· collapsed, click to expand</span></span></summary>
+<div class="card">
+  <p class="meta">The full recon map: subdomains, stack, ports, DNS records, historical URLs. </p>
+  {{range assetTypes}}<details class="asset-type">
+    <summary><b>{{.}}</b> <span class="meta">({{assetTotal .}})</span></summary>
+    <ul>{{range assetsOfType .}}<li>{{.}}</li>{{end}}</ul>
+    {{if assetExtra .}}<p class="meta">… and {{assetExtra .}} more (full list: <code>zerqon report --format json</code>).</p>{{end}}
+  </details>
+  {{end}}
+</div>
+</details>
 {{end}}
 
 {{if .Notes}}
@@ -1020,7 +1048,7 @@ const htmlTmpl = `<!DOCTYPE html>
 <h2>Mutations (state-changing calls)</h2>
 <div class="card">
   <p class="meta">The campaign executed {{len .Mutations}} state-changing tool call(s) against the target. Recorded by the policy boundary, not authored by the model.</p>
-  <table><tr><th>Time (UTC)</th><th>Host</th><th>Tool</th><th>Risk</th><th>Summary</th><th>Evidence</th></tr>
+  <table><thead><tr><th>Time (UTC)</th><th>Host</th><th>Tool</th><th>Risk</th><th>Summary</th><th>Evidence</th></tr></thead>
   {{range .Mutations}}
   <tr>
     <td>{{if not .CreatedAt.IsZero}}{{.CreatedAt.UTC.Format "2006-01-02 15:04:05"}}{{end}}</td>
@@ -1042,6 +1070,8 @@ const htmlTmpl = `<!DOCTYPE html>
 func renderHTML(d *Data) ([]byte, error) {
 	assetOrder, assetVals := d.assetsByType() // computed once, captured by the funcs below
 	funcs := template.FuncMap{
+		"severities":   func() []string { return []string{"critical", "high", "medium", "low", "info"} },
+		"title":        func(s string) string { return strings.ToUpper(s[:1]) + s[1:] },
 		"mul":          func(a, b float64) float64 { return a * b },
 		"add":          func(a, b int) int { return a + b },
 		"splitList":    func(s, sep string) []string { return strings.Split(s, sep) },

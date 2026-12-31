@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { authedURL } from "../api";
+import { saveReport } from "./report";
 import { showToast } from "./toast";
 
 // ExportDropdown (v4 H): one button replaces the five always-visible export
@@ -88,8 +89,8 @@ export function ExportDropdown(props: {
           onClick={() => {
             setOpen(false);
             props.onExported();
-            window.location.href = authedURL(`/api/scans/${props.scanID}/report?format=pdf`);
-            showToast("PDF export started (uses headless Chrome)", "ok");
+            showToast("Preparing the PDF…", "ok");
+            saveReport(`/api/scans/${props.scanID}/report?format=pdf`).catch((e: Error) => showToast(`PDF was not downloaded: ${e.message}`, "err"));
           }}
         >
           <span>PDF report</span>
