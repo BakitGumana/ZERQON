@@ -338,6 +338,21 @@ export function AutonomousScreen() {
   // loads the secrets, so a stored cookie never detours through the form.
   const [savedSessions, setSavedSessions] = useState<SavedSessionSummary[]>([]);
   const [savedSessionID, setSavedSessionID] = useKept("auto.savedSessionID", "");
+  // Login agent: an operator-initiated credentialed login mints a fresh
+  // session with the real browser. Credentials are typed here; only when
+  // "save" is ticked do they persist (sealed at rest) for unattended re-login.
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginURL, setLoginURL] = useKept("auto.loginURL", "");
+  const [loginUser, setLoginUser] = useState("");
+  const [loginPass, setLoginPass] = useState("");
+  const [loginSave, setLoginSave] = useState(false);
+  const [loginAdvanced, setLoginAdvanced] = useState(false);
+  const [loginUserSel, setLoginUserSel] = useKept("auto.loginUserSel", "");
+  const [loginPassSel, setLoginPassSel] = useKept("auto.loginPassSel", "");
+  const [loginSubmitSel, setLoginSubmitSel] = useKept("auto.loginSubmitSel", "");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginMsg, setLoginMsg] = useState("");
+  const [loginNeedsManual, setLoginNeedsManual] = useState(false);
   const [run, setRun] = useState<V2RunJob | null>(null);
   const [error, setError] = useState("");
   useErrorToast(error);
@@ -808,6 +823,47 @@ export function AutonomousScreen() {
     }
   };
 
+  // doCredentialedLogin runs the login agent: it drives the real browser to
+  // submit the login form and, on success, saves and selects the fresh
+  // session for this run. A target that is not a simple form login (SSO/2FA)
+  // comes back as needs_manual and is handed to the Browser screen.
+  const doCredentialedLogin = async () => {
+    const tgt = target.trim();
+    if (!tgt) { setLoginMsg("Enter the target above first."); return; }
+    if (!loginUser.trim() || !loginPass) { setLoginMsg("Username and password are required."); return; }
+    setLoginBusy(true);
+    setLoginMsg("");
+    setLoginNeedsManual(false);
+    try {
+      const res = await api.attemptLogin({
+        target: tgt,
+        login_url: loginURL.trim() || undefined,
+        username: loginUser.trim(),
+        password: loginPass,
+        username_selector: loginUserSel.trim() || undefined,
+        password_selector: loginPassSel.trim() || undefined,
+        submit_selector: loginSubmitSel.trim() || undefined,
+        save: loginSave,
+      });
+      loadSavedSessions();
+      setSavedSessionID(res.session.id);
+      setSessCookie("");
+      setSessBearer("");
+      setLoginPass("");
+      setLoginMsg(`Logged in to ${res.host} — session selected for this run${loginSave ? " and saved" : ""}.`);
+    } catch (e) {
+      const msg = String(e);
+      if (msg.includes("needs_manual")) {
+        setLoginNeedsManual(true);
+        setLoginMsg("This target doesn't use a simple form login (SSO/2FA). Use the Browser screen to capture the login by hand.");
+      } else {
+        setLoginMsg(msg.replace(/^\d+: /, ""));
+      }
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
   const header = (
     <header className="scr-head">
       <h2>Autonomous</h2>
@@ -920,6 +976,83 @@ export function AutonomousScreen() {
           run only, or pick a saved one: captured sessions are stored encrypted on this machine
           and handed to the run by id. Inline values win over a saved session.
         </p>
+        <div className="set-card" style={{ marginTop: 8 }}>
+          <button
+            type="button"
+            className="b sm"
+            aria-expanded={loginOpen}
+            onClick={() => setLoginOpen((o) => !o)}
+          >
+            {loginOpen ? "▾" : "▸"} Log in with credentials
+          </button>
+          {loginOpen && (
+            <div style={{ marginTop: 8 }}>
+              <p className="muted small" style={{ marginTop: 0 }}>
+                Drive a real browser to log in to the target above with your own test
+                credentials, then use the fresh session for this run. For a simple
+                username/password form; SSO/2FA falls back to manual capture on the Browser
+                screen. Tick <em>save</em> to seal the credentials for unattended re-login
+                (used automatically when a retest finds the session expired).
+              </p>
+              <div className="form-2" style={{ alignItems: "end" }}>
+                <label className="set-card-label">
+                  <span>Login URL <span className="muted">(optional · defaults to the target)</span></span>
+                  <input
+                    className="mono"
+                    placeholder="https://your-target.example/login"
+                    value={loginURL}
+                    onChange={(e) => setLoginURL(e.target.value)}
+                  />
+                </label>
+                <label className="set-card-label">
+                  <span>Username</span>
+                  <input autoComplete="off" value={loginUser} onChange={(e) => setLoginUser(e.target.value)} />
+                </label>
+              </div>
+              <div className="form-2" style={{ alignItems: "end", marginTop: 8 }}>
+                <label className="set-card-label">
+                  <span>Password</span>
+                  <input type="password" autoComplete="off" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} />
+                </label>
+                <label className="set-card-label" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <input type="checkbox" checked={loginSave} onChange={(e) => setLoginSave(e.target.checked)} />
+                  <span>Save credentials <span className="muted">(sealed at rest)</span></span>
+                </label>
+              </div>
+              <button
+                type="button"
+                className="b sm"
+                style={{ marginTop: 8 }}
+                aria-expanded={loginAdvanced}
+                onClick={() => setLoginAdvanced((o) => !o)}
+              >
+                {loginAdvanced ? "▾" : "▸"} Field selectors <span className="muted">(optional · skip to let the model read the form)</span>
+              </button>
+              {loginAdvanced && (
+                <div className="form-3" style={{ alignItems: "end", marginTop: 8 }}>
+                  <label className="set-card-label">
+                    <span>Username field</span>
+                    <input className="mono" placeholder="#email" value={loginUserSel} onChange={(e) => setLoginUserSel(e.target.value)} />
+                  </label>
+                  <label className="set-card-label">
+                    <span>Password field</span>
+                    <input className="mono" placeholder="#password" value={loginPassSel} onChange={(e) => setLoginPassSel(e.target.value)} />
+                  </label>
+                  <label className="set-card-label">
+                    <span>Submit</span>
+                    <input className="mono" placeholder="button[type=submit]" value={loginSubmitSel} onChange={(e) => setLoginSubmitSel(e.target.value)} />
+                  </label>
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}>
+                <button className="b sm main" disabled={loginBusy} onClick={() => void doCredentialedLogin()}>
+                  {loginBusy ? "Logging in…" : "Log in"}
+                </button>
+                {loginMsg && <span className={`chip ${loginNeedsManual ? "warn" : "info"}`}>{loginMsg}</span>}
+              </div>
+            </div>
+          )}
+        </div>
         <div className="queue-foot">
           <p className="muted small">
             Queue the task, then hit Run: the AI planner decomposes the goal into intents

@@ -701,6 +701,40 @@ export type SavedSessionFull = SavedSessionSummary & {
   headers?: Record<string, string>;
 };
 
+// Login agent: stored test credentials (redacted - never a password) and the
+// credentialed-login attempt.
+export type StoredLogin = {
+  host: string;
+  username: string;
+  login_url?: string;
+  has_selectors: boolean;
+  updated_at: string;
+};
+export type LoginCredentialInput = {
+  host?: string;
+  login_url?: string;
+  username: string;
+  password: string;
+  username_selector?: string;
+  password_selector?: string;
+  submit_selector?: string;
+};
+export type AttemptLoginInput = {
+  target: string;
+  login_url?: string;
+  username?: string;
+  password?: string;
+  username_selector?: string;
+  password_selector?: string;
+  submit_selector?: string;
+  save?: boolean;
+};
+export type AttemptLoginResult = {
+  session: SavedSessionSummary;
+  cookie_names: string[];
+  host: string;
+};
+
 // Corpus import report: one verdict per line, counts the console renders.
 export type CorpusReport = {
   dry_run: boolean;
@@ -1306,6 +1340,17 @@ export const api = {
   savedSessions: () => req<{ sessions: SavedSessionSummary[] }>("/api/sessions"),
   savedSession: (id: string) => req<SavedSessionFull>(`/api/sessions/${encodeURIComponent(id)}`),
   deleteSession: (id: string) => req<{ deleted: string }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // Login agent: the operator's own test credentials per authorized target
+  // (sealed at rest, listing redacted) and an operator-initiated credentialed
+  // login that mints a fresh session for scanning and retest.
+  storedLogins: () => req<{ logins: StoredLogin[] }>("/api/logins"),
+  saveLogin: (body: LoginCredentialInput) =>
+    req<StoredLogin>("/api/logins", { method: "POST", body: JSON.stringify(body) }),
+  deleteLogin: (host: string) =>
+    req<{ deleted: string }>(`/api/logins/${encodeURIComponent(host)}`, { method: "DELETE" }),
+  attemptLogin: (body: AttemptLoginInput) =>
+    req<AttemptLoginResult>("/api/logins/attempt", { method: "POST", body: JSON.stringify(body) }),
 
   // Live turbo switch for a running v2 campaign.
   setTurbo: (taskID: string, enabled: boolean) =>
