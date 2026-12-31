@@ -89,7 +89,7 @@ export function AgentTerminal(props: { events: AgentEvent[] }) {
           {filtered.length} line{filtered.length === 1 ? "" : "s"}
           {!auto && <span className="chip warn" style={{ marginLeft: 8 }}>paused - scroll to bottom to resume</span>}
         </span>
-        <button className="b" style={{ padding: "3px 10px", fontSize: 12 }} onClick={download}>
+        <button className="b sm" onClick={download}>
           download .log
         </button>
       </div>

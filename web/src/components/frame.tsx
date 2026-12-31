@@ -5,14 +5,18 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 
 // Pop is a button with a small panel in the browser's top layer: nothing on
 // the page moves when it opens, and no neighbour can cover it.
-function Pop({ label, ariaLabel, className, panelClass, children }: {
+export function Pop({ label, ariaLabel, className, panelClass, children }: {
   label: ReactNode; ariaLabel: string; className: string; panelClass: string; children: ReactNode;
 }) {
   const id = useId();
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const close = () => { if (panel.current?.matches(":popover-open")) panel.current.hidePopover(); };
+    const close = (e: Event) => {
+      // a log scrolling elsewhere, or a long value in the panel's own field, is no reason to close
+      if (e.type === "scroll" && !(e.target as Node).contains(btn.current)) return;
+      if (panel.current?.matches(":popover-open")) panel.current.hidePopover();
+    };
     window.addEventListener("resize", close);
     document.addEventListener("scroll", close, true);
     return () => {

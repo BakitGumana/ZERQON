@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Help } from "../components/frame";
+import { Help, Menu } from "../components/frame";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
 import { api, authedURL, type AgentCrawlJob, type AgentCrawlRow, type HarvestReport, type ScrapeAnnotateJob, type ScrapeAnnotation, type ScrapeDigest, type ScrapeItem, type ScrapePageMeta, type ScrapeRow, type ScrapeSearchHit, type ScrapeStatus } from "../api";
@@ -220,8 +220,9 @@ export function ScraperScreen(props: {
           </Help>
       </header>
 
+      <div className="split">
       {/* launch form */}
-      <div className="panel panel-pad">
+      <div className="card setup">
         <div className="scanbar" style={{ marginBottom: 14, padding: 0 }}>
           <input
             type="text"
@@ -333,6 +334,7 @@ export function ScraperScreen(props: {
         )}
       </div>
 
+      <div className="split-out">
       {/* coverage map (v3 C7): per-prefix fetched/known */}
       {live?.coverage && Object.keys(live.coverage).length > 0 && (
         <div className="panel" style={{ padding: "8px 12px", marginBottom: 10 }}>
@@ -354,8 +356,7 @@ export function ScraperScreen(props: {
       )}
 
       {/* past runs */}
-      <h3 className="sect">Scrape runs</h3>
-      <div className="panel">
+      <div className="card scr-table">
         {scrapeErr && (
           <p className="muted small" style={{ margin: 0, color: "var(--crit)" }}>
             couldn't load scrape runs -
@@ -363,11 +364,11 @@ export function ScraperScreen(props: {
           </p>
         )}
         {rows.length === 0 && !scrapeErr ? (
-          <p className="muted small" style={{ margin: 0 }}>No scrapes yet - pick a target above.</p>
+          <p className="none">{running ? "This run is listed here when it ends." : "No scrapes yet."}</p>
         ) : (
           <table>
             <thead>
-              <tr><th>Target</th><th>Status</th><th className="num">Pages</th><th className="num">Bundles</th><th className="num">API</th><th className="num">Size</th><th className="num">When</th><th></th></tr>
+              <tr><th>Target</th><th>Status</th><th className="num">Pages</th><th className="num opt">Size</th><th className="num opt">When</th><th></th></tr>
             </thead>
             <tbody>
               {rows.map((r) => (
@@ -382,13 +383,10 @@ export function ScraperScreen(props: {
                     )}
                   </td>
                   <td className="mono num">{r.page_count}</td>
-                  <td className="mono num">{r.bundle_count}</td>
-                  <td className="mono num">{r.api_count}</td>
-                  <td className="mono num">{fmtBytes(r.total_bytes)}</td>
-                  <td className="mono muted num">{r.started_at ? new Date(r.started_at).toLocaleString() : "-"}</td>
+                  <td className="mono num opt">{fmtBytes(r.total_bytes)}</td>
+                  <td className="mono muted num opt date">{r.started_at ? new Date(r.started_at).toLocaleString() : "-"}</td>
                   <td>
-                    <button className="b sm"
-                      onClick={(e) => { e.stopPropagation(); void remove(r.id); }}>Delete</button>
+                    <Menu about={r.target} items={[{ label: "Delete", danger: true, onPick: () => void remove(r.id) }]} />
                   </td>
                 </tr>
               ))}
@@ -409,6 +407,9 @@ export function ScraperScreen(props: {
           onOpenAgents={props.onOpenAgents}
         />
       )}
+
+      </div>
+      </div>
 
       {/* drawer: one page */}
       {drawer && (

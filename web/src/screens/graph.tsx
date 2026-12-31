@@ -832,7 +832,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
         )}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 300px", gap: 16, alignItems: "start" }}>
+      <div className="graph-split">
         <div className="panel" style={{ position: "relative" }}>
           <div ref={wrapRef} style={{ position: "relative" }}>
             <canvas

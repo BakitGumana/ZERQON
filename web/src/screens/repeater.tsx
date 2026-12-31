@@ -223,6 +223,16 @@ export function RepeaterScreen(props: {
             Free-form request workbench for a target you are authorized to test. Send a request,
             inspect the response, then save it as a template to seed the scan agent.
           </Help>
+        <div className="end">
+          <button className="b" onClick={() => void newTab()}>New tab</button>
+          {tabs.length > 0 && (
+            <>
+              <button className="b" title="Every scan agent starts from your saved templates"
+                disabled={!raw.trim()} onClick={() => void saveAsTemplate()}>Save as template</button>
+              <button className="b main send" disabled={sending || !raw.trim()} onClick={() => void send()}>{sending ? "Sending…" : "Send"}</button>
+            </>
+          )}
+        </div>
       </header>
       {/* tab strip (Burp: named sub-tabs + add) */}
       <div className="rep-top">
@@ -234,16 +244,13 @@ export function RepeaterScreen(props: {
                 onClick={(e) => { e.stopPropagation(); void closeTab(t.id); }}>×</span>
             </span>
           ))}
-          <button className="b" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => void newTab()}>
-            + New tab
-          </button>
         </div>
       </div>
 
       {tabs.length === 0 ? (
         <div className="panel panel-pad">
           <p className="muted" style={{ margin: 0 }}>
-            No tabs. Send a finding here from the Findings screen, or start with <b>+ New tab</b>.
+            No tabs. Send a finding here from the Findings screen, or start with <b>New tab</b>.
           </p>
         </div>
       ) : (
@@ -251,16 +258,7 @@ export function RepeaterScreen(props: {
           {/* request */}
           <section className="rep-pane">
             <div className="rep-toolbar">
-              <span className="rep-viewtab on">Raw</span>
-              <button className="b" style={{ padding: "4px 10px", fontSize: 11, marginLeft: "auto" }}
-                title="save this request as a template - the scan agent seeds from it"
-                disabled={!raw.trim()} onClick={() => void saveAsTemplate()}>
-                Save as template
-              </button>
-              <button className="b sm main" style={{ padding: "7px 22px" }}
-                disabled={sending || !raw.trim()} onClick={() => void send()}>
-                {sending ? "sending…" : "Send"}
-              </button>
+              <span className="rep-viewtab on">Request</span>
             </div>
             <textarea
               className="rep-raw"
@@ -283,7 +281,7 @@ export function RepeaterScreen(props: {
                 </>
               )}
               {active?.history && active.history.length > 0 && (
-                <button className="b" style={{ marginLeft: "auto", padding: "2px 10px", fontSize: 11 }}
+                <button className="b sm" style={{ marginLeft: "auto" }}
                   onClick={() => setHistOpen((v) => !v)}>
                   history ({active.history.length}/{HISTORY_CAP})
                 </button>
@@ -303,7 +301,7 @@ export function RepeaterScreen(props: {
                       {h.method} {h.url}
                     </span>
                     <span className="muted small">{h.duration_ms} ms</span>
-                    <button className="b" style={{ padding: "1px 8px", fontSize: 11, flex: "none" }}
+                    <button className="b sm"
                       onClick={() => loadFromHistory(h)}>load</button>
                   </div>
                 ))}

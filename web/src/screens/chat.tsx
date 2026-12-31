@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Menu, Pop, SidePanel } from "../components/frame";
 import { useErrorToast } from "../components/toast";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
@@ -41,7 +42,6 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
   const [sessCookie, setSessCookie] = useKept("chat.sessCookie", "");
   const [sessCookieB, setSessCookieB] = useKept("chat.sessCookieB", "");
   const [sessBearer, setSessBearer] = useKept("chat.sessBearer", "");
-  const [sessOpen, setSessOpen] = useKept("chat.sessOpen", false);
   const [stream, setStream] = useState<StreamState>({ phase: "idle" });
   const [liveEvents, setLiveEvents] = useState<Array<{ kind: string; text: string }>>([]);
   const [pending, setPending] = useState<PendingApproval[]>([]);
@@ -314,49 +314,30 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
     }
   };
 
-  // The old page-head ("Chat - Side questions, grounded in…") is gone: the
-  // conversation is the screen, and the caps panel below already explains
-  // what the AI may do.
-
   return (
     <div className="chat-page">
       {error && <div className="panel err mono small" style={{ marginBottom: 14 }}>{error}</div>}
-      {/* What can the AI do here: the chat tier's real tool registry. */}
-      <div className="panel panel-pad" style={{ marginBottom: 12 }}>
-        <button
-          className="b sm"
-          style={{ width: "100%", textAlign: "left" }}
-          onClick={() => setCapsOpen(!capsOpen)}
-        >
-          What can the AI do here? {caps ? `(${caps.length} tools)` : ""}
-        </button>
-        {capsOpen && (
-          <div style={{ marginTop: 10 }}>
-            {caps === null ? (
-              <p className="muted small">loading...</p>
-            ) : (
-              // The chat page is a fixed-height layout (overflow hidden, the
-              // conversation scrolls, the page does not) - an unbounded tool
-              // list overflows out of reach. Bound it and scroll inside.
-              <div style={{ maxHeight: "45vh", overflowY: "auto", paddingRight: 4 }}>
-                <CapabilitiesList tools={caps} />
-              </div>
-            )}
-            <p className="muted small" style={{ marginTop: 8 }}>
-              Write and destructive tools never run silently: they surface an approval card here and
-              wait for your decision. Heavy tier-3 tools appear only when the heavy worker image is
-              selected.
-            </p>
-          </div>
-        )}
-      </div>
-      {activeId && (
-        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
-          <button className="b sm" disabled={dumpBusy} onClick={() => void downloadDump()}>
-            {dumpBusy ? "Dumping..." : "Download discovered data"}
-          </button>
-          {dumpNote && <span className="mono small muted">{dumpNote}</span>}
+      <header className="scr-head">
+        <h2>Chat</h2>
+        <div className="end">
+          {dumpNote && <span className="muted sub">{dumpNote}</span>}
+          {activeId && (
+            <button className="b" disabled={dumpBusy} onClick={() => void downloadDump()}>
+              {dumpBusy ? "Downloading…" : "Download discovered data"}
+            </button>
+          )}
+          <button className="b" onClick={() => setCapsOpen(true)}>What the AI can do</button>
         </div>
+      </header>
+      {/* the chat tier's real tool registry */}
+      {capsOpen && (
+        <SidePanel title="What the AI can do" sub={caps ? `${caps.length} tools` : "Loading…"} onClose={() => setCapsOpen(false)}>
+          <p className="muted" style={{ marginBottom: 12 }}>
+            Tools that write or destroy never run silently: an approval card appears in the chat and waits
+            for you. Heavy tier-3 tools appear only when the heavy worker image is selected.
+          </p>
+          {caps && <CapabilitiesList tools={caps} />}
+        </SidePanel>
       )}
       <div className={`chat-layout${railCollapsed ? " rail-collapsed" : ""}`}>
         {railCollapsed && (
@@ -380,19 +361,17 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
               <div
                 key={s.id}
                 className="intel-row"
-                style={{ cursor: "pointer", background: s.id === activeId ? "var(--panel-2, rgba(127,127,127,.12))" : undefined }}
+                style={{ cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, background: s.id === activeId ? "var(--panel-2, rgba(127,127,127,.12))" : undefined }}
                 onClick={() => setActiveId(s.id)}
               >
                 <div className="intel-main" style={{ minWidth: 0 }}>
                   <span className="intel-value" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.title}</span>
                   <span className="mono small muted">{s.created_at ? new Date(s.created_at).toLocaleString() : ""}</span>
                 </div>
-                <div style={{ display: "flex", gap: 4 }}>
-                  <button className="b sm" title={s.archived ? "unarchive" : "archive"} onClick={(e) => { e.stopPropagation(); void archive(s); }}>
-                    {s.archived ? "↩" : "🗄"}
-                  </button>
-                  <button className="b sm" title="delete" onClick={(e) => { e.stopPropagation(); void remove(s); }}>✕</button>
-                </div>
+                <Menu about={s.title || "Untitled"} items={[
+                  { label: s.archived ? "Unarchive" : "Archive", onPick: () => void archive(s) },
+                  { label: "Delete", danger: true, onPick: () => void remove(s) },
+                ]} />
               </div>
             ))}
           </div>
@@ -439,10 +418,8 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
             )}
           </div>
           <div className="chat-composer">
-            <details className="chat-chip" style={{ marginBottom: 6 }} open={sessOpen} onToggle={(e) => setSessOpen((e.target as HTMLDetailsElement).open)}>
-              <summary className="small" style={{ cursor: "pointer" }}>
-                Session credentials {sessCookie || sessCookieB || sessBearer ? "· set (memory-only)" : "(optional - for authed targets)"}
-              </summary>
+            <Pop label={sessCookie || sessCookieB || sessBearer ? "Session ✓" : "Session"} className="b" panelClass="pop session-pop"
+              ariaLabel="Cookies and tokens for targets that need a login">
               <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
                 <input type="password" className="mono" placeholder="Cookie header, e.g. session=abc123; other=..."
                   value={sessCookie} onChange={(e) => setSessCookie(e.target.value)} autoComplete="off" />
@@ -452,7 +429,7 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
                   value={sessBearer} onChange={(e) => setSessBearer(e.target.value)} autoComplete="off" />
                 <span className="muted small">Rides every http/browser request this session makes. Memory-only: never persisted, cleared on reload.</span>
               </div>
-            </details>
+            </Pop>
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -466,7 +443,6 @@ export function ChatScreen({ seed, onSeedDone }: { seed?: ChatSeed | null; onSee
               placeholder={activeId ? "Ask about findings, traces, assets - or tell the agent to run a tool…" : "Create or pick a session first"}
               disabled={!activeId || stream.phase === "streaming"}
               rows={2}
-              style={{ flex: 1, resize: "vertical" }}
             />
             {stream.phase === "streaming" || stream.phase === "waiting-approval" ? (
               <button className="b" onClick={() => void cancel()}>Stop</button>

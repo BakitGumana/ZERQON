@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Help } from "../components/frame";
+import { Help, Tabs } from "../components/frame";
 import { useKept } from "../hooks/useKept";
 import { api, type AgentEvent, type AIResolve, type Scan, type ScrapeRow } from "../api";
 import { AgentTerminal } from "../components/terminal";
@@ -119,12 +119,14 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
             {eta !== null && <span className="chip info mono">ETA ~{eta}s</span>}
       </header>
 
+      <div className="split">
       <AgentStartForms scans={props.scans} onStarted={(id, kind, rate) => {
         setTab(`${kind}/${id}`);
         if (kind === "scan") setMeta((m) => ({ ...m, [`scan/${id}`]: { rate: rate ?? 1, maxSteps: 40 } }));
       }} />
 
-      <div className="row1" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 14, alignItems: "center" }}>
+      <div className="split-out">
+      <div className="row1" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12, alignItems: "center" }}>
         <button className={`pchip ${tab === "all" ? "on" : ""}`} onClick={() => setTab("all")}>all runs</button>
         {runs.map((r) => (
           <button key={`${r.runKind}/${r.runID}`} className={`pchip ${tab === `${r.runKind}/${r.runID}` ? "on" : ""}`}
@@ -140,6 +142,8 @@ export function AgentsScreen(props: { scans: Scan[]; onOpenScan?: (id: string) =
       )}
 
       <AgentTerminal events={shown} />
+      </div>
+      </div>
     </div>
   );
 }
@@ -181,12 +185,12 @@ function SteerPanel(props: { runID: string; frontierQueued: number }) {
         placeholder="pin URL fragment, e.g. /protected" value={pin}
         onChange={(e) => setPin(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && void doPin()} />
-      <button className="b" style={{ padding: "3px 10px", fontSize: 12 }} disabled={busy} onClick={() => void doPin()}>📌 Pin to front</button>
+      <button className="b sm" disabled={busy} onClick={() => void doPin()}>📌 Pin to front</button>
       <input type="text" style={{ maxWidth: 280, padding: "3px 8px", fontSize: 12 }}
         placeholder="edit objective mid-run…" value={obj}
         onChange={(e) => setObj(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && void doObjective()} />
-      <button className="b" style={{ padding: "3px 10px", fontSize: 12 }} disabled={busy} onClick={() => void doObjective()}>Update objective</button>
+      <button className="b sm" disabled={busy} onClick={() => void doObjective()}>Update objective</button>
     </div>
   );
 }
@@ -205,13 +209,14 @@ function RunControls(props: { runs: RunTab[] }) {
     showToast("stop sent to every visible run", "info");
   };
   return (
-    <button className="b" style={{ padding: "3px 10px", fontSize: 12 }} disabled={busy} onClick={() => void stopAll()}>
-      ■ stop all
+    <button className="b sm" disabled={busy} onClick={() => void stopAll()}>
+      Stop all
     </button>
   );
 }
 
 function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "scan" | "crawl", rate?: number) => void }) {
+  const [form, setForm] = useKept<"scan" | "crawl">("agents.form", "scan");
   // ---- scan agent form ----
   const [scanId, setScanId] = useKept("agents.scanId", props.scans[0]?.id ?? "");
   const [objective, setObjective] = useKept("agents.objective", "");
@@ -284,7 +289,7 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
         login_password: loginPass.trim() || undefined,
         roles: roles.split(","),
       });
-      showToast("scan agent started - watch it think below", "ok");
+      showToast("scan agent started - its thoughts appear on the right", "ok");
       props.onStarted(scanId, "scan", rate);
     } catch (e) {
       showToast(String(e), "err");
@@ -306,9 +311,15 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
   };
 
   return (
-    <div className="panel" style={{ padding: "12px 14px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+    <div className="card setup">
+      <div className="setup-top">
+        <Tabs label="Agent" active={form} onPick={setForm} tabs={[{ key: "scan", label: "Scan agent" }, { key: "crawl", label: "Crawl agent" }]} />
+        {form === "scan"
+          ? <button className="b main" disabled={busyScan || !scanId} onClick={() => void startScanAgent()}>Start</button>
+          : <button className="b main" disabled={busyCrawl || !scrapeId} onClick={() => void startCrawlAgent()}>Start</button>}
+      </div>
+      {form === "scan" ? (
       <div>
-        <b className="small">Scan agent</b>
         <p className="muted small" style={{ margin: "4px 0 8px" }}>
           Explores a scan's target: one probe at a time, frontier-driven, follow-ups queued automatically.
         </p>
@@ -342,10 +353,6 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
             Max probes
             <input type="number" min={1} max={120} value={steps} onChange={(e) => setSteps(Number(e.target.value))} />
           </label>
-          <label className="set-card-label" style={{ flex: "1 1 130px", minWidth: 120 }}>
-            Max depth (0 = auto)
-            <input type="number" min={0} max={8} value={depth} onChange={(e) => setDepth(Number(e.target.value))} />
-          </label>
         </div>
         <div className="toggle-stack">
           <label className="perm mono" style={{ padding: 0 }}>
@@ -356,11 +363,17 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
             <input type="checkbox" checked={approveEach} onChange={(e) => setApproveEach(e.target.checked)} disabled={!writes} />
             ask me before each write
           </label>
+        </div>
+        <details className="more-options">
+          <summary>Advanced</summary>
+          <label className="set-card-label" style={{ flex: "1 1 130px", minWidth: 120 }}>
+            Max depth (0 = auto)
+            <input type="number" min={0} max={8} value={depth} onChange={(e) => setDepth(Number(e.target.value))} />
+          </label>
           <label className="perm mono" style={{ padding: 0 }}>
             <input type="checkbox" checked={resume} onChange={(e) => setResume(e.target.checked)} />
             resume the last checkpointed frontier
           </label>
-        </div>
         <label className="set-card-label">
           OOB canary domain (optional - detects SSRF/blind callbacks out-of-band)
           <input type="text" value={oobDomain} placeholder="tunnel.example.com"
@@ -371,8 +384,9 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
           <input type="text" value={notifyWebhook} placeholder="https://discord-or-generic/hook"
             onChange={(e) => setNotifyWebhook(e.target.value)} />
         </label>
-        <details style={{ marginTop: 6 }}>
-          <summary className="muted small" style={{ cursor: "pointer" }}>Authenticated session (memory-only, never stored or logged)</summary>
+        </details>
+        <details className="more-options">
+          <summary>Authenticated session (memory-only, never stored or logged)</summary>
           <label className="set-card-label">
             Session cookie (role A) <form style={{ display: "contents" }} onSubmit={(e) => e.preventDefault()}>
               <input type="password" value={sessCookie} placeholder="session=…"
@@ -414,13 +428,9 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
             </label>
           </div>
         </details>
-        <button className="b main" style={{ marginTop: 8 }} disabled={busyScan || !scanId} onClick={() => void startScanAgent()}>
-          ▶ Start scan agent
-        </button>
       </div>
-
+      ) : (
       <div>
-        <b className="small">Crawl agent</b>
         <p className="muted small" style={{ margin: "4px 0 8px" }}>
           Directs the scraper: the model picks which page to fetch next, GET-only, every fetch lands
           in the dump.
@@ -445,12 +455,8 @@ function AgentStartForms(props: { scans: Scan[]; onStarted: (id: string, kind: "
               onChange={(e) => setCrawlCookie(e.target.value)} />
           </form>
         </label>
-        <div>
-          <button className="b main" style={{ marginTop: 8 }} disabled={busyCrawl || !scrapeId} onClick={() => void startCrawlAgent()}>
-            ▶ Start crawl agent
-          </button>
-        </div>
       </div>
+      )}
     </div>
   );
 }
