@@ -415,6 +415,10 @@ func (s *Service) OpenHypothesis(ctx context.Context, campaignID string, in Hypo
 	if in.Producer == "" {
 		in.Producer = "planner"
 	}
+	// C5: normalize the declaring surface once so the per-host cap and the
+	// stored host compare case- and whitespace-insensitively for every
+	// caller, not only the strict chassis.
+	in.Host = strings.ToLower(strings.TrimSpace(in.Host))
 	var out Hypothesis
 	_, err := s.mutate(ctx, campaignID, func(st *State, now time.Time) error {
 		// Same statement in the same campaign is the same claim.
@@ -1052,6 +1056,14 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 			if authzCap {
 				c.LastReason = strings.TrimSpace(c.LastReason +
 					" — authz cell needs an auth_matrix attempt to confirm")
+			}
+			// Bind the attempt's evidence to the coverage cell so a covered
+			// cell is backed by real evidence records (the divergence audit
+			// checks c.EvidenceIDs).
+			for _, eid := range a.EvidenceIDs {
+				if !contains(c.EvidenceIDs, eid) {
+					c.EvidenceIDs = append(c.EvidenceIDs, eid)
+				}
 			}
 			c.Seq, c.UpdatedAt = st.next(now), now
 			st.change(c.Seq, "coverage", c.ID, c.Question+" -> "+string(c.State), now)
