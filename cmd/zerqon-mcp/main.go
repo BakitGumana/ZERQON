@@ -265,12 +265,12 @@ func (s *server) call(enc *json.Encoder, req rpcRequest) {
 		db := s.st.SQL()
 		ts := traffic.NewPostgresStore(db, traffic.NewBlobStore(web.DefaultTrafficBlobDir()))
 		v := evidence.NewVerifier(evidence.NewPostgresStore(db), ts, nil)
-		outcome, err := v.Retest(ctx, strings.TrimSpace(a.FindingID), v.ReplayCheck(strings.TrimSpace(a.FindingID)))
+		outcome, reason, err := v.RetestFinding(ctx, strings.TrimSpace(a.FindingID))
 		if err != nil {
 			text(map[string]any{"error": err.Error()})
 			return
 		}
-		text(map[string]any{"outcome": string(outcome)})
+		text(map[string]any{"outcome": string(outcome), "reason": reason})
 	default:
 		writeErr(enc, req.ID, -32602, "unknown tool "+p.Name)
 	}

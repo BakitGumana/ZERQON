@@ -32,7 +32,7 @@ func (s *Server) v2RetestFinding(w http.ResponseWriter, r *http.Request) {
 	v := evidence.NewVerifier(deps.Evidence, deps.Traffic, deps.Graph)
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	outcome, err := v.Retest(ctx, findingID, v.ReplayCheck(findingID))
+	outcome, reason, err := v.RetestFinding(ctx, findingID)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
@@ -40,11 +40,12 @@ func (s *Server) v2RetestFinding(w http.ResponseWriter, r *http.Request) {
 	// Read back the finding so the operator sees the post-retest state.
 	f, ferr := deps.Evidence.GetFinding(ctx, findingID)
 	if ferr != nil {
-		writeJSON(w, http.StatusOK, map[string]string{"outcome": string(outcome)})
+		writeJSON(w, http.StatusOK, map[string]string{"outcome": string(outcome), "reason": reason})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"outcome": string(outcome),
+		"reason":  reason,
 		"finding": f,
 	})
 }

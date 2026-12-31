@@ -208,7 +208,7 @@ function payloadText(p: unknown): string {
     return String(p);
   }
 }
-type Finding = { id: string; title: string; severity: string; verdict: string; url?: string };
+type Finding = { id: string; title: string; severity: string; verdict: string; status?: string; url?: string };
 type TrafficRow = { id: string; method: string; url: string; status: number };
 type V2RunJob = {
   task_id: string;
@@ -462,7 +462,7 @@ export function AutonomousScreen() {
         headers: { "Content-Type": "application/json" },
         body: "{}",
       });
-      const body = (await res.json()) as { outcome?: string; error?: string };
+      const body = (await res.json()) as { outcome?: string; reason?: string; error?: string };
       if (!res.ok) {
         setRetestNote((n) => ({ ...n, [findingId]: `retest failed: ${body.error ?? res.status}` }));
       } else {
@@ -472,7 +472,7 @@ export function AutonomousScreen() {
             ? "still reproduces - quote present in the fresh response"
             : o === "fixed"
               ? "no longer reproduces - closed as fixed (original evidence preserved)"
-              : "cannot confirm - not proof of a fix (denied target / transient error look the same)";
+              : `cannot confirm - ${body.reason || "the test proved nothing either way"}`;
         setRetestNote((n) => ({ ...n, [findingId]: note }));
         await refresh();
       }
@@ -1395,6 +1395,7 @@ export function AutonomousScreen() {
                         {f.severity}
                       </span>
                       <span className={`badge ${f.verdict}`}>{f.verdict}</span>
+                      {f.status === "fixed" && <span className="badge status-completed">fixed</span>}
                       <span className="intel-value">{f.title}</span>
                       <button
                         className="b sm"

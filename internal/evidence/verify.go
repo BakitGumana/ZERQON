@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -215,7 +216,7 @@ func (v *Verifier) BindControl(ctx context.Context, findingID, trafficID, quote,
 
 // Retest runs one retest check and applies the lifecycle:
 //
-//	still_reproducible -> finding stays open, retest evidence recorded
+//	still_reproducible -> finding stays open (a fixed one reopens), retest evidence recorded
 //	fixed              -> finding auto-closes as fixed (original evidence preserved)
 //	cannot_confirm     -> recorded, no status change
 //
@@ -236,12 +237,16 @@ func (v *Verifier) Retest(ctx context.Context, findingID string, check func(ctx 
 	default:
 		outcome = RetestFixed
 	}
+	note := string(outcome)
+	if err != nil {
+		note += ": " + err.Error()
+	}
 	_ = v.store.AddEvidence(ctx, &Evidence{
 		TaskID:    f.TaskID,
 		FindingID: findingID,
 		POE:       POERetest,
 		Quote:     "",
-		Note:      string(outcome),
+		Note:      note,
 	})
 	switch outcome {
 	case RetestFixed:
@@ -249,7 +254,13 @@ func (v *Verifier) Retest(ctx context.Context, findingID string, check func(ctx 
 			return outcome, err
 		}
 	case RetestStillReproducible:
-		// keep open; the original evidence stays untouched
+		// The bug is back (or was never gone): a finding closed as fixed
+		// reopens. Any other triage state is the operator's.
+		if f.Status == StatusFixed {
+			if err := v.store.SetFindingStatus(ctx, findingID, StatusOpen); err != nil {
+				return outcome, err
+			}
+		}
 	case RetestCannotConfirm:
 		// recorded only
 	}
@@ -281,6 +292,18 @@ type ReportSpec struct {
 	// control: the candidate records and its attack row may verify per-row,
 	// but the finding's verdict stays suspected.
 	ControlTrafficID string
+}
+
+// fullTrafficID resolves the short id an agent may cite to the stored one.
+func (v *Verifier) fullTrafficID(ctx context.Context, id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" || v.traffic == nil {
+		return id
+	}
+	if rec, _, _, err := v.traffic.Get(ctx, id); err == nil && rec != nil && rec.ID != "" {
+		return rec.ID
+	}
+	return id
 }
 
 // Report is the agents' single entry point: it dedups by program-computed
@@ -333,12 +356,30 @@ func (v *Verifier) Report(ctx context.Context, spec *ReportSpec) (*Finding, bool
 	if spec.TrafficID != "" && spec.Quote != "" {
 		// The control row binds first so a single Verify pass evaluates the
 		// complete differential - one atomic verdict decision, not two.
-		if spec.ControlTrafficID != "" {
-			if _, _, cerr := v.BindControl(ctx, id, spec.ControlTrafficID, spec.Quote, ""); cerr != nil {
+		// A campaign re-reports its findings on every pass, so proof that is
+		// already bound is only verified again, not added twice.
+		attackID, controlID := v.fullTrafficID(ctx, spec.TrafficID), v.fullTrafficID(ctx, spec.ControlTrafficID)
+		rows, err := v.store.ListEvidence(ctx, id)
+		if err != nil {
+			return nil, false, err
+		}
+		bound := func(trafficID string, control bool) bool {
+			return slices.ContainsFunc(rows, func(e Evidence) bool {
+				return e.TrafficID == trafficID && e.Control == control && e.Quote == spec.Quote
+			})
+		}
+		if controlID != "" && !bound(controlID, true) {
+			if _, _, cerr := v.BindControl(ctx, id, controlID, spec.Quote, ""); cerr != nil {
 				log.Printf("evidence: bind control %s: %v", id, cerr)
 			}
 		}
-		if _, ok, err := v.Bind(ctx, id, spec.TrafficID, spec.Quote, spec.POE, ""); err != nil {
+		var ok bool
+		if bound(attackID, false) {
+			ok, err = v.Verify(ctx, id)
+		} else {
+			_, ok, err = v.Bind(ctx, id, attackID, spec.Quote, spec.POE, "")
+		}
+		if err != nil {
 			log.Printf("evidence: bind %s: %v", id, err)
 		} else {
 			verified = ok
