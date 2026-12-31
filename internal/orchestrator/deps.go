@@ -463,6 +463,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	}
 
 	exploitWorker := &ExploiterWorker{
+		QuotePresent: func(ctx context.Context, trafficID, quote string) (bool, error) {
+			return evidence.QuotePresent(ctx, trafficStore, trafficID, quote)
+		},
 		Model:       rc.Model,
 		Exec:        &exploiter.PipelineExecutor{Pipe: pipe},
 		Registry:    reg,

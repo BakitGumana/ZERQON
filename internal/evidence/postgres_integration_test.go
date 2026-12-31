@@ -103,6 +103,11 @@ func TestPostgresEvidence(t *testing.T) {
 		t.Fatalf("task isolation broken: %s created=%v", id3, created3)
 	}
 
+	// A claim without an address is stored, not dropped by the NOT NULL url.
+	if _, _, err := store.AddFinding(ctx, &Finding{TaskID: otherTask, Title: "No address", Severity: SevLow, Fingerprint: "no-url"}); err != nil {
+		t.Fatalf("finding without a url: %v", err)
+	}
+
 	// Evidence + status transitions.
 	ev := &Evidence{TaskID: taskID, FindingID: id, Quote: "ADMIN_TOKEN_LEAKED", POE: POEResponseBodyQuote}
 	if err := store.AddEvidence(ctx, ev); err != nil {

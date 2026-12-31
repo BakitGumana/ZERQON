@@ -349,6 +349,12 @@ func TestExploiterWorkerBridgesFindingsToEvidence(t *testing.T) {
 		ID: "x1", ScanID: scan, Title: "SQL injection in login", Severity: core.SevHigh,
 		Verdict: core.VerdictSuspected, Module: "exploiter", Asset: "https://t.example/login",
 		Description: "payload altered the query", Remediation: "Parameterize the login query.",
+		Evidence: []core.Evidence{
+			{Kind: "note", Content: "tool output"},
+			{Kind: "traffic", Content: `{"traffic_id":"attack-1","quote":"SQL error"}`},
+			{Kind: "traffic_control", Content: `{"traffic_id":"control-1","quote":"SQL error"}`},
+			{Kind: "traffic", Content: `{"traffic_id":"attack-2","quote":"no control for this one"}`},
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -376,6 +382,10 @@ func TestExploiterWorkerBridgesFindingsToEvidence(t *testing.T) {
 	}
 	if r.URL != "https://t.example/login" {
 		t.Fatalf("bridged URL: %q", r.URL)
+	}
+	// Without its proof a finding can be neither verified nor retested.
+	if r.TrafficID != "attack-1" || r.Quote != "SQL error" || r.ControlTrafficID != "control-1" {
+		t.Fatalf("proof lost on the bridge: traffic=%q quote=%q control=%q", r.TrafficID, r.Quote, r.ControlTrafficID)
 	}
 	if len(sink.intents) != 1 || sink.intents[0].ID != "intent-expl" {
 		t.Fatalf("bridge lost the intent: %+v", sink.intents)
