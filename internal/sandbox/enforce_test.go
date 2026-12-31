@@ -206,3 +206,35 @@ func TestPolicyRunnerRejectsPathStructuredTaskID(t *testing.T) {
 		t.Fatalf("bare id must pass the grammar: %v", err)
 	}
 }
+
+// recordBackend captures the spec a runner hands to its backend.
+type recordBackend struct{ spec *Spec }
+
+func (b *recordBackend) Name() string               { return "record" }
+func (b *recordBackend) Ping(context.Context) error { return nil }
+func (b *recordBackend) Exec(_ context.Context, s *Spec) (*Result, error) {
+	b.spec = s
+	return &Result{}, nil
+}
+
+// Console chat sends no TaskID: ScratchID names its mount, and without one
+// the empty id is still refused.
+func TestPolicyRunnerScratchIDForTasklessRequests(t *testing.T) {
+	req := &policy.Request{Call: &policy.Call{Tool: "bash", Command: []string{"echo", "hi"}}}
+	b := &recordBackend{}
+	r := &PolicyRunner{Backend: b, TaskRoot: t.TempDir(), Net: NetOpen, imgKnown: true}
+	if _, err := r.Exec(context.Background(), req); err == nil || !strings.Contains(err.Error(), "empty task id") {
+		t.Fatalf("no TaskID and no ScratchID must be refused, got %v", err)
+	}
+	r.ScratchID = "../escape"
+	if _, err := r.Exec(context.Background(), req); err == nil {
+		t.Fatal("ScratchID must pass the same grammar")
+	}
+	r.ScratchID = "chat-1"
+	if _, err := r.Exec(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if b.spec == nil || b.spec.TaskID != "chat-1" || !strings.HasSuffix(b.spec.Mounts[0].Host, "/chat-1") {
+		t.Fatalf("scratch id must name the mount: %+v", b.spec)
+	}
+}

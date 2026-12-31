@@ -49,6 +49,10 @@ type PolicyRunner struct {
 	Network   string        // docker network for NetAllowlist (A2: task-internal)
 	Net       NetMode       // default NetAllowlist (operator decision, A2)
 	Timeout   time.Duration // default 5m
+	// ScratchID names the mounted task dir for requests that carry no
+	// TaskID (console chat: its records must keep a NULL task). Empty =
+	// such requests are refused.
+	ScratchID string
 	// Warn receives posture downgrades (e.g. egress sidecar unavailable).
 	// Nil = stderr.
 	Warn func(msg string)
@@ -76,7 +80,11 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 	// Callers sanitize their ids; the boundary ENFORCES it - reject
 	// anything that is not a bare id, never rewrite silently (a rewritten
 	// id would mount a DIFFERENT directory than the caller recorded).
-	if err := validTaskID(req.TaskID); err != nil {
+	taskID := req.TaskID
+	if taskID == "" {
+		taskID = r.ScratchID
+	}
+	if err := validTaskID(taskID); err != nil {
 		return nil, err
 	}
 	net := r.Net
@@ -100,7 +108,7 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	taskDir := filepath.Join(r.TaskRoot, req.TaskID)
+	taskDir := filepath.Join(r.TaskRoot, taskID)
 	// Windows: docker rejects a backslash RELATIVE path as a volume name
 	// ("data\sandbox\tasks" -> invalid characters); an absolute
 	// forward-slash path is a valid bind mount on every platform.
@@ -108,11 +116,11 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 		taskDir = filepath.ToSlash(abs)
 	}
 	spec := &Spec{
-		TaskID:     req.TaskID,
+		TaskID:     taskID,
 		IntentID:   req.IntentID,
 		Image:      r.Image,
 		Argv:       req.Call.Command,
-		Env:        map[string]string{"ZERQON_TASK": req.TaskID, "ZERQON_INTENT": req.IntentID},
+		Env:        map[string]string{"ZERQON_TASK": taskID, "ZERQON_INTENT": req.IntentID},
 		WorkDir:    "/task",
 		Timeout:    timeout,
 		Net:        net,
@@ -121,7 +129,7 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 		Network:    r.Network,
 		Mounts:     []Mount{{Host: taskDir, Container: "/task"}},
 		User:       "65534:65534", // nobody: the worker never runs as root
-		Labels:     map[string]string{"zerqon.task": req.TaskID},
+		Labels:     map[string]string{"zerqon.task": taskID},
 	}
 	res, err := r.Backend.Exec(ctx, spec)
 	if err != nil {

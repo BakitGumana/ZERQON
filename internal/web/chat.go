@@ -403,6 +403,9 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 	// operator IS the boundary here, and the posture is explicit rather
 	// than an accident of the env default.
 	chatRunner.Net = sandbox.NetOpen
+	// The request's TaskID stays empty (see below), so the sandbox needs its
+	// own directory name; it matches chatEnv's TaskDir.
+	chatRunner.ScratchID = "chat-" + session.ID
 	// One boundary instance shared by the pipeline and the agent: shaped
 	// tools re-frame their parsed output with the SAME nonce sequence the
 	// pipeline frames use.
