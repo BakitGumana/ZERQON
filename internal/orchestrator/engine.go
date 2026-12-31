@@ -1129,6 +1129,9 @@ func (e *Engine) Run(ctx context.Context, task *core.Task) error {
 		}
 	}
 
+	// The start wake precedes the loops: sent later, it could cut the
+	// planner's first wait short and cost a second decision on the same view.
+	e.wakePlanner()
 	if e.cfg.Strict {
 		// Closed-loop chassis: the planner decides and dispatches; the
 		// worker pool claims and runs the dispatched attempts in parallel
@@ -1155,8 +1158,6 @@ func (e *Engine) Run(ctx context.Context, task *core.Task) error {
 	if e.deps.EgressDenials != nil {
 		go e.egressLoop(runCtx)
 	}
-	e.wakePlanner()
-
 	select {
 	case <-e.done:
 		e.mu.Lock()
@@ -2705,9 +2706,9 @@ func (e *Engine) currentStatus() core.TaskStatus {
 	return e.status
 }
 
-// waitIfPaused parks a loop until Resume releases all of them at once. Only an operator pause holds
-// a loop - the loop guard's dead ends complete their intents and never park
-// the campaign.
+// waitIfPaused parks a loop until Resume releases all of them at once. Only
+// an operator pause holds a loop - the loop guard's dead ends complete their
+// intents and never park the campaign.
 func (e *Engine) waitIfPaused(ctx context.Context) bool {
 	for {
 		e.mu.Lock()
