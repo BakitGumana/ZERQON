@@ -76,7 +76,47 @@ func (p *Profile) save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p.path(), b, 0o600)
+	// Replace, never truncate in place: an interrupted write must not lose
+	// the accumulated profile.
+	tmp, err := os.CreateTemp(p.Dir, "memory-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // no-op after the rename
+	_, werr := tmp.Write(b)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return werr
+	}
+	return os.Rename(tmp.Name(), p.path())
+}
+
+// ForHost returns the newest entries recorded for exactly this host. A
+// campaign is briefed from here and not from Relevant, whose substring match
+// could show one client's notes in another client's engagement.
+func (p *Profile) ForHost(host string, limit int) []Entry {
+	var out []Entry
+	for i := len(p.Entries) - 1; i >= 0 && len(out) < limit; i-- {
+		if host != "" && strings.EqualFold(strings.TrimSpace(p.Entries[i].Subject), host) {
+			out = append(out, p.Entries[i])
+		}
+	}
+	return out
+}
+
+// ReadBundle loads an exported profile file.
+func ReadBundle(path string) (*Profile, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("memory: %w", err)
+	}
+	p := &Profile{}
+	if err := json.Unmarshal(b, p); err != nil {
+		return nil, fmt.Errorf("memory: parse %s: %w", path, err)
+	}
+	return p, nil
 }
 
 // Relevant returns the entries for a subject (tech or host), newest
@@ -121,22 +161,26 @@ func (p *Profile) Export(path string) error {
 }
 
 // Import merges another profile's entries into this one (dedup on
-// kind+subject+detail).
-func (p *Profile) Import(other *Profile) int {
-	seen := map[string]bool{}
+// kind+subject+detail) and reports how many were new.
+func (p *Profile) Import(other *Profile) (int, error) {
+	key := func(e Entry) [3]string { return [3]string{e.Kind, e.Subject, e.Detail} }
+	seen := map[[3]string]bool{}
 	for _, e := range p.Entries {
-		seen[e.Kind+"|"+e.Subject+"|"+e.Detail] = true
+		seen[key(e)] = true
 	}
 	added := 0
 	for _, e := range other.Entries {
-		if seen[e.Kind+"|"+e.Subject+"|"+e.Detail] {
+		if seen[key(e)] || strings.TrimSpace(e.Detail) == "" {
 			continue
 		}
+		seen[key(e)] = true
 		p.Entries = append(p.Entries, e)
 		added++
 	}
 	if added > 0 {
-		_ = p.save()
+		if err := p.save(); err != nil {
+			return 0, err
+		}
 	}
-	return added
+	return added, nil
 }
