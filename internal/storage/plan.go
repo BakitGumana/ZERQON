@@ -102,3 +102,43 @@ func (s *Store) GetScanNarrative(scanID string) (*core.AINarrative, error) {
 func (s *Store) DeleteScanNarrative(scanID string) error {
 	return s.UpdateScanMetadata(scanID, map[string]string{narrativeKey: ""})
 }
+
+// chainKey is the metadata slot for the advisory AI attack-chain analysis.
+const chainKey = "ai_chain"
+
+// PutScanChain upserts the attack-chain analysis into the scan metadata.
+func (s *Store) PutScanChain(scanID string, c *core.AIChain) error {
+	if c == nil {
+		return fmt.Errorf("storage: chain: nil chain")
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return fmt.Errorf("storage: chain: encode: %w", err)
+	}
+	return s.UpdateScanMetadata(scanID, map[string]string{chainKey: string(b)})
+}
+
+// GetScanChain returns the stored attack-chain analysis, or nil when none.
+func (s *Store) GetScanChain(scanID string) (*core.AIChain, error) {
+	var raw string
+	err := s.db.QueryRow(`SELECT COALESCE(metadata, '{}') FROM scans WHERE id = ?`, scanID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	meta := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		return nil, nil
+	}
+	v := meta[chainKey]
+	if v == "" {
+		return nil, nil
+	}
+	var c core.AIChain
+	if err := json.Unmarshal([]byte(v), &c); err != nil {
+		return nil, nil
+	}
+	return &c, nil
+}

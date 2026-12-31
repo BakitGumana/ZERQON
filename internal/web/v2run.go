@@ -566,6 +566,7 @@ func (s *Server) finishV2Run(job *v2RunJob, state, errMsg string, terminal ...co
 		// path; neither changes a verdict.
 		go func() {
 			s.autoProofCheck(taskID)
+			s.autoChain(taskID)
 			s.autoNarrative(taskID)
 		}()
 	}

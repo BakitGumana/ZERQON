@@ -38,3 +38,35 @@ func TestHTMLReportColorsEverySeverity(t *testing.T) {
 		t.Error("an empty kill chain heading is printed")
 	}
 }
+
+func TestHTMLReportRendersAttackChain(t *testing.T) {
+	d := &Data{
+		Scan:   &storage.ScanRow{ID: "s", Target: "https://t.example"},
+		Counts: map[string]int{},
+		Chain: &core.AIChain{
+			ScanID: "s", Model: "chain-model", Paths: []core.AIChainPath{{
+				Title: "Listing to takeover", Impact: "full admin access",
+				Steps: []core.AIChainStep{
+					{Finding: "Directory listing exposes an admin endpoint", Action: "locate it"},
+					{Finding: "Admin endpoint has no access check", Action: "call it"},
+				},
+			}},
+		},
+	}
+	out, err := Render(d, "html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(out)
+	for _, want := range []string{"Attack chains (advisory)", "Listing to takeover", "full admin access", "Admin endpoint has no access check", "AI-GENERATED"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("chain section missing %q", want)
+		}
+	}
+	// An empty chain renders no section.
+	d.Chain.Paths = nil
+	out2, _ := Render(d, "html")
+	if strings.Contains(string(out2), "Attack chains") {
+		t.Error("an empty chain must not render a section")
+	}
+}

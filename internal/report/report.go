@@ -52,6 +52,10 @@ type Data struct {
 	// and risk story. Labelled as AI-generated in every renderer; nil when
 	// never generated (reports render unchanged without it).
 	Narrative *core.AINarrative `json:"narrative,omitempty"`
+
+	// Chain (attack-chain agent) is the advisory breach-path analysis: how
+	// smaller findings combine. Advisory, labelled, never a verdict change.
+	Chain *core.AIChain `json:"chain,omitempty"`
 }
 
 // AnalysisFor returns the advisory annotation for one finding, or nil.
@@ -142,6 +146,7 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 	}
 	profile, _ := st.GetProfile(scanID)
 	narrative, _ := st.GetScanNarrative(scanID) // absence is normal: reports render unchanged without it
+	chain, _ := st.GetScanChain(scanID)         // advisory breach paths; absence is normal
 	var ws *storage.Workspace
 	if scan.WorkspaceID != "" {
 		ws, _ = st.GetWorkspace(scan.WorkspaceID)
@@ -158,6 +163,7 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 		Notes:        notes,
 		Analyses:     analyses,
 		Narrative:    narrative,
+		Chain:        chain,
 		Assets:       assets,
 		Now:          time.Now().Format("2006-01-02 15:04"),
 		Risk:         storage.RiskScore(counts),
@@ -942,6 +948,17 @@ const htmlTmpl = `<!DOCTYPE html>
   {{if .Narrative.KeyObservations}}<p><b>Key observations</b></p><ul>{{range .Narrative.KeyObservations}}<li><b>{{.Title}}</b>{{if .Detail}} - {{.Detail}}{{end}}</li>{{end}}</ul>{{end}}
   {{if .Narrative.RiskStory}}<p><b>Risk story:</b> {{.Narrative.RiskStory}}</p>{{end}}
   {{if .Narrative.RecommendedActions}}<p><b>Recommended actions</b></p><ol>{{range .Narrative.RecommendedActions}}<li>{{.}}</li>{{end}}</ol>{{end}}
+</div>
+{{end}}
+
+{{if and .Chain .Chain.Paths}}
+<h2>Attack chains (advisory)</h2>
+<div class="ai-box">
+  <b class="tag">AI-GENERATED</b> <span class="meta">how smaller findings combine into a bigger impact{{if .Chain.Model}}, by {{.Chain.Model}}{{end}} - advisory; it never changed a verdict, and every step cites a finding above.</span>
+  {{range .Chain.Paths}}
+  <p><b>{{.Title}}</b>{{if .Impact}} - <span class="meta">{{.Impact}}</span>{{end}}</p>
+  <ol>{{range .Steps}}<li><b>{{.Finding}}</b>{{if .Action}} - {{.Action}}{{end}}</li>{{end}}</ol>
+  {{end}}
 </div>
 {{end}}
 

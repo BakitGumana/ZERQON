@@ -153,3 +153,33 @@ type FindingAnalysis struct {
 	EvidenceRefs []string   `json:"evidence_refs,omitempty"`
 	AnalyzedAt   time.Time  `json:"analyzed_at"`
 }
+
+// ChainPromptVersion pins the attack-chain prompt contract.
+const ChainPromptVersion = 1
+
+// AIChain is the advisory breach-path analysis for one scan: how individually
+// smaller findings combine into a higher-impact path. Advisory only - it
+// never changes any finding's verdict, severity or confidence, and it only
+// ever references findings the scan actually recorded.
+type AIChain struct {
+	ScanID        string        `json:"scan_id"`
+	Paths         []AIChainPath `json:"paths,omitempty"`
+	Model         string        `json:"model,omitempty"`
+	PromptVersion int           `json:"prompt_version"`
+	CreatedAt     time.Time     `json:"created_at"`
+}
+
+// AIChainPath is one ordered breach path: a sequence of steps, each using a
+// recorded finding, ending in a stated impact.
+type AIChainPath struct {
+	Title  string        `json:"title"`
+	Impact string        `json:"impact,omitempty"`
+	Steps  []AIChainStep `json:"steps,omitempty"`
+}
+
+// AIChainStep is one move in a path: the finding it uses and what the attacker
+// does with it.
+type AIChainStep struct {
+	Finding string `json:"finding"`          // the recorded finding's title
+	Action  string `json:"action,omitempty"` // what chaining it achieves
+}
