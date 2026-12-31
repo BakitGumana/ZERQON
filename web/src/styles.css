@@ -2068,7 +2068,7 @@ select option:checked {
 .note-row { color: var(--muted, #a1a1a1); }
 .note-add { display: flex; align-items: stretch; gap: 8px; }
 .note-add input { flex: 1; min-width: 0; }
-.ws-edit input, .ws-edit textarea {
+.ws-edit input:not([type=checkbox]):not([type=radio]), .ws-edit textarea {
   width: 100%;
   background: rgba(161, 161, 161, 0.08);
   border: 1px solid var(--glass-border);
@@ -2122,7 +2122,7 @@ select option:checked {
 .set-card label input[type=password]:hover, .set-card label select:hover,
 .set-card-label input:hover, .set-card-label select:hover, .set-card-label textarea:hover,
 .fbar select:hover, .fbar input[type=text]:hover,
-.ws-edit input:hover, .ws-edit textarea:hover {
+.ws-edit input:not([type=checkbox]):not([type=radio]):hover, .ws-edit textarea:hover {
   border-color: rgba(161, 161, 161, 0.55);
   background: var(--input-bg);
 }
@@ -2131,7 +2131,7 @@ select option:checked {
 .set-card label input[type=password]:focus, .set-card label select:focus,
 .set-card-label input:focus, .set-card-label select:focus, .set-card-label textarea:focus,
 .fbar select:focus, .fbar input[type=text]:focus,
-.ws-edit input:focus, .ws-edit textarea:focus {
+.ws-edit input:not([type=checkbox]):not([type=radio]):focus, .ws-edit textarea:focus {
   border-color: var(--primary);
   background: var(--input-bg);
   box-shadow: 0 0 0 3px var(--nav-active);
