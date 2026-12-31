@@ -171,6 +171,34 @@ func renderGatesBrief(nodes []core.ExplorationNode) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
+// renderOperatorHints renders the operator's mid-run steers for a worker
+// pass brief. Hints land in the graph as hint nodes and, until now, only the
+// planner's case file surfaced them - the exploiter actually issuing the
+// requests never saw the operator's guidance. A hint often IS the method
+// (how to tamper, where the trust boundary is), so the worker needs it too.
+// Operator steers are rendered intact up to a generous cap; the planner's
+// own self-notes are not worker-facing and are skipped here.
+func renderOperatorHints(nodes []core.ExplorationNode) string {
+	var hints []string
+	for _, n := range nodes {
+		if n.Kind == core.NodeHint && n.CreatedBy == "operator" && strings.TrimSpace(n.Body) != "" {
+			hints = append(hints, strings.TrimSpace(n.Body))
+		}
+	}
+	if len(hints) == 0 {
+		return ""
+	}
+	if len(hints) > 3 {
+		hints = hints[len(hints)-3:] // the newest steer loudest
+	}
+	var b strings.Builder
+	b.WriteString("OPERATOR HINTS (direct steering from the human running this campaign - honor them; they often carry the intended method or the trust boundary to attack):\n")
+	for _, h := range hints {
+		b.WriteString("  - " + truncateStr(h, 4000) + "\n")
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
 // renderGates renders the gate constants for the case file: the routes a
 // planner intent cannot target without citing the gate's fact id.
 func renderGates(nodes []core.ExplorationNode) string {
