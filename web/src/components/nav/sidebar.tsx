@@ -89,7 +89,7 @@ export function NavSidebar(props: {
           ) : (
             <>
               <img src="/zerqon-logo.svg" alt="ZERQON" className="nav-brand-img" draggable={false} />
-              <small>local console · v2.1.0</small>
+              <small>local console</small>
             </>
           )}
         </button>
