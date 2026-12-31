@@ -1,195 +1,148 @@
 import { useEffect, useState } from "react";
 import { api, type ExtractedEntry, type WorkspaceRecon } from "../api";
+import { SidePanel, Tabs } from "../components/frame";
 import { Skeleton } from "../components/skeleton";
+import { useErrorToast } from "../components/toast";
+import { useKept } from "../hooks/useKept";
 
-// Extracted screen (Session 6): the loot inventory - what the engine
-// FOUND lying around, aggregated across the whole workspace (survives
-// scan deletion via the persisted target models + recon rows). Three
-// sub-tabs:
-//   Secrets & files  - secrets baked into bundles/paths, exposed files,
-//                      source maps (masked values only, by design)
-//   JS intelligence  - endpoints, hidden parameters, DOM sinks
-//   Ecosystem & recon- third-party script hosts + persisted recon rows
-// Deliberate exclusion: no scraped PII contents - this is inventory
-// plus proofs, never harvested user data.
+// Extracted screen: what the engine FOUND lying around, across the whole
+// workspace (it survives scan deletion). Secret values arrive masked. No
+// scraped personal data is shown here: this is inventory and proof only.
+type Row = { kind: string; value: string; where: string; when: string; more: Array<[string, string]> };
 type Tab = "loot" | "js" | "eco";
 
-const TAB_DEFS: Array<[Tab, string, string]> = [
-  ["loot", "Secrets & files", "config secrets, exposed files, source maps"],
-  ["js", "JS intelligence", "endpoints, hidden parameters, DOM sinks"],
-  ["eco", "Ecosystem & recon", "third-party scripts + persisted recon"],
-];
-
-const KIND_META: Record<string, { icon: string; blurb: string }> = {
-  secret: { icon: "◆", blurb: "keys, tokens and internal config baked into bundles or reachable files (masked)" },
-  "exposed-file": { icon: "▤", blurb: "backup/config files and directories reachable without authentication" },
-  sourcemap: { icon: "◇", blurb: "source maps publishing the original source code" },
-  endpoint: { icon: "→", blurb: "routes that exist in code but may never have been crawled" },
-  param: { icon: "⇄", blurb: "parameters read client-side - attack surface the crawl never saw" },
-  sink: { icon: "⌁", blurb: "locations where tainted input would execute (innerHTML, eval…)" },
-  "third-party": { icon: "◎", blurb: "off-scope scripts the target loads - the supply-chain picture" },
+const KINDS: Record<string, [label: string, about: string]> = {
+  secret: ["Secret", "A key, token or internal setting in a bundle or reachable file (masked)."],
+  "exposed-file": ["Exposed file", "A backup, config file or directory reachable without signing in."],
+  sourcemap: ["Source map", "Publishes the original source code."],
+  endpoint: ["Endpoint", "A route that exists in code but may never have been crawled."],
+  param: ["Parameter", "Read by the page's own code; the crawl never saw it."],
+  sink: ["DOM sink", "A place where unsafe input would run (innerHTML, eval…)."],
 };
+const TAB_KINDS = { loot: ["secret", "exposed-file", "sourcemap"], js: ["endpoint", "param", "sink"] };
+const EMPTY: Record<Tab, string> = {
+  loot: "No secrets, exposed files or source maps found yet.",
+  js: "No endpoints, hidden parameters or DOM sinks found yet.",
+  eco: "No third-party scripts or recon entries yet.",
+};
+const PAGE = 200;
+
+const fromEntry = (e: ExtractedEntry): Row => ({
+  kind: KINDS[e.kind]?.[0] ?? e.kind,
+  value: e.value,
+  where: e.file || e.target.replace(/^https?:\/\//, ""),
+  when: e.when ?? "",
+  more: [["About", KINDS[e.kind]?.[1] ?? ""], ["Target", e.target], ["File", e.file ?? ""], ["Found", e.when ?? ""], ["Context", e.context ?? ""]],
+});
 
 export function ExtractedScreen(props: { workspaceId: string | null; scanId: string | null }) {
-  const [tab, setTab] = useState<Tab>("loot");
+  const [tab, setTab] = useKept<Tab>("extracted.tab", "loot");
+  const [q, setQ] = useKept("extracted.q", "");
   const [data, setData] = useState<Awaited<ReturnType<typeof api.workspaceExtracted>> | null>(null);
   const [recon, setRecon] = useState<WorkspaceRecon | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [extractedErr, setExtractedErr] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
+  useErrorToast(err);
+  const [attempt, setAttempt] = useState(0);
+  const [limit, setLimit] = useState(PAGE);
+  const [open, setOpen] = useState<Row | null>(null);
 
   useEffect(() => {
-    if (!props.workspaceId) {
-      setData(null);
-      setRecon(null);
-      return;
-    }
+    setErr(""); setOpen(null); setData(null); setRecon(null);
+    if (!props.workspaceId) { setLoading(false); return; }
     setLoading(true);
-    Promise.all([
-      api.workspaceExtracted(props.workspaceId),
-      api.workspaceRecon(props.workspaceId).catch(() => null),
-    ])
-      .then(([d, rc]) => {
-        setData(d);
-        setRecon(rc);
-      })
-      .catch(() => { setData(null); setExtractedErr(true); })
-      .finally(() => setLoading(false));
-  }, [props.workspaceId, props.scanId]);
+    let live = true;
+    void Promise.allSettled([api.workspaceExtracted(props.workspaceId), api.workspaceRecon(props.workspaceId)]).then(([d, r]) => {
+      if (!live) return;
+      if (d.status === "fulfilled") setData(d.value);
+      if (r.status === "fulfilled") setRecon(r.value);
+      const failed = [d, r].find((x) => x.status === "rejected");
+      if (failed) setErr(String((failed as PromiseRejectedResult).reason));
+      setLoading(false);
+    });
+    return () => { live = false; };
+  }, [props.workspaceId, props.scanId, attempt]);
 
-  const head = <header className="page-head"><div><h2>Extracted</h2></div></header>;
-
-  if (!props.workspaceId) {
-    return (
-      <>
-        {head}
-        <div className="panel soon"><p><b>No workspace active.</b></p>
-          <p className="muted">Pick a workspace in the sidebar - the extracted inventory aggregates across its scans.</p></div>
-      </>
-    );
-  }
-
-  if (extractedErr && !data) {
-    return (
-      <>
-        {head}
-        <div className="panel err mono small">
-          couldn't load extracted inventory -
-          <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => { window.location.reload(); }}>retry</button>
-        </div>
-      </>
-    );
-  }
-
-  const entries: ExtractedEntry[] = data?.entries ?? [];
-  // "this scan only" filter when a scan is open
-  const filtered = props.scanId ? entries.filter((e) => e.scan_id === props.scanId) : entries;
-  const groups: Array<{ kind: string; items: ExtractedEntry[] }> = [];
-  const kinds = tab === "loot" ? ["secret", "exposed-file", "sourcemap"] : tab === "js" ? ["endpoint", "param", "sink"] : ["third-party"];
-  for (const k of kinds) {
-    const items = filtered.filter((e) => e.kind === k);
-    if (items.length) groups.push({ kind: k, items });
-  }
-  const total = filtered.length;
+  const entries = (data?.entries ?? []).filter((e) => !props.scanId || e.scan_id === props.scanId);
+  const all: Record<Tab, Row[]> = {
+    loot: entries.filter((e) => TAB_KINDS.loot.includes(e.kind)).map(fromEntry),
+    js: entries.filter((e) => TAB_KINDS.js.includes(e.kind)).map(fromEntry),
+    eco: [
+      ...(recon?.ecosystem ?? []).map((g) => ({
+        kind: "Third-party host", value: g.host, where: `${g.scripts.length} script${g.scripts.length === 1 ? "" : "s"}`, when: "",
+        more: [["Scripts", g.scripts.join("\n")]] as Array<[string, string]>,
+      })),
+      ...(recon?.recon ?? []).map((r) => ({
+        kind: r.asset_type, value: r.value, where: r.source ?? "", when: `seen ${r.seen_count}×`,
+        more: [["Source", r.source ?? ""], ["Seen", `${r.seen_count}×`]] as Array<[string, string]>,
+      })),
+    ],
+  };
+  const match = (r: Row) => `${r.value} ${r.kind} ${r.where}`.toLowerCase().includes(q.trim().toLowerCase());
+  const shown = all[tab].filter(match);
 
   return (
-    <>
-      <header className="page-head">
-        <div>
-          <h2>Extracted</h2>
-          <p className="muted small">
-            the loot inventory for workspace <span className="mono">{data?.workspace.name ?? props.workspaceId}</span>
-            {" · "}{data?.scans ?? 0} scan{data?.scans === 1 ? "" : "s"} aggregated · {props.scanId ? "filtered to the open scan" : "entire workspace"}
-          </p>
-        </div>
+    <div className="scr">
+      <header className="scr-head">
+        <h2>Extracted</h2>
+        {data && (
+          <span className="muted sub">
+            {data.workspace.name} · {props.scanId && tab !== "eco" ? "open scan only" : `${data.scans} scan${data.scans === 1 ? "" : "s"}`}
+          </span>
+        )}
       </header>
-      <div className="tabs" role="tablist" aria-label="Extracted inventory" style={{ marginBottom: 16 }}>
-        {TAB_DEFS.map(([k, label, hint]) => (
-          <button
-            key={k}
-            type="button"
-            role="tab"
-            aria-selected={tab === k}
-            className={`tab ${tab === k ? "active" : ""}`}
-            onClick={() => setTab(k)}
-            title={hint}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
 
-      {loading && <Skeleton lines={5} />}
-
-      {!loading && tab === "eco" && (
+      {!props.workspaceId ? (
+        <div className="card"><p className="none">No workspace active. Pick one in the sidebar.</p></div>
+      ) : (
         <>
-          <p className="msec">Third-party script hosts · {(recon?.ecosystem ?? []).length}</p>
-          {(recon?.ecosystem ?? []).length === 0 ? (
-            <p className="muted small">no off-scope scripts observed in any scan of this workspace.</p>
-          ) : (
-            <div className="panel" style={{ marginBottom: 12 }}>
-              {(recon?.ecosystem ?? []).map((g) => (
-                <div key={g.host} className="intel-row">
-                  <div className="intel-main">
-                    <span className="chip info">🌐</span>
-                    <span className="mono">{g.host}</span>
-                    <span className="muted small">{g.scripts.length} script{g.scripts.length === 1 ? "" : "s"}</span>
-                  </div>
-                  <div className="mono small muted" style={{ marginTop: 3 }}>{g.scripts.slice(0, 3).join(" · ")}{g.scripts.length > 3 ? " · …" : ""}</div>
-                </div>
-              ))}
-            </div>
-          )}
-          <p className="msec">Persisted recon · {(recon?.recon ?? []).length}</p>
-          {(recon?.recon ?? []).length === 0 ? (
-            <p className="muted small">no recon entries persisted for this workspace yet.</p>
-          ) : (
-            <div className="panel" style={{ marginBottom: 12 }}>
-              {(recon?.recon ?? []).slice(0, 50).map((r, i) => (
-                <div key={i} className="intel-row">
-                  <div className="intel-main">
-                    <span className="chip">{r.asset_type}</span>
-                    <span className="mono intel-value" style={{ wordBreak: "break-all" }}>{r.value}</span>
-                  </div>
-                  <div className="mono small muted" style={{ marginTop: 3 }}>{r.source ?? ""}{r.source ? " · " : ""}seen {r.seen_count}×</div>
-                </div>
-              ))}
-              {(recon?.recon ?? []).length > 50 && <p className="muted small" style={{ padding: "6px 12px" }}>…and {(recon?.recon ?? []).length - 50} more</p>}
+          <div className="scr-filter">
+            <Tabs
+              label="Extracted inventory"
+              active={tab}
+              onPick={(k) => { setTab(k); setLimit(PAGE); setOpen(null); }}
+              tabs={[
+                { key: "loot", label: "Secrets & files", count: all.loot.filter(match).length },
+                { key: "js", label: "JavaScript", count: all.js.filter(match).length },
+                { key: "eco", label: "Third-party & recon", count: all.eco.filter(match).length },
+              ]}
+            />
+            <input type="search" aria-label="Search extracted items" placeholder="Search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} />
+          </div>
+          {loading ? <Skeleton lines={5} /> : (
+            <div className="card scr-table">
+              <table>
+                <thead><tr><th>Value</th><th>Kind</th><th>Where</th><th className="opt">When</th></tr></thead>
+                <tbody>
+                  {shown.slice(0, limit).map((r, i) => (
+                    <tr key={i} className={`clickable${open?.value === r.value && open.kind === r.kind && open.where === r.where ? " selected" : ""}`} tabIndex={0}
+                      onClick={() => setOpen(r)} onKeyDown={(e) => { if (e.key === "Enter") setOpen(r); }}>
+                      <td className="mono wrap-anywhere">{r.value}</td>
+                      <td>{r.kind}</td>
+                      <td className="muted wrap-anywhere">{r.where}</td>
+                      <td className="opt muted date">{r.when}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {shown.length === 0 && (err
+                ? <p className="none">Some of this could not be loaded. <button type="button" className="b sm" onClick={() => setAttempt(attempt + 1)}>Try again</button></p>
+                : <p className="none">{all[tab].length === 0 ? EMPTY[tab] : "Nothing matches."}</p>)}
+              {shown.length > limit && (
+                <p className="more"><button type="button" className="b sm" onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, shown.length - limit)} more</button></p>
+              )}
             </div>
           )}
         </>
       )}
 
-      {!loading && tab !== "eco" && total === 0 && (
-        <div className="panel soon"><p><b>Nothing extracted {props.scanId ? "in this scan" : "in this workspace"} yet.</b></p>
-          <p className="muted">
-            {tab === "loot"
-              ? "Secrets, exposed files and source maps appear here when the secrets/exposed-files/JS-analysis modules find them."
-              : "Endpoints, hidden parameters and DOM sinks appear here as the JS analysis module reads the target's bundles."}
-          </p></div>
+      {open && (
+        <SidePanel title={open.value} sub={open.kind} onClose={() => setOpen(null)}>
+          <dl className="facts">
+            {open.more.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+          </dl>
+        </SidePanel>
       )}
-
-      {!loading && tab !== "eco" && groups.map((g) => {
-        const meta = KIND_META[g.kind] ?? { icon: "◆", blurb: "" };
-        return (
-          <div key={g.kind}>
-            <p className="msec">{meta.icon} {g.kind} · {g.items.length} <span className="muted">- {meta.blurb}</span></p>
-            <div className="panel" style={{ marginBottom: 12 }}>
-              {g.items.map((e, i) => (
-                <div key={i} className="intel-row">
-                  <div className="intel-main">
-                    <span className="mono intel-value" style={{ wordBreak: "break-all" }}>{e.value}</span>
-                    {e.context && <div className="mono small muted" style={{ marginTop: 2, whiteSpace: "pre-wrap" }}>{e.context.slice(0, 200)}</div>}
-                  </div>
-                  <div className="mono small muted" style={{ marginTop: 3 }}>
-                    {e.file && <>from <b>{e.file}</b> · </>}
-                    {e.when} · {e.target.replace(/^https?:\/\//, "")}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })}
-    </>
+    </div>
   );
 }

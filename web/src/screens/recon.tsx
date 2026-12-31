@@ -1,127 +1,99 @@
 import { useEffect, useMemo, useState } from "react";
 import { useKept } from "../hooks/useKept";
 import { api, type Asset } from "../api";
-import { Select } from "../components/select";
+import { Tabs } from "../components/frame";
 import { Skeleton } from "../components/skeleton";
+import { useErrorToast } from "../components/toast";
 
-// Recon screen: the attack-surface map the recon modules drew -
-// subdomains, stack fingerprints, ports, DNS records, historical URLs.
-// This data was always stored per scan, but no screen ever read it back;
-// this is the view that finally surfaces it (the same rows the CLI
-// summary and the report's attack-surface section show).
-const MAX_PER_TYPE = 200;
+// Recon screen: what the recon modules found for one scan - subdomains, stack
+// fingerprints, ports, DNS records, historical URLs. The tabs are the asset
+// types this scan really has.
+const PAGE = 200;
 
 export function ReconScreen(props: { scanId: string | null; target?: string }) {
   const [assets, setAssets] = useState<Asset[] | null>(null);
-  const [typeFilter, setTypeFilter] = useKept("recon.typeFilter", "");
+  const [err, setErr] = useState("");
+  useErrorToast(err);
+  const [picked, setPicked] = useKept("recon.typeFilter", "");
   const [text, setText] = useKept("recon.text", "");
-  // collapsible type panels: collapsed by default so a large endpoint
-  // list never buries the smaller, higher-signal groups; a 2-value
-  // preview shows what is inside without expanding
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-
-  const toggle = (t: string) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(t)) next.delete(t);
-      else next.add(t);
-      return next;
-    });
-  };
+  const [limit, setLimit] = useState(PAGE);
 
   useEffect(() => {
+    setErr("");
     if (!props.scanId) {
       setAssets([]);
       return;
     }
     setAssets(null);
+    let live = true;
     api.listAssets(props.scanId)
-      .then(setAssets)
-      .catch(() => setAssets([]));
+      .then((a) => { if (live) setAssets(a); })
+      .catch((e) => { if (live) { setAssets([]); setErr(String(e)); } });
+    return () => { live = false; };
   }, [props.scanId]);
 
-  const types = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const a of assets ?? []) counts.set(a.asset_type, (counts.get(a.asset_type) ?? 0) + 1);
-    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  }, [assets]);
-
-  const shown = useMemo(
-    () => (assets ?? []).filter((a) =>
-      (!typeFilter || a.asset_type === typeFilter) &&
-      (!text || a.value.toLowerCase().includes(text.toLowerCase()))),
-    [assets, typeFilter, text],
+  const found = useMemo(
+    () => (assets ?? []).filter((a) => a.value.toLowerCase().includes(text.trim().toLowerCase())),
+    [assets, text],
   );
-
-  const byType = useMemo(() => {
-    const out: Record<string, Asset[]> = {};
-    for (const a of shown) (out[a.asset_type] ??= []).push(a);
-    return out;
-  }, [shown]);
-
-  const head = <header className="page-head"><div><h2>Recon</h2></div></header>;
-
-  if (!props.scanId) {
-    return (
-      <>
-        {head}
-        <div className="panel soon"><p><b>No scan selected.</b></p>
-          <p className="muted">Pick a scan in History - its recon assets (subdomains, tech, ports, endpoints) are stored per scan.</p></div>
-      </>
-    );
-  }
-  if (assets === null) {
-    return <>{head}<Skeleton lines={5} /></>;
-  }
+  // tabs come from every asset, so they stay put while you type a search
+  const types = useMemo(() => {
+    const total = new Map<string, number>();
+    for (const a of assets ?? []) total.set(a.asset_type, (total.get(a.asset_type) ?? 0) + 1);
+    return [...total.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t);
+  }, [assets]);
+  // a type kept from another scan may not exist in this one
+  const type = types.includes(picked) ? picked : "";
+  const shown = type ? found.filter((a) => a.asset_type === type) : found;
 
   return (
-    <>
-      <header className="page-head">
-        <div>
-          <h2>Recon</h2>
-          <p className="muted small">
-            {assets.length} asset{assets.length === 1 ? "" : "s"} mapped{props.target ? <> for <span className="mono">{props.target}</span></> : null} ·
-            what the recon modules (dns, subdomains, tech, ports, crawl, js_analysis, wayback, ct) discovered.
-            Groups are collapsed - click one to expand. Sources that found nothing now say why in the scan log.
-          </p>
-        </div>
+    <div className="scr">
+      <header className="scr-head">
+        <h2>Recon</h2>
+        {props.scanId && props.target && <span className="mono muted sub">{props.target}</span>}
       </header>
 
-      <div className="panel rfilter">
-        <Select value={typeFilter} onChange={setTypeFilter}
-          options={[{ value: "", label: "All types" }, ...types.map(([t, n]) => ({ value: t, label: `${t} (${n})` }))]} />
-        <input type="text" placeholder="search assets…" value={text} onChange={(e) => setText(e.target.value)} />
-      </div>
-
-      {assets.length === 0 ? (
-        <div className="panel soon"><p><b>No recon assets recorded for this scan.</b></p>
-          <p className="muted">Very short scans or an unreachable target can map nothing. The scan log lines (crt.sh / wayback availability) say what each source reported.</p></div>
-      ) : (
-        Object.entries(byType).map(([t, vals]) => {
-          const isOpen = expanded.has(t);
-          return (
-            <div className="panel casefile" key={t}>
-              <div className="casefile-head" onClick={() => toggle(t)} style={{ cursor: "pointer" }}>
-                <span className="chip info cf-mod">{isOpen ? "▾" : "▸"} {t}</span>
-                <span className="muted small">{vals.length} value{vals.length === 1 ? "" : "s"}{!isOpen && vals.length > 0 && <> · preview: <span className="mono">{vals[0].value}</span>{vals.length > 1 && <> · <span className="mono">{vals[1].value}</span></>}</>}</span>
-              </div>
-              {isOpen && (
-                <div className="casefile-body">
-                  {vals.slice(0, MAX_PER_TYPE).map((a, i) => (
-                    <div className="arow" key={i}>
-                      <span className="mono">{a.value}</span>
-                      <span className="muted small">{a.source}</span>
-                    </div>
-                  ))}
-                  {vals.length > MAX_PER_TYPE && (
-                    <p className="muted small">… and {vals.length - MAX_PER_TYPE} more (export the report as JSON for the full list).</p>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })
+      {!props.scanId ? (
+        <div className="card"><p className="none">No scan selected. Open one from History to see what it mapped.</p></div>
+      ) : assets === null ? <Skeleton lines={5} /> : (
+        <>
+          <div className="scr-filter">
+            <Tabs
+              label="Asset type"
+              active={type}
+              onPick={(k) => { setPicked(k); setLimit(PAGE); }}
+              tabs={[
+                { key: "", label: "All", count: found.length },
+                ...types.map((t) => ({ key: t, label: t, count: found.filter((a) => a.asset_type === t).length })),
+              ]}
+            />
+            <input type="search" aria-label="Search assets" placeholder="Search assets" value={text} onChange={(e) => { setText(e.target.value); setLimit(PAGE); }} />
+          </div>
+          <div className="card scr-table">
+            <table>
+              <thead><tr><th>Asset</th><th>Type</th><th>Found by</th></tr></thead>
+              <tbody>
+                {shown.slice(0, limit).map((a, i) => (
+                  <tr key={i}>
+                    <td className="mono wrap-anywhere">{a.value}</td>
+                    <td>{a.asset_type}</td>
+                    <td className="muted">{a.source}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {shown.length === 0 && (
+              <p className="none">
+                {err ? "The assets could not be loaded." : assets.length === 0
+                  ? "This scan mapped no assets. Its log says what each source reported." : "No asset matches."}
+              </p>
+            )}
+            {shown.length > limit && (
+              <p className="more"><button type="button" className="b sm" onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, shown.length - limit)} more</button></p>
+            )}
+          </div>
+        </>
       )}
-    </>
+    </div>
   );
 }

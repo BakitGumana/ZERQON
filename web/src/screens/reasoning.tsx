@@ -3,104 +3,94 @@ import { useKept } from "../hooks/useKept";
 import { api, type ReasonRow } from "../api";
 import { Select } from "../components/select";
 import { Skeleton } from "../components/skeleton";
+import { useErrorToast } from "../components/toast";
 
-// Reasoning screen: the scanner's case files. Every hypothesis, probe
-// (with why), belief update, conclusion, and suppression - persisted
-// during the scan so you can audit WHY the tool believes (or dismissed)
-// anything.
+// Reasoning screen: every hypothesis, probe, belief update, conclusion and
+// suppression of one scan, kept so you can check WHY the tool believes or
+// dismissed something. Grouped by module: each module's chain reads as a story.
+const STEPS = ["summary", "params", "noise", "auth", "hypothesis", "probe", "belief", "conclusion", "suppressed"];
+
 export function ReasoningScreen(props: { scanId: string | null }) {
   const [rows, setRows] = useState<ReasonRow[] | null>(null);
-  const [moduleFilter, setModuleFilter] = useKept("reasoning.moduleFilter", "");
-  const [stepFilter, setStepFilter] = useKept("reasoning.stepFilter", "");
+  const [err, setErr] = useState("");
+  useErrorToast(err);
+  const [pickedModule, setModule] = useKept("reasoning.moduleFilter", "");
+  const [step, setStep] = useKept("reasoning.stepFilter", "");
   const [text, setText] = useKept("reasoning.text", "");
-  const [open, setOpen] = useState<string | null>(null); // null = all open
+  const [closed, setClosed] = useState<Set<string>>(new Set());
 
   useEffect(() => {
+    setErr("");
     if (!props.scanId) {
       setRows([]);
       return;
     }
     setRows(null);
+    let live = true;
     api.reasoning(props.scanId)
-      .then(setRows)
-      .catch(() => setRows([]));
+      .then((r) => { if (live) setRows(r); })
+      .catch((e) => { if (live) { setRows([]); setErr(String(e)); } });
+    return () => { live = false; };
   }, [props.scanId]);
 
   const modules = useMemo(() => [...new Set((rows ?? []).map((r) => r.module))].sort(), [rows]);
-  const filtered = useMemo(
-    () => (rows ?? []).filter((r) =>
-      (!moduleFilter || r.module === moduleFilter) &&
-      (!stepFilter || r.step === stepFilter) &&
-      (!text || r.message.toLowerCase().includes(text.toLowerCase()))),
-    [rows, moduleFilter, stepFilter, text],
-  );
-  // case files: group reasoning by module (each module's chain reads as a story)
-  const byModule = useMemo(() => {
-    const out: Record<string, ReasonRow[]> = {};
-    for (const r of filtered) (out[r.module] ??= []).push(r);
-    return out;
-  }, [filtered]);
+  // a module kept from another scan may not exist in this one
+  const module = modules.includes(pickedModule) ? pickedModule : "";
+  const groups = useMemo(() => {
+    const out = new Map<string, ReasonRow[]>();
+    for (const r of rows ?? []) {
+      if (module && r.module !== module) continue;
+      if (step && r.step !== step) continue;
+      if (!r.message.toLowerCase().includes(text.trim().toLowerCase())) continue;
+      out.set(r.module, [...(out.get(r.module) ?? []), r]);
+    }
+    return [...out.entries()];
+  }, [rows, module, step, text]);
+  const count = groups.reduce((n, [, g]) => n + g.length, 0);
 
-  const head = <header className="page-head"><div><h2>Reasoning</h2></div></header>;
-
-  if (!props.scanId) {
-    return (
-      <>
-        {head}
-        <div className="panel soon"><p><b>No scan selected.</b></p>
-          <p className="muted">Pick a scan in History - its reasoning log is persisted for post-scan review.</p></div>
-      </>
-    );
-  }
-  if (rows === null) {
-    return <>{head}<Skeleton lines={5} /></>;
-  }
+  const toggle = (m: string) => setClosed((prev) => {
+    const next = new Set(prev);
+    if (!next.delete(m)) next.add(m);
+    return next;
+  });
 
   return (
-    <>
-      <header className="page-head">
-        <div>
-          <h2>Reasoning</h2>
-          <p className="muted small">
-            {filtered.length} of {rows.length} reasoning steps · what the scanner hypothesized, probed, and concluded.
-          </p>
-        </div>
+    <div className="scr fill">
+      <header className="scr-head">
+        <h2>Reasoning</h2>
+        {!!rows?.length && <span className="muted sub">{count} of {rows.length} steps</span>}
       </header>
-      <div className="panel rfilter">
-        <Select value={moduleFilter} onChange={setModuleFilter}
-          options={[{ value: "", label: "All modules" }, ...modules.map((m) => ({ value: m, label: m }))]} />
-        <Select value={stepFilter} onChange={setStepFilter}
-          options={[{ value: "", label: "All steps" }, ...["summary", "params", "noise", "auth", "hypothesis", "probe", "belief", "conclusion", "suppressed"].map((s) => ({ value: s, label: s }))]} />
-        <input type="text" placeholder="search reasoning…" value={text} onChange={(e) => setText(e.target.value)} />
-      </div>
-
-      {Object.keys(byModule).length === 0 ? (
-        <div className="panel soon"><p><b>No reasoning recorded for this filter.</b></p>
-          <p className="muted">Scans started after the reasoning layer build their logs automatically.</p></div>
-      ) : (
-        Object.entries(byModule).map(([mod, steps]) => {
-          const isOpen = open === null || open === mod;
-          return (
-            <div className="panel casefile" key={mod}>
-              <div className="casefile-head" onClick={() => setOpen(isOpen && open === mod ? "" : mod)}>
-                <span className="chip info cf-mod">{mod}</span>
-                <span className="muted small">{steps.length} steps</span>
-                <span className="muted small cf-n">{isOpen ? "▾" : "▸"}</span>
-              </div>
-              {isOpen && (
-                <div className="casefile-body">
-                  {steps.map((r) => (
-                    <div className="rstep" key={r.id}>
-                      <span className={`rs-k rs-${r.step}`}>{r.step}</span>
-                      <span className="rs-m">{r.message}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })
+      {!props.scanId ? (
+        <div className="card"><p className="none">No scan selected. Open one from History to read its reasoning.</p></div>
+      ) : rows === null ? <Skeleton lines={5} /> : (
+        <>
+          <div className="scr-filter picks">
+            <Select value={module} onChange={setModule}
+              options={[{ value: "", label: "All modules" }, ...modules.map((m) => ({ value: m, label: m }))]} />
+            <Select value={step} onChange={setStep}
+              options={[{ value: "", label: "All steps" }, ...STEPS.map((s) => ({ value: s, label: s }))]} />
+            <input type="search" aria-label="Search reasoning" placeholder="Search reasoning" value={text} onChange={(e) => setText(e.target.value)} />
+          </div>
+          <div className="card scr-steps">
+            {groups.map(([m, steps]) => (
+              <section key={m}>
+                <button type="button" className="group" aria-expanded={!closed.has(m)} onClick={() => toggle(m)}>
+                  <span aria-hidden="true">{closed.has(m) ? "▸" : "▾"}</span>{m}<span className="n">{steps.length}</span>
+                </button>
+                {!closed.has(m) && steps.map((r) => (
+                  <div className="rstep" key={r.id}>
+                    <span className={`rs-k rs-${r.step}`}>{r.step}</span>
+                    <span className="rs-m">{r.message}</span>
+                  </div>
+                ))}
+              </section>
+            ))}
+            {groups.length === 0 && (
+              <p className="none">{err ? "The reasoning could not be loaded." : rows.length === 0 ? "This scan recorded no reasoning." : "No step matches."}</p>
+            )}
+          </div>
+        </>
       )}
-    </>
+    </div>
   );
 }
