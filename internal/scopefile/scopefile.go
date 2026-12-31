@@ -18,9 +18,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"time"
+	_ "time/tzdata" // Windows has no system zone database
 )
 
 // Version is the scope-file format version.
@@ -112,36 +114,138 @@ func Load(path string) (*ScopeFile, error) {
 	if strings.TrimSpace(s.Target) == "" {
 		return nil, fmt.Errorf("scopefile: no target")
 	}
+	if err := s.Window.Validate(); err != nil {
+		return nil, err
+	}
 	return &s, nil
+}
+
+// Validate refuses a window that could not be evaluated. Times must be
+// zero-padded HH:MM: they are compared as text.
+func (w *Window) Validate() error {
+	if w == nil {
+		return nil
+	}
+	for _, d := range w.Days {
+		if _, err := time.Parse("Mon", strings.TrimSpace(d)); err != nil {
+			return fmt.Errorf("scopefile: window day %q (want Mon..Sun)", d)
+		}
+	}
+	if (w.Start == "") != (w.End == "") {
+		return fmt.Errorf("scopefile: window needs both start and end, or neither")
+	}
+	for _, clock := range []string{w.Start, w.End} {
+		if clock == "" {
+			continue
+		}
+		if t, err := time.Parse("15:04", clock); err != nil || t.Format("15:04") != clock {
+			return fmt.Errorf("scopefile: window time %q (want HH:MM)", clock)
+		}
+	}
+	if _, err := w.location(); err != nil {
+		return fmt.Errorf("scopefile: window tz %q: %w", w.TZ, err)
+	}
+	return nil
+}
+
+func (w *Window) location() (*time.Location, error) {
+	if w.TZ == "" {
+		return nil, nil // keep the caller's zone
+	}
+	return time.LoadLocation(w.TZ)
+}
+
+func (w *Window) onDay(t time.Time) bool {
+	if len(w.Days) == 0 {
+		return true
+	}
+	for _, d := range w.Days {
+		if strings.EqualFold(strings.TrimSpace(d), t.Format("Mon")) {
+			return true
+		}
+	}
+	return false
+}
+
+// contains evaluates t in the zone it already carries. A window whose end is
+// before its start runs past midnight and belongs to the day it started.
+func (w *Window) contains(t time.Time) bool {
+	if w.Start == "" && w.End == "" {
+		return w.onDay(t)
+	}
+	clock := t.Format("15:04")
+	if w.Start <= w.End {
+		return w.onDay(t) && clock >= w.Start && clock <= w.End
+	}
+	return w.onDay(t) && clock >= w.Start || w.onDay(t.AddDate(0, 0, -1)) && clock <= w.End
+}
+
+// Contains reports whether t is inside the window. Nil is always open; a
+// window that does not validate is always closed.
+func (w *Window) Contains(t time.Time) bool { return w.Until(t) == 0 }
+
+// Until returns how long until the window is open: 0 when it is open now.
+// It is never 0 for a closed window; one that does not open within 8 days
+// (or does not validate) reports a day, so callers keep waiting.
+func (w *Window) Until(t time.Time) time.Duration {
+	if w == nil {
+		return 0
+	}
+	if w.Validate() != nil {
+		return 24 * time.Hour
+	}
+	if loc, _ := w.location(); loc != nil {
+		t = t.In(loc)
+	}
+	if w.contains(t) {
+		return 0
+	}
+	minute := t.Truncate(time.Minute)
+	for i := 1; i <= 8*24*60; i++ {
+		if next := minute.Add(time.Duration(i) * time.Minute); w.contains(next) {
+			return next.Sub(t)
+		}
+	}
+	return 24 * time.Hour
 }
 
 // InWindow reports whether t falls inside the scope's execution window.
 // A scope without a window is always in-window. Outside the window the
 // campaign WAITS (the time-box), it does not fail - the point is
 // business-hours-only, not a refusal.
-func (s *ScopeFile) InWindow(t time.Time) bool {
-	if s.Window == nil {
-		return true
+func (s *ScopeFile) InWindow(t time.Time) bool { return s.Window.Contains(t) }
+
+// Unenforced names the constraints in this scope that no campaign gate
+// applies. A run must refuse them rather than ignore a signed limit.
+func (s *ScopeFile) Unenforced() []string {
+	var out []string
+	if len(s.DenyRe) > 0 {
+		out = append(out, "deny_patterns")
 	}
-	w := s.Window
-	if len(w.Days) > 0 {
-		day := t.Format("Mon")
-		ok := false
-		for _, d := range w.Days {
-			if strings.EqualFold(strings.TrimSpace(d), day) {
-				ok = true
-				break
-			}
+	if len(s.Methods) > 0 {
+		out = append(out, "allowed_methods")
+	}
+	if s.RateRPM != 0 {
+		out = append(out, "rate_rpm")
+	}
+	return out
+}
+
+// Covers reports whether a campaign target's host is named by the scope.
+func (s *ScopeFile) Covers(target string) bool {
+	host := hostname(target)
+	if host == "" {
+		return false
+	}
+	for _, entry := range s.AllowlistSeed() {
+		if entry == host {
+			return true
 		}
-		if !ok {
-			return false
+		if suffix, ok := strings.CutPrefix(entry, "*."); ok && strings.HasSuffix(host, "."+suffix) {
+			return true
 		}
 	}
-	if w.Start == "" || w.End == "" {
-		return true
-	}
-	clock := t.Format("15:04")
-	return clock >= w.Start && clock <= w.End
+	return false
 }
 
 // AllowlistSeed returns the egress allowlist entries the scope seeds: the
@@ -158,10 +262,13 @@ func (s *ScopeFile) AllowlistSeed() []string {
 	return seed
 }
 
+// hostname reduces a target or host entry to the bare form the egress
+// allowlist speaks: no scheme, credentials, path or port. CIDRs and
+// "*.suffix" wildcards are kept.
 func hostname(entry string) string {
-	entry = strings.TrimSpace(entry)
-	if entry == "" {
-		return ""
+	entry = strings.ToLower(strings.TrimSpace(entry))
+	if _, _, err := net.ParseCIDR(entry); err == nil {
+		return entry
 	}
 	if i := strings.Index(entry, "://"); i >= 0 {
 		entry = entry[i+3:]
@@ -169,5 +276,13 @@ func hostname(entry string) string {
 	if i := strings.IndexAny(entry, "/?#"); i >= 0 {
 		entry = entry[:i]
 	}
-	return strings.ToLower(strings.TrimSuffix(entry, "."))
+	if i := strings.LastIndex(entry, "@"); i >= 0 {
+		entry = entry[i+1:]
+	}
+	if net.ParseIP(entry) == nil {
+		if h, _, err := net.SplitHostPort(entry); err == nil {
+			entry = h
+		}
+	}
+	return strings.TrimSuffix(strings.Trim(entry, "[]"), ".")
 }

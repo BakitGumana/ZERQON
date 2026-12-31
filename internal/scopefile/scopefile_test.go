@@ -107,3 +107,48 @@ func TestAllowlistSeedIsExactlyTheNamedScope(t *testing.T) {
 		t.Fatalf("the target dedupes against the hosts list: %v", seed)
 	}
 }
+
+func TestWindowTimezoneOvernightAndReopen(t *testing.T) {
+	utc := func(day, h, m int) time.Time { return time.Date(2026, 12, day, h, m, 0, 0, time.UTC) }
+	// 09:00-18:00 in Tokyo is 00:00-09:00 UTC. The 31st is a Thursday.
+	tokyo := &Window{Days: []string{"Thu"}, Start: "09:00", End: "18:00", TZ: "Asia/Tokyo"}
+	if !tokyo.Contains(utc(31, 1, 0)) || tokyo.Contains(utc(31, 12, 0)) {
+		t.Fatal("the window must be read in its own timezone")
+	}
+	// A Thursday-night window still covers early Friday, not early Thursday.
+	night := &Window{Days: []string{"Thu"}, Start: "22:00", End: "04:00"}
+	if !night.Contains(utc(31, 23, 0)) || !night.Contains(utc(31, 23, 0).Add(4*time.Hour)) || night.Contains(utc(31, 2, 0)) {
+		t.Fatal("an overnight window belongs to the day it starts")
+	}
+	if d := (&Window{Start: "09:15", End: "09:30"}).Until(utc(31, 8, 40)); d != 35*time.Minute {
+		t.Fatalf("reopens in %s, want 35m", d)
+	}
+	if (&Window{Start: "9:00", End: "18:00"}).Until(utc(31, 12, 0)) == 0 {
+		t.Fatal("an invalid window must stay closed")
+	}
+}
+
+func TestLoadRefusesUnusableWindow(t *testing.T) {
+	for _, w := range []Window{{Start: "9:00", End: "18:00"}, {Start: "09:00"}, {Days: []string{"Funday"}}, {TZ: "Mars/Base"}} {
+		s := ScopeFile{Version: Version, Target: "a.test", Window: &w}
+		path := t.TempDir() + "/scope.json"
+		if err := s.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil {
+			t.Errorf("%+v must be refused", w)
+		}
+	}
+}
+
+func TestSeedStripsPortsAndCovers(t *testing.T) {
+	s := &ScopeFile{Target: "http://app.test:8080/x", Hosts: []string{"*.api.test", "10.0.0.0/24", "[::1]:443"}}
+	if got := strings.Join(s.AllowlistSeed(), ","); got != "app.test,*.api.test,10.0.0.0/24,::1" {
+		t.Fatal(got)
+	}
+	for target, want := range map[string]bool{"https://app.test": true, "v1.api.test:443": true, "evil-app.test": false, "sub.app.test": false} {
+		if s.Covers(target) != want {
+			t.Errorf("Covers(%s) != %t", target, want)
+		}
+	}
+}

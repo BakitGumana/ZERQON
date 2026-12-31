@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -107,10 +108,13 @@ var scopeCheckCmd = &cobra.Command{
 		} else {
 			fmt.Println("window: unrestricted")
 		}
+		if u := s.Unenforced(); len(u) > 0 {
+			fmt.Printf("not enforced: %s (scan --scope-file refuses a scope that sets these)\n", strings.Join(u, ", "))
+		}
 		if s.Verify(key) {
 			fmt.Println("signature: verified")
 		} else if s.Signature == "" {
-			fmt.Println("signature: UNSIGNED (a campaign started with --require-signed-scope will refuse this)")
+			fmt.Println("signature: UNSIGNED (scan --scope-file refuses this without --allow-unsigned-scope)")
 		} else {
 			fmt.Println("signature: INVALID — the file was modified after signing")
 		}
@@ -121,7 +125,11 @@ var scopeCheckCmd = &cobra.Command{
 // scopeKey derives the scope-signing key from the operator's local key
 // material: the same machine that signs is the machine that verifies.
 func scopeKey() ([]byte, error) {
-	key, err := auth.LoadOrCreateKey(auth.DefaultKeysDir())
+	dir := scopeOpts.keyDir
+	if dir == "" {
+		dir = auth.DefaultKeysDir()
+	}
+	key, err := auth.LoadOrCreateKey(dir)
 	if err != nil {
 		return nil, fmt.Errorf("scope: key material: %w", err)
 	}

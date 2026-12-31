@@ -85,3 +85,17 @@ func TestTimeBoxNoteRendersInCaseFile(t *testing.T) {
 		t.Fatalf("the time-box note missing from the case file:\n%.400s", out)
 	}
 }
+
+// A hard stop inside the closed period must not wait for the window.
+func TestTimeBoxHardStopFiresWhileParked(t *testing.T) {
+	now := time.Date(2026, 12, 31, 20, 0, 0, 0, time.UTC)
+	e := &Engine{cfg: Config{TimeBox: &TimeBox{
+		Schedule: &DayWindow{Start: "09:00", End: "18:00"}, StopAt: now.Add(time.Hour)}}}
+	wait, done, _ := e.timeBoxCheck(now)
+	if done || wait <= 0 || wait > time.Hour+time.Second {
+		t.Fatalf("wait=%s done=%t", wait, done)
+	}
+	if _, done, _ = e.timeBoxCheck(now.Add(wait)); !done {
+		t.Fatal("the hard stop must close the parked campaign")
+	}
+}

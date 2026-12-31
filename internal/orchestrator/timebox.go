@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/scopefile"
 )
 
 // TimeBox is the campaign's operational envelope (P12). Zero-value fields
@@ -45,48 +46,16 @@ type TimeBox struct {
 type DayWindow struct {
 	Days  []string // "Mon".."Sun"; empty = every day
 	Start string   // "09:00"
-	End   string   // "18:00"
+	End   string   // "18:00"; before Start = runs past midnight
+	TZ    string   // IANA name; empty = local
 }
 
 // InWindow reports whether t is inside the day window.
-func (w *DayWindow) InWindow(t time.Time) bool {
-	if w == nil {
-		return true
-	}
-	if len(w.Days) > 0 {
-		day := t.Format("Mon")
-		ok := false
-		for _, d := range w.Days {
-			if strings.EqualFold(strings.TrimSpace(d), day) {
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			return false
-		}
-	}
-	if w.Start == "" || w.End == "" {
-		return true
-	}
-	clock := t.Format("15:04")
-	return clock >= w.Start && clock <= w.End
-}
+func (w *DayWindow) InWindow(t time.Time) bool { return w.untilWindow(t) == 0 }
 
-// untilWindow reopens: the duration until the next in-window moment
-// (bounded at 8 days - a week of schedule is the largest meaningful
-// horizon; beyond that the operator re-scopes).
+// untilWindow is the time until the window opens (0 = open now).
 func (w *DayWindow) untilWindow(t time.Time) time.Duration {
-	if w.InWindow(t) {
-		return 0
-	}
-	for i := 1; i <= 8*24; i++ {
-		future := t.Add(time.Duration(i) * time.Hour)
-		if w.InWindow(future) {
-			return future.Sub(t)
-		}
-	}
-	return 0
+	return (*scopefile.Window)(w).Until(t)
 }
 
 // Active reports whether the box binds anything at all (a zero TimeBox is
@@ -131,6 +100,10 @@ func (e *Engine) timeBoxCheck(now time.Time) (wait time.Duration, done bool, rea
 		return 0, true, "time box reached (stop_at)"
 	}
 	if out, until := tb.OutOfWindow(now); out {
+		// The hard stop still fires while the campaign is parked.
+		if !tb.StopAt.IsZero() && tb.StopAt.Sub(now) < until {
+			until = tb.StopAt.Sub(now) + time.Second
+		}
 		return until, false, ""
 	}
 	return 0, false, ""
@@ -150,8 +123,12 @@ func (e *Engine) timeBoxNote() string {
 		if len(tb.Schedule.Days) > 0 {
 			days = strings.Join(tb.Schedule.Days, ",")
 		}
-		fmt.Fprintf(&b, "- schedule: %s %s-%s local (outside the window the campaign WAITS)\n",
-			days, tb.Schedule.Start, tb.Schedule.End)
+		zone := tb.Schedule.TZ
+		if zone == "" {
+			zone = "local"
+		}
+		fmt.Fprintf(&b, "- schedule: %s %s-%s %s (outside the window the campaign WAITS)\n",
+			days, tb.Schedule.Start, tb.Schedule.End, zone)
 	}
 	if !tb.StopAt.IsZero() {
 		fmt.Fprintf(&b, "- hard stop at %s (the campaign ends then, reason budget)\n",
