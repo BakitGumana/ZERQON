@@ -10,8 +10,12 @@ package poc
 
 import (
 	"fmt"
+	"net"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Request is the parsed captured exchange the compiler works from.
@@ -77,6 +81,25 @@ func ParseRequest(raw []byte) (*Request, error) {
 	return req, nil
 }
 
+// SetOrigin replaces the guessed scheme and authority with those of the
+// exchange's recorded URL. A Host header that differs from the dialed host
+// (virtual hosts, host-header attacks) is kept as an explicit header.
+func (r *Request) SetOrigin(recordedURL string) error {
+	scheme, authority, _, err := splitURL(recordedURL)
+	if err != nil {
+		return err
+	}
+	_, host, path, err := splitURL(r.URL)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(host, authority) {
+		r.Headers = append([]Header{{Name: "Host", Value: host}}, r.Headers...)
+	}
+	r.URL = scheme + "://" + authority + path
+	return nil
+}
+
 // Artifact is one compiled PoC representation.
 type Artifact struct {
 	Kind    string // curl | http | python | nuclei
@@ -98,11 +121,22 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// plainMethod matches methods that need no shell quoting. Everything in a
+// captured request is untrusted, the method included.
+var plainMethod = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+
 // Curl renders a curl one-liner: method, url, wire-order headers, body.
 func Curl(req *Request) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "curl -sS -X %s %s", req.Method, shellQuote(req.URL))
+	method := req.Method
+	if !plainMethod.MatchString(method) {
+		method = shellQuote(method)
+	}
+	fmt.Fprintf(&b, "curl -sS --globoff --path-as-is -X %s %s", method, shellQuote(req.URL))
 	for _, h := range req.Headers {
+		if strings.HasPrefix(h.Name, "@") {
+			continue // curl reads "-H @file" from disk
+		}
 		fmt.Fprintf(&b, " -H %s", shellQuote(h.Name+": "+h.Value))
 	}
 	if req.Body != "" {
@@ -125,45 +159,70 @@ func HTTPFile(req *Request) string {
 	return b.String()
 }
 
+// pyBytes renders s as a Python bytes literal, byte for byte.
+func pyBytes(s string) string {
+	var b strings.Builder
+	b.WriteString(`b"`)
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' || c == '"':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case c == '\r':
+			b.WriteString(`\r`)
+		case c == '\n':
+			b.WriteString(`\n`)
+		case c < 0x20 || c > 0x7e:
+			fmt.Fprintf(&b, `\x%02x`, c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteString(`"`)
+	return b.String()
+}
+
 // Python renders a raw-socket reproducer: byte-level control, no client
 // that would normalize the request away.
 func Python(req *Request) string {
-	var raw strings.Builder
-	fmt.Fprintf(&raw, "%s %s HTTP/1.1\r\n", req.Method, requestTarget(req))
-	for _, h := range req.Headers {
-		fmt.Fprintf(&raw, "%s: %s\r\n", h.Name, h.Value)
-	}
-	raw.WriteString("\r\n")
-	raw.WriteString(req.Body)
 	scheme, hostport, _, perr := splitURL(req.URL)
 	if perr != nil {
-		scheme, hostport = "http", "example.com:80"
+		scheme, hostport = "http", "example.com"
 	}
-	host, port := hostport, "80"
-	if i := strings.LastIndex(hostport, ":"); i >= 0 {
-		host, port = hostport[:i], hostport[i+1:]
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host, port = strings.Trim(hostport, "[]"), "80"
+		if scheme == "https" {
+			port = "443"
+		}
 	}
 	tlsOpen := ""
 	if scheme == "https" {
-		tlsOpen = "    s = ssl.wrap_socket(s)\n"
+		tlsOpen = `ctx = ssl.create_default_context()
+ctx.check_hostname = False  # reproducer: self-signed targets are common
+ctx.verify_mode = ssl.CERT_NONE
+s = ctx.wrap_socket(s, server_hostname=host)
+`
 	}
 	return fmt.Sprintf(`#!/usr/bin/env python3
 # Raw-socket reproducer (byte-level: no client normalizes this away).
 import socket, ssl
 
-host, port = %q, %q
-payload = %q
+host, port = %s, %s
+payload = %s
 s = socket.create_connection((host, int(port)), timeout=10)
-%s
-s.sendall(payload.encode())
+%ss.sendall(payload)
 data = b""
-while True:
-    chunk = s.recv(4096)
-    if not chunk:
-        break
-    data += chunk
+try:
+    while True:
+        chunk = s.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+except socket.timeout:
+    pass  # keep-alive server: print what arrived
 print(data.decode(errors="replace"))
-`, host, port, raw.String(), tlsOpen)
+`, strconv.QuoteToASCII(host), strconv.QuoteToASCII(port), pyBytes(string(marshalRequest(req))), tlsOpen)
 }
 
 // requestTarget renders the origin-form request target.
@@ -200,6 +259,11 @@ func hostOf(u string) string {
 	return authority
 }
 
+// breaksYAMLBlock reports runes that cannot sit in a YAML literal block.
+func breaksYAMLBlock(r rune) bool {
+	return r != '\n' && r != '\t' && !unicode.IsPrint(r)
+}
+
 // Nuclei renders a template matching the request.
 func Nuclei(req *Request) string {
 	matchers := "        - status:\n            status: [200]"
@@ -212,9 +276,16 @@ func Nuclei(req *Request) string {
 	b.WriteString("    Compiled from the finding's bound exchange by zerqon poc - tune the matchers.\n")
 	b.WriteString("http:\n")
 	b.WriteString("  - raw:\n")
-	fmt.Fprintf(&b, "      - |\n")
-	for _, line := range strings.Split(strings.TrimRight(rawRequestLines(req), "\n"), "\n") {
-		fmt.Fprintf(&b, "        %s\n", line)
+	raw := strings.TrimRight(rawRequestLines(req), "\n")
+	if strings.ContainsFunc(raw, breaksYAMLBlock) {
+		// YAML treats a bare CR, NEL and friends as line breaks, so captured
+		// bytes could end the block and add template keys. Quote instead.
+		fmt.Fprintf(&b, "      - %s\n", strconv.QuoteToASCII(raw))
+	} else {
+		b.WriteString("      - |\n")
+		for _, line := range strings.Split(raw, "\n") {
+			fmt.Fprintf(&b, "        %s\n", line)
+		}
 	}
 	b.WriteString(matchers + "\n")
 	return b.String()
@@ -273,8 +344,15 @@ func Minimize(req *Request, fire func(req []byte) (bool, error)) (*Minimized, er
 	for len(best.Body) > 8 {
 		candidate := best
 		candidate.Body = best.Body[:len(best.Body)/2]
+		// The captured Content-Length would now promise bytes that never come.
+		candidate.Headers = append([]Header(nil), best.Headers...)
+		for i := range candidate.Headers {
+			if strings.EqualFold(candidate.Headers[i].Name, "content-length") {
+				candidate.Headers[i].Value = strconv.Itoa(len(candidate.Body))
+			}
+		}
 		if ok, ferr := fire(marshalRequest(&candidate)); ferr == nil && ok {
-			best.Body = candidate.Body
+			best = candidate
 			continue
 		}
 		break
