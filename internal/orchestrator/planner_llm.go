@@ -1795,10 +1795,14 @@ func caseFileSections(view *PlanView) []caseSection {
 		if view.Overview == nil {
 			return
 		}
-		var hints []string
+		type hintLine struct {
+			body     string
+			operator bool
+		}
+		var hints []hintLine
 		for _, n := range view.Overview.Nodes {
 			if n.Kind == core.NodeHint && strings.TrimSpace(n.Body) != "" {
-				hints = append(hints, n.Body)
+				hints = append(hints, hintLine{body: n.Body, operator: n.CreatedBy == "operator"})
 			}
 		}
 		if len(hints) == 0 {
@@ -1809,7 +1813,17 @@ func caseFileSections(view *PlanView) []caseSection {
 		}
 		b.WriteString("HINTS (operator + planner notes - honor them):\n")
 		for _, h := range hints {
-			b.WriteString("  - " + truncateStr(h, 160) + "\n")
+			// An operator steer is deliberate and may carry a whole method -
+			// keep it intact up to a generous cap. Truncating it to a line
+			// (the old 160) silently dropped everything past the opening
+			// sentence, so a detailed hint reached the model as a stub. The
+			// planner's own self-notes are terse reminders; a short cap keeps
+			// the case file lean.
+			limit := 240
+			if h.operator {
+				limit = 4000
+			}
+			b.WriteString("  - " + truncateStr(h.body, limit) + "\n")
 		}
 	})
 	// GOAL ATTEMPTS: how close the campaign is to its code-level stop. An
