@@ -550,8 +550,16 @@ function EvidenceDrawer({
   );
 }
 
+// Operator preference: open on the dashboard instead of the landing page. The
+// sidebar logo still leads back to the landing, where it can be switched off.
+const SKIP_LANDING_KEY = "zerqon.skiplanding";
+function readSkipLanding(): boolean {
+  try { return localStorage.getItem(SKIP_LANDING_KEY) === "1"; } catch { return false; }
+}
+
 export default function App() {
-  const [screen, setScreen] = useState<ScreenKey>("landing");
+  const [screen, setScreen] = useState<ScreenKey>(() => (readSkipLanding() ? "dashboard" : "landing"));
+  const [skipLanding, setSkipLanding] = useState(readSkipLanding);
   const [navOpen, setNavOpen] = useState(false); // mobile off-canvas rail
   const { collapsed: rail, toggle: toggleRail } = useSidebar(); // desktop icon rail
   const [refresh, setRefresh] = useState(0);
@@ -1037,6 +1045,14 @@ export default function App() {
         <Landing
           onLaunch={() => setScreen("dashboard")}
           onModules={() => setScreen("modules")}
+          skip={skipLanding}
+          onSkip={(skip) => {
+            setSkipLanding(skip);
+            try {
+              if (skip) localStorage.setItem(SKIP_LANDING_KEY, "1");
+              else localStorage.removeItem(SKIP_LANDING_KEY);
+            } catch { /* ignore */ }
+          }}
         />
         <Toasts />
       </>

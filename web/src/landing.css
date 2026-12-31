@@ -63,6 +63,8 @@
 .z-home details p{margin-top:14px}
 .z-home .z-clear{color:var(--blue)}
 @media(max-width:900px){.z-home .z-record{grid-template-columns:1fr;gap:10px}.z-home .z-controls input{width:100%}.z-home .z-controls button{flex:1;padding:12px 8px}.z-home .z-line{font-size:12px}}
+.z-home .z-skip{display:inline-flex;align-items:center;gap:9px;margin-top:14px;padding:4px 0;color:#96979c;font-size:13px;cursor:pointer}
+.z-home .z-skip input{width:15px;height:15px;accent-color:var(--blue)}
 .z-home .z-compare{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:28px}
 .z-home .z-compare figure{border:1px solid var(--edge);border-radius:8px;background:#050609;overflow:hidden}
 .z-home .z-compare figcaption{padding:11px 16px;border-bottom:1px solid var(--edge);color:#a2a4aa;font:12px var(--mono)}

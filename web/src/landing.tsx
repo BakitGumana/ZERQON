@@ -124,10 +124,10 @@ function Details(){
  ["Coverage & limits","The documented catalog includes 9 reconnaissance modules and 50 vulnerability checks. Scope, dependencies and task limits determine which checks run."]
  ].map(([key,body])=><details key={key}><summary>{key}</summary><p>{body}</p></details>)}</section></>
 }
-type Props={onLaunch:()=>void;onModules:()=>void}
+type Props={onLaunch:()=>void;onModules:()=>void;skip:boolean;onSkip:(skip:boolean)=>void}
 // Documented catalog size, shown until the connected engine reports its own.
 const CATALOG_MODULES=59
-export default function Landing({onLaunch,onModules}:Props){
+export default function Landing({onLaunch,onModules,skip,onSkip}:Props){
  const [count,setCount]=useState<number|null>(null)
  const [step,setStep]=useState(2)
  useEffect(()=>{
@@ -148,6 +148,7 @@ export default function Landing({onLaunch,onModules}:Props){
  <p>ZERQON is a local web vulnerability scanner. Review request and response evidence, compare assessments, and track fixes in one console.</p>
  <div className="z-actions"><button className="z-hot" onClick={onLaunch}>Launch console <span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style={{verticalAlign:"middle"}}><path d="M2 14L14 2M3 2H14V13" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg></span></button><button className="z-outline" onClick={onModules}>Browse modules</button></div>
  <div className="z-note">•　Only test systems you own or have permission to assess.</div>
+ <label className="z-skip"><input type="checkbox" checked={skip} onChange={e=>onSkip(e.target.checked)}/>Skip this page next time</label>
  </div><Signal/></div>
  <div className="z-strip">{[[count??CATALOG_MODULES,'Modules'],['15','Skill packs'],['05','MCP tools'],['04','Report formats']].map(([n,k])=><div key={k}><strong>{n}</strong>{k}</div>)}</div>
  <section id="workflow"><div className="z-label">01　 /　 WORKFLOW</div><h2>Inside an assessment.</h2>
