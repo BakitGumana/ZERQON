@@ -362,7 +362,10 @@ Rules:
 - HYPOTHESES are claims the campaign tests ("the login form is injectable
   via id"). Give every exploit intent a "hypothesis": the engine settles
   it at completion - a pass without a finding REFUTES the claim, a pass
-  with a finding supports it. Re-testing a REFUTED claim needs
+  with a finding supports it. A declared "hypothesis" MUST ship with
+  "hypothesis_kills_if": the concrete observation that would refute it
+  (what you would see if the claim were false) - a hypothesis without it
+  is REFUSED. Re-testing a REFUTED claim needs
   "hypothesis_ref" (the ledger id) AND a new approach; re-running the dead
   approach is rejected. FIXATION WARNINGS mean your recent pattern is
   stuck: switch mechanism class or surface, or take one objective deeper.
@@ -1917,7 +1920,7 @@ func caseFileSections(view *PlanView) []caseSection {
 			`{"action":"add_goals|prove_goal|add_intents|finish|wait|inspect|noop|kill_work|drop_intent|steer_work",` +
 			`"goal_ref":"<todolist number or exact goal title - TOP LEVEL, prove_goal only>",` +
 			`"goal":{"title":"...","body":"...","after":["..."]},` +
-			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","stop_condition":"...","changed_because":"...","premise_refs":["..."]}],` +
+			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_kills_if":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","stop_condition":"...","changed_because":"...","premise_refs":["..."]}],` +
 			`"intent_id":"...","message":"...","accept":false,` +
 			`"condition":"...","wait_seconds":0,"inspect_entity":"...","inspect_attempt":"...","inspect_hypothesis":"...","inspect_finding":"...","inspect_evidence":"...","inspect_target":"...","since_seq":0,` +
 			`"reason":"..."}`)
