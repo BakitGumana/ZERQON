@@ -39,30 +39,6 @@ var tlsFingerprints = []utls.ClientHelloID{
 // maxRaceIPs bounds how many resolved addresses get raced per connection.
 const maxRaceIPs = 8
 
-// resolveAddrs turns a host into raceable ip:port addresses. It returns nil
-// when racing is unnecessary: the host is an IP literal, the lookup found a
-// single address, or the lookup failed (the standard dial of addr is the
-// fallback). Real targets often list a dead second A record; dialing one
-// address per connection blackholed every request behind it.
-func resolveAddrs(ctx context.Context, host, addr string) []string {
-	if net.ParseIP(host) != nil {
-		return nil
-	}
-	ips, err := net.DefaultResolver.LookupHost(ctx, host)
-	if err != nil || len(ips) <= 1 {
-		return nil
-	}
-	if len(ips) > maxRaceIPs {
-		ips = ips[:maxRaceIPs]
-	}
-	_, port, _ := net.SplitHostPort(addr)
-	addrs := make([]string, 0, len(ips))
-	for _, ip := range ips {
-		addrs = append(addrs, net.JoinHostPort(ip, port))
-	}
-	return addrs
-}
-
 // raceDial runs dial against every address at once and returns the first
 // connection whose TLS handshake completed; the losers unwind and close
 // their sockets. A dead address that accepts TCP but never answers TLS can
@@ -134,23 +110,13 @@ func dialPlainTLSContext(allowH2 bool, guard *egress.Guard) func(ctx context.Con
 		dial := func(ctx context.Context, a string) (net.Conn, error) {
 			return plainTLSDial(ctx, a, host, false, allowH2)
 		}
-		addrs := resolveAddrs(ctx, host, addr)
-		if addrs == nil {
-			if gerr := guardCheckAddr(guard, host, addr); gerr != nil {
-				return nil, gerr
-			}
-			return dial(ctx, addr)
+		// Race only addresses the guard allowed: a rebinding answer that lists
+		// the metadata service among the A records loses here.
+		addrs, err := guardedAddrs(ctx, guard, addr)
+		if err != nil {
+			return nil, err
 		}
-		filtered := make([]string, 0, len(addrs))
-		for _, a := range addrs {
-			if gerr := guardCheckAddr(guard, host, a); gerr == nil {
-				filtered = append(filtered, a)
-			}
-		}
-		if len(filtered) == 0 {
-			return nil, fmt.Errorf("httpclient: %s: every resolved address is denied by the egress guard", host)
-		}
-		return raceDial(ctx, filtered, dial)
+		return raceDial(ctx, addrs, dial)
 	}
 }
 
@@ -193,25 +159,13 @@ func dialTLSContext(rng *rand.Rand, insecure bool, guard *egress.Guard) func(ctx
 			}
 			return utlsDialOn(ctx, raw, cfg, rng)
 		}
-		addrs := resolveAddrs(ctx, host, addr)
-		if addrs == nil {
-			if gerr := guardCheckAddr(guard, host, addr); gerr != nil {
-				return nil, gerr
-			}
-			return dial(ctx, addr)
+		// Race only addresses the guard allowed: a rebinding answer that lists
+		// the metadata service among the A records loses here.
+		addrs, err := guardedAddrs(ctx, guard, addr)
+		if err != nil {
+			return nil, err
 		}
-		// Race-dial only the addresses the guard allows: a rebinding answer
-		// that lists the metadata service among the A records loses here.
-		filtered := make([]string, 0, len(addrs))
-		for _, a := range addrs {
-			if gerr := guardCheckAddr(guard, host, a); gerr == nil {
-				filtered = append(filtered, a)
-			}
-		}
-		if len(filtered) == 0 {
-			return nil, fmt.Errorf("httpclient: %s: every resolved address is denied by the egress guard", host)
-		}
-		return raceDial(ctx, filtered, dial)
+		return raceDial(ctx, addrs, dial)
 	}
 }
 

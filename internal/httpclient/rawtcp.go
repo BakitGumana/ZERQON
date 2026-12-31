@@ -70,7 +70,7 @@ func SendRawOneShot(ctx context.Context, rawURL string, rawRequest []byte, timeo
 	dialer := &net.Dialer{Timeout: timeout}
 	var conn net.Conn
 	if u.Scheme == "https" {
-		tlsCfg := &tls.Config{InsecureSkipVerify: tlsInsecure, ServerName: hostOfHost(host)} // probe traffic
+		tlsCfg := &tls.Config{InsecureSkipVerify: tlsInsecure, ServerName: dialHost} // probe traffic
 		conn, err = tls.DialWithDialer(dialer, "tcp", host, tlsCfg)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", host)
@@ -144,7 +144,7 @@ func SendRawPair(ctx context.Context, rawURL string, requestA, requestB []byte, 
 	dialer := &net.Dialer{Timeout: timeout}
 	var conn net.Conn
 	if u.Scheme == "https" {
-		conn, err = tls.DialWithDialer(dialer, "tcp", host, &tls.Config{InsecureSkipVerify: tlsInsecure, ServerName: hostOfHost(host)})
+		conn, err = tls.DialWithDialer(dialer, "tcp", host, &tls.Config{InsecureSkipVerify: tlsInsecure, ServerName: dialHost})
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", host)
 	}
@@ -169,13 +169,6 @@ func SendRawPair(ctx context.Context, rawURL string, requestA, requestB []byte, 
 		parsedB = parseRawResponse(rawB)
 	}
 	return parseRawResponse(rawA), parsedB, nil
-}
-
-func hostOfHost(hostport string) string {
-	if h, _, err := net.SplitHostPort(hostport); err == nil {
-		return h
-	}
-	return hostport
 }
 
 // headEndIndex finds the \r\n\r\n boundary in the accumulated bytes.

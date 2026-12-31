@@ -30,8 +30,14 @@ func (p *dnsPinner) dial(ctx context.Context, d *net.Dialer, network, addr strin
 		return d.DialContext(ctx, network, addr)
 	}
 	host, port, err := net.SplitHostPort(addr)
-	if err != nil || net.ParseIP(host) != nil {
-		return d.DialContext(ctx, network, addr) // literal IP: nothing to pin
+	if err != nil {
+		return d.DialContext(ctx, network, addr)
+	}
+	if net.ParseIP(host) != nil { // literal IP: nothing to pin, still guarded
+		if gerr := guardCheckAddr(guard, host, addr); gerr != nil {
+			return nil, gerr
+		}
+		return d.DialContext(ctx, network, addr)
 	}
 	p.mu.Lock()
 	pinned, ok := p.pins[host]
@@ -42,8 +48,11 @@ func (p *dnsPinner) dial(ctx context.Context, d *net.Dialer, network, addr strin
 			resolver = &net.Resolver{}
 		}
 		ips, lerr := resolver.LookupIPAddr(ctx, host)
-		if lerr != nil || len(ips) == 0 {
-			return d.DialContext(ctx, network, addr) // resolution issues: dial as usual
+		if lerr != nil {
+			return nil, dialLookupError(lerr) // never re-resolve unchecked
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("httpclient: %s: no addresses to dial", host)
 		}
 		pinned = ips[0].IP.String()
 		p.mu.Lock()

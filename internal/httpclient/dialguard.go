@@ -12,10 +12,13 @@ package httpclient
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/egress"
@@ -58,6 +61,47 @@ func proxyPoolOf(settings *core.ScanSettings) []string {
 	return []string{settings.Proxy}
 }
 
+// lookupHost is the resolver behind every guarded dial (a seam for tests).
+var lookupHost = net.DefaultResolver.LookupHost
+
+// dialLookupError wraps a resolution failure the way net.Dialer does.
+func dialLookupError(err error) error {
+	return &net.OpError{Op: "dial", Net: "tcp", Err: err}
+}
+
+// guardedAddrs resolves addr (host:port) and returns every ip:port the
+// guard allows, ready to race. The result never contains a hostname, so a
+// dial cannot re-resolve to an address the guard has not checked.
+func guardedAddrs(ctx context.Context, g *egress.Guard, addr string) ([]string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips := []string{host}
+	if net.ParseIP(host) == nil {
+		if ips, err = lookupHost(ctx, host); err != nil {
+			return nil, dialLookupError(err)
+		}
+	}
+	out := make([]string, 0, len(ips))
+	lastErr := fmt.Errorf("httpclient: %s: no addresses to dial", host)
+	for _, ip := range ips {
+		a := net.JoinHostPort(ip, port)
+		if gerr := guardCheckAddr(g, host, a); gerr != nil {
+			lastErr = gerr
+			continue
+		}
+		out = append(out, a)
+	}
+	if len(out) == 0 {
+		return nil, lastErr
+	}
+	if len(out) > maxRaceIPs {
+		out = out[:maxRaceIPs]
+	}
+	return out, nil
+}
+
 // resolveAndCheck resolves host and returns the first ADDRESS (bare host
 // or IP - the caller joins the port) the guard allows. Resolution is
 // explicit so the CHECK sees every IP a rebinding answer could offer - a
@@ -72,15 +116,17 @@ func resolveAndCheck(ctx context.Context, g *egress.Guard, host string) (string,
 		}
 		return host, nil
 	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil || len(ips) == 0 {
-		// Resolution failed: let the real dialer produce its own error
-		// (its message is the one tests and operators already know).
-		return host, nil
+	ips, err := lookupHost(ctx, host)
+	if err != nil {
+		// Never hand the bare hostname back: the dialer would resolve it
+		// again and connect to an answer the guard has not seen.
+		return "", dialLookupError(err)
 	}
 	addrs := make([]net.IP, 0, len(ips))
 	for _, a := range ips {
-		addrs = append(addrs, a.IP)
+		if ip := net.ParseIP(a); ip != nil {
+			addrs = append(addrs, ip)
+		}
 	}
 	ok, cerr := g.CheckHosts(host, addrs)
 	if cerr != nil {
@@ -107,6 +153,31 @@ func guardedDialer(g *egress.Guard, d *net.Dialer) func(ctx context.Context, net
 	}
 }
 
+// NewGuardedTransport builds a standalone transport whose dials pass the
+// egress guard. targetHost is the host the caller explicitly re-contacts;
+// a proxy from the environment is the operator's own infrastructure.
+// Callers own the transport and should CloseIdleConnections when done.
+func NewGuardedTransport(targetHost string, insecure bool) (*http.Transport, error) {
+	g, err := egress.NewGuard()
+	if err != nil {
+		return nil, fmt.Errorf("httpclient: egress guard: %w", err)
+	}
+	g.TargetHost(targetHost)
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = guardedDialer(g, &net.Dialer{Timeout: 15 * time.Second})
+	t.Proxy = func(req *http.Request) (*url.URL, error) {
+		u, perr := http.ProxyFromEnvironment(req)
+		if u != nil {
+			g.TargetHost(u.Hostname())
+		}
+		return u, perr
+	}
+	if insecure {
+		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit operator opt-in
+	}
+	return t, nil
+}
+
 // guardCheckAddr is the guard for dialers that already resolved their own
 // addresses (the race dialers): host is the original hostname, addr is the
 // IP:port they chose.
@@ -120,7 +191,7 @@ func guardCheckAddr(g *egress.Guard, host, addr string) error {
 	}
 	ip := net.ParseIP(strings.Trim(ipHost, "[]"))
 	if ip == nil {
-		return nil // not an address literal; the transport-level guard covers it
+		return fmt.Errorf("httpclient: %s: refusing to dial unresolved address %q", host, addr)
 	}
 	if err := g.CheckIP(host, ip); err != nil {
 		return fmt.Errorf("httpclient: %w", err)
