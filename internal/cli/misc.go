@@ -14,6 +14,7 @@ import (
 	"github.com/BakitGumana/zerqon/internal/egress"
 	"github.com/BakitGumana/zerqon/internal/knowledge"
 	"github.com/BakitGumana/zerqon/internal/modules/vuln"
+	"github.com/BakitGumana/zerqon/internal/redact"
 	"github.com/BakitGumana/zerqon/internal/report"
 	"github.com/BakitGumana/zerqon/internal/sandbox"
 	"github.com/BakitGumana/zerqon/internal/templates"
@@ -40,6 +41,11 @@ var reportCmd = &cobra.Command{
 			strings.HasPrefix(output, "/") || strings.HasPrefix(output, "\\") {
 			return fmt.Errorf("report --output must be a relative path in the working directory (traversal refused)")
 		}
+		rawProfile, _ := cmd.Flags().GetString("profile")
+		profile, err := redact.ParseProfile(rawProfile)
+		if err != nil {
+			return err
+		}
 		st, err := openStore()
 		if err != nil {
 			return err
@@ -56,9 +62,17 @@ var reportCmd = &cobra.Command{
 			ks := knowledge.New(knowledge.NewPostgresStore(st.SQL()))
 			report.AttachTestedClean(d, ks, scanID)
 		}
-		out, err := report.Render(d, format)
+		out, hits, err := report.RenderProfile(d, format, profile)
 		if err != nil {
 			return err
+		}
+		if len(hits) > 0 {
+			for _, h := range hits {
+				fmt.Fprintf(os.Stderr, "  ! line %d: %s\n", h.Line, h.Rule)
+			}
+			if ok, _ := cmd.Flags().GetBool("allow-unmasked"); !ok {
+				return fmt.Errorf("report refused: %d item(s) survived %s masking - review them, or pass --allow-unmasked", len(hits), profile)
+			}
 		}
 		if output == "" {
 			fmt.Println(string(out))
@@ -224,6 +238,8 @@ func init() {
 	reportCmd.Flags().String("scan-id", "", "scan to report on")
 	reportCmd.Flags().StringP("format", "f", "html", "html|json|markdown|sarif")
 	reportCmd.Flags().StringP("output", "o", "", "output file")
+	reportCmd.Flags().String("profile", "internal", "redaction: internal (none) | client (credentials, tokens, internal hostnames) | public (also emails, private IPs and the target host; other public hosts stay)")
+	reportCmd.Flags().Bool("allow-unmasked", false, "write the report even when the final check still finds sensitive strings")
 	webCmd.Flags().String("addr", "", "listen address (default: 127.0.0.1 with a random free port)")
 	webCmd.Flags().String("token", "", "per-launch console auth token (auto-generated when omitted)")
 	webCmd.Flags().String("static", "", "directory with the built console UI (web/dist)")

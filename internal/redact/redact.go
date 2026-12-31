@@ -103,7 +103,7 @@ var rules = []rule{
 	},
 	{
 		name:     "internal-hostname",
-		re:       regexp.MustCompile(`(?i)\b([a-z0-9-]+\.)*(local|lan|internal|corp|intra)\b`),
+		re:       regexp.MustCompile(`(?i)\b([a-z0-9-]+\.)+(local|lan|internal|corp|intra)\b`),
 		profiles: []Profile{ProfileClient, ProfilePublic},
 	},
 	{
@@ -134,11 +134,12 @@ func Verify(document string, profile Profile) []Hit {
 			if profile != ProfileInternal && !r.enforceable(profile) {
 				continue
 			}
-			for _, m := range r.re.FindAllString(line, 1) {
+			for _, m := range r.re.FindAllString(line, -1) {
 				if strings.Contains(m, maskMarker) {
 					continue // the pipeline's own output is not a leak
 				}
 				hits = append(hits, Hit{Rule: r.name, Snipp: snip(m), Line: li + 1})
+				break // one hit per rule and line
 			}
 		}
 	}

@@ -97,3 +97,16 @@ func TestParseProfile(t *testing.T) {
 		t.Fatal("unknown profile refused")
 	}
 }
+
+func TestOrdinaryWordsAreNotHostnames(t *testing.T) {
+	const doc = "500 Internal Server Error on the local network"
+	if got := Mask(doc, ProfileClient); got != doc {
+		t.Fatalf("ordinary words were masked: %q", got)
+	}
+}
+
+func TestVerifySeesPastAMaskedMatch(t *testing.T) {
+	if len(Verify("password=[REDACTED] password=hunter2secret", ProfileClient)) != 1 {
+		t.Fatal("a mask earlier on the line must not hide a second secret")
+	}
+}
