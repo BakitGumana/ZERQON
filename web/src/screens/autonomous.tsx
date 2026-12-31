@@ -462,17 +462,28 @@ export function AutonomousScreen() {
         headers: { "Content-Type": "application/json" },
         body: "{}",
       });
-      const body = (await res.json()) as { outcome?: string; reason?: string; error?: string };
+      const body = (await res.json()) as {
+        outcome?: string;
+        reason?: string;
+        error?: string;
+        advice?: { explanation?: string; next_steps?: string[] };
+      };
       if (!res.ok) {
         setRetestNote((n) => ({ ...n, [findingId]: `retest failed: ${body.error ?? res.status}` }));
       } else {
         const o = body.outcome ?? "";
-        const note =
+        let note =
           o === "still_reproducible"
             ? "still reproduces - quote present in the fresh response"
             : o === "fixed"
               ? "no longer reproduces - closed as fixed (original evidence preserved)"
               : `cannot confirm - ${body.reason || "the test proved nothing either way"}`;
+        // The retest advisor (AI) only speaks on an inconclusive result.
+        if (o !== "still_reproducible" && o !== "fixed" && body.advice) {
+          const steps = (body.advice.next_steps ?? []).filter(Boolean);
+          if (body.advice.explanation) note += `\nAdvisor: ${body.advice.explanation}`;
+          if (steps.length > 0) note += `\nTry: ${steps.join("; ")}`;
+        }
         setRetestNote((n) => ({ ...n, [findingId]: note }));
         await refresh();
       }
@@ -1408,7 +1419,7 @@ export function AutonomousScreen() {
                       </button>
                     </div>
                     {f.url && <div className="mono small muted" style={{ marginTop: 3 }}>{f.url}</div>}
-                    {retestNote[f.id] && <div className="small" style={{ marginTop: 3 }}>{retestNote[f.id]}</div>}
+                    {retestNote[f.id] && <div className="small" style={{ marginTop: 3, whiteSpace: "pre-line" }}>{retestNote[f.id]}</div>}
                   </div>
                 ))}
                 {findings.length === 0 && <p className="empty-note pane-empty">No findings yet.</p>}
