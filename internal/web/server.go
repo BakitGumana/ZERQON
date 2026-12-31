@@ -168,6 +168,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV2Run(mux)
 	s.registerV2Retest(mux)
 	s.registerProofCheck(mux)
+	s.registerFixAdvice(mux)
 	s.registerChainReview(mux)
 	s.registerBrowser(mux)
 	s.registerHARImport(mux)
