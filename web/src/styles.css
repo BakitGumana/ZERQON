@@ -95,8 +95,8 @@
   --bg: #f4f4f2;
   --surface: #ffffff;
   --border: #d8d8d4;
-  --text: #1d1d1b;
-  --muted: #63635e;
+  --text: #0a0a09;
+  --muted: #52524d;
   --primary: #3f3f46;
   --primary-hover: #232327;
   --on-primary: #fafafa;
@@ -302,6 +302,13 @@ body::before {
 }
 .nav-link:hover { color: var(--text); background: var(--nav-hover); }
 .nav-link.active { color: var(--text); background: var(--nav-active); border-color: rgba(212, 212, 216, .18); }
+/* Light mode: the sidebar rests at --muted, which reads as washed-out grey
+   on a white rail. Darken resting sidebar text to near-black for legibility
+   (active still stands out via --text + its tinted background). Dark mode is
+   untouched. */
+:root[data-theme="light"] .nav-link { color: #232320; }
+:root[data-theme="light"] .nav-group-label { color: #3a3a36; opacity: 1; }
+:root[data-theme="light"] .nav-ic { opacity: .95; }
 /* current page: the locked spec's 2px bar. Parents only tint (a selected
    child already tells the operator which branch is open). */
 .nav-link[aria-current="page"]:not(.nav-sublink)::before {
