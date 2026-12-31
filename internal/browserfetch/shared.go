@@ -242,6 +242,9 @@ func (s *SharedBrowser) Screenshot(ctx context.Context) ([]byte, string, error) 
 	return shot, loc, nil
 }
 
+// SetViewport resizes the shared page to the console's live view.
+func (s *SharedBrowser) SetViewport(w, h int64) error { return s.session.SetViewport(w, h) }
+
 // ---- operator input relay (each requires the active lease) -------------
 
 // OperatorNavigate drives the tab to url during a take-over.

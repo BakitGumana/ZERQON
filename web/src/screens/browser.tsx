@@ -4,8 +4,8 @@ import { authedURL } from "../api";
 // The Browser screen (governance C): live view of the console's shared
 // browser plus take-over / hand-back. While the operator holds the lease,
 // every agent browser action is refused server-side; on hand-back the
-// agent continues in the SAME tab. Click/type relay coordinates straight
-// from the rendered frame (displayed 1:1) onto viewport pixels.
+// agent continues in the SAME tab. The shared page is resized to the stage,
+// so the frame fills it; clicks map back onto viewport pixels.
 
 type LeaseState = {
   holder: "agent" | "operator";
@@ -37,6 +37,30 @@ export function BrowserScreen() {
   const stageRef = useRef<HTMLDivElement>(null);
   const esRef = useRef<EventSource | null>(null);
   const [fsOn, setFsOn] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+
+  // Fit the shared page to the stage. Narrow stages keep a desktop width and
+  // the same shape, so the frame still fills without cropping.
+  const fitPage = useCallback(() => {
+    const { clientWidth: w = 0, clientHeight: h = 0 } = stageRef.current ?? {};
+    if (!w || !h) return;
+    const width = Math.max(1024, w);
+    const height = Math.round((width * h) / w);
+    const img = imgRef.current;
+    if (img?.naturalWidth === width && img.naturalHeight === height) return;
+    browserPost("viewport", { width, height }).catch((err) => setError(String(err).replace(/^\d+: /, "")));
+  }, []);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    let timer = 0;
+    const ro = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(fitPage, 200);
+    });
+    ro.observe(el);
+    return () => { ro.disconnect(); window.clearTimeout(timer); };
+  }, [fitPage]);
 
   // The SSE stream is the live view: frame + state ~every 1.5s.
   useEffect(() => {
@@ -47,7 +71,6 @@ export function BrowserScreen() {
         const payload = JSON.parse(ev.data) as { png?: string; state: LeaseState; url?: string; error?: string };
         setState(payload.state);
         if (payload.png) setPng(payload.png);
-        if (payload.url) setNavURL((cur) => (cur ? cur : payload.url!));
         setError(payload.error ? `frame: ${payload.error}` : "");
       } catch {
         /* malformed frame: skip */
@@ -123,10 +146,12 @@ export function BrowserScreen() {
     const move = { x: 0, y: 0, timer: 0, last: 0 };
     const toViewport = (e: MouseEvent) => {
       const r = img.getBoundingClientRect();
-      // The frame is scaled to fit; map back onto shared-viewport pixels.
+      // Map back onto shared-viewport pixels. Until a resize reaches the next
+      // frame the picture is centred inside its box, so subtract the bars.
+      const scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
       return {
-        x: (e.clientX - r.left) * (img.naturalWidth / r.width),
-        y: (e.clientY - r.top) * (img.naturalHeight / r.height),
+        x: (e.clientX - r.left - (r.width - img.naturalWidth * scale) / 2) / scale,
+        y: (e.clientY - r.top - (r.height - img.naturalHeight * scale) / 2) / scale,
       };
     };
     const send = (action: string, x: number, y: number) => {
@@ -186,82 +211,46 @@ export function BrowserScreen() {
     else void el.requestFullscreen().catch((err) => setError(`fullscreen: ${String(err)}`));
   };
 
+  const takeOver = () => {
+    setNavURL(state?.url ?? "");
+    void op("takeover", { by: "operator", reason: "operator take-over from console" });
+  };
+  const go = () => {
+    if (held && navURL.trim()) void op("navigate", { url: navURL.trim() });
+  };
+  const actions = state?.actions ?? [];
+
   return (
     <div className="browser-page">
-      <header className="page-head">
-        <div>
-          <h2>Browser</h2>
-          <p className="muted small">
-            The shared browser the agents render through. Take over for captchas, email codes and 2FA -
-            agent browser actions are refused while you hold it, and on hand-back they continue in this same tab.
-          </p>
-        </div>
-        <div className="page-actions">
-          <button disabled={busy !== ""} onClick={toggleFullscreen}>
-            {fsOn ? "⤡ Exit full screen" : "⛶ Full screen"}
-          </button>
-          {held ? (
-            <button className="primary" disabled={busy !== ""} onClick={() => void op("handback", { by: "operator" })}>
-              ⤺ Hand back to agent
-            </button>
-          ) : (
-            <button className="primary" disabled={busy !== ""} onClick={() => void op("takeover", { by: "operator", reason: "operator take-over from console" })}>
-              ✋ Take over
-            </button>
-          )}
-        </div>
+      <header className="browser-bar">
+        <h2>Browser</h2>
+        <span
+          className={`chip ${held ? "warn" : "info"}`}
+          title={held && state?.expires ? `Agents wait until you hand back, or until ${new Date(state.expires).toLocaleTimeString()}` : undefined}
+        >
+          {held ? "You are in control" : state ? "Agent in control" : "Connecting"}
+        </span>
+        <input
+          className="mono"
+          aria-label="Address"
+          value={held ? navURL : state?.url ?? ""}
+          onChange={(e) => setNavURL(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") go(); }}
+          placeholder={held ? "https://your-target.example/login" : "Take over to open a page"}
+          disabled={!held}
+        />
+        <button className="btn-secondary" disabled={!held || busy !== "" || !navURL.trim()} onClick={go}>Go</button>
+        <button className="btn-secondary" aria-expanded={logOpen} disabled={actions.length === 0} onClick={() => setLogOpen((o) => !o)}>Log</button>
+        <button className="btn-secondary" onClick={toggleFullscreen}>Full screen</button>
+        {held ? (
+          <button className="btn-primary" disabled={busy !== ""} onClick={() => void op("handback", { by: "operator" })}>Hand back</button>
+        ) : (
+          <button className="btn-primary" title="For captchas, email codes and 2FA. Agents wait while you are in control." disabled={busy !== ""} onClick={takeOver}>Take over</button>
+        )}
       </header>
 
-      {state?.holder === "operator" && (
-        <div className="panel panel-pad" style={{ marginBottom: 8 }}>
-          <b>Operator hold</b>
-          {state.reason ? <> - {state.reason}</> : null}
-          <span className="muted small">
-            {" "}· since {state.since ? new Date(state.since).toLocaleTimeString() : "?"} · expires{" "}
-            {state.expires ? new Date(state.expires).toLocaleTimeString() : "?"} · agent browser actions are refused until you hand back
-          </span>
-        </div>
-      )}
-      {state?.holder === "agent" && state.url && (
-        <div className="panel panel-pad" style={{ marginBottom: 8 }}>
-          <span className="muted small">Agent is on <span className="mono">{state.url}</span> - take over to act on this exact tab.</span>
-        </div>
-      )}
-
-      <div className="panel panel-pad" style={{ marginBottom: 8 }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "end", flexWrap: "wrap" }}>
-          <label className="set-card-label" style={{ flex: 1, minWidth: 320 }}>
-            <span>Navigate {held ? "" : "(take over first)"}</span>
-            <input
-              className="mono"
-              value={navURL}
-              onChange={(e) => setNavURL(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && held && navURL.trim()) void op("navigate", { url: navURL.trim() });
-              }}
-              placeholder="https://your-target.example/login"
-              disabled={!held}
-            />
-          </label>
-          <button
-            className="btn-primary"
-            disabled={!held || busy !== "" || !navURL.trim()}
-            onClick={() => void op("navigate", { url: navURL.trim() })}
-          >
-            Go
-          </button>
-        </div>
-        {held && (
-          <p className="muted small" style={{ marginTop: 6 }}>
-            Click or drag inside the frame; scroll over it to scroll the page; type while focused to send keys. Full screen makes the frame fill the monitor.
-          </p>
-        )}
-      </div>
-
-      <div ref={stageRef} className={`panel browser-stage${png ? "" : " panel-pad"}`} style={{ position: "relative" }}>
-        {/* Transient state floats ON the frame instead of stacking around it:
-            in-flow panels above/below the stage steal flex height from it, so
-            the live view visibly shrank with every click. */}
+      <div ref={stageRef} className={`browser-stage${held ? " held" : ""}`}>
+        {/* Errors and the log float ON the frame: in-flow panels would shrink it. */}
         {error && <div className="browser-overlay top"><p className="chip err">{error}</p></div>}
         {png ? (
           <img
@@ -271,24 +260,18 @@ export function BrowserScreen() {
             alt="shared browser viewport"
             tabIndex={held ? 0 : -1}
             draggable={false}
+            // A server restart or another window can change the page size: put it
+            // back. Only the focused window does, so two never fight over it.
+            onLoad={() => { if (document.hasFocus()) fitPage(); }}
             onKeyDown={onFrameKey}
-            style={{
-              outline: held ? "2px solid var(--warn, #c77700)" : "none",
-              cursor: held ? "crosshair" : "default",
-            }}
           />
         ) : (
-          <p className="empty-note" style={{ padding: 40, textAlign: "center" }}>
-            {state ? "browser attached - waiting for the first frame…" : "connecting to the shared browser…"}
-          </p>
+          <p className="empty-note">{state ? "Waiting for the first picture…" : "Connecting to the shared browser…"}</p>
         )}
-        {state?.actions && state.actions.length > 0 && (
+        {(logOpen && !fsOn) && actions.length > 0 && (
           <div className="browser-overlay bottom">
-            <div className="browser-log">
-              <h3>Action log</h3>
-              <div className="mono small muted" style={{ maxHeight: 110, overflowY: "auto" }}>
-                {state.actions.slice().reverse().map((a, i) => <div key={i}>{a}</div>)}
-              </div>
+            <div className="browser-log mono small">
+              {actions.slice().reverse().map((a, i) => <div key={i}>{a}</div>)}
             </div>
           </div>
         )}

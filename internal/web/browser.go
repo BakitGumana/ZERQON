@@ -63,6 +63,7 @@ func (s *Server) exposeSharedBrowser() *browserfetch.SharedBrowser {
 func (s *Server) registerBrowser(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/browser/state", s.browserState)
 	mux.HandleFunc("GET /api/browser/view", s.browserView)
+	mux.HandleFunc("POST /api/browser/viewport", s.browserViewport)
 	mux.HandleFunc("POST /api/browser/takeover", s.browserTakeOver)
 	mux.HandleFunc("POST /api/browser/handback", s.browserHandBack)
 	mux.HandleFunc("POST /api/browser/navigate", s.browserNavigate)
@@ -95,8 +96,8 @@ func (s *Server) browserState(w http.ResponseWriter, r *http.Request) {
 }
 
 // browserView streams the live frame + lease state over SSE. The frame is
-// a viewport screenshot (PNG, base64) refreshed ~1.5s; clients render it
-// 1:1 so click coordinates map straight onto viewport pixels.
+// a viewport screenshot (PNG, base64) refreshed ~1.5s; clients scale
+// it to their view and map clicks back onto viewport pixels.
 func (s *Server) browserView(w http.ResponseWriter, r *http.Request) {
 	sb, ok := s.browser()
 	if !ok {
@@ -164,6 +165,8 @@ type browserOpBody struct {
 	DY     float64 `json:"dy,omitempty"`
 	Text   string  `json:"text,omitempty"`
 	Key    string  `json:"key,omitempty"`
+	Width  int64   `json:"width,omitempty"`
+	Height int64   `json:"height,omitempty"`
 }
 
 func decodeBrowserBody(w http.ResponseWriter, r *http.Request) (browserOpBody, bool) {
@@ -175,6 +178,28 @@ func decodeBrowserBody(w http.ResponseWriter, r *http.Request) (browserOpBody, b
 		}
 	}
 	return b, true
+}
+
+// browserViewport fits the shared page to the console's live view.
+func (s *Server) browserViewport(w http.ResponseWriter, r *http.Request) {
+	sb, ok := s.browser()
+	if !ok {
+		browserUnavailable(w, errors.New("no Chrome/Edge installed"))
+		return
+	}
+	b, ok := decodeBrowserBody(w, r)
+	if !ok {
+		return
+	}
+	if b.Width <= 0 || b.Height <= 0 {
+		writeErr(w, http.StatusBadRequest, "need width and height")
+		return
+	}
+	if err := sb.SetViewport(b.Width, b.Height); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sb.State())
 }
 
 func (s *Server) browserTakeOver(w http.ResponseWriter, r *http.Request) {

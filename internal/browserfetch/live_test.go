@@ -11,7 +11,9 @@ package browserfetch
 // test binary; survival is the assertion.
 
 import (
+	"bytes"
 	"context"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,4 +126,61 @@ func TestLiveSharedTabScreenshotAndAgentActionsDoNotRace(t *testing.T) {
 		t.Fatalf("no work ran: shots=%d evals=%d", shots, evals)
 	}
 	t.Logf("survived: %d screenshots + %d serialized agent evals", shots, evals)
+}
+
+func TestLiveSetViewportResizesTheFrame(t *testing.T) {
+	if os.Getenv("ZERQON_LIVE_BROWSER") == "" {
+		t.Skip("set ZERQON_LIVE_BROWSER=1 to run the live viewport test")
+	}
+	sb, err := NewShared()
+	if err != nil {
+		t.Skipf("no browser installed: %v", err)
+	}
+	defer sb.Close()
+	// First size is set before boot, the second on the running browser, the
+	// third is below the desktop minimum.
+	for _, c := range []struct{ w, h, wantW, wantH int64 }{
+		{1500, 700, 1500, 700}, {1920, 1080, 1920, 1080}, {300, 100, 1024, 200},
+	} {
+		if err := sb.SetViewport(c.w, c.h); err != nil {
+			t.Fatalf("SetViewport(%d, %d): %v", c.w, c.h, err)
+		}
+		shot, _, err := sb.Screenshot(context.Background())
+		if err != nil {
+			t.Fatalf("screenshot: %v", err)
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(shot))
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if int64(cfg.Width) != c.wantW || int64(cfg.Height) != c.wantH {
+			t.Errorf("frame = %dx%d, want %dx%d", cfg.Width, cfg.Height, c.wantW, c.wantH)
+		}
+	}
+}
+
+func TestLiveSessionRecoversFromABrowserCrash(t *testing.T) {
+	if os.Getenv("ZERQON_LIVE_BROWSER") == "" {
+		t.Skip("set ZERQON_LIVE_BROWSER=1 to run the live crash test")
+	}
+	sb, err := NewShared(WithSharedProfile(t.TempDir()))
+	if err != nil {
+		t.Skipf("no browser installed: %v", err)
+	}
+	defer sb.Close()
+	if _, _, err := sb.Screenshot(context.Background()); err != nil {
+		t.Fatalf("boot: %v", err)
+	}
+	dead := sb.session.tabCtx
+	if err := chromedp.FromContext(dead).Browser.Process().Kill(); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	select {
+	case <-dead.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tab context outlived its browser")
+	}
+	if _, _, err := sb.Screenshot(context.Background()); err != nil {
+		t.Fatalf("no recovery after the crash: %v", err)
+	}
 }

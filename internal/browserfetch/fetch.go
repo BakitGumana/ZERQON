@@ -127,6 +127,8 @@ type Session struct {
 	started     bool
 	booted      bool
 	uaStripped  bool
+	viewW       int64 // emulated viewport, CSS pixels
+	viewH       int64
 	allocCtx    context.Context
 	allocCancel context.CancelFunc
 	tabCtx      context.Context
@@ -156,7 +158,7 @@ func NewSession(profile string) (*Session, error) {
 		}
 		profile = abs
 	}
-	return &Session{execPath: p, profile: profile, timeout: 45 * time.Second}, nil
+	return &Session{execPath: p, profile: profile, timeout: 45 * time.Second, viewW: sessionViewportW, viewH: sessionViewportH}, nil
 }
 
 // ensureLocked allocates the browser/tab and boots it once. s.mu must be held.
@@ -165,6 +167,13 @@ func NewSession(profile string) (*Session, error) {
 // the moment that call ends - observed live: warm-up render fine, every later
 // render "context canceled").
 func (s *Session) ensureLocked() error {
+	// A crashed browser cancels its contexts for good. Drop them so this call
+	// starts a fresh one instead of failing until the console restarts.
+	if s.booted && s.tabCtx.Err() != nil {
+		s.tabCancel()
+		s.allocCancel()
+		s.started, s.booted, s.uaStripped = false, false, false
+	}
 	if !s.started {
 		opts := append(chromedp.DefaultExecAllocatorOptions[:],
 			chromedp.ExecPath(s.execPath),
@@ -196,7 +205,7 @@ func (s *Session) ensureLocked() error {
 			s.booted = false
 			return fmt.Errorf("browserfetch boot: %w", berr)
 		}
-		if _, berr := chromedp.Run(s.tabCtx, chromedp.EmulateViewport(sessionViewportW, sessionViewportH)); berr != nil {
+		if _, berr := chromedp.Run(s.tabCtx, chromedp.EmulateViewport(s.viewW, s.viewH)); berr != nil {
 			s.tabCancel()
 			s.allocCancel()
 			s.started = false
@@ -208,7 +217,7 @@ func (s *Session) ensureLocked() error {
 	return nil
 }
 
-// Session viewport: a real desktop size. chrome's headless default window is
+// Default viewport: a real desktop size. chrome's headless default window is
 // tiny (~756x441 content here), which clipped ordinary challenge pages in the
 // console's live view and gave the operator no desktop layout to work in.
 const (
@@ -216,9 +225,25 @@ const (
 	sessionViewportH = 800
 )
 
-// viewportCenter returns the center of the emulated viewport for wheel events.
-func viewportCenter() (float64, float64) {
-	return sessionViewportW / 2, sessionViewportH / 2
+// SetViewport resizes the page so the console's live view can fill its area
+// without bars or stretching. The width never drops below a desktop layout.
+// An unbooted browser is not started; it boots at this size.
+func (s *Session) SetViewport(w, h int64) error {
+	w, h = min(max(w, 1024), 3840), min(max(h, 200), 3840)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if w == s.viewW && h == s.viewH {
+		return nil
+	}
+	if s.booted {
+		runCtx, cancel := context.WithTimeout(s.tabCtx, s.timeout)
+		defer cancel()
+		if _, err := chromedp.Run(runCtx, chromedp.EmulateViewport(w, h)); err != nil {
+			return fmt.Errorf("browserfetch viewport: %w", err)
+		}
+	}
+	s.viewW, s.viewH = w, h
+	return nil
 }
 
 // wheelEventParams is a mouse-wheel CDP payload that always serializes both
@@ -342,7 +367,7 @@ func (s *Session) Scroll(dx, dy float64) error {
 	}
 	runCtx, runCancel := context.WithTimeout(s.tabCtx, s.timeout)
 	defer runCancel()
-	x, y := viewportCenter()
+	x, y := float64(s.viewW)/2, float64(s.viewH)/2
 	_, serr := chromedp.Run(runCtx, chromedp.Action[chromedp.Void](func(c context.Context, t *chromedp.Target) (chromedp.Void, error) {
 		// A wheel event is silently dropped unless the pointer has a position
 		// on the page first (observed live: wheel before any mouse event never
