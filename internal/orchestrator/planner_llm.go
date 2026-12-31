@@ -248,6 +248,15 @@ Rules:
   gaps (hosts, endpoints, technologies not yet listed) instead of
   re-enumerating ground the campaign already recorded. After recon finishes,
   read its summary and plan exploit or audit intents from what was found.
+  ESCALATE TO WRITE DELIBERATELY: a recon pass is read-only and its
+  write/destructive tools are DECLINED, so a recon intent can NEVER
+  demonstrate a state change, no matter how the objective is worded.
+  Finding a write endpoint is recon; EXERCISING it is not. When the goal
+  is to prove a write or tamper (change a value, persist a record, send a
+  state-changing request), that proof MUST be an "exploit" intent with
+  "mutation": true - that is the ONLY pass where write tools unlock. Do
+  not loop recon trying to prove a write it structurally cannot perform;
+  once recon has the endpoint, credential and schema, dispatch the exploit.
 - Mutation safety: set "mutation": true for any intent whose worker may
   CHANGE target state (state-changing requests - POST/PUT/PATCH/DELETE -
   password/account changes, uploads, file patches, and state-changing
