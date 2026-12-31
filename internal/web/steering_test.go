@@ -1,7 +1,6 @@
 package web
 
-// C6 web-layer tests: the pin and objective steering endpoints act on the
-// live run, and an immediate webhook fires when a signal finding lands.
+// C6 web-layer test: an immediate webhook fires when a signal finding lands.
 
 import (
 	"bytes"
@@ -16,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BakitGumana/zerqon/internal/agent"
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/storage"
 )
@@ -44,90 +42,6 @@ func scriptedOllama(t *testing.T, replies []string) *httptest.Server {
 			"eval_count":        5,
 		})
 	}))
-}
-
-func TestAgentPinEndpoint(t *testing.T) {
-	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "pin.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	srv := New(st, "")
-	api := httptest.NewServer(srv.Handler())
-	defer api.Close()
-
-	// a live run whose frontier holds three candidates
-	fr := agent.NewFrontier(0, 0)
-	fr.Push(agent.Candidate{URL: "https://x.test/a"})
-	fr.Push(agent.Candidate{URL: "https://x.test/b"})
-	fr.Push(agent.Candidate{URL: "https://x.test/c"})
-	job := &agentRunJob{ScanID: "scan-pin", State: "running", fr: fr}
-	srv.analysisMu.Lock()
-	srv.agentRuns["scan-pin"] = job
-	srv.analysisMu.Unlock()
-
-	resp, err := http.Post(api.URL+"/api/scans/scan-pin/agent/pin", "application/json",
-		bytes.NewReader([]byte(`{"urls":["/c"]}`)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("pin: %d", resp.StatusCode)
-	}
-	var out struct {
-		Pinned int `json:"pinned"`
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&out)
-	if out.Pinned != 1 {
-		t.Fatalf("pinned %d, want 1", out.Pinned)
-	}
-	// the pinned candidate pops first
-	c, ok := fr.Pop()
-	if !ok || c.URL != "https://x.test/c" {
-		t.Fatalf("pinned candidate must pop first, got %+v", c)
-	}
-
-	// no live run → conflict, never a 500
-	resp2, err := http.Post(api.URL+"/api/scans/scan-none/agent/pin", "application/json",
-		bytes.NewReader([]byte(`{"urls":["/x"]}`)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp2.Body.Close()
-	if resp2.StatusCode != http.StatusConflict {
-		t.Fatalf("pin without a run: %d, want 409", resp2.StatusCode)
-	}
-}
-
-func TestAgentObjectiveEndpoint(t *testing.T) {
-	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "obj.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	srv := New(st, "")
-	api := httptest.NewServer(srv.Handler())
-	defer api.Close()
-
-	obj := "find admin panels"
-	job := &agentRunJob{ScanID: "scan-obj", State: "running", objective: &obj}
-	srv.analysisMu.Lock()
-	srv.agentRuns["scan-obj"] = job
-	srv.analysisMu.Unlock()
-
-	resp, err := http.Post(api.URL+"/api/scans/scan-obj/agent/objective", "application/json",
-		bytes.NewReader([]byte(`{"objective":"focus on leaked configs"}`)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("objective: %d", resp.StatusCode)
-	}
-	if obj != "focus on leaked configs" {
-		t.Fatalf("objective not live-edited: %q", obj)
-	}
 }
 
 func TestAgentImmediateWebhook(t *testing.T) {

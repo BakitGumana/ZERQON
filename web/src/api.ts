@@ -280,8 +280,8 @@ export type AgentRunJob = {
   error?: string;
 };
 
-// one line of an agent's live transcript (v3 C3) - the Mission Control
-// terminal renders these as they stream over /api/agents/stream
+// one line of an agent's live transcript (v3 C3), as the scan/crawl
+// agent run streams it (polled via scanAgent; also fanned to the Logs feed)
 export type AgentEvent = {
   at?: string;
   run_id: string;
@@ -1568,8 +1568,8 @@ export const api = {
   // AI agent (phase 6a/6b): GET-only tier 1; tier 2 adds writes behind
   // the allow_writes switch + optional per-step approval
 
-  // one line of an agent's live transcript (v3 C3) - the Mission Control
-  // terminal renders these as they stream over /api/agents/stream
+  // one line of an agent's live transcript (v3 C3), as the scan/crawl
+  // agent run streams it (polled via scanAgent; also fanned to the Logs feed)
   scanAgent: (id: string) =>
     req<{ job: AgentRunJob | null; log: AgentLogRow[]; summary: string; pending: AgentPendingProbe | null }>(`/api/scans/${id}/agent`),
   startAgent: (id: string, body: { max_steps?: number; mode?: string; rate?: number; objective?: string; max_depth?: number; branch_budget?: number; resume?: boolean; delta_from?: string; allow_writes?: boolean; approve_each?: boolean; oob_domain?: string; oob_listen?: string; notify_webhook?: string; notify_kind?: string; session_cookie?: string; session_cookie_b?: string; bearer?: string; session_headers?: Record<string, string>; login_url?: string; login_username?: string; login_password?: string; roles?: string[] }) =>
@@ -1577,19 +1577,6 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }),
-  // live steering (v3 C6): pin frontier candidates + edit the objective mid-run
-  pinAgent: (id: string, urls: string[]) =>
-    req<{ pinned: number; queued: number }>(`/api/scans/${id}/agent/pin`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ urls }),
-    }),
-  setAgentObjective: (id: string, objective: string) =>
-    req<{ objective: string }>(`/api/scans/${id}/agent/objective`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ objective }),
     }),
   approveAgent: (id: string, approve: boolean) =>
     req<{ scan_id: string; status: string }>(`/api/scans/${id}/agent/approve`, {

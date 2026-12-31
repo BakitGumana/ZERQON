@@ -194,11 +194,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/scans/{id}/agent", s.postScanAgent)
 	s.registerExploiter(mux)
 	mux.HandleFunc("GET /api/scans/{id}/agent", s.getScanAgent)
-	// live transcript fan-out for the Mission Control terminals (v3 C3)
-	mux.HandleFunc("GET /api/agents/stream", s.agentStream)
-	// live steering (v3 C6): pin frontier candidates + edit the objective
-	mux.HandleFunc("POST /api/scans/{id}/agent/pin", s.pinAgent)
-	mux.HandleFunc("POST /api/scans/{id}/agent/objective", s.agentObjective)
 	// spec import + templates (v3 C11): the workspace's captured shapes
 	// and imported specs seed every agent run
 	mux.HandleFunc("POST /api/workspaces/{id}/import", s.importSpec)
