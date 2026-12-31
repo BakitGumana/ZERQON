@@ -39,6 +39,11 @@ type strictHarness struct {
 	workEvents chan string
 	mu         sync.Mutex
 	finished   map[string]bool
+	// meet, when set, holds every worker's first turn until this many are
+	// running at once: overlap is then proven, not left to the scheduler.
+	meet    int32
+	met     chan struct{}
+	arrived atomic.Int32
 }
 
 func newStrictHarness(t *testing.T, planner Planner) *strictHarness {
@@ -66,6 +71,16 @@ func newStrictHarness(t *testing.T, planner Planner) *strictHarness {
 			h.attempts.Add(-1)
 		}()
 		if w.Turn == 0 {
+			if h.meet > 0 {
+				if h.arrived.Add(1) == h.meet {
+					close(h.met)
+				}
+				select {
+				case <-h.met:
+				case <-time.After(5 * time.Second):
+					t.Errorf("%q ran alone: the batch was not dispatched in parallel", w.Intent.Objective)
+				}
+			}
 			return Action{Kind: ActionTool, Name: "http_probe", Args: json.RawMessage(`{}`), Tokens: 10}, nil
 		}
 		h.mu.Lock()
@@ -191,35 +206,9 @@ func TestStrictLoopRunsBatchInParallel(t *testing.T) {
 				{Objective: "second", Approach: "two"},
 			}}, nil
 		case 2:
-			// Both attempts completed before the planner is consulted.
-			if !h.isFinished("first") || !h.isFinished("second") {
-				t.Errorf("planner consulted before the batch finished (first=%t second=%t)", h.isFinished("first"), h.isFinished("second"))
-			}
-			// Parallelism is proven by the canonical record: the second
-			// attempt BEGAN before the first attempt FINISHED.
-			snap, err := h.ks.Snapshot(ctx, view.Task.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var first, second *knowledge.Attempt
-			for i := range snap.Attempts {
-				switch {
-				case snap.Attempts[i].Objective == "first":
-					first = &snap.Attempts[i]
-				case snap.Attempts[i].Objective == "second":
-					second = &snap.Attempts[i]
-				}
-			}
-			if first == nil || second == nil {
-				t.Fatalf("batch attempts missing: %#v", snap.Attempts)
-			}
-			// Overlap-or-equal: the store serializes writes, so the second
-			// attempt beginning exactly when the first finished still proves
-			// the pool claimed both without waiting for the planner.
-			if second.StartedAt.After(first.FinishedAt) {
-				t.Errorf("batch attempts never overlapped: second began %v, first finished %v",
-					second.StartedAt, first.FinishedAt)
-			}
+			// Any completion wakes the planner, so one member may still be
+			// running here. Finish must drain it, never discard it: the
+			// checks after Run require both committed results.
 			return Decision{Kind: DecisionFinish}, nil
 		default:
 			t.Errorf("unexpected planner turn %d", turn)
@@ -227,6 +216,7 @@ func TestStrictLoopRunsBatchInParallel(t *testing.T) {
 		}
 	})
 	h = newStrictHarness(t, planner)
+	h.meet, h.met = 2, make(chan struct{})
 	if err := h.eng.Run(ctx, &core.Task{ID: "strict-batch", Target: "https://app.example.test", Goal: "batch test"}); err != nil {
 		t.Fatal(err)
 	}

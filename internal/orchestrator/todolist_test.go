@@ -104,9 +104,17 @@ func TestBlockedIntentWaitsForDependency(t *testing.T) {
 		}
 		return false
 	})
-	if pending, claimed, _ := env.queue.Counts(context.Background(), env.task.ID); pending != 0 || claimed != 0 {
-		t.Fatalf("blocked intent counted as runnable: pending=%d claimed=%d", pending, claimed)
+	// The recon intent may still be running here; once it is done the
+	// blocked intent is all that is left, and it must not be counted.
+	waitFor(t, func() bool {
+		pending, claimed, _ := env.queue.Counts(context.Background(), env.task.ID)
+		return pending == 0 && claimed == 0
+	})
+	mu.Lock()
+	if len(ran) != 1 || ran[0] != "[recon] recon the target" {
+		t.Errorf("blocked intent ran before its dependency was proved: %v", ran)
 	}
+	mu.Unlock()
 
 	close(released)
 
