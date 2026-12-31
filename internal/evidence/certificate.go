@@ -40,20 +40,20 @@ type RetestCertificate struct {
 	Signature string `json:"signature,omitempty"`
 }
 
-// canonicalBody is what the signature covers: the fields a tamperer would
-// change, in fixed order.
-func (c RetestCertificate) canonicalBody() string {
-	return strings.Join([]string{
-		c.FindingID, c.Title, c.URL, string(c.Severity), string(c.Verdict),
-		c.At.UTC().Format(time.RFC3339), string(c.Result), c.Reason, c.OriginalHash,
-		fmt.Sprintf("%t/%t", c.Replayed, c.ControlBound),
-	}, "|")
+// canonicalBody is what the signature covers: every field except the
+// signature itself, JSON-encoded so text cannot move across a field
+// boundary and leave the signed bytes unchanged.
+func (c RetestCertificate) canonicalBody() []byte {
+	c.Signature = ""
+	c.At = c.At.UTC()
+	b, _ := json.Marshal(c) // strings, bools and a time: cannot fail
+	return append([]byte("zerqon-retest-certificate/v2\n"), b...)
 }
 
 // Sign seals the certificate with HMAC-SHA256 over the canonical body.
 func (c *RetestCertificate) Sign(key []byte) {
 	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte(c.canonicalBody()))
+	_, _ = mac.Write(c.canonicalBody())
 	c.Signature = hex.EncodeToString(mac.Sum(nil))
 }
 
@@ -68,7 +68,7 @@ func (c RetestCertificate) VerifySignature(key []byte) bool {
 		return false
 	}
 	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte(c.canonicalBody()))
+	_, _ = mac.Write(c.canonicalBody())
 	return hmac.Equal(sig, mac.Sum(nil))
 }
 
@@ -93,7 +93,8 @@ func BuildRetestCertificate(v *Verifier, findingID string, at time.Time, insecur
 		if r.TrafficID == "" {
 			continue
 		}
-		_, _ = hasher.Write([]byte(r.TrafficID + "|" + r.Quote + "|" + r.Note + "\n"))
+		row, _ := json.Marshal([]string{r.TrafficID, r.Quote, r.Note})
+		_, _ = hasher.Write(append(row, '\n'))
 		if r.Control {
 			if control == nil {
 				control = r
@@ -144,7 +145,8 @@ func BuildRetestCertificate(v *Verifier, findingID string, at time.Time, insecur
 		cert.Reason = "retest could not run: " + aerr.Error()
 	case aFires:
 		cert.Result = RetestStillReproducible
-		cert.Reason = "the bound exchange still carries the original quote and the control stayed clean"
+		cert.Reason = "the bound exchange still carries the original quote; " +
+			controlObservation(control != nil, cerr, cFires, origControlStatus, cStatus)
 	case control == nil:
 		cert.Result = RetestCannotConfirm
 		cert.Reason = "the payload no longer fires but the finding has no benign control - a blocking WAF and a real fix look identical without it"
@@ -165,6 +167,24 @@ func BuildRetestCertificate(v *Verifier, findingID string, at time.Time, insecur
 		cert.Reason += " (TLS certificate verification was disabled)"
 	}
 	return cert, nil
+}
+
+// controlObservation states what the benign control actually did, so a
+// still_reproducible certificate never vouches for a control that was
+// missing, failed, or answered differently.
+func controlObservation(bound bool, err error, fires bool, captured, replayed int) string {
+	switch {
+	case !bound:
+		return "no benign control is bound to this finding"
+	case err != nil:
+		return "the benign control could not be checked: " + err.Error()
+	case fires:
+		return "the benign control now carries the quote too"
+	case captured != 0 && replayed != captured:
+		return fmt.Sprintf("the benign control changed status (%d captured vs %d replayed)", captured, replayed)
+	default:
+		return "the control stayed clean"
+	}
 }
 
 // ApplyCertificate moves the finding's lifecycle to the certificate's

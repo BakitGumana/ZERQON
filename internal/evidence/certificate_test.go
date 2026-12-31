@@ -7,6 +7,8 @@ package evidence
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -203,5 +205,54 @@ func TestCertificateNoBoundExchangeCannotConfirm(t *testing.T) {
 	}
 	if cert.Result != RetestCannotConfirm || cert.Replayed {
 		t.Fatalf("nothing bound = cannot_confirm without a replay, got %s replayed=%t", cert.Result, cert.Replayed)
+	}
+}
+
+// Regression: fields were joined with "|", so text could move between two
+// fields without changing the signed bytes.
+func TestCertificateSignatureBindsFieldBoundaries(t *testing.T) {
+	key := []byte("k")
+	c := RetestCertificate{FindingID: "f1", Title: "leak|https://a.test", URL: "/x", At: time.Now()}
+	c.Sign(key)
+	moved := c
+	moved.Title, moved.URL = "leak", "https://a.test|/x"
+	if moved.VerifySignature(key) {
+		t.Fatal("moving text between fields must break the signature")
+	}
+	// The JSON deliverable must still verify after a round trip.
+	raw, err := MarshalCertificates([]RetestCertificate{c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back []RetestCertificate
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !back[0].VerifySignature(key) {
+		t.Fatal("a certificate read back from JSON must verify")
+	}
+}
+
+func TestCertificateReproducibleReportsActualControl(t *testing.T) {
+	const flag = "FLAG-flagged-data-1234"
+	v, fID := captureCert(t, flag, "now public: "+flag)
+	cert, err := BuildRetestCertificate(v, fID, time.Now(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert.Result != RetestStillReproducible || !strings.Contains(cert.Reason, "control now carries the quote") {
+		t.Fatalf("got %s (%s)", cert.Result, cert.Reason)
+	}
+	for _, tc := range []struct {
+		got, want string
+	}{
+		{controlObservation(false, nil, false, 0, 0), "no benign control"},
+		{controlObservation(true, errors.New("refused"), false, 200, 0), "could not be checked: refused"},
+		{controlObservation(true, nil, false, 200, 403), "200 captured vs 403 replayed"},
+		{controlObservation(true, nil, false, 200, 200), "the control stayed clean"},
+	} {
+		if !strings.Contains(tc.got, tc.want) {
+			t.Errorf("got %q, want %q", tc.got, tc.want)
+		}
 	}
 }
