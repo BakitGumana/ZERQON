@@ -50,6 +50,10 @@ type Config struct {
 	// FailureRetries re-queues an environment-failed intent (docker daemon,
 	// sandbox, egress) up to this many times per objective before giving up.
 	FailureRetries int
+	// TimeBox (P12) is the campaign's operational envelope: a daily
+	// schedule (outside it the campaign WAITS), a hard stop time, and a
+	// stop-on-severity trigger. Zero-value = inactive.
+	TimeBox *TimeBox
 	// EnvFailLimit ends the campaign (reason environment_failed) after this
 	// many consecutive environment-class failures - the execution layer is
 	// down and no retry inside the run can fix it.
@@ -328,6 +332,10 @@ type PlanView struct {
 	// WrapUp marks the round before budget exhaustion: the planner should
 	// stop exploring and finish honestly (prove what is proven, or finish).
 	WrapUp bool
+	// TimeBoxNote (P12) renders the campaign's operational envelope - the
+	// schedule, hard stop and severity trigger - so the model plans inside
+	// the box.
+	TimeBoxNote string
 	// Knowledge is the canonical assessment graph snapshot for this campaign.
 	// It is the strict chassis's source of truth for attempts, evidence,
 	// hypotheses, findings and coverage.
@@ -1488,6 +1496,42 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 		// token floor. Checked BEFORE Decide so a planner that never says
 		// finish cannot queue past it. Progress of any kind resets the
 		// count, so this never stops a campaign that is still learning.
+		// Time box (P12): checked at the same point - outside the schedule
+		// the campaign PARKS (bounded wait, the loop re-evaluates), past the
+		// hard stop it closes with reason budget (the honest box-closed).
+		if wait, done, reason := e.timeBoxCheck(time.Now()); done {
+			e.planTrace(ctx, "plan", map[string]any{
+				"action": "finish", "reason": reason,
+			})
+			e.finish(core.ReasonBudget, core.TaskDone)
+			return
+		} else if wait > 0 {
+			e.planTrace(ctx, "plan", map[string]any{
+				"action": "wait", "reason": "outside the time-box schedule",
+				"wait_seconds": int(wait.Seconds()),
+			})
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return
+			case <-e.done:
+				return
+			case <-e.wake:
+				// A wake inside the off-window (operator steer, OOB) still
+				// gets a planner turn - the box re-evaluates.
+			}
+			continue
+		}
+		// Time box stop-on-severity (P12): the first finding at or above
+		// the configured severity closes the campaign - "stop at first
+		// critical" is a run mode, not an aspiration.
+		if hit := e.stopOnSeverityHit(view); hit != "" {
+			e.planTrace(ctx, "plan", map[string]any{
+				"action": "finish", "reason": "stop_on_severity", "finding": hit,
+			})
+			e.finish(core.ReasonModelFinish, core.TaskDone)
+			return
+		}
 		if e.goalAttemptsExhausted(view) {
 			e.planTrace(ctx, "plan", map[string]any{
 				"action": "finish", "reason": "goal blocked",
@@ -2535,6 +2579,7 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	}
 	view.Gaps = e.observationGaps(ctx)
 	view.Capabilities = e.capabilityView(ctx)
+	view.TimeBoxNote = e.timeBoxNote()
 	if e.deps.Frontier != nil {
 		view.TopUncovered = e.deps.Frontier.TopUncovered()
 	}

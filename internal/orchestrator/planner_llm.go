@@ -1389,6 +1389,12 @@ func caseFileSections(view *PlanView) []caseSection {
 			b.WriteString("STALLED - your recent decisions made no progress, and one more idle wake CLOSES this campaign (reason no_intents).\n" +
 				"Reassess now: switch the mechanism class, touch a surface nothing has covered (see TOP UNCOVERED / OBSERVATION GAPS), or finish honestly if the goal is out of reach.\n")
 		}
+		// TIME BOX (P12): the operational envelope, rendered every turn so
+		// the model plans inside it (business hours, hard stop, severity
+		// trigger). The engine composes the note when it builds the view.
+		if view.TimeBoxNote != "" {
+			b.WriteString(view.TimeBoxNote)
+		}
 		// FINISH REJECTED (Phase 3.3): the last finish was bounced with open
 		// unwaived frontier cells. Rendered louder than a section - it is the
 		// reason the model is being asked again.
