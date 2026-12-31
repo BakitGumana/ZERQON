@@ -99,3 +99,12 @@ func TestTimeBoxHardStopFiresWhileParked(t *testing.T) {
 		t.Fatal("the hard stop must close the parked campaign")
 	}
 }
+
+func TestOperatorBriefingRendersAsReference(t *testing.T) {
+	if out := plannerCaseFile(&PlanView{Briefing: "GET /users/{id}"}); !strings.Contains(out, "OPERATOR REFERENCE") || !strings.Contains(out, "GET /users/{id}") {
+		t.Fatalf("briefing missing:\n%.400s", out)
+	}
+	if strings.Contains(plannerCaseFile(&PlanView{}), "OPERATOR REFERENCE") {
+		t.Fatal("no briefing, no section")
+	}
+}

@@ -125,6 +125,11 @@ var roastOpts scanOptions
 var reconOpts scanOptions
 
 func runScan(cmd *cobra.Command, args []string) error {
+	if !strings.EqualFold(strings.TrimSpace(scanOpts.engine), "v2") {
+		if err := checkV2OnlyFlags(cmd); err != nil {
+			return err
+		}
+	}
 	return executeScan(args[0], &scanOpts)
 }
 

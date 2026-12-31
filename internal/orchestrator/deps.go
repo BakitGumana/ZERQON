@@ -129,6 +129,13 @@ type RuntimeConfig struct {
 	// built here: durable (Postgres) when the campaign graph is
 	// PostgreSQL-backed, in-memory otherwise.
 	Knowledge *knowledge.Service
+	// TimeBox bounds when the campaign works and what ends it. Nil = none.
+	TimeBox *TimeBox
+	// Briefing is operator reference data for the planner's case file.
+	Briefing string
+	// EgressAllow replaces the default allowlist (target + subdomains),
+	// e.g. with exactly the hosts a signed scope names. Nil = default.
+	EgressAllow []string
 }
 
 // V2LeaseDefault covers a full exploitation pass: the 2m phase-1 default
@@ -238,6 +245,8 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	cfg.TaskBudget = 8_000_000
 	cfg.IntentBudget = 600_000
 	cfg.WrapUpReserve = 50_000
+	cfg.TimeBox = rc.TimeBox
+	cfg.Briefing = rc.Briefing
 	if rc.Budget > 0 {
 		cfg.TaskBudget = rc.Budget
 	}
@@ -361,6 +370,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// proxy sidecar. Target + its subdomains are seeded; anything else is
 	// denied, audited, and visible in the console's egress view.
 	egressAllowlist := egress.AllowlistForTarget(rc.Target)
+	if rc.EgressAllow != nil {
+		egressAllowlist = rc.EgressAllow
+	}
 	if err := runner.EnforceEgress(ctx, taskID, egressAllowlist); err != nil {
 		return nil, nil, fmt.Errorf("orchestrator: egress boundary: %w", err)
 	}

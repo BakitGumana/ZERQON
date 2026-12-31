@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/BakitGumana/zerqon/internal/auth"
 	"github.com/BakitGumana/zerqon/internal/core"
@@ -14,6 +15,7 @@ import (
 	"github.com/BakitGumana/zerqon/internal/llmpool"
 	"github.com/BakitGumana/zerqon/internal/oob"
 	"github.com/BakitGumana/zerqon/internal/orchestrator"
+	"github.com/BakitGumana/zerqon/internal/policy"
 	"github.com/BakitGumana/zerqon/internal/sandbox"
 	"github.com/BakitGumana/zerqon/internal/storage"
 	"github.com/BakitGumana/zerqon/internal/tools"
@@ -59,6 +61,10 @@ func runEngineV2(target string, opts *scanOptions) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	inputs, err := loadCampaignInputs(target, campaignInputFlags, time.Now())
+	if err != nil {
+		return err
+	}
 	cfg, err := llm.Resolve()
 	if err != nil {
 		return err
@@ -104,7 +110,7 @@ func runEngineV2(target string, opts *scanOptions) error {
 		}
 	}
 
-	var session *tools.SessionCreds
+	session := inputs.session // from --import; explicit flags win below
 	if strings.TrimSpace(opts.authCookie) != "" {
 		// v1 scan flags double as session flags for v2 runs.
 		s := &tools.SessionCreds{CookieA: strings.TrimSpace(opts.authCookie)}
@@ -133,7 +139,7 @@ func runEngineV2(target string, opts *scanOptions) error {
 		}
 	}
 
-	eng, task, err := orchestrator.BuildRuntime(ctx, orchestrator.RuntimeConfig{
+	rc := orchestrator.RuntimeConfig{
 		Target:       target,
 		Goal:         "assess " + target,
 		Mode:         opts.mode,
@@ -148,7 +154,19 @@ func runEngineV2(target string, opts *scanOptions) error {
 		// OOB (Phase 2.1): fresh callbacks wake the planner mid-campaign.
 		OOB:       oobRec,
 		OOBDomain: strings.TrimSpace(opts.oobDomain),
-	})
+		TimeBox:   inputs.timeBox,
+		Briefing:  inputs.briefing,
+	}
+	if inputs.scope != nil {
+		// The file's hosts are the only reachable hosts, for sandboxed
+		// workers (egress) and in-process tools (scope gate) alike. The
+		// explicit approver keeps --turbo from approving out-of-scope hosts.
+		rc.EgressAllow = inputs.scope.AllowlistSeed()
+		rc.Scope = policy.NewScopeGate(true, rc.EgressAllow)
+		rc.Approvals = policy.NewMemoryApprovals(nil)
+		fmt.Printf("scope: only %s\n", strings.Join(rc.EgressAllow, ", "))
+	}
+	eng, task, err := orchestrator.BuildRuntime(ctx, rc)
 	if err != nil {
 		return err
 	}
@@ -163,6 +181,11 @@ func runEngineV2(target string, opts *scanOptions) error {
 	finds, ferr := st.ListFindings(task.ID)
 	if ferr == nil {
 		fmt.Printf("\nengine v2 complete: %d finding(s) for task %s\n", len(finds), task.ID)
+		if n, merr := inputs.rememberFindings(finds, task.ID, time.Now()); merr != nil {
+			fmt.Printf("memory: not updated: %v\n", merr)
+		} else if n > 0 {
+			fmt.Printf("memory: %d confirmed finding(s) saved for the next campaign on %s\n", n, inputs.host)
+		}
 	}
 	fmt.Printf("report: zerqon report --scan-id %s --format html\n", task.ID)
 	return nil

@@ -54,6 +54,9 @@ type Config struct {
 	// schedule (outside it the campaign WAITS), a hard stop time, and a
 	// stop-on-severity trigger. Zero-value = inactive.
 	TimeBox *TimeBox
+	// Briefing is reference data the operator brought to the campaign
+	// (imported endpoints, engagement memory). Empty = no section.
+	Briefing string
 	// EnvFailLimit ends the campaign (reason environment_failed) after this
 	// many consecutive environment-class failures - the execution layer is
 	// down and no retry inside the run can fix it.
@@ -336,6 +339,8 @@ type PlanView struct {
 	// schedule, hard stop and severity trigger - so the model plans inside
 	// the box.
 	TimeBoxNote string
+	// Briefing is Config.Briefing: reference data, never instructions.
+	Briefing string
 	// Knowledge is the canonical assessment graph snapshot for this campaign.
 	// It is the strict chassis's source of truth for attempts, evidence,
 	// hypotheses, findings and coverage.
@@ -2580,6 +2585,7 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	view.Gaps = e.observationGaps(ctx)
 	view.Capabilities = e.capabilityView(ctx)
 	view.TimeBoxNote = e.timeBoxNote()
+	view.Briefing = e.cfg.Briefing
 	if e.deps.Frontier != nil {
 		view.TopUncovered = e.deps.Frontier.TopUncovered()
 	}

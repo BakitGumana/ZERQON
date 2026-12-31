@@ -105,7 +105,10 @@ Tag pushes build cross-platform archives, SHA-256 sums, a CycloneDX SBOM, build 
 | `doctor` | Environment check: toolchain, Docker, PostgreSQL, browser. |
 | `recon` | Run the recon ladder against a target. |
 | `exploit` | Autonomous exploitation pass over a scan (`--scan-id`, `--dir` or `--git`). |
-| `report` | Render a scan to HTML / JSON / Markdown / SARIF. |
+| `report` | Render a scan to HTML / JSON / Markdown / SARIF / DOCX. `--profile client\|public` masks sensitive strings and refuses to write if any survive. |
+| `scope` | Sign, verify and check an engagement scope file. |
+| `memory` | Notes and confirmed findings per host, shown to the next campaign on that host (`add`, `list`, `export`, `import`). |
+| `skill capture` | Save an attempt that produced a finding as a reusable skill pack (PostgreSQL). |
 | `export` | Export captures and findings for a task. |
 | `retest` | Re-run a finding's captured exchange: `still_reproducible` / `fixed` / `cannot_confirm`. |
 | `archive` | Export or import one task's engagement archive (`--out s3://bucket/prefix` offloads to S3/R2/MinIO). |
@@ -159,6 +162,8 @@ Every tool call the autonomous engine makes passes through one gate sequence - t
 - Honest verdicts with confidence, proof and reproducibility - re-send any finding's captured exchange with `retest`.
 
 ### Autonomous campaigns (`--engine v2`)
+- Engagement limits (CLI): `--scope-file` makes a signed scope's hosts the only reachable ones; `--window "Mon-Fri 22:00-04:00"`, `--stop-at 4h` and `--stop-on-severity critical` bound the run. A closed window stops new work; passes already running finish. Scope files that set `deny_patterns`, `allowed_methods` or `rate_rpm` are refused, because campaigns do not enforce those yet.
+- Starting data (CLI): `--import` reads curl commands, OpenAPI/Swagger or HAR. The planner gets endpoints and parameter names; the captured session is used for requests and never shown to the planner.
 - The AI is the brain: the model plans goals into intents AND plans the recon - each recon intent is its own agentic mapping pass (the model decides which http probes, browser reads and endpoint extractions to run), several independent ones dispatch in parallel. There is no deterministic worker in v2 - no module ladder, no run_module bridge; the classic 59-module scanner lives under `--engine v1`.
 - Findings are the model's verdict, evidence-bound: every finding carries the captured exchange or probe measurement that proves it - no evidence, refused at the tool.
 - Verification is model-directed: the probe instruments (`batch_probe`, `verify_timing`, `verify_sqli`, `auth_matrix`, `probe_body_contract`) run comparison experiments, capture every exchange, and return measured deltas - never verdicts.
