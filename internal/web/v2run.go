@@ -61,6 +61,9 @@ type v2RunJob struct {
 	// to turbo in the trace); deny rules still always refuse.
 	TurboOn bool               `json:"turbo_on,omitempty"`
 	cancel  context.CancelFunc `json:"-"`
+	// Notes says which operator inputs are in force: the signed scope, the
+	// time box, the import, memory.
+	Notes []string `json:"notes,omitempty"`
 	// eng is the live engine, so the operator's pause decisions (resume)
 	// reach the loop that is actually running.
 	eng *orchestrator.Engine
@@ -143,6 +146,7 @@ type v2RunStartBody struct {
 	// CompanyID scopes the campaign for cross-campaign history (prior
 	// attempts as decision context). Empty = standalone campaign.
 	CompanyID string `json:"company_id,omitempty"`
+	v2CampaignInputs
 }
 
 func (s *Server) registerV2Run(mux *http.ServeMux) {
@@ -196,7 +200,7 @@ func (s *Server) v2RunState() map[string]*v2RunJob {
 func (s *Server) postV2Run(w http.ResponseWriter, r *http.Request) {
 	var body v2RunStartBody
 	if r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRunBody)).Decode(&body); err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 			return
 		}
@@ -291,6 +295,10 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	if target == "" {
 		return nil, &analysisError{http.StatusBadRequest, "no target: give body.target, an existing scan row, or a queued task"}
 	}
+	inputs, err := body.load(target)
+	if err != nil {
+		return nil, &analysisError{http.StatusBadRequest, err.Error()}
+	}
 	// Workspace link: the run body first (the console knows the active
 	// workspace), then the existing scan row's own link. Without this the
 	// scan row landed in the default workspace and a campaign started in
@@ -331,14 +339,17 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	// grown via POST /scope while the run is live.
 	turboSwitch := policy.NewTurboSwitch(body.Turbo)
 	var scopeGate *policy.ScopeGate
-	if body.ScopeGate {
+	if inputs.Scope != nil {
+		// Signed scope: approvals and POST /scope cannot widen it.
+		scopeGate = policy.NewSealedScopeGate(inputs.Scope.AllowlistSeed())
+	} else if body.ScopeGate {
 		scopeGate = policy.NewScopeGate(true, scopeSeedFor(target))
 	}
 	job := &v2RunJob{
 		TaskID: taskID, Target: target, State: "queued",
 		Workers:     orchestrator.CampaignWorkers, // fixed team size, shown not chosen
-		AllowWrites: body.AllowWrites,
-		StartedAt:   time.Now(), cancel: cancel, turbo: turboSwitch, scope: scopeGate,
+		AllowWrites: body.AllowWrites, Notes: inputs.Notes,
+		StartedAt: time.Now(), cancel: cancel, turbo: turboSwitch, scope: scopeGate,
 		streamMu: &sync.Mutex{},
 	}
 	jobs[taskID] = job
@@ -405,7 +416,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			session = &tools.SessionCreds{CookieA: cookie, Bearer: bearer, Headers: headers}
 		}
 		if session.Empty() {
-			session = nil
+			session = inputs.Session // from the import; nil when it had none
 		}
 		// Out-of-band listener (Phase 2.1 + 5.3): campaigns SHARE one
 		// listener per (domain, addr) from the server's registry - canary
@@ -423,7 +434,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 		if deps != nil && deps.Evidence != nil {
 			findings = evidenceSinkAdapter{v: evidence.NewVerifier(deps.Evidence, deps.Traffic, deps.Graph)}
 		}
-		eng, task, rerr := orchestrator.BuildRuntime(ctx, orchestrator.RuntimeConfig{
+		rc := orchestrator.RuntimeConfig{
 			Target: target, Goal: goal, Mode: mode,
 			Store: s.Store, Model: model, Session: session,
 			TaskID: taskID, WorkspaceID: workspaceID,
@@ -473,7 +484,12 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			// The console's canonical assessment graph store: the campaign
 			// and the read API share one set of rows.
 			Knowledge: depsKnowledge(deps),
-		})
+		}
+		inputs.Apply(&rc)
+		if scopeGate != nil {
+			rc.Scope = scopeGate // the gate the job shows is the one enforced
+		}
+		eng, task, rerr := orchestrator.BuildRuntime(ctx, rc)
 		if rerr != nil {
 			s.finishV2Run(job, "error", rerr.Error())
 			return
@@ -486,6 +502,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			s.finishV2Run(job, "error", rerr.Error())
 			return
 		}
+		s.rememberCampaign(inputs, taskID)
 		// The engine's real terminal reason (goal_proved | no_intents |
 		// budget_exhausted | …) - never a hardcoded success.
 		s.finishV2Run(job, "done", "", eng.TerminalReason())

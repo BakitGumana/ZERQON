@@ -267,6 +267,9 @@ func (s *Server) grantApprovalEgress(ctx context.Context, rec *storage.PendingAp
 	if eng == nil {
 		return nil, "" // no live v2 run for this task
 	}
+	if job := s.activeV2Job(rec.TaskID); job != nil && job.scope.Sealed() {
+		return nil, "" // a signed scope is never widened by an approval
+	}
 	ctl := eng.EgressControl()
 	if ctl == nil {
 		return nil, "" // open/none posture: egress is not the gate
