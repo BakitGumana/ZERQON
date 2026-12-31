@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Help } from "./components/frame";
+import { Help, Tabs } from "./components/frame";
 import { ConfirmHost, confirmDelete } from "./components/confirm";
 import { useKept } from "./hooks/useKept";
 import { api, authedURL, defaultScanOptions, MISSIONS, type Finding, type ModuleInfo, type NextStepPlan, type Note, type PayloadDraft, type Scan, type ScanOptions, type Stats, type SuppressedCandidate, type TemplateT, type Workspace } from "./api";
@@ -254,11 +254,16 @@ function ModulesScreen() {  const [mods, setMods] = useState<ModuleInfo[]>([]);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const recon = mods.filter((m) => m.category === "recon");
-  const vuln = mods.filter((m) => m.category === "vuln");
+  const [tab, setTab] = useKept<"all" | "recon" | "vuln">("modules.tab", "all");
+  const [q, setQ] = useKept("modules.q", "");
+  const found = mods.filter((m) => `${m.name} ${m.summary} ${m.min_mode}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const recon = found.filter((m) => m.category === "recon");
+  const vuln = found.filter((m) => m.category === "vuln");
+  const shown = { all: found, recon, vuln }[tab];
 
   const card = (m: ModuleInfo) => (
-    <div key={m.name} className={`mcard ${m.category}`} onClick={() => setOpen(m)}>
+    <div key={m.name} className={`mcard ${m.category}`} role="button" tabIndex={0} onClick={() => setOpen(m)}
+      onKeyDown={(e) => { if (e.key === "Enter") setOpen(m); }}>
       <div className="row1">
         <span className="mono name">{m.name}</span>
         <span className="chip info">{m.min_mode}</span>
@@ -277,10 +282,13 @@ function ModulesScreen() {  const [mods, setMods] = useState<ModuleInfo[]>([]);
             how it runs, and its false-positive guards.
           </Help>
       </header>
-      <h2 className="sect">Recon ({recon.length})</h2>
-      <div className="mgrid">{recon.map(card)}</div>
-      <h2 className="sect">Vulnerability ({vuln.length})</h2>
-      <div className="mgrid">{vuln.map(card)}</div>
+      <div className="scr-filter">
+        <Tabs label="Module group" active={tab} onPick={setTab}
+          tabs={[{ key: "all", label: "All", count: found.length }, { key: "recon", label: "Recon", count: recon.length }, { key: "vuln", label: "Vulnerability", count: vuln.length }]} />
+        <input type="search" aria-label="Search modules" placeholder="Search modules" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <div className="mgrid">{shown.map(card)}</div>
+      {mods.length > 0 && shown.length === 0 && <p className="muted">No module matches.</p>}
 
       {open && (
         <div className="modal-back" onClick={() => setOpen(null)}>
@@ -1098,7 +1106,8 @@ export default function App() {
       <main className="content">
         {screen === "dashboard" && (
           <>
-            {!onboarded && (
+            <DashboardScreen
+              intro={!onboarded && (
               <OnboardingCard
                 done={{
                   started: scans.length > 0,
@@ -1112,7 +1121,6 @@ export default function App() {
                 }}
               />
             )}
-            <DashboardScreen
               stats={stats}
               scans={scans}
               onOpenScan={openScanById}

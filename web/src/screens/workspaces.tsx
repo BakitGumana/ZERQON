@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Help } from "../components/frame";
+import { Help, Menu, SidePanel } from "../components/frame";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
 import { api, type Scan, type Workspace } from "../api";
@@ -126,82 +126,6 @@ export function WorkspacesScreen(props: {
     }
   };
 
-// ImportSection (v3 C11): paste an OpenAPI/Postman/HAR document - parsed,
-// validated and stored; the agent's seeds regenerate from it every run.
-function ImportSection(props: { wsID: string }) {
-  const [format, setFormat] = useKept<"openapi" | "postman" | "har">(`ws.import.${props.wsID}.format`, "openapi");
-  const [content, setContent] = useKept(`ws.import.${props.wsID}.content`, "");
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState("");
-  const [tmpls, setTmpls] = useState<Array<{ id: string; name: string; method: string; url: string }>>([]);
-  const [tmplErr, setTmplErr] = useState(false);
-
-  useEffect(() => {
-    api.listTemplates(props.wsID).then((t) => setTmpls(t ?? [])).catch(() => { setTmplErr(true); });
-  }, [props.wsID]);
-
-  const doImport = async () => {
-    if (!content.trim()) return;
-    setBusy(true);
-    try {
-      const r = await api.importSpec(props.wsID, format, content);
-      setResult(`imported ${r.imported} path(s)` + (r.auth_notes.length > 0 ? ` · auth headers found: ${r.auth_notes.join(", ")}` : ""));
-      setContent("");
-      showToast(`spec imported - ${r.imported} seed(s)`, "ok");
-    } catch (e) {
-      setResult(String(e));
-    }
-    setBusy(false);
-  };
-
-  return (
-    <details>
-      <summary className="muted small" style={{ cursor: "pointer" }}>Import spec (OpenAPI / Postman / HAR - seeds every agent run)</summary>
-      <label className="set-card-label">
-        Format
-        <select value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
-          <option value="openapi">OpenAPI (JSON)</option>
-          <option value="postman">Postman collection (v2.1 JSON)</option>
-          <option value="har">HAR capture</option>
-        </select>
-      </label>
-      <label className="set-card-label">
-        Document
-        <textarea value={content} onChange={(e) => setContent(e.target.value)} rows={4}
-          placeholder="paste the spec JSON here…" spellCheck={false} />
-      </label>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <button className="b main" style={{ padding: "4px 12px", fontSize: 12 }} disabled={busy || !content.trim()} onClick={() => void doImport()}>
-          Import
-        </button>
-        {result && <span className="muted small mono">{result}</span>}
-      </div>
-      {tmplErr && (
-        <p className="muted small" style={{ marginTop: 4, color: "var(--crit)" }}>
-          couldn't load saved templates -
-          <button className="b" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => { window.location.reload(); }}>retry</button>
-        </p>
-      )}
-      {tmpls.length > 0 && (
-        <details>
-          <summary className="muted small" style={{ cursor: "pointer" }}>
-            Saved templates ({tmpls.length}) - seeded into every agent run
-          </summary>
-          <div className="ws-tmpl-list">
-            {tmpls.map((t) => (
-              <div key={t.id} className="ws-tmpl mono">
-                <span className="ws-tmpl-method">{t.method}</span>
-                <span className="ws-tmpl-name">{t.name || "capture"}</span>
-                <span className="muted small">{t.url}</span>
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
-    </details>
-  );
-}
-
   const wsEditForm = (id: string) => (
     <div className="ws-edit">
       <label className="set-card-label">
@@ -259,12 +183,15 @@ function ImportSection(props: { wsID: string }) {
             One workspace per program. The active workspace (pickable in the sidebar) drives the asset-value
             context used by impact economics, the monitoring baseline, and the workspace-wide inventory.
           </Help>
+        <div className="end">
+          <button className="b main" onClick={() => { setCreating(true); setEditing(""); blank(); }}>New workspace</button>
+        </div>
       </header>
       {err && <div className="panel err mono small">{err}</div>}
       {wsErr && (
         <div className="panel err mono small">
           couldn't load workspaces -
-          <button className="b" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => void window.location.reload()}>retry</button>
+          <button className="b sm" onClick={() => void window.location.reload()}>retry</button>
         </div>
       )}
       <div className="lgrid">
@@ -273,10 +200,6 @@ function ImportSection(props: { wsID: string }) {
           const active = w.id === props.activeWs;
           return (
             <div key={w.id} className={`lcard ${active ? "ws-active" : ""}`}>
-              {editing === w.id ? (
-                wsEditForm(w.id)
-              ) : (
-                <>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
                     <b style={{ fontSize: 14 }}>{w.name}</b>
                     {w.id === "default" && <span className="chip info">default</span>}
@@ -299,22 +222,94 @@ function ImportSection(props: { wsID: string }) {
                     )}
                     <button className="b" onClick={() => startEdit(w)}>Edit</button>
                     {w.id !== "default" && (
-                      <button className="b danger" onClick={() => void remove(w.id)}>Delete</button>
+                      <Menu about={w.name} items={[{ label: "Delete", danger: true, onPick: () => void remove(w.id) }]} />
                     )}
                   </div>
-                </>
-              )}
             </div>
           );
         })}
       </div>
-      {creating ? (
-        <div className="panel set-card" style={{ marginTop: 14, maxWidth: 560 }}>{wsEditForm("new")}</div>
-      ) : (
-        <button className="b" style={{ marginTop: 14 }} onClick={() => { setCreating(true); setEditing(""); blank(); }}>
-          + New workspace
-        </button>
+      {(creating || wss.some((w) => w.id === editing)) && (
+        <SidePanel key={creating ? "new" : editing} title={creating ? "New workspace" : "Edit workspace"} onClose={() => { setEditing(""); setCreating(false); }}>
+          {wsEditForm(creating ? "new" : editing)}
+        </SidePanel>
       )}
     </>
+  );
+}
+
+// ImportSection (v3 C11): paste an OpenAPI/Postman/HAR document - parsed,
+// validated and stored; the agent's seeds regenerate from it every run.
+function ImportSection(props: { wsID: string }) {
+  const [format, setFormat] = useKept<"openapi" | "postman" | "har">(`ws.import.${props.wsID}.format`, "openapi");
+  const [content, setContent] = useKept(`ws.import.${props.wsID}.content`, "");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState("");
+  const [tmpls, setTmpls] = useState<Array<{ id: string; name: string; method: string; url: string }>>([]);
+  const [tmplErr, setTmplErr] = useState(false);
+
+  useEffect(() => {
+    api.listTemplates(props.wsID).then((t) => setTmpls(t ?? [])).catch(() => { setTmplErr(true); });
+  }, [props.wsID]);
+
+  const doImport = async () => {
+    if (!content.trim()) return;
+    setBusy(true);
+    try {
+      const r = await api.importSpec(props.wsID, format, content);
+      setResult(`imported ${r.imported} path(s)` + (r.auth_notes.length > 0 ? ` · auth headers found: ${r.auth_notes.join(", ")}` : ""));
+      setContent("");
+      showToast(`spec imported - ${r.imported} seed(s)`, "ok");
+    } catch (e) {
+      setResult(String(e));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <details>
+      <summary className="muted small" style={{ cursor: "pointer" }}>Import spec (OpenAPI / Postman / HAR - seeds every agent run)</summary>
+      <label className="set-card-label">
+        Format
+        <select value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
+          <option value="openapi">OpenAPI (JSON)</option>
+          <option value="postman">Postman collection (v2.1 JSON)</option>
+          <option value="har">HAR capture</option>
+        </select>
+      </label>
+      <label className="set-card-label">
+        Document
+        <textarea value={content} onChange={(e) => setContent(e.target.value)} rows={4}
+          placeholder="paste the spec JSON here…" spellCheck={false} />
+      </label>
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <button className="b sm main" disabled={busy || !content.trim()} onClick={() => void doImport()}>
+          Import
+        </button>
+        {result && <span className="muted small mono">{result}</span>}
+      </div>
+      {tmplErr && (
+        <p className="muted small" style={{ marginTop: 4, color: "var(--crit)" }}>
+          couldn't load saved templates -
+          <button className="b sm" onClick={() => { window.location.reload(); }}>retry</button>
+        </p>
+      )}
+      {tmpls.length > 0 && (
+        <details>
+          <summary className="muted small" style={{ cursor: "pointer" }}>
+            Saved templates ({tmpls.length}) - seeded into every agent run
+          </summary>
+          <div className="ws-tmpl-list">
+            {tmpls.map((t) => (
+              <div key={t.id} className="ws-tmpl mono">
+                <span className="ws-tmpl-method">{t.method}</span>
+                <span className="ws-tmpl-name">{t.name || "capture"}</span>
+                <span className="muted small">{t.url}</span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </details>
   );
 }

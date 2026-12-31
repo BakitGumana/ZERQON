@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, type EcoGroup, type ReconRow, type Scan, type Stats, type Workspace } from "../api";
 
 // Dashboard: the overview tab. What happened, how bad, and where to look
@@ -12,6 +12,7 @@ export function DashboardScreen(props: {
   onGoScan: () => void;
   workspace?: Workspace;
   onRerun?: () => void;
+  intro?: ReactNode;
 }) {
   const { stats, scans } = props;
   const ws = props.workspace;
@@ -54,6 +55,8 @@ export function DashboardScreen(props: {
           <button className="b main" onClick={props.onGoScan}>New scan</button>
         </div>
       </header>
+
+      {props.intro}
 
       {ws && (
         <div className="panel ws-panel">
