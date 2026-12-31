@@ -48,7 +48,7 @@ function Signal(){
  return <div className="z-signal">
   <canvas width="1120" height="1000" ref={ref} aria-hidden="true"/>
   <div className="z-reticle" aria-hidden="true"><i>+</i><i>+</i><i>+</i><i>+</i></div>
-  <button onClick={()=>setPaused(!paused)} aria-label={paused?"Resume animation":"Pause animation"}>{paused?'PLAY':'| | PAUSE'}</button>
+  <button onClick={()=>setPaused(!paused)} aria-label={paused?"Resume animation":"Pause animation"}>{paused?'PLAY':'PAUSE'}</button>
  </div>
 }
 
@@ -90,6 +90,14 @@ const verdicts=[
  ["Inconclusive","The sample responses varied between runs. The available evidence cannot reliably establish the behavior.","Inconsistent results","Review context"],
  ["Filtered","The recorded response came from a web application firewall. It does not establish how the application would respond.","Intermediary response","Excluded from totals"]
 ]
+// Illustrative exchanges, one pair per verdict above. A leading "!" marks the
+// line the verdict rests on.
+const exchanges=[
+ [["Sign-in page","GET /login","200 OK","Content-Type: text/html","Cache-Control: no-store"],["Account page","GET /account","200 OK","Content-Type: text/html","!Cache-Control: not set"]],
+ [["Signed in","GET /account","200 OK","Source: server","Hello, Sam"],["After sign-out","GET /account","200 OK","Source: browser cache","!Hello, Sam"]],
+ [["Run 1","GET /account","200 OK","Content-Type: text/html","!Cache-Control: not set"],["Run 2","GET /account","200 OK","Content-Type: text/html","!Cache-Control: no-store"]],
+ [["Normal request","GET /account","200 OK","Server: portal","Account overview"],["Test request","GET /account","403 Forbidden","!Server: example-waf","Request blocked"]]
+]
 function Details(){
  const [cat,choose]=useState("Console")
  const [query,search]=useState("")
@@ -100,7 +108,10 @@ function Details(){
  <section id="evidence"><div className="z-label">02　 /　 EVIDENCE</div><h2>What earns a verdict?</h2>
  <p className="z-intro">ZERQON compares each observation with normal responses, flags misleading error pages and records whether the result repeats. Explore four possible outcomes for the same example page.</p>
  <div className="z-controls">{verdicts.map(([title],i)=><button key={title} aria-pressed={v===i} onClick={()=>pick(i)}>{title}</button>)}</div>
- <div className="z-panel z-record" aria-live="polite"><div><div className="z-label">ILLUSTRATIVE RECORD　 /　 0{v+1}</div><h3>{current[2]}</h3><p>{current[1]}</p></div><div>{[['Asset','portal.example'],['Page','/account'],['Verdict',current[0]],['Review',current[3]]].map(([k,a])=><div key={k} className="z-line">{k}<b>{a}</b></div>)}</div></div>
+ <div className="z-panel" aria-live="polite">
+ <div className="z-record"><div><div className="z-label">ILLUSTRATIVE RECORD　 /　 0{v+1}</div><h3>{current[2]}</h3><p>{current[1]}</p></div><div>{[['Page','portal.example/account'],['Verdict',current[0]],['Review',current[3]]].map(([k,a])=><div key={k} className="z-line">{k}<b>{a}</b></div>)}</div></div>
+ <div className="z-compare">{exchanges[v].map(([title,...lines])=><figure key={title}><figcaption>{title}</figcaption><pre>{lines.map(line=>line.startsWith("!")?<mark key={line}>{line.slice(1)}</mark>:<span key={line}>{line}</span>)}</pre></figure>)}</div>
+ </div>
  </section>
  <section id="features"><div className="z-label">03　 /　 CAPABILITIES</div><h2>Inside the toolkit.</h2>
  <div className="z-controls">{["Console","Traffic","AI","Engine"].map(c=><button key={c} aria-pressed={!query.trim()&&cat===c} onClick={()=>{choose(c);search("")}}>{c}</button>)}<input type="search" aria-label="Search capabilities" placeholder="Search all 24 capabilities" value={query} onChange={e=>search(e.target.value)}/></div>
@@ -110,10 +121,12 @@ function Details(){
  {[
  ["Console & storage","The console listens on 127.0.0.1. Standard assessments use SQLite. The autonomous engine uses PostgreSQL for task coordination."],
  ["Models & data sharing","Local Ollama runs on your machine. Hosted model providers can receive assessment context. Review your provider settings before sharing sensitive evidence."],
- ["Coverage & limits","The documented catalog includes 9 reconnaissance modules and 50 vulnerability checks. Scope, dependencies and task limits determine which checks run. The module count above comes from the connected engine."]
+ ["Coverage & limits","The documented catalog includes 9 reconnaissance modules and 50 vulnerability checks. Scope, dependencies and task limits determine which checks run."]
  ].map(([key,body])=><details key={key}><summary>{key}</summary><p>{body}</p></details>)}</section></>
 }
 type Props={onLaunch:()=>void;onModules:()=>void}
+// Documented catalog size, shown until the connected engine reports its own.
+const CATALOG_MODULES=59
 export default function Landing({onLaunch,onModules}:Props){
  const [count,setCount]=useState<number|null>(null)
  const [step,setStep]=useState(2)
@@ -136,7 +149,7 @@ export default function Landing({onLaunch,onModules}:Props){
  <div className="z-actions"><button className="z-hot" onClick={onLaunch}>Launch console <span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style={{verticalAlign:"middle"}}><path d="M2 14L14 2M3 2H14V13" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg></span></button><button className="z-outline" onClick={onModules}>Browse modules</button></div>
  <div className="z-note">•　Only test systems you own or have permission to assess.</div>
  </div><Signal/></div>
- <div className="z-strip">{[[count??'—','Modules'],['15','Skill packs'],['05','MCP tools'],['04','Verdicts']].map(([n,k])=><div key={k}><strong>{n}</strong>{k}</div>)}</div>
+ <div className="z-strip">{[[count??CATALOG_MODULES,'Modules'],['15','Skill packs'],['05','MCP tools'],['04','Report formats']].map(([n,k])=><div key={k}><strong>{n}</strong>{k}</div>)}</div>
  <section id="workflow"><div className="z-label">01　 /　 WORKFLOW</div><h2>Inside an assessment.</h2>
  <div className="z-split"><div>{workflow.map(([name],i)=><button className="z-step" aria-pressed={step===i} key={name} onClick={()=>setStep(i)}><span>0{i+1}</span>{name}<b><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style={{verticalAlign:"middle"}}><path d="M2 14L14 2M3 2H14V13" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg></b></button>)}</div>
  <div className="z-panel" aria-live="polite"><div className="z-label">SAMPLE　 /　 {item[0].toUpperCase()}</div><p>{item[1]}</p>{[2,4].map(j=><div className="z-line" key={j}>{item[j]}<b>{item[j+1]}</b></div>)}</div></div>
