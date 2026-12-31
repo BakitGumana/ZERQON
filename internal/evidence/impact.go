@@ -397,17 +397,48 @@ func notePrefix(kind string) string {
 		return impactNotePrefix
 	case "decoy":
 		return decoyPrefix
+	case "proof":
+		return "Proof check: "
+	case "fix":
+		return "Suggested fix: "
 	default:
 		return "Evidence note: "
 	}
 }
 
+// allNotePrefixes lists every labeled-block prefix. mergeNoteBlock uses it to
+// find where the block it is replacing ends (the next labeled block begins),
+// so replacing one kind never clobbers blocks of other kinds that follow it.
+func allNotePrefixes() []string {
+	return []string{impactNotePrefix, decoyPrefix, "Proof check: ", "Suggested fix: ", "Evidence note: "}
+}
+
 // mergeNoteBlock replaces ONE labeled block in a description: idempotent
 // across re-verifies, and an empty note clears a stale remark (the claim
-// is now shown). Other kinds' blocks stay untouched.
+// is now shown). Blocks of other kinds - whether before or after this one -
+// stay untouched. The rewritten block is appended last.
 func mergeNoteBlock(desc, prefix, note string) string {
 	if i := strings.Index(desc, prefix); i >= 0 {
-		desc = strings.TrimSpace(desc[:i])
+		// This block runs from its prefix to the start of the next labeled
+		// block, or to the end of the description.
+		rest := desc[i+len(prefix):]
+		end := len(desc)
+		for _, p := range allNotePrefixes() {
+			if j := strings.Index(rest, p); j >= 0 {
+				if cand := i + len(prefix) + j; cand < end {
+					end = cand
+				}
+			}
+		}
+		before := strings.TrimSpace(desc[:i])
+		after := strings.TrimSpace(desc[end:])
+		desc = before
+		if after != "" {
+			if desc != "" {
+				desc += "\n\n"
+			}
+			desc += after
+		}
 	}
 	if note == "" {
 		return desc
