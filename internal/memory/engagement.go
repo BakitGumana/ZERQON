@@ -36,6 +36,16 @@ type Profile struct {
 	Entries []Entry `json:"entries"`
 }
 
+// DefaultDir is where the operator's own memory lives, shared by the CLI and
+// the console on this machine.
+func DefaultDir() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		dir = "."
+	}
+	return filepath.Join(dir, "zerqon", "memory")
+}
+
 // Open loads (or initializes) the profile at dir/memory.json.
 func Open(dir string) (*Profile, error) {
 	p := &Profile{Dir: dir}

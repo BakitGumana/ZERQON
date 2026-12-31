@@ -104,9 +104,14 @@ func Load(path string) (*ScopeFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scopefile: %w", err)
 	}
+	return Parse(b)
+}
+
+// Parse is Load for content already in memory.
+func Parse(b []byte) (*ScopeFile, error) {
 	var s ScopeFile
 	if err := json.Unmarshal(b, &s); err != nil {
-		return nil, fmt.Errorf("scopefile: parse %s: %w", path, err)
+		return nil, fmt.Errorf("scopefile: parse: %w", err)
 	}
 	if s.Version != Version {
 		return nil, fmt.Errorf("scopefile: version %d unsupported (want %d)", s.Version, Version)

@@ -5,7 +5,6 @@ package cli
 // refuses the run, and outside the time window the campaign WAITS.
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -13,7 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/BakitGumana/zerqon/internal/auth"
+	"github.com/BakitGumana/zerqon/internal/campaign"
 	"github.com/BakitGumana/zerqon/internal/scopefile"
 )
 
@@ -122,20 +121,7 @@ var scopeCheckCmd = &cobra.Command{
 	},
 }
 
-// scopeKey derives the scope-signing key from the operator's local key
-// material: the same machine that signs is the machine that verifies.
-func scopeKey() ([]byte, error) {
-	dir := scopeOpts.keyDir
-	if dir == "" {
-		dir = auth.DefaultKeysDir()
-	}
-	key, err := auth.LoadOrCreateKey(dir)
-	if err != nil {
-		return nil, fmt.Errorf("scope: key material: %w", err)
-	}
-	k := sha256.Sum256(key)
-	return k[:], nil
-}
+func scopeKey() ([]byte, error) { return campaign.ScopeKey(scopeOpts.keyDir) }
 
 func init() {
 	for _, sc := range []*cobra.Command{scopeSignCmd, scopeVerifyCmd, scopeCheckCmd} {

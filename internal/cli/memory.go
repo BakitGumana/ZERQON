@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/BakitGumana/zerqon/internal/campaign"
 	"github.com/BakitGumana/zerqon/internal/memory"
 	"github.com/BakitGumana/zerqon/internal/redact"
 )
@@ -24,7 +25,7 @@ func init() {
 			if len(redact.Secrets(memoryOpts.detail)) > 0 {
 				return fmt.Errorf("memory: the note looks like it contains a credential - notes are sent to the model, so leave it out")
 			}
-			p, err := memory.Open(memoryDir())
+			p, err := memory.Open(memory.DefaultDir())
 			if err != nil {
 				return err
 			}
@@ -42,12 +43,12 @@ func init() {
 	list := &cobra.Command{
 		Use: "list [subject]", Short: "Show notes, newest first", Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := memory.Open(memoryDir())
+			p, err := memory.Open(memory.DefaultDir())
 			if err != nil {
 				return err
 			}
 			for _, e := range p.Relevant(strings.Join(args, ""), len(p.Entries)) {
-				fmt.Printf("%s  %-28s %s\n", e.At.Format("2006-01-02"), e.Subject, memoryLine(e))
+				fmt.Printf("%s  %-28s %s\n", e.At.Format("2006-01-02"), e.Subject, campaign.MemoryLine(e))
 			}
 			return nil
 		},
@@ -55,7 +56,7 @@ func init() {
 	export := &cobra.Command{
 		Use: "export <file>", Short: "Write all notes to a shareable file (names every client host)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := memory.Open(memoryDir())
+			p, err := memory.Open(memory.DefaultDir())
 			if err != nil {
 				return err
 			}
@@ -69,7 +70,7 @@ func init() {
 			if err != nil {
 				return err
 			}
-			p, err := memory.Open(memoryDir())
+			p, err := memory.Open(memory.DefaultDir())
 			if err != nil {
 				return err
 			}
