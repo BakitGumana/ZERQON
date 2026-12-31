@@ -14,14 +14,27 @@ func TestShippedPacksParse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("shipped packs failed to load: %v", err)
 	}
-	if got := s.Count(); got < 14 {
-		t.Fatalf("shipped packs = %d, want at least 14 (6 original + 8 governance packs)", got)
+	if got := s.Count(); got < 36 {
+		t.Fatalf("shipped packs = %d, want at least 36", got)
 	}
-	// The governance packs (E) must be present by name.
+	// These packs must be present by name - guarding the original/governance
+	// set and the bug-bounty + vuln-class packs against accidental deletion.
 	for _, name := range []string{
+		// original + governance
 		"api-recon", "nuclei-scan", "codeaudit", "api-security",
 		"patch-diff", "finding-evidence", "subdomain-recon",
 		"content-discovery", "ghidra",
+		// bug-bounty program discipline
+		"bug-bounty-hackerone", "bug-bounty-platforms",
+		// vuln classes
+		"xss", "auth-session", "business-logic-race", "secrets-exposure",
+		"ssti-command-injection", "xxe", "deserialization", "nosql-injection",
+		"graphql", "file-upload-traversal", "open-redirect", "cors-misconfig",
+		"request-smuggling", "cloud-takeover", "misconfig-defaults",
+		"ai-llm-security", "prototype-pollution", "mobile-app", "websocket",
+		"cve-triage",
+		// workflow / discipline
+		"scoping-recon-plan", "severity-cvss", "report-writing",
 	} {
 		sk, ok := s.Get(name)
 		if !ok {
