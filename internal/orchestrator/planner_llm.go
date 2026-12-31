@@ -294,7 +294,9 @@ Rules:
   hypothesis or attempt ids exactly as the case file shows them): a repeat
   after a prior attempt that completed VALIDLY requires at least one
   premise_ref recorded NEWER than that attempt - "it might work now" is
-  not a premise. Citing an unknown id is refused.
+  not a premise. Citing an unknown id is refused. Rewording does not make a
+  repeat new: an approach that paraphrases a VALID completed attempt on the
+  same host needs both "changed_because" and "premise_refs".
 - Falsifiable contract (strict loop): every intent carries "expected" -
   what you expect to OBSERVE if the approach holds ("login error message
   leaks the SQL clause", "response differs by 20+ bytes") - and
@@ -697,28 +699,13 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 				continue
 			}
 			approach := strings.TrimSpace(pi.Approach)
-			if view.Strict && approach == "" {
-				// The canonical attempt record keys on the approach; an
-				// intent without one cannot be recorded honestly. Refuse
-				// the turn and let the model decide the how.
-				return p.reject("intent " + truncateStr(objective, 40) + " has no approach - say HOW the worker should pursue it")
-			}
-			// C2 decision contract: a falsifiable prediction and the
-			// evidence kind it will bind are the difference between a test
-			// and an activity. Strict loop requires both; the ledger scores
-			// promise-vs-delivery against them.
 			expected := strings.TrimSpace(pi.Expected)
-			if view.Strict && expected == "" {
-				return p.reject("intent " + truncateStr(objective, 40) + " has no expected - say what you expect to observe if the approach holds")
-			}
 			evidenceExpectation := strings.TrimSpace(pi.EvidenceExpectation)
-			if view.Strict {
-				if evidenceExpectation == "" {
-					return p.reject("intent " + truncateStr(objective, 40) + " has no evidence_expectation - name the evidence kind a success binds (http_exchange|tool_output|differential|oob_callback|observation)")
-				}
-				if !emitAbleEvidence(evidenceExpectation) {
-					return p.reject("intent " + truncateStr(objective, 40) + " evidence_expectation " + evidenceExpectation + " is not a kind this campaign can bind (http_exchange|tool_output|differential|oob_callback|observation)")
-				}
+			// C2 validation order: capability -> scope -> duplicate ->
+			// vagueness. Capability: a promised evidence kind must be one
+			// the ledger can actually bind.
+			if view.Strict && evidenceExpectation != "" && !emitAbleEvidence(evidenceExpectation) {
+				return p.reject("intent " + truncateStr(objective, 40) + " evidence_expectation " + evidenceExpectation + " is not a kind this campaign can bind (http_exchange|tool_output|differential|oob_callback|observation)")
 			}
 			// Scope refusal (C2): a named host must be the target or a
 			// recorded asset. A host from nowhere is either a hallucination
@@ -738,9 +725,17 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 			// premise instead of re-running it. A declared changed_because
 			// routes the repeat to the premise gate instead - a justified
 			// repeat is the premise check's job, not this one's.
-			if view.Strict && strings.TrimSpace(pi.ChangedBecause) == "" {
+			if view.Strict {
 				if dup := semanticDuplicate(approach, pi.Host, objective, view); dup != "" {
-					return p.reject(dup)
+					// A paraphrase needs BOTH changed_because and premise_refs
+					// so the premise gate can bind it to a newer record; a bare
+					// changed_because string does not launder a repeat.
+					if strings.TrimSpace(pi.ChangedBecause) == "" {
+						return p.reject(dup)
+					}
+					if len(dedupeTrim(pi.PremiseRefs)) == 0 {
+						return p.reject(dup + " - changed_because alone is not enough: cite premise_refs naming the NEW record that justifies the repeat")
+					}
 				}
 			}
 			goalID := ""
@@ -794,6 +789,20 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 			if view.Strict && strings.TrimSpace(pi.ChangedBecause) == "" {
 				if refusal := occupiedCellRefusal(view, pi, objective); refusal != "" {
 					return p.reject(refusal)
+				}
+			}
+			// Vagueness gates (C2), after capability/scope/duplicate: the
+			// strict planner must say HOW, what it expects, and which
+			// evidence kind success binds.
+			if view.Strict {
+				if approach == "" {
+					return p.reject("intent " + truncateStr(objective, 40) + " has no approach - say HOW the worker should pursue it")
+				}
+				if expected == "" {
+					return p.reject("intent " + truncateStr(objective, 40) + " has no expected - say what you expect to observe if the approach holds")
+				}
+				if evidenceExpectation == "" {
+					return p.reject("intent " + truncateStr(objective, 40) + " has no evidence_expectation - name the evidence kind a success binds (http_exchange|tool_output|differential|oob_callback|observation)")
 				}
 			}
 			// C7: the per-goal spend cap is binding. A goal that burned 3x
@@ -927,9 +936,20 @@ func semanticDuplicate(approach, host, objective string, view *PlanView) string 
 		return ""
 	}
 	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		// A host-less intent acts on the campaign target: compare against
+		// prior attempts on that target rather than against every host.
+		host = strings.ToLower(strings.TrimSpace(targetHostOf(view)))
+	}
 	bestApproach, bestID, bestScore := "", "", 0.0
 	for _, a := range snap.Attempts {
-		if a.Host != "" && host != "" && !strings.EqualFold(a.Host, host) {
+		// Failed/inconclusive attempts never validly tested the approach:
+		// retrying one after an infrastructure failure is not a duplicate.
+		if a.State != knowledge.AttemptCompleted || !a.Valid {
+			continue
+		}
+		ahost := strings.ToLower(strings.TrimSpace(a.Host))
+		if host != "" && ahost != "" && !strings.EqualFold(ahost, host) {
 			continue // different host: a genuinely different surface
 		}
 		prior := approachTokens(a.Approach)
@@ -992,11 +1012,15 @@ func occupiedCellRefusal(view *PlanView, pi plannerIntent, objective string) str
 		return ""
 	}
 	host := strings.ToLower(strings.TrimSpace(pi.Host))
+	if host == "" {
+		host = strings.ToLower(strings.TrimSpace(targetHostOf(view)))
+	}
 	for _, a := range snap.Attempts {
 		if a.State != knowledge.AttemptCompleted || !a.Valid {
 			continue
 		}
-		if host != "" && a.Host != "" && !strings.EqualFold(a.Host, host) {
+		ahost := strings.ToLower(strings.TrimSpace(a.Host))
+		if host != "" && ahost != "" && !strings.EqualFold(ahost, host) {
 			continue // different host: a different cell
 		}
 		if sameDimensions(pi, a) {
@@ -1023,7 +1047,12 @@ func sameDimensions(pi plannerIntent, a knowledge.Attempt) bool {
 	declared := 0
 	for _, d := range dims {
 		if d[0] == "" {
-			continue // undeclared: the chassis falls back to objective/approach keying
+			// Undeclared intent dimension: matches only when the attempt's
+			// co-ordinate is also empty, never a wildcard over any value.
+			if d[1] != "" {
+				return false
+			}
+			continue
 		}
 		declared++
 		if d[0] != d[1] {
@@ -1151,21 +1180,25 @@ func (p *LLMPlanner) reject(why string) (Decision, error) {
 func (p *LLMPlanner) caseFile(view *PlanView) string {
 	routed := routedContinuation(view)
 	s, telemetry := plannerCaseFileBudgeted(view, p.caseBudget(), routed)
-	// C9 reproducibility: the case-file digest rides the decision trace -
-	// the same case file must reconstruct the same decision, and a changed
-	// hash explains a changed plan.
+	if c := p.correction; c != "" {
+		p.correction = ""
+		// The strict chassis carries the same refusal through
+		// view.Correction (rendered in the task section): do not repeat it
+		// twice in one prompt.
+		if view.Correction == "" || view.Correction != c {
+			s = "CORRECTION - your previous reply was REJECTED: " + c + "\n" +
+				"Reply with exactly one valid JSON object as instructed. Do not repeat the rejected reply.\n\n" + s
+			if telemetry != nil {
+				telemetry.Chars = len(s)
+				telemetry.EstTokens = estTokens(s)
+			}
+		}
+	}
+	// C9 reproducibility: the case-file digest rides the decision trace and
+	// covers the FINAL prompt actually sent (correction prefix included).
 	summary := sha256.Sum256([]byte(s))
 	view.CaseFileHash = hex.EncodeToString(summary[:8])
 	view.Prompt = telemetry
-	if c := p.correction; c != "" {
-		p.correction = ""
-		s = "CORRECTION - your previous reply was REJECTED: " + c + "\n" +
-			"Reply with exactly one valid JSON object as instructed. Do not repeat the rejected reply.\n\n" + s
-		if view.Prompt != nil {
-			view.Prompt.Chars = len(s)
-			view.Prompt.EstTokens = estTokens(s)
-		}
-	}
 	return s
 }
 
@@ -1480,7 +1513,9 @@ func caseFileSections(view *PlanView) []caseSection {
 		for _, l := range view.MutationLeases {
 			line := fmt.Sprintf("  host=%s intent=%s owner=%s", l.Host, shortID(l.IntentID), l.Owner)
 			if !l.Acquired.IsZero() {
-				line += " age=" + time.Since(l.Acquired).Round(time.Second).String()
+				// Deterministic rendering (C9): an absolute timestamp keeps
+				// the case-file digest stable across identical states.
+				line += " acquired=" + l.Acquired.UTC().Format(time.RFC3339)
 			}
 			if obj := objByID[l.IntentID]; obj != "" {
 				line += " objective=" + truncateStr(obj, 80)
@@ -1694,8 +1729,13 @@ func caseFileSections(view *PlanView) []caseSection {
 		}
 		b.WriteString("TOP UNCOVERED (frontier cells with no evidence yet - plan these before finishing; an operator can waive a cell by name):\n")
 		for _, c := range view.TopUncovered {
-			b.WriteString(fmt.Sprintf("  - host=%s mechanism=%s surface=%s\n",
-				orDash(c.Host), c.Mechanism, truncateStr(c.Surface, 80)))
+			auth := ""
+			if c.Auth != "" && c.Auth != "default" && c.Auth != "anonymous" {
+				auth = " auth=" + c.Auth
+			}
+			b.WriteString(fmt.Sprintf("  - host=%s mechanism=%s%s surface=%s (key=%s)\n",
+				orDash(c.Host), c.Mechanism, auth, truncateStr(c.Surface, 80),
+				frontierKeyAuth(c.Host, c.Mechanism, c.Surface, c.Auth)))
 		}
 	})
 	// CHECKPOINTS (Phase 3.4): the engine's handover facts for intents

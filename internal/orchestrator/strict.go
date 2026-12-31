@@ -55,6 +55,17 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		e.finish(core.ReasonError, core.TaskFailed)
 		return
 	}
+	// The worker pool blocks on strictReady until startup recovery and goal
+	// decomposition finish. Every early return (startup failure, failed
+	// decomposition) must release it or the workers hang forever.
+	readyClosed := false
+	releaseReady := func() {
+		if !readyClosed && e.strictReady != nil {
+			close(e.strictReady)
+			readyClosed = true
+		}
+	}
+	defer releaseReady()
 	ks := e.deps.Knowledge
 	if ks == nil {
 		ks = knowledge.New(knowledge.NewMemoryStore())
@@ -116,9 +127,10 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	// Goal decomposition (round 0): a one-shot splitter turns
 	// the task goal into its final-deliverable goals up front, so the split
 	// is visible on the Surface from minute one and the planner dispatches
-	// against ready goals instead of inventing one per turn. Fail-open after
-	// one retry: a decomposition failure is traced loudly and the planner
-	// plans against the raw task goal - it is never a silent fallback.
+	// against ready goals instead of inventing one per turn. Fail CLOSED
+	// after one retry (C8): a campaign without a pinned decomposition has no
+	// plan of record, so it ends honestly instead of silently planning
+	// against the raw goal text.
 	if resuming {
 		e.planTrace(ctx, "plan", map[string]any{"action": "resume", "goals": len(existing.Goals), "attempts": len(existing.Attempts)})
 	} else if e.deps.GoalSplitter != nil {
@@ -130,8 +142,17 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			goals, derr = e.deps.GoalSplitter(ctx, task)
 		}
 		if derr != nil || len(goals) == 0 {
+			if ctx.Err() != nil {
+				return
+			}
 			log.Printf("orchestrator: strict goal decomposition unavailable: %v", derr)
 			e.planTrace(ctx, "plan", map[string]any{"action": "goal_decomposition_failed", "reason": fmt.Sprint(derr)})
+			// Release the worker barrier before closing so workers do not
+			// hang on strictReady.
+			releaseReady()
+			_ = e.deps.Graph.SetStatus(ctx, task.ID, core.TaskFailed, core.ReasonError)
+			e.finish(core.ReasonError, core.TaskFailed)
+			return
 		}
 		created := 0
 		for _, g := range goals {
@@ -163,9 +184,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		maxRejects = 3
 	}
 	// Startup recovery is done: release the worker pool.
-	if e.strictReady != nil {
-		close(e.strictReady)
-	}
+	releaseReady()
 	reject := func(why string) {
 		correction = why
 		rejects++
@@ -204,6 +223,45 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		view, err := e.planView(ctx)
 		if err != nil {
 			e.finish(core.ReasonError, core.TaskFailed)
+			return
+		}
+		// Time box (P12): enforced in the strict (production) loop exactly
+		// as in the legacy loop. Outside the schedule the campaign PARKS
+		// (bounded wait; the box re-evaluates on wake); past StopAt it
+		// closes with reason budget; a finding at/above StopOnSeverity
+		// closes the campaign honestly.
+		if wait, done, reason := e.timeBoxCheck(time.Now()); done {
+			e.drainInFlight(ctx, task.ID)
+			e.planTrace(ctx, "plan", map[string]any{"action": "finish", "reason": reason})
+			e.finish(core.ReasonBudget, core.TaskDone)
+			return
+		} else if wait > 0 {
+			e.planTrace(ctx, "plan", map[string]any{
+				"action": "wait", "reason": "outside the time-box schedule",
+				"wait_seconds": int(wait.Seconds()),
+			})
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-e.done:
+				timer.Stop()
+				return
+			case <-e.wake:
+				// A wake inside the off-window (operator steer, OOB) still
+				// gets a planner turn - the box re-evaluates.
+			case <-timer.C:
+			}
+			timer.Stop()
+			continue
+		}
+		if hit := e.stopOnSeverityHit(view); hit != "" {
+			e.drainInFlight(ctx, task.ID)
+			e.planTrace(ctx, "plan", map[string]any{
+				"action": "finish", "reason": "stop_on_severity", "finding": hit,
+			})
+			e.finish(core.ReasonModelFinish, core.TaskDone)
 			return
 		}
 		// Goal-attempt stop (Phase 3A): the no-learning guard now runs in
@@ -398,6 +456,11 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			}
 			e.planTrace(ctx, "plan", map[string]any{"action": "dispatched", "intents": dispatched})
 			correction, rejects = "", 0
+			// The planner answered a bounced finish with new work: the
+			// FINISH REJECTED banner is stale from here on.
+			e.mu.Lock()
+			e.finishBounced = false
+			e.mu.Unlock()
 			// The worker pool claims and runs the batch in parallel; each
 			// completion wakes this loop for the next planner turn.
 
@@ -720,6 +783,14 @@ func strictDecisionPayload(d Decision, view *PlanView) map[string]any {
 	p := map[string]any{
 		"action": string(d.Kind), "strict": true, "tokens_left": view.TokensLeft,
 	}
+	// C8/C9: the serving model and the case-file digest ride every planner
+	// decision trace, in the strict chassis as well as the legacy loop.
+	if d.ServedModel != "" {
+		p["model"] = d.ServedModel
+	}
+	if d.CaseFileHash != "" {
+		p["casefile_hash"] = d.CaseFileHash
+	}
 	// Prompt telemetry (Phase 2A): the true size of the case file this
 	// decision was made on. The traces panel and the lab read prompt
 	// economics per planner turn.
@@ -1004,7 +1075,8 @@ func (e *Engine) beginKnowledgeAttempt(ctx context.Context, ks *knowledge.Servic
 		Surface: in.Surface, Question: in.Question, Technique: in.Technique,
 		PayloadFamily: in.PayloadFamily, AuthContext: in.AuthContext,
 		TargetIDs: []string{targetAssetID}, Technologies: nil,
-		Expected: in.Expected, StopCondition: in.StopCondition,
+		Expected: in.Expected, EvidenceExpectation: in.EvidenceExpectation,
+		StopCondition:  in.StopCondition,
 		ChangedBecause: in.ChangedBecause, PremiseRefs: in.PremiseRefs,
 		HypothesisID: hypID,
 		Mutation:     in.Mutation, Host: in.Host,

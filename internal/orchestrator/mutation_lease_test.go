@@ -239,7 +239,7 @@ func TestPlannerCaseFileRendersMutationLeases(t *testing.T) {
 	cf := plannerCaseFile(view)
 	for _, want := range []string{
 		"MUTATION LEASES", "host=app.example", "intent=intent-", "owner=worker-1",
-		"age=1m30s", "reset password", "mutating intent (host=app.example)",
+		"acquired=", "reset password", "mutating intent (host=app.example)",
 		"blocked (goal dependencies or a mutation lease holds its host)",
 	} {
 		if !strings.Contains(cf, want) {

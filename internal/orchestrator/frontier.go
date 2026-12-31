@@ -153,12 +153,19 @@ func (f *Frontier) SeedFromIntent(in *core.Intent, targetHost string) {
 // Cover closes a cell with its evidence line. Unknown keys are ignored:
 // only a seeded cell can be covered.
 func (f *Frontier) Cover(host, mechanism, surface, outcome string) {
+	f.coverAuth(host, mechanism, surface, "", outcome)
+}
+
+// coverAuth closes an auth-dimensioned cell (M1). The auth parameter must
+// match how SeedFromIntent keyed the cell (in.AuthContext); the empty auth
+// keys the legacy auth-blind cell.
+func (f *Frontier) coverAuth(host, mechanism, surface, auth, outcome string) {
 	if f == nil {
 		return
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	key := frontierKey(host, mechanism, surface)
+	key := frontierKeyAuth(host, mechanism, surface, auth)
 	cell, ok := f.cells[key]
 	if !ok || cell.State != CellUntested {
 		return
@@ -182,7 +189,7 @@ func (f *Frontier) CoverForIntent(in *core.Intent, targetHost, evidence string) 
 	if len(surface) > 80 {
 		surface = surface[:80]
 	}
-	f.Cover(host, classifyMechanism(in.Objective), surface, evidence)
+	f.coverAuth(host, classifyMechanism(in.Objective), surface, in.AuthContext, evidence)
 }
 
 // Waive marks a cell as the operator's conscious skip.
@@ -206,6 +213,12 @@ func (f *Frontier) Waive(key string) error {
 // Key returns the cell key for a host/mechanism/surface, for the waive API.
 func (f *Frontier) Key(host, mechanism, surface string) string {
 	return frontierKey(host, mechanism, surface)
+}
+
+// KeyAuth returns the auth-dimensioned cell key (M1), for the waive API on
+// cells seeded with a non-default auth context.
+func (f *Frontier) KeyAuth(host, mechanism, surface, auth string) string {
+	return frontierKeyAuth(host, mechanism, surface, auth)
 }
 
 type errFrontier string
@@ -313,6 +326,7 @@ func (e *Engine) frontierGate(ctx context.Context, accept bool, via string) bool
 	if len(open) == 0 || accept {
 		e.mu.Lock()
 		e.bouncedFinish = ""
+		e.finishBounced = false
 		e.mu.Unlock()
 		return true
 	}

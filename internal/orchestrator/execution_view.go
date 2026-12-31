@@ -214,11 +214,13 @@ func renderLivePasses(passes []LivePass) string {
 		if p.LastTool != "" {
 			detail += fmt.Sprintf(" | last tool %s (step %d", p.LastTool, p.LastStep)
 			if !p.LastActivity.IsZero() {
-				detail += ", " + time.Since(p.LastActivity).Round(time.Second).String() + " ago"
+				// Deterministic rendering (C9): absolute timestamp keeps
+				// the case-file digest stable across identical states.
+				detail += ", at " + p.LastActivity.UTC().Format(time.RFC3339)
 			}
 			detail += ")"
 		} else if !p.LastActivity.IsZero() {
-			detail += " | last activity " + time.Since(p.LastActivity).Round(time.Second).String() + " ago"
+			detail += " | last activity at " + p.LastActivity.UTC().Format(time.RFC3339)
 		}
 		b.WriteString(detail + "\n")
 		if p.LastError != "" {

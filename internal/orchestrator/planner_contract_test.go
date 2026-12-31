@@ -76,10 +76,22 @@ func TestContractSemanticDuplicateRefused(t *testing.T) {
 	if d.Kind != DecisionNoop || !strings.Contains(d.Hint, "duplicates attempt") {
 		t.Fatalf("paraphrased repeat must be refused quoting the prior: %+v", d)
 	}
-	// A declared changed_because routes the repeat to the premise gate
-	// instead of the semantic one.
-	p2 := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+	// A bare changed_because does not launder a repeat of a VALID attempt:
+	// the refusal must name the missing premise_refs.
+	bare := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
 		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"test login","host":"app.example.test","approach":"error-based quote probe on the login form with one quote character","expected":"SQL error","evidence_expectation":"http_exchange","changed_because":"new /login endpoint discovered"}]}`,
+	}}}
+	db, err := bare.Decide(context.Background(), contractView())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db.Kind != DecisionNoop || !strings.Contains(db.Hint, "premise_refs") {
+		t.Fatalf("a repeat without premise_refs must be refused naming them: %+v", db)
+	}
+	// changed_because plus premise_refs routes the repeat to the premise
+	// gate (which verifies the refs) instead of the semantic one.
+	p2 := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"test login","host":"app.example.test","approach":"error-based quote probe on the login form with one quote character","expected":"SQL error","evidence_expectation":"http_exchange","changed_because":"new /login endpoint discovered","premise_refs":["ent_login"]}]}`,
 	}}}
 	d2, err := p2.Decide(context.Background(), contractView())
 	if err != nil {
