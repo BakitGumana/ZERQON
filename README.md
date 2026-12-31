@@ -29,6 +29,43 @@ Scan a target, or let an AI plan the test, from one local console. Every finding
 - **Stays under control.** AI commands run in a throwaway container, never on your machine, and risky ones wait for your approval.
 - **Uses your own model.** Ollama or a hosted provider. The scanner needs no AI model at all.
 
+## How it works
+
+A scan checks every candidate before it becomes a finding:
+
+```mermaid
+flowchart LR
+  T[target] --> E[engine]
+  E --> M[modules]
+  M --> C[candidates]
+  C --> V[verification]
+  V --> F[findings + evidence]
+  F --> R[reports / console]
+  F --> A[local AI advisory]
+```
+
+A campaign lets the AI plan the work, and feeds what it learns back into the plan:
+
+```mermaid
+flowchart TD
+  G[task goal] --> D[round-0 decomposer<br>final-deliverable goals]
+  D --> P[AI planner<br>one decision per wake]
+  P -->|"up to 4 independent<br>intents per turn"| Q[leased queue]
+  Q --> R[recon passes<br>agentic mapping<br>never writes, never spawns]
+  Q --> X[exploit passes<br>prove impact]
+  Q --> A[audit passes<br>sweep completeness]
+  R --> T[v2 tools<br>http · browser · probes · traffic]
+  X --> T
+  A --> T
+  R --> K[(knowledge graph<br>+ evidence store)]
+  X --> K
+  A --> K
+  K -->|"budgeted case file<br>CHANGES delta · pinned evidence<br>LIVE EXECUTION · RECON MAP"| P
+  K --> F[findings with bound proof<br>Surface board · report]
+```
+
+More detail in [How it works](docs/how-it-works.md).
+
 ## Quick start
 
 You need [Go 1.27+](https://go.dev/dl/), Node.js and Docker. Docker runs the database and the sandbox. The browser-based checks also need Chrome or Edge.
