@@ -76,7 +76,7 @@ const cards=[
  ["AI","AI analyst","Read a quick triage or a deeper review alongside the original verdict. Model suggestions leave that verdict intact."],
  ["AI","Model routing","Use local Ollama or configure hosted providers by task. Check model priority, fallback order and usage logs."],
  ["AI","Graph & coverage","Trace a task from its goals to recorded observations. The coverage ledger separates completed checks from skipped ones."],
- ["AI","Skills & MCP","The project includes 15 skill packs and 36 MCP tools for connecting console workflows with compatible clients."],
+ ["AI","Skills & MCP","The project includes 15 skill packs and 5 MCP tools for connecting console workflows with compatible clients."],
  ["Engine","CLI & automation","The console and command line share the same engine. CI policies can flag findings for review."],
  ["Engine","YAML templates","Reusable definitions keep check descriptions, severity and matching rules together in version control."],
  ["Engine","Task isolation","Isolated workers use separate Docker networks. A proxy records allowed and denied connections outside the worker."],
@@ -110,8 +110,7 @@ function Details(){
  {[
  ["Console & storage","The console listens on 127.0.0.1. Standard assessments use SQLite. The autonomous engine uses PostgreSQL for task coordination."],
  ["Models & data sharing","Local Ollama runs on your machine. Hosted model providers can receive assessment context. Review your provider settings before sharing sensitive evidence."],
- ["Coverage & limits","The documented catalog includes 9 reconnaissance modules and 50 vulnerability checks. Scope, dependencies and task limits determine which checks run. The module count above comes from the connected engine."],
- ["Benchmark context","The project reports 89% recall (67–97%) and 63% precision (48–76%) on its test fixture. These figures describe that fixture only. Review individual findings before reporting them."]
+ ["Coverage & limits","The documented catalog includes 9 reconnaissance modules and 50 vulnerability checks. Scope, dependencies and task limits determine which checks run. The module count above comes from the connected engine."]
  ].map(([key,body])=><details key={key}><summary>{key}</summary><p>{body}</p></details>)}</section></>
 }
 type Props={onLaunch:()=>void;onModules:()=>void}
@@ -137,7 +136,7 @@ export default function Landing({onLaunch,onModules}:Props){
  <div className="z-actions"><button className="z-hot" onClick={onLaunch}>Launch console <span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style={{verticalAlign:"middle"}}><path d="M2 14L14 2M3 2H14V13" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg></span></button><button className="z-outline" onClick={onModules}>Browse modules</button></div>
  <div className="z-note">•　Only test systems you own or have permission to assess.</div>
  </div><Signal/></div>
- <div className="z-strip">{[[count??'—','Modules'],['15','Skill packs'],['36','MCP tools'],['04','Verdicts']].map(([n,k])=><div key={k}><strong>{n}</strong>{k}</div>)}</div>
+ <div className="z-strip">{[[count??'—','Modules'],['15','Skill packs'],['05','MCP tools'],['04','Verdicts']].map(([n,k])=><div key={k}><strong>{n}</strong>{k}</div>)}</div>
  <section id="workflow"><div className="z-label">01　 /　 WORKFLOW</div><h2>Inside an assessment.</h2>
  <div className="z-split"><div>{workflow.map(([name],i)=><button className="z-step" aria-pressed={step===i} key={name} onClick={()=>setStep(i)}><span>0{i+1}</span>{name}<b><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style={{verticalAlign:"middle"}}><path d="M2 14L14 2M3 2H14V13" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg></b></button>)}</div>
  <div className="z-panel" aria-live="polite"><div className="z-label">SAMPLE　 /　 {item[0].toUpperCase()}</div><p>{item[1]}</p>{[2,4].map(j=><div className="z-line" key={j}>{item[j]}<b>{item[j+1]}</b></div>)}</div></div>
