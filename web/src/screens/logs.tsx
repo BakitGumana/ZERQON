@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Tabs } from "../components/frame";
 import { useKept } from "../hooks/useKept";
 import { api, authedURL, type LogEntry } from "../api";
 
@@ -7,14 +8,10 @@ import { api, authedURL, type LogEntry } from "../api";
 // pause and client-side clear. Process-level: it works even when the
 // database is down, which is exactly when you want it.
 
-const LEVELS = ["all", "info", "warn", "error"] as const;
-type Level = (typeof LEVELS)[number];
-
-function levelChip(level: LogEntry["level"]): string {
-  if (level === "error") return "chip err";
-  if (level === "warn") return "chip warn";
-  return "chip";
-}
+const LEVELS = [
+  { key: "all", label: "All" }, { key: "info", label: "Info" }, { key: "warn", label: "Warnings" }, { key: "error", label: "Errors" },
+] as const;
+type Level = (typeof LEVELS)[number]["key"];
 
 export function LogsScreen() {
   const [entries, setEntries] = useState<LogEntry[]>([]);
@@ -24,7 +21,7 @@ export function LogsScreen() {
   const [live, setLive] = useState(false);
   const esRef = useRef<EventSource | null>(null);
   const pausedRef = useRef(false);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   pausedRef.current = paused;
 
@@ -57,57 +54,44 @@ export function LogsScreen() {
   }, []);
 
   useEffect(() => {
-    if (!paused) bottomRef.current?.scrollIntoView({ block: "end" });
+    if (!paused && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [entries, paused]);
 
-  const filtered = entries.filter((e) =>
-    (level === "all" || e.level === level) &&
-    (q === "" || e.msg.toLowerCase().includes(q.toLowerCase()) || e.source.toLowerCase().includes(q.toLowerCase())));
-  const warns = entries.filter((e) => e.level === "warn").length;
-  const errs = entries.filter((e) => e.level === "error").length;
+  const text = q.trim().toLowerCase();
+  const found = entries.filter((e) => !text || e.msg.toLowerCase().includes(text) || e.source.toLowerCase().includes(text));
+  const shown = level === "all" ? found : found.filter((e) => e.level === level);
 
   return (
-    <>
-      <header className="page-head">
-        <div>
-          <h2>System logs</h2>
-          <p className="muted small">Live backend log stream - planner / worker / traffic / guard - teed from the process logger.</p>
+    <div className="scr fill">
+      <header className="scr-head">
+        <h2>System logs</h2>
+        <span className={`chip ${live && !paused ? "ok" : "warn"}`}>{paused ? "Paused" : live ? "Live" : "Reconnecting"}</span>
+        <div className="end">
+          <button className="b" onClick={() => setEntries([])}>Clear view</button>
+          <button className="b swap" onClick={() => setPaused((p) => !p)}>{paused ? "Resume" : "Pause"}</button>
         </div>
-        <span className={`chip ${live ? "ok" : ""}`} title={live ? "stream connected" : "stream disconnected"}>{live ? "live" : "reconnecting…"}</span>
       </header>
 
-      <div className="panel panel-pad">
-        <div className="grid" style={{ gridTemplateColumns: "1fr auto auto auto auto auto auto", gap: 8, alignItems: "center" }}>
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="filter (text / source)…"
-            style={{ width: "100%" }}
-          />
-          {LEVELS.map((l) => (
-            <button key={l} className={level === l ? "primary" : "btn-back"} style={{ padding: "6px 12px", fontSize: 12, minHeight: 30 }} onClick={() => setLevel(l)}>
-              {l === "all" ? "All" : l}
-            </button>
-          ))}
-          <button className="btn-back" style={{ padding: "6px 12px", fontSize: 12, minHeight: 30 }} onClick={() => setPaused((p) => !p)}>{paused ? "Resume" : "Pause"}</button>
-          <button className="btn-back" style={{ padding: "6px 12px", fontSize: 12, minHeight: 30 }} onClick={() => setEntries([])}>Clear</button>
-        </div>
-        <p className="muted small" style={{ marginTop: 6 }}>
-          {entries.length} lines · <span style={{ color: warns > 0 ? "var(--med)" : undefined }}>{warns} warnings</span> · <span style={{ color: errs > 0 ? "var(--crit)" : undefined }}>{errs} errors</span>
-        </p>
+      <div className="scr-filter">
+        <Tabs
+          label="Log level"
+          active={level}
+          onPick={setLevel}
+          tabs={LEVELS.map((l) => ({ ...l, count: l.key === "all" ? found.length : found.filter((e) => e.level === l.key).length }))}
+        />
+        <input type="search" aria-label="Search logs" placeholder="Search logs" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
 
-      <div className="panel" style={{ maxHeight: "60vh", overflowY: "auto" }}>
-        {filtered.length === 0 && <p className="muted small">{entries.length === 0 ? "No log lines yet - they appear as soon as anything runs." : "Nothing matches the filter."}</p>}
-        {filtered.map((e, i) => (
-          <div key={i} style={{ display: "flex", gap: 8, padding: "3px 0", alignItems: "baseline" }}>
-            <span className="muted small mono" style={{ whiteSpace: "nowrap" }}>{new Date(e.at).toLocaleTimeString()}</span>
-            <span className={levelChip(e.level)} style={{ minWidth: 44, textAlign: "center" }}>{e.source}</span>
-            <span className={`mono small`} style={{ color: e.level === "error" ? "var(--crit)" : e.level === "warn" ? "var(--med)" : undefined, wordBreak: "break-all" }}>{e.msg}</span>
+      <div className="card scr-log" ref={listRef} tabIndex={0} role="log" aria-label="Log lines" aria-live="off">
+        {shown.length === 0 && <p className="none">{entries.length === 0 ? "No log lines yet." : "No line matches."}</p>}
+        {shown.map((e, i) => (
+          <div key={i}>
+            <time>{new Date(e.at).toLocaleTimeString()}</time>
+            <span>{e.source}</span>
+            <span className={e.level}>{e.msg}</span>
           </div>
         ))}
-        <div ref={bottomRef} />
       </div>
-    </>
+    </div>
   );
 }

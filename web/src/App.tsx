@@ -1338,6 +1338,7 @@ export default function App() {
           <HistoryScreen
             scans={scans}
             onOpenScan={openScanById}
+            onNewScan={() => setScreen("scan")}
             onStop={(id) => void stopScanById(id)}
             onDelete={(id) => void deleteScanById(id)}
           />
