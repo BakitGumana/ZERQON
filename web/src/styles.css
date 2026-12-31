@@ -380,11 +380,14 @@ body::before {
 .nav-user-meta b, .nav-user-meta small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-user-meta b { font-size: 12px; font-weight: 600; }
 .nav-user-meta small { font-size: 10px; color: var(--muted); }
-.nav-user-chevron { display: inline-flex; flex: none; color: var(--muted); opacity: .7; }
+.nav-user-chevron { display: inline-flex; flex: none; color: var(--muted); opacity: 1; }
 .nav-user-menu {
   position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 80;
   min-width: 210px; padding: 5px;
-  background: var(--glass-strong); backdrop-filter: var(--blur-md); -webkit-backdrop-filter: var(--blur-md);
+  /* A menu of actions must be opaque: the translucent glass let the sidebar
+     items behind it (Surface, History, Coverage...) bleed through wherever
+     backdrop-filter was unsupported or weak. Keep the blur as a nicety. */
+  background: var(--surface); backdrop-filter: var(--blur-md); -webkit-backdrop-filter: var(--blur-md);
   border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow);
 }
 .nav-user-menu button, .nav-user-menu a {
