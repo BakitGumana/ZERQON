@@ -33,9 +33,10 @@ func newSessionID() (string, error) {
 
 // Session sources (who produced the capture).
 const (
-	SessionSourceBrowser   = "browser"   // browser-assisted login capture
-	SessionSourceExtension = "extension" // the operator's browser extension
-	SessionSourceManual    = "manual"    // pasted header
+	SessionSourceBrowser      = "browser"      // browser-assisted login capture
+	SessionSourceExtension    = "extension"    // the operator's browser extension
+	SessionSourceManual       = "manual"       // pasted header
+	SessionSourceCredentialed = "credentialed" // automated credentialed login
 )
 
 // SessionRecord is one saved authenticated session. Cookie/Bearer/Headers

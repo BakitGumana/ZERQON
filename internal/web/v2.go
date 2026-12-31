@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BakitGumana/zerqon/internal/auth"
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/evidence"
 	"github.com/BakitGumana/zerqon/internal/graph"
@@ -53,6 +54,9 @@ type V2Deps struct {
 	// pipeline per turn so rule edits apply immediately, but it always
 	// shares Approvals - one operator decision wakes every blocked caller.
 	Chat storage.ChatStore
+	// Secrets is the sealed key/value store (engine.secrets). The login
+	// agent reads it to persist the operator's test credentials per host.
+	Secrets auth.SealedKV
 }
 
 // v2 returns the injected deps or nil (v2 endpoints then report 503).

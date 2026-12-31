@@ -40,12 +40,14 @@ func (s *Server) AttachV2(st *storage.Store, blobDir string) {
 	// here - the profiles routes surface it - but it must be LOUD: a silent
 	// nil reads as "PostgreSQL required" on the chat screen.
 	var llmStore storage.LLMProfileStore
+	var secrets *auth.SecretsStore
 	if key, kerr := auth.LoadOrCreateKey(auth.DefaultKeysDir()); kerr != nil {
 		log.Printf("v2 wiring: llm profiles disabled - secrets key: %v", kerr)
 	} else if sealer, serr := auth.NewSecretsStore(db, key); serr != nil {
 		log.Printf("v2 wiring: llm profiles disabled - secrets store: %v", serr)
 	} else {
 		llmStore = storage.NewLLMProfilePostgresStore(db, sealer)
+		secrets = sealer
 	}
 
 	s.V2 = &V2Deps{
@@ -62,8 +64,19 @@ func (s *Server) AttachV2(st *storage.Store, blobDir string) {
 		Platform:  storage.NewTaskPlatformPostgresStore(db),
 		LLM:       llmStore,
 		Chat:      storage.NewChatPostgresStore(db),
+		Secrets:   secretsOrNil(secrets),
 	}
 	// Governance D2: the hourly retention sweep (ZERQON_TRAFFIC_RETENTION_
 	// DAYS; 0 = keep forever). Bound evidence is never pruned.
 	s.StartRetentionSweeper()
+}
+
+// secretsOrNil returns a true-nil SealedKV when the store is nil, so a missing
+// secrets key leaves V2Deps.Secrets == nil instead of a typed-nil interface
+// that would read as present.
+func secretsOrNil(s *auth.SecretsStore) auth.SealedKV {
+	if s == nil {
+		return nil
+	}
+	return s
 }
