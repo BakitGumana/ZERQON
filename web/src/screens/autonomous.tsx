@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useErrorToast } from "../components/toast";
 import { confirmDelete } from "../components/confirm";
+import { Tabs } from "../components/frame";
 import { useKept } from "../hooks/useKept";
 import { api, authedURL, type Category, type CoverageLedger, type DumpPrefill, type DumpPrefillEntity, type EgressView, type FrontierLedger, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
 import { EngagementFields, engagementBody, noEngagement } from "../components/engagement";
@@ -135,10 +136,10 @@ function DumpEntitiesDialog(props: { taskId: string; onClose: () => void }) {
       )}
       {err && <p className="err mono small">{err}</p>}
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <button className="btn-primary" disabled={busy || !baseUrl.trim() || entities.length === 0} onClick={() => void dump()}>
+        <button className="b main" disabled={busy || !baseUrl.trim() || entities.length === 0} onClick={() => void dump()}>
           {busy ? "Dumping..." : "Download dump"}
         </button>
-        <button className="btn-back" disabled={busy} onClick={props.onClose}>Cancel</button>
+        <button className="b" disabled={busy} onClick={props.onClose}>Cancel</button>
       </div>
     </div>
   );
@@ -269,6 +270,7 @@ export function AutonomousScreen() {
   const [dumpOpen, setDumpOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [tasks, setTasks] = useState<V2Task[]>([]);
+  const [monTab, setMonTab] = useKept<"overview" | "tasks" | "findings" | "traffic" | "settings">("auto.montab", "overview");
   const [selected, setSelected] = useKept<string>("auto.selected", "");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [traces, setTraces] = useState<Trace[]>([]);
@@ -826,7 +828,7 @@ export function AutonomousScreen() {
   const counts = overview?.counts;
 
   return (
-    <>
+    <div className="scr">
       {header}
 
       {error && <div className="panel err mono small">{error}</div>}
@@ -894,7 +896,7 @@ export function AutonomousScreen() {
                   ))}
                 </select>
                 <button
-                  className="btn-back small danger"
+                  className="b sm danger"
                   disabled={!savedSessionID}
                   onClick={() => { if (savedSessionID) void dropSavedSession(savedSessionID); }}
                 >
@@ -916,7 +918,7 @@ export function AutonomousScreen() {
             execute them in parallel inside the sandbox, and every fact, trace and finding
             is written back to the graph.
           </p>
-          <button className="btn-primary" onClick={() => void create()} disabled={!target.trim()}>
+          <button className="b main" onClick={() => void create()} disabled={!target.trim()}>
             Queue task
           </button>
         </div>
@@ -964,18 +966,18 @@ export function AutonomousScreen() {
           {run.notes?.map((n) => <p key={n} className="muted small wrap-anywhere" style={{ margin: "2px 0 0" }}>{n}</p>)}
           <div className="row-actions" style={{ marginTop: 8 }}>
             <button
-              className="btn-primary"
+              className="b main"
               onClick={() => void startRun(selected)}
               disabled={!!runActive}
             >
               {runActive ? "Running…" : "Run campaign"}
             </button>
-            <button className="btn-back" onClick={() => void stopRun(selected)} disabled={!runActive}>
+            <button className="b" onClick={() => void stopRun(selected)} disabled={!runActive}>
               Stop
             </button>
             {runActive && (
               <button
-                className="btn-back"
+                className="b"
                 title="Pause after the current pass: the planner and workers wait for Resume."
                 onClick={() => void lifecycle(selected, "pause")}
               >
@@ -984,7 +986,7 @@ export function AutonomousScreen() {
             )}
             {runActive && (
               <button
-                className="btn-back"
+                className="b"
                 title="Stop queueing NEW intents: the workers finish what is already queued and the campaign closes cleanly."
                 onClick={() => void lifecycle(selected, "drain")}
               >
@@ -993,7 +995,7 @@ export function AutonomousScreen() {
             )}
             {run.paused && (
               <button
-                className="btn-primary"
+                className="b main"
                 title="Resume the paused campaign (after a Pause click)."
                 onClick={() => void lifecycle(selected, "resume")}
               >
@@ -1015,7 +1017,7 @@ export function AutonomousScreen() {
             </label>
             {runActive && (
               <button
-                className={run.turbo_on ? "btn-back danger" : "btn-back"}
+                className={run.turbo_on ? "b danger" : "b"}
                 title={
                   run.turbo_on
                     ? "Turbo is on: asks are auto-accepted (every decision is attributed and traced; deny rules you wrote still refuse). Click to turn it off."
@@ -1027,21 +1029,21 @@ export function AutonomousScreen() {
               </button>
             )}
             <button
-              className="btn-back small"
+              className="b sm"
               title="Re-read the coverage ledger (one cell per planner intent, auto-closed with its outcome)"
               onClick={() => loadCoverage(selected)}
             >
               Refresh coverage
             </button>
             <button
-              className="btn-back"
+              className="b"
               title="Download the exposed entity data as JSON + CSV"
               onClick={() => setDumpOpen(true)}
             >
               Dump data
             </button>
             <button
-              className="btn-back"
+              className="b"
               title="Open the report for this campaign: merged findings (v1 + chat drafts + v2 evidence), download links and the AI narrative pass"
               onClick={() => setReportOpen(true)}
             >
@@ -1072,10 +1074,10 @@ export function AutonomousScreen() {
                 </label>
               </div>
               <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
-                <button className="btn-back small" disabled={!steerHint.trim()} onClick={() => void sendHint(selected)}>
+                <button className="b sm" disabled={!steerHint.trim()} onClick={() => void sendHint(selected)}>
                   Send hint
                 </button>
-                <button className="btn-back small" disabled={!steerGoal.trim()} onClick={() => void editGoal(selected)}>
+                <button className="b sm" disabled={!steerGoal.trim()} onClick={() => void editGoal(selected)}>
                   Apply goal
                 </button>
                 <span className="muted small">the planner reads hints at its very next decision</span>
@@ -1094,7 +1096,20 @@ export function AutonomousScreen() {
           onClose={() => setReportOpen(false)}
         />
       )}
-      {!campaignShown && (
+      <Tabs
+        label="Campaign views"
+        active={monTab}
+        onPick={setMonTab}
+        tabs={[
+          { key: "overview", label: "Overview" },
+          { key: "tasks", label: "Tasks", count: tasks.length },
+          { key: "findings", label: "Findings", count: findings.length },
+          { key: "traffic", label: "Traffic", count: traffic.length },
+          { key: "settings", label: "Settings" },
+        ]}
+      />
+
+      {monTab === "settings" && !campaignShown && (
         <div className="panel panel-pad">
           <div style={{ display: "flex", gap: 8, alignItems: "end", flexWrap: "wrap" }}>
             <label className="set-card-label">
@@ -1173,7 +1188,7 @@ export function AutonomousScreen() {
             {selectedTask ? (
               <>
                 <button
-                  className="btn-primary"
+                  className="b main"
                   onClick={() => void startRun(selectedTask.id)}
                   disabled={!!runActive && run?.task_id === selectedTask.id}
                 >
@@ -1185,7 +1200,7 @@ export function AutonomousScreen() {
               </>
             ) : (
               <>
-                <button className="btn-primary" onClick={() => void queueAndRun()} disabled={!target.trim()}>
+                <button className="b main" onClick={() => void queueAndRun()} disabled={!target.trim()}>
                   Queue &amp; run
                 </button>
                 <span className="muted small">queues a task from Target/Goal above, then starts the campaign</span>
@@ -1196,7 +1211,8 @@ export function AutonomousScreen() {
         </div>
       )}
 
-      <h2 className="sect">Tasks</h2>
+      {monTab === "tasks" && (
+        <>
       <div className="panel">
         <table>
           <thead>
@@ -1219,16 +1235,16 @@ export function AutonomousScreen() {
                   <td>
                     <div className="row-actions">
                       {runningThis ? (
-                        <button className="btn-back small" onClick={(e) => { e.stopPropagation(); void stopRun(t.id); }}>
+                        <button className="b sm" onClick={(e) => { e.stopPropagation(); void stopRun(t.id); }}>
                           Stop
                         </button>
                       ) : (
-                        <button className="btn-back small" onClick={(e) => { e.stopPropagation(); setSelected(t.id); void startRun(t.id); }}>
+                        <button className="b sm" onClick={(e) => { e.stopPropagation(); setSelected(t.id); void startRun(t.id); }}>
                           Run
                         </button>
                       )}
                       <button
-                        className="btn-back small danger"
+                        className="b sm danger"
                         title="delete the task, its run history and evidence"
                         onClick={(e) => { e.stopPropagation(); void clearTask(t.id); }}
                         disabled={!!runningThis}
@@ -1263,16 +1279,18 @@ export function AutonomousScreen() {
             approach on its own.
           </p>
           <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn-primary" onClick={() => void resumeRun(selectedTask.id)}>
+            <button className="b main" onClick={() => void resumeRun(selectedTask.id)}>
               Resume
             </button>
           </div>
         </div>
       )}
 
-      {selected && overview && (
+        </>
+      )}
+
+      {monTab === "overview" && selected && overview && (
         <>
-          <h2 className="sect">Overview</h2>
           <div className="stats">
             <div className="panel stat"><div className="label">Goals</div><div className="num">{counts?.goals ?? 0}</div></div>
             <div className="panel stat"><div className="label">Open goals</div><div className="num">{counts?.open_goals ?? 0}</div></div>
@@ -1282,8 +1300,7 @@ export function AutonomousScreen() {
             <div className="panel stat"><div className="label">Hypotheses</div><div className="num">{counts?.hypotheses ?? 0}</div></div>
           </div>
 
-          <div className="split-2" style={{ marginTop: 16 }}>
-            <div className="panel">
+          <div className="panel">
               <div className="panel-head-bar">
                 <div className="panel-head">
                   <h3>Worker traces</h3>
@@ -1306,14 +1323,14 @@ export function AutonomousScreen() {
                     style={{ width: 180 }}
                     aria-label="search worker traces"
                   />
-                  <button className="btn-secondary" type="submit">Search</button>
+                  <button className="b" type="submit">Search</button>
                   {/* Mutation ledger quick filter (write-enabled campaigns): the
                       policy boundary writes one "mutation" trace per executed
                       state-changing call - this is the operator's what-did-we-
                       change view. */}
                   <button
                     type="button"
-                    className="btn-secondary"
+                    className="b"
                     title="Filter to state-changing calls the policy boundary executed (the durable mutation ledger)"
                     onClick={() => {
                       setTraceQuery("mutation");
@@ -1360,8 +1377,10 @@ export function AutonomousScreen() {
                 </p>
               )}
             </div>
+        </>
+      )}
 
-            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {monTab === "findings" && selected && overview && (
               <div className="panel">
                 <div className="panel-head-bar">
                   <div className="panel-head">
@@ -1378,7 +1397,7 @@ export function AutonomousScreen() {
                       <span className={`badge ${f.verdict}`}>{f.verdict}</span>
                       <span className="intel-value">{f.title}</span>
                       <button
-                        className="btn-back small"
+                        className="b sm"
                         style={{ marginLeft: 8 }}
                         disabled={retesting === f.id}
                         title="Re-send the finding's captured request and check its quote against the fresh response"
@@ -1393,7 +1412,9 @@ export function AutonomousScreen() {
                 ))}
                 {findings.length === 0 && <p className="empty-note pane-empty">No findings yet.</p>}
               </div>
+      )}
 
+      {monTab === "traffic" && selected && overview && (
               <div className="panel">
                 <div className="panel-head-bar">
                   <div className="panel-head">
@@ -1412,13 +1433,15 @@ export function AutonomousScreen() {
                 ))}
                 {traffic.length === 0 && <p className="empty-note pane-empty">No traffic captured yet.</p>}
               </div>
+      )}
 
+      {monTab === "settings" && selected && overview && (
               <div className="panel panel-pad">
                 <div className="panel-head">
                   <h3>Engagement</h3>
                 </div>
                 <div style={{ display: "flex", gap: 8, alignItems: "end", flexWrap: "wrap", marginBottom: 8 }}>
-                  <a className="btn-back small" href={authedURL(`/api/v2/tasks/${selectedTaskID}/archive`)} download>
+                  <a className="b sm" href={authedURL(`/api/v2/tasks/${selectedTaskID}/archive`)} download>
                     ⤓ Download archive (.zip)
                   </a>
                 </div>
@@ -1434,7 +1457,7 @@ export function AutonomousScreen() {
                             <span className="chip info">claimed</span>
                             <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{i.objective || i.id}</span>
                             <button
-                              className="btn-back small"
+                              className="b sm"
                               title="Retire this wedged pass: it unwinds on its own context, completes failed (journaled), and the planner re-plans from the dead end"
                               onClick={() => void killPass(selected, i.id)}
                             >
@@ -1460,7 +1483,7 @@ export function AutonomousScreen() {
                           {c.outcome && <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{c.outcome}</span>}
                           {c.state === "open" && (
                             <button
-                              className="btn-back small"
+                              className="b sm"
                               title="Close this stuck cell as a named operator decision (the ledger records who waived it and when)"
                               onClick={() => void waiveCell(selected, c.key)}
                             >
@@ -1492,7 +1515,7 @@ export function AutonomousScreen() {
                             {c.outcome && <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{c.outcome}</span>}
                             {c.state === "open" && (
                               <button
-                                className="btn-back small"
+                                className="b sm"
                                 title="Consciously skip this cell: it neither blocks a finish nor counts as covered (recorded as a named operator decision)"
                                 onClick={() => void waiveFrontierCell(selected, key)}
                               >
@@ -1521,7 +1544,7 @@ export function AutonomousScreen() {
                         value={scopeEntry}
                         onChange={(e) => setScopeEntry(e.target.value)}
                       />
-                      <button className="btn-back small" onClick={() => void addScope(selected)}>
+                      <button className="b sm" onClick={() => void addScope(selected)}>
                         Approve target
                       </button>
                     </div>
@@ -1548,10 +1571,10 @@ export function AutonomousScreen() {
                         value={egressEntry}
                         onChange={(e) => setEgressEntry(e.target.value)}
                       />
-                      <button className="btn-back small" onClick={() => void egressChange(selected, "revoke")}>
+                      <button className="b sm" onClick={() => void egressChange(selected, "revoke")}>
                         Revoke
                       </button>
-                      <button className="btn-back small danger" onClick={() => void egressChange(selected, "deny")}>
+                      <button className="b sm danger" onClick={() => void egressChange(selected, "deny")}>
                         Deny
                       </button>
                     </div>
@@ -1574,7 +1597,7 @@ export function AutonomousScreen() {
                     {r.relation} → {r.related_task_id.slice(0, 8)}
                     {selectedTaskID && (
                       <button
-                        className="btn-back small"
+                        className="b sm"
                         style={{ marginLeft: 6 }}
                         onClick={() => {
                           const params = new URLSearchParams({ related: r.related_task_id, relation: r.relation });
@@ -1602,15 +1625,14 @@ export function AutonomousScreen() {
                     <option value="child-of">child-of</option>
                     <option value="follow-up">follow-up</option>
                   </select>
-                  <button className="btn-back small" disabled={!relatedInput.trim()} onClick={() => void addRelation()}>link</button>
+                  <button className="b sm" disabled={!relatedInput.trim()} onClick={() => void addRelation()}>link</button>
                 </div>
               </div>
-            </div>
-          </div>
-        </>
       )}
 
-      {selectedTask && !overview && <p className="muted small">Loading the task read model…</p>}
-    </>
+      {selectedTask && !overview && (
+        <p className="muted small">Loading the task read model…</p>
+      )}
+    </div>
   );
 }

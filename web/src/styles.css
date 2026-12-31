@@ -3011,6 +3011,8 @@ select:disabled {
 .b.main { background: var(--primary); border-color: var(--primary); color: var(--on-primary); font-weight: 600; }
 .b.main:hover:not(:disabled) { background: var(--primary-hover); }
 .b.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.b.danger { color: var(--crit); border-color: var(--crit); }
+.b.danger:hover:not(:disabled) { background: rgba(220, 98, 98, .08); }
 /* a button whose word changes keeps its width, so nothing beside it moves */
 .b.swap { width: 84px; padding: 0; }
 .b:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
