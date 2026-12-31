@@ -149,6 +149,9 @@ func (s *Server) listRequestTemplates(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if tmpls == nil {
+		tmpls = []storage.RequestTemplate{}
+	}
 	writeJSON(w, http.StatusOK, tmpls)
 }
 
