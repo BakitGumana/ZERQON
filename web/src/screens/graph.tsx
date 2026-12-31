@@ -320,7 +320,10 @@ function layoutGraph(items: SimNode[], links: EdgeSpec[], width: number): GraphL
 
 export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
   const [tasks, setTasks] = useState<V2TaskLite[]>([]);
-  const [taskId, setTaskId] = useKept("graph.taskId", "");
+  const [picked, setPicked] = useKept("graph.taskId", "");
+  // The kept pick may name a task deleted since; never request one the
+  // server no longer lists.
+  const taskId = tasks.some((t) => t.id === picked) ? picked : "";
   const [mode, setMode] = useState<ViewMode>("exploration");
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [goals, setGoals] = useState<GraphGoal[]>([]);
@@ -379,7 +382,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
   useEffect(() => {
     api.v2Tasks().then((ts) => {
       setTasks(ts);
-      if (!taskId && ts.length > 0) setTaskId(ts[0].id);
+      setPicked((cur) => (ts.some((t) => t.id === cur) ? cur : ts[0]?.id ?? ""));
     }).catch(() => { /* v2 off */ });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -784,7 +787,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
         <div className="form-2" style={{ alignItems: "end" }}>
           <label className="set-card-label">
             Task
-            <select value={taskId} onChange={(e) => { setTaskId(e.target.value); setSelected(null); setTraces([]); }}>
+            <select value={taskId} onChange={(e) => { setPicked(e.target.value); setSelected(null); setTraces([]); }}>
               {tasks.length === 0 && <option value="">no v2 tasks yet</option>}
               {tasks.map((t) => (
                 <option key={t.id} value={t.id}>

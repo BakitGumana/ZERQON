@@ -497,7 +497,10 @@ type View = "flow" | "table";
 
 export function SurfaceScreen() {
   const [tasks, setTasks] = useState<V2TaskLite[] | null>(null);
-  const [taskId, setTaskId] = useKept("surface.taskId", "");
+  const [picked, setPicked] = useKept("surface.taskId", "");
+  // The kept pick outlives the screen, so its run may have been deleted since:
+  // only a run the server still lists is ever requested.
+  const taskId = tasks?.some((t) => t.id === picked) ? picked : "";
   const [view, setView] = useKept<View>("surface.view", "flow");
   const [dir, setDir] = useKept<Dir>("surface.dir", "down");
   const [graph, setGraph] = useState<SurfaceGraph | null>(null);
@@ -520,9 +523,9 @@ export function SurfaceScreen() {
     try {
       const ts = await api.v2Tasks();
       setTasks(ts);
-      setTaskId((cur) => cur || ts[0]?.id || "");
+      setPicked((cur) => (ts.some((t) => t.id === cur) ? cur : ts[0]?.id ?? ""));
     } catch (e) { fail(e); }
-  }, [fail, setTaskId]);
+  }, [fail, setPicked]);
   useEffect(() => { void loadTasks(); }, [loadTasks]);
 
   // An unchanged poll skips the update, so nothing on the canvas is redrawn
@@ -612,7 +615,7 @@ export function SurfaceScreen() {
 
       {tasks !== null && tasks.length > 0 && (
         <div className="scr-filter picks">
-          <select aria-label="Run" value={taskId} onChange={(e) => setTaskId(e.target.value)}>
+          <select aria-label="Run" value={taskId} onChange={(e) => setPicked(e.target.value)}>
             {tasks.map((t) => <option key={t.id} value={t.id}>{t.target} · {when(t.created_at) || t.id.slice(0, 8)}{t.status ? ` · ${t.status}` : ""}</option>)}
           </select>
           <input type="search" aria-label="Search tests and findings" placeholder="Search tests and findings" value={q} onChange={(e) => setQ(e.target.value)} />
