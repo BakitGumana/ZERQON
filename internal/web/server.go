@@ -1494,6 +1494,12 @@ func (s *Server) stopScan(w http.ResponseWriter, r *http.Request) {
 	cancel, ok := s.cancels[id]
 	s.mu.Unlock()
 	if !ok {
+		// A campaign shares its id with the scan row: stop the campaign
+		// itself. Relabelling the row would leave its workers running.
+		if s.cancelV2Run(id) {
+			writeJSON(w, http.StatusAccepted, map[string]string{"scan_id": id, "status": "stopping"})
+			return
+		}
 		// not running here: force-stop if the DB still says running
 		scan, err := s.Store.GetScan(id)
 		if err != nil || scan == nil {

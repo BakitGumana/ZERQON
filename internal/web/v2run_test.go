@@ -569,3 +569,37 @@ func TestV2RunStopWithoutRun(t *testing.T) {
 		t.Fatalf("stop without a run should 409, got %d", resp.StatusCode)
 	}
 }
+
+// The console's scan Stop reaches a campaign through the scan row that shares
+// its id: it must cancel the campaign, never just relabel the row.
+func TestScanStopCancelsActiveV2Run(t *testing.T) {
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "v2scanstop.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateScan(&core.ScanResult{ID: "campaign", Target: "https://portal.example", Mode: "v2", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(st, "")
+	cancelled := false
+	srv.v2Runs = map[string]*v2RunJob{
+		"campaign": {TaskID: "campaign", State: "running", cancel: func() { cancelled = true }},
+	}
+	api := httptest.NewServer(srv.Handler())
+	defer api.Close()
+
+	resp, err := http.Post(api.URL+"/api/scans/campaign/stop", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted || !cancelled {
+		t.Fatalf("scan stop: status %d, campaign cancelled %v", resp.StatusCode, cancelled)
+	}
+	// The run's own completion closes the row; Stop must not do it early.
+	row, err := st.GetScan("campaign")
+	if err != nil || row == nil || row.Status != "running" {
+		t.Fatalf("row relabelled before the campaign ended: %+v (%v)", row, err)
+	}
+}

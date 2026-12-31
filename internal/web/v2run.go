@@ -739,19 +739,28 @@ func (s *Server) postV2RunResume(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) postV2RunStop(w http.ResponseWriter, r *http.Request) {
-	jobs := s.v2RunState()
-	s.analysisMu.Lock()
-	job := jobs[r.PathValue("id")]
-	busy := job != nil && (job.State == "queued" || job.State == "running")
-	if busy && job.cancel != nil {
-		job.cancel()
-	}
-	s.analysisMu.Unlock()
-	if !busy {
+	id := r.PathValue("id")
+	if !s.cancelV2Run(id) {
 		writeErr(w, http.StatusConflict, "no v2 run is active for this task")
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": job.TaskID, "status": "stopping"})
+	writeJSON(w, http.StatusAccepted, map[string]string{"task_id": id, "status": "stopping"})
+}
+
+// cancelV2Run cancels the task's queued or running campaign and reports
+// whether there was one.
+func (s *Server) cancelV2Run(id string) bool {
+	jobs := s.v2RunState()
+	s.analysisMu.Lock()
+	defer s.analysisMu.Unlock()
+	job := jobs[id]
+	if job == nil || (job.State != "queued" && job.State != "running") {
+		return false
+	}
+	if job.cancel != nil {
+		job.cancel()
+	}
+	return true
 }
 
 // postV2RunHint injects an operator hint into the running campaign: the
