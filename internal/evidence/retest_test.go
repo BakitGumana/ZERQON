@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/BakitGumana/zerqon/internal/traffic"
@@ -104,4 +105,60 @@ func TestReplayCheckWithoutBoundExchangeCannotConfirm(t *testing.T) {
 	if outcome != RetestCannotConfirm {
 		t.Fatalf("outcome = %s, want cannot_confirm", outcome)
 	}
+}
+
+// Regression: a replay that never ran closed the finding as fixed. Also
+// covers origin-form captures and a blocked control.
+func TestReplayCheckOnlyFixesOnRealAnswer(t *testing.T) {
+	ctx := context.Background()
+	var mode atomic.Value
+	mode.Store("live")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case mode.Load() == "blocked":
+			w.WriteHeader(http.StatusForbidden)
+		case mode.Load() == "live" && r.URL.Path == "/attack":
+			_, _ = w.Write([]byte("FLAG-live-1234"))
+		default:
+			_, _ = w.Write([]byte("normal"))
+		}
+	}))
+	defer srv.Close()
+	setup := func() (*Verifier, *MemoryStore, string) {
+		ts, ev := traffic.NewMemoryStore(), NewMemoryStore()
+		for id, body := range map[string]string{"attack": "FLAG-live-1234", "control": "normal"} {
+			raw := []byte("GET /" + id + " HTTP/1.1\r\nHost: app.example.test\r\n\r\n")
+			if err := ts.Put(ctx, &traffic.Record{ID: id, Method: "GET", URL: srv.URL + "/" + id, Status: 200}, raw, certWire(200, body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		id, _, err := ev.AddFinding(ctx, &Finding{TaskID: "t", Title: "leak", Fingerprint: "fp"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := NewVerifier(ev, ts, nil)
+		if _, _, err := v.Bind(ctx, id, "attack", "FLAG-live-1234", POEResponseBodyQuote, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := v.BindControl(ctx, id, "control", "FLAG-live-1234", ""); err != nil {
+			t.Fatal(err)
+		}
+		return v, ev, id
+	}
+	check := func(name string, want RetestOutcome) {
+		t.Helper()
+		v, ev, id := setup()
+		got, err := v.Retest(ctx, id, v.ReplayCheck(id))
+		f, _ := ev.GetFinding(ctx, id)
+		if err != nil || got != want || (f.Status == StatusFixed) != (want == RetestFixed) {
+			t.Errorf("%s: outcome=%s status=%s err=%v, want %s", name, got, f.Status, err, want)
+		}
+	}
+	check("live", RetestStillReproducible)
+	mode.Store("blocked")
+	check("blocked", RetestCannotConfirm)
+	mode.Store("patched")
+	check("patched", RetestFixed)
+	srv.Close()
+	check("down", RetestCannotConfirm)
 }

@@ -49,28 +49,44 @@ func (v *Verifier) ReplayCheck(findingID string) func(ctx context.Context) (bool
 		if row == nil {
 			return false, fmt.Errorf("evidence: finding %s has no bound exchange+quote to replay", findingID)
 		}
-		replayQuote := func(ev *Evidence) (bool, bool) {
-			_, rawReq, _, err := v.traffic.Get(ctx, ev.TrafficID)
+		// An error here means the test did not run. It must reach the
+		// lifecycle as cannot_confirm: "no answer" is not "fixed".
+		replayQuote := func(ev *Evidence) (fires bool, status, captured int, err error) {
+			rec, rawReq, _, err := v.traffic.Get(ctx, ev.TrafficID)
 			if err != nil {
-				return false, false
+				return false, 0, 0, fmt.Errorf("evidence: exchange %s: %w", ev.TrafficID, err)
 			}
-			respRaw, _, _, err := traffic.Replay(ctx, rawReq)
+			respRaw, status, _, err := traffic.ReplayWith(ctx, rawReq, traffic.ReplayOptions{URL: rec.URL})
 			if err != nil {
-				// A failed replay is a retest observation, not a tool error.
-				return false, false
+				return false, 0, 0, fmt.Errorf("evidence: replay did not run: %w", err)
 			}
 			body, _, err := traffic.ResponseBody(respRaw)
 			if err != nil {
-				return false, false
+				return false, 0, 0, fmt.Errorf("evidence: replayed response: %w", err)
 			}
-			return strings.Contains(string(body), ev.Quote), true
+			return strings.Contains(string(body), ev.Quote), status, rec.Status, nil
 		}
-		reproduces, _ := replayQuote(row)
+		reproduces, _, _, err := replayQuote(row)
+		if err != nil {
+			return false, err
+		}
 		if !reproduces {
+			if control == nil {
+				return false, nil
+			}
+			// A WAF or an outage also silences the payload: the benign
+			// control has to answer the way it did at capture time.
+			_, status, captured, cerr := replayQuote(control)
+			if cerr != nil {
+				return false, cerr
+			}
+			if captured != 0 && status != captured {
+				return false, fmt.Errorf("evidence: control answers %d, captured %d: blocked or broken, cannot confirm a fix", status, captured)
+			}
 			return false, nil
 		}
 		if control != nil {
-			if echo, ok := replayQuote(control); ok && echo {
+			if echo, _, _, cerr := replayQuote(control); cerr == nil && echo {
 				// The benign request still echoes the marker: the quote is
 				// not a reliable signal. An error (not false,nil) so the
 				// retest lifecycle reports cannot_confirm - NEVER "fixed",

@@ -89,7 +89,7 @@ func TestRewriteMatchGating(t *testing.T) {
 
 func TestReplayWithRulesDropAndDelay(t *testing.T) {
 	rules := []RewriteRule{{Name: "block login", Enabled: true, MatchPath: "/api/login", Action: "drop"}}
-	_, _, _, out, err := ReplayWithRules(context.Background(), rawLoginReq("X"), rules)
+	_, _, _, out, err := ReplayWithRules(context.Background(), rawLoginReq("X"), rules, ReplayOptions{})
 	if !errors.Is(err, ErrRewriteDropped) {
 		t.Fatalf("err = %v, want ErrRewriteDropped", err)
 	}
@@ -99,7 +99,7 @@ func TestReplayWithRulesDropAndDelay(t *testing.T) {
 
 	delayRules := []RewriteRule{{Name: "slow down", Enabled: true, Action: "delay", Value: "50"}}
 	start := time.Now()
-	_, _, _, out, err = ReplayWithRules(context.Background(), rawLoginReq("X"), delayRules)
+	_, _, _, out, err = ReplayWithRules(context.Background(), rawLoginReq("X"), delayRules, ReplayOptions{})
 	// The replay itself fails against nothing (no server) but the delay
 	// must have elapsed before the send attempt.
 	if err == nil {

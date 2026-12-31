@@ -172,9 +172,12 @@ func parseDelay(v string) (time.Duration, error) {
 // ReplayWithRules re-sends a captured request through the enabled rules:
 // parse → apply → re-serialize → replay. A drop rule refuses the replay
 // with ErrRewriteDropped; a delay sleeps (bounded 60s) before sending.
-func ReplayWithRules(ctx context.Context, rawReq []byte, rules []RewriteRule) ([]byte, int, time.Duration, *RewriteOutcome, error) {
+func ReplayWithRules(ctx context.Context, rawReq []byte, rules []RewriteRule, opts ReplayOptions) ([]byte, int, time.Duration, *RewriteOutcome, error) {
 	req, body, err := splitRequest(rawReq)
 	if err != nil {
+		return nil, 0, 0, nil, err
+	}
+	if err := setOrigin(req, opts.URL); err != nil {
 		return nil, 0, 0, nil, err
 	}
 	body, outcome := ApplyRewrites(req, body, rules)
@@ -192,7 +195,7 @@ func ReplayWithRules(ctx context.Context, rawReq []byte, rules []RewriteRule) ([
 	if err != nil {
 		return nil, 0, 0, outcome, err
 	}
-	resp, status, dur, err := Replay(ctx, raw)
+	resp, status, dur, err := ReplayWith(ctx, raw, opts)
 	return resp, status, dur, outcome, err
 }
 

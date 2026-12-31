@@ -169,10 +169,11 @@ func (t TrafficReplay) Run(ctx context.Context, env *Env, raw json.RawMessage) (
 	if env == nil || env.Traffic == nil {
 		return nil, fmt.Errorf("traffic_replay: no traffic store wired")
 	}
-	_, reqRaw, _, gerr := env.Traffic.Get(ctx, strings.TrimSpace(a.ID))
+	orig, reqRaw, _, gerr := env.Traffic.Get(ctx, strings.TrimSpace(a.ID))
 	if gerr != nil {
 		return nil, gerr
 	}
+	opts := traffic.ReplayOptions{URL: orig.URL}
 
 	// Operator rewrite rules (D3/D4): applied here, at the worker's replay
 	// path. Without a loader the replay stays verbatim.
@@ -190,9 +191,9 @@ func (t TrafficReplay) Run(ctx context.Context, env *Env, raw json.RawMessage) (
 	var status int
 	var rerr error
 	if len(rules) == 0 {
-		respRaw, status, _, rerr = traffic.Replay(ctx, reqRaw)
+		respRaw, status, _, rerr = traffic.ReplayWith(ctx, reqRaw, opts)
 	} else {
-		respRaw, status, _, outcome, rerr = traffic.ReplayWithRules(ctx, reqRaw, rules)
+		respRaw, status, _, outcome, rerr = traffic.ReplayWithRules(ctx, reqRaw, rules, opts)
 		if errors.Is(rerr, traffic.ErrRewriteDropped) {
 			return &Result{
 				Summary: "replay refused: a drop rule matched",
@@ -213,7 +214,7 @@ func (t TrafficReplay) Run(ctx context.Context, env *Env, raw json.RawMessage) (
 		return nil, rerr
 	}
 
-	rec := &traffic.Record{ID: a.ID, Status: status}
+	rec := &traffic.Record{ID: a.ID, Method: orig.Method, URL: orig.URL, Status: status}
 	out, _, summary := renderExchange(rec, nil, respRaw)
 	res := &Result{Summary: summary + appliedNote, Output: append([]byte(appliedNote+"\n"), out...), Status: status}
 	// The replayed exchange is recorded so diff_identity and evidence can

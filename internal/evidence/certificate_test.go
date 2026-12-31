@@ -67,7 +67,7 @@ func TestCertificateFixedRequiresPayloadDeadAndControlAlive(t *testing.T) {
 	// The live server is FIXED: the payload no longer fires, the control
 	// still answers clean.
 	v, fID := captureCert(t, "fixed: nothing here", "a perfectly normal page")
-	cert, err := BuildRetestCertificate(v, fID, time.Now())
+	cert, err := BuildRetestCertificate(v, fID, time.Now(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestCertificateWafBlockIsCannotConfirm(t *testing.T) {
 	if _, _, err := v.BindControl(ctx, fID, "w2", "FLAG-flagged-data-1234", "benign control"); err != nil {
 		t.Fatal(err)
 	}
-	cert, err := BuildRetestCertificate(v, fID, time.Now())
+	cert, err := BuildRetestCertificate(v, fID, time.Now(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,10 +129,52 @@ func TestCertificateWafBlockIsCannotConfirm(t *testing.T) {
 	}
 }
 
+// Regression: the CLI passed cannot_confirm to the lifecycle as "does not
+// reproduce", which closed an unconfirmed finding as fixed.
+func TestApplyCertificateOnlyFixedClosesFinding(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		result RetestOutcome
+		want   RetestOutcome
+		closes bool
+	}{
+		{RetestCannotConfirm, RetestCannotConfirm, false},
+		{RetestStillReproducible, RetestStillReproducible, false},
+		{RetestFixed, RetestFixed, true},
+		{"", RetestCannotConfirm, false},
+	} {
+		st := NewMemoryStore()
+		fID, _, err := st.AddFinding(ctx, &Finding{TaskID: "t", Title: "leak", Fingerprint: "fp-apply"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, err := st.GetFinding(ctx, fID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		was := before.Status
+		v := NewVerifier(st, traffic.NewMemoryStore(), nil)
+		got, err := v.ApplyCertificate(ctx, &RetestCertificate{FindingID: fID, Result: tc.result})
+		if err != nil || got != tc.want {
+			t.Fatalf("%q: outcome = %s err=%v, want %s", tc.result, got, err, tc.want)
+		}
+		after, err := st.GetFinding(ctx, fID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.closes && after.Status != StatusFixed {
+			t.Errorf("%q: status = %s, want fixed", tc.result, after.Status)
+		}
+		if !tc.closes && after.Status != was {
+			t.Errorf("%q: status changed %s -> %s", tc.result, was, after.Status)
+		}
+	}
+}
+
 func TestCertificateStillReproducible(t *testing.T) {
 	// The bug is still live: the attack response still carries the quote.
 	v, fID := captureCert(t, "FLAG-flagged-data-1234", "a perfectly normal page")
-	cert, err := BuildRetestCertificate(v, fID, time.Now())
+	cert, err := BuildRetestCertificate(v, fID, time.Now(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +197,7 @@ func TestCertificateNoBoundExchangeCannotConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := NewVerifier(ev, traffic.NewMemoryStore(), nil)
-	cert, err := BuildRetestCertificate(v, fID, time.Now())
+	cert, err := BuildRetestCertificate(v, fID, time.Now(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

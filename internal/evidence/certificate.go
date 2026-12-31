@@ -75,8 +75,9 @@ func (c RetestCertificate) VerifySignature(key []byte) bool {
 // BuildRetestCertificate re-runs the finding's OWN differential (Phase
 // 1.3): replay the bound attack exchange AND the benign control, judge the
 // quote against both FRESH responses, and compare the control's status
-// against its captured status. Sealed, never prose-derived.
-func BuildRetestCertificate(v *Verifier, findingID string, at time.Time) (*RetestCertificate, error) {
+// against its captured status. Sealed, never prose-derived. insecure skips
+// TLS verification; the (signed) reason then says so.
+func BuildRetestCertificate(v *Verifier, findingID string, at time.Time, insecure bool) (*RetestCertificate, error) {
 	f, err := v.Store().GetFinding(context.Background(), findingID)
 	if err != nil {
 		return nil, fmt.Errorf("certificate: finding: %w", err)
@@ -116,11 +117,12 @@ func BuildRetestCertificate(v *Verifier, findingID string, at time.Time) (*Retes
 	}
 	quotePresent := func(body []byte) bool { return strings.Contains(string(body), attack.Quote) }
 	replay := func(ev *Evidence) (status int, fires bool, rerr error) {
-		_, rawReq, _, err := v.traffic.Get(context.Background(), ev.TrafficID)
+		rec, rawReq, _, err := v.traffic.Get(context.Background(), ev.TrafficID)
 		if err != nil {
 			return 0, false, fmt.Errorf("original exchange %s is no longer stored", ev.TrafficID)
 		}
-		respRaw, status, _, err := traffic.ReplayInsecure(context.Background(), rawReq)
+		respRaw, status, _, err := traffic.ReplayWith(context.Background(), rawReq,
+			traffic.ReplayOptions{URL: rec.URL, Insecure: insecure})
 		if err != nil {
 			return 0, false, fmt.Errorf("replay failed: %v", err)
 		}
@@ -159,7 +161,26 @@ func BuildRetestCertificate(v *Verifier, findingID string, at time.Time) (*Retes
 		cert.Result = RetestFixed
 		cert.Reason = "the original payload no longer fires and the benign control still responds clean"
 	}
+	if insecure {
+		cert.Reason += " (TLS certificate verification was disabled)"
+	}
 	return cert, nil
+}
+
+// ApplyCertificate moves the finding's lifecycle to the certificate's
+// measured outcome. cannot_confirm (and any unknown result) is recorded
+// without a status change: only an explicit fixed result closes a finding.
+func (v *Verifier) ApplyCertificate(ctx context.Context, cert *RetestCertificate) (RetestOutcome, error) {
+	return v.Retest(ctx, cert.FindingID, func(context.Context) (bool, error) {
+		switch cert.Result {
+		case RetestStillReproducible:
+			return true, nil
+		case RetestFixed:
+			return false, nil
+		default:
+			return false, fmt.Errorf("retest %s: %s", cert.Result, cert.Reason)
+		}
+	})
 }
 
 // RenderCertificate renders one certificate as operator/client-readable

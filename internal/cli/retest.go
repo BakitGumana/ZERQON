@@ -30,6 +30,8 @@ var retestOpts struct {
 	finding string
 	scan    string
 	out     string
+
+	insecure bool
 }
 
 var retestCmd = &cobra.Command{
@@ -42,7 +44,9 @@ func init() {
 	retestCmd.Flags().StringVar(&retestOpts.finding, "finding", "", "finding id to retest (or use --scan for all of them)")
 	retestCmd.Flags().StringVar(&retestOpts.scan, "scan", "", "retest every finding of this scan/task id")
 	retestCmd.Flags().StringVar(&retestOpts.out, "out", "", "write the certificates here (default: zerqon-runs/retest/<scan>-<timestamp>/)")
-	_ = retestCmd.MarkFlagRequired("finding")
+	retestCmd.Flags().BoolVar(&retestOpts.insecure, "insecure", false, "skip TLS certificate verification (self-signed targets); recorded in the certificate")
+	retestCmd.MarkFlagsOneRequired("finding", "scan")
+	retestCmd.MarkFlagsMutuallyExclusive("finding", "scan")
 	rootCmd.AddCommand(retestCmd)
 }
 
@@ -92,7 +96,7 @@ func runRetest(cmd *cobra.Command, args []string) error {
 
 	var certs []evidence.RetestCertificate
 	for _, id := range ids {
-		cert, cerr := evidence.BuildRetestCertificate(v, id, time.Now())
+		cert, cerr := evidence.BuildRetestCertificate(v, id, time.Now(), retestOpts.insecure)
 		if cerr != nil {
 			fmt.Printf("  ! %s: %v\n", id, cerr)
 			continue
@@ -101,12 +105,13 @@ func runRetest(cmd *cobra.Command, args []string) error {
 		certs = append(certs, *cert)
 		// Keep the finding's lifecycle coherent with the measured outcome
 		// (the certificate measures; the loop's lifecycle rule applies it).
-		result := cert.Result
-		if _, lerr := v.Retest(ctx, id, func(context.Context) (bool, error) {
-			return result == evidence.RetestStillReproducible, nil
-		}); lerr != nil {
+		// Each update gets its own deadline: a long --scan must not leave
+		// the later findings without their lifecycle update.
+		lctx, lcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if _, lerr := v.ApplyCertificate(lctx, cert); lerr != nil {
 			fmt.Printf("  ! lifecycle update for %s: %v\n", id, lerr)
 		}
+		lcancel()
 		fmt.Print(evidence.RenderCertificate(*cert))
 		fmt.Println()
 	}

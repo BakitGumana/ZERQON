@@ -69,12 +69,13 @@ func runPoc(cmd *cobra.Command, args []string) error {
 	}
 	// The first bound attack exchange is the PoC source.
 	var rawReq []byte
+	var recordedURL string
 	for i := range rows {
 		if rows[i].Control || rows[i].TrafficID == "" {
 			continue
 		}
-		if _, req, _, gerr := ts.Get(ctx, rows[i].TrafficID); gerr == nil {
-			rawReq = req
+		if rec, req, _, gerr := ts.Get(ctx, rows[i].TrafficID); gerr == nil {
+			rawReq, recordedURL = req, rec.URL
 			break
 		}
 	}
@@ -85,14 +86,20 @@ func runPoc(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if recordedURL != "" {
+		if err := req.SetOrigin(recordedURL); err != nil {
+			return err
+		}
+	}
 
 	var m *poc.Minimized
 	if pocOpts.minimize {
 		fmt.Println("minimizing: re-firing candidates against the live target...")
 		fire := func(raw []byte) (bool, error) {
-			rawResp, _, _, rerr := traffic.ReplayInsecure(ctx, raw)
+			rawResp, _, _, rerr := traffic.ReplayWith(ctx, raw,
+				traffic.ReplayOptions{URL: req.URL, Insecure: pocOpts.insecure})
 			if rerr != nil {
-				return false, nil // a failed candidate simply does not fire
+				return false, rerr // Minimize skips a candidate, but reports it for the original
 			}
 			// "Still fires" = the bound quote survives in the fresh body.
 			for i := range rows {
