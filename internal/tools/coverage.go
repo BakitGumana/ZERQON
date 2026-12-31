@@ -233,6 +233,9 @@ func (t *addTaskScopeTool) Run(ctx context.Context, env *Env, raw json.RawMessag
 	if t.scope == nil {
 		return nil, fmt.Errorf("add_task_scope: no scope gate is wired to this campaign")
 	}
+	if t.scope.Sealed() {
+		return nil, fmt.Errorf("add_task_scope: the scope is fixed by a signed scope file and cannot be widened during the campaign")
+	}
 	if env.Operator == nil {
 		return nil, fmt.Errorf("add_task_scope: no operator channel wired - scope cannot be widened without an approval path")
 	}

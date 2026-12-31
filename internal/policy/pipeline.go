@@ -197,6 +197,9 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 	if p.scope != nil && p.scope.Enabled() {
 		if out := p.scope.OutOfScope(ScopeTargets(call)); len(out) > 0 {
 			reason := "targets outside the approved scope: " + strings.Join(out, ", ")
+			if p.scope.Sealed() {
+				return p.decline(ctx, req, "scope", reason+" (fixed by the signed scope file)"), nil
+			}
 			if p.approvals == nil {
 				return p.decline(ctx, req, "scope", reason+" (no approver wired, deny-closed)"), nil
 			}

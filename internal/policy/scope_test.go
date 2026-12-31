@@ -176,3 +176,21 @@ func TestScopeAddValidates(t *testing.T) {
 		t.Fatalf("duplicate must be idempotent: %v", err)
 	}
 }
+
+// A signed scope is final: no approver, not even one that approves
+// everything, gets a call past it, and it cannot be edited or switched off.
+func TestSealedScopeNeverAsks(t *testing.T) {
+	g := NewSealedScopeGate([]string{"app.test"})
+	g.Enable(false)
+	if err := g.Add("extra.test"); err == nil || !g.Enabled() || len(g.Entries()) != 1 {
+		t.Fatalf("sealed gate changed: add=%v enabled=%t entries=%v", err, g.Enabled(), g.Entries())
+	}
+	ap := &scopeApprovals{approve: true}
+	p := newPipelineForScope(t, g, ap)
+	for url, by := range map[string]string{"https://extra.test/x": "scope", "https://app.test/x": ""} {
+		res, err := p.Execute(context.Background(), &Request{TaskID: "t", Call: &Call{Tool: "http", URL: url}})
+		if err != nil || res.DeclinedBy != by || len(ap.asks) != 0 {
+			t.Errorf("%s: %+v %v asks=%v, want declined by %q without asking", url, res, err, ap.asks, by)
+		}
+	}
+}

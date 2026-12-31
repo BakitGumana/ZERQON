@@ -23,6 +23,9 @@ type ScopeGate struct {
 	mu      sync.Mutex
 	enabled bool
 	entries []string
+	// sealed scopes come from a signed file: out-of-scope calls are refused
+	// without asking, and nothing can be added.
+	sealed bool
 }
 
 // NewScopeGate builds the gate. The target host is seeded by the caller
@@ -31,10 +34,20 @@ func NewScopeGate(enabled bool, entries []string) *ScopeGate {
 	return &ScopeGate{enabled: enabled, entries: append([]string(nil), entries...)}
 }
 
+// NewSealedScopeGate builds an enabled gate that nobody can widen or turn off.
+func NewSealedScopeGate(entries []string) *ScopeGate {
+	g := NewScopeGate(true, entries)
+	g.sealed = true
+	return g
+}
+
+// Sealed reports whether the scope is fixed for the whole campaign.
+func (g *ScopeGate) Sealed() bool { return g != nil && g.sealed }
+
 // Enable flips the gate at runtime.
 func (g *ScopeGate) Enable(on bool) {
 	g.mu.Lock()
-	g.enabled = on
+	g.enabled = on || g.sealed
 	g.mu.Unlock()
 }
 
@@ -50,6 +63,9 @@ func (g *ScopeGate) Enabled() bool {
 
 // Add appends one scope entry (the operator approving a host mid-run).
 func (g *ScopeGate) Add(entry string) error {
+	if g.Sealed() {
+		return errors.New("scope: fixed by the signed scope file; sign a new one to change it")
+	}
 	entry = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(entry), ".")))
 	if entry == "" {
 		return errors.New("scope: empty entry")

@@ -185,6 +185,20 @@ func TestAddTaskScopeIsApprovalGated(t *testing.T) {
 	}
 }
 
+func TestAddTaskScopeRefusesSealedScope(t *testing.T) {
+	env := campaignEnv("camp-sealed-scope")
+	asked := false
+	env.Operator = policy.NewMemoryApprovals(func(context.Context, *policy.ApprovalRequest) (bool, string, error) {
+		asked = true
+		return true, "operator", nil
+	})
+	gate := policy.NewSealedScopeGate([]string{"app.test"})
+	_, err := (&addTaskScopeTool{scope: gate}).Run(context.Background(), env, json.RawMessage(`{"entries":["extra.test"],"reason":"more"}`))
+	if err == nil || asked || len(gate.Entries()) != 1 {
+		t.Fatalf("err=%v asked=%t entries=%v", err, asked, gate.Entries())
+	}
+}
+
 func TestUnwiredCoverageToolsRefuse(t *testing.T) {
 	env := campaignEnv("camp-unwired-cov")
 	for _, tl := range CoverageTools()[:2] {
