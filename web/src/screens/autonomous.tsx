@@ -834,7 +834,7 @@ export function AutonomousScreen() {
       {error && <div className="panel err mono small">{error}</div>}
 
       <div className="panel panel-pad">
-        <div className="form-2" style={{ alignItems: "end" }}>
+        <div className="form-2" style={{ alignItems: "start" }}>
           <label className="set-card-label">
             Target
             <input
@@ -918,9 +918,32 @@ export function AutonomousScreen() {
             execute them in parallel inside the sandbox, and every fact, trace and finding
             is written back to the graph.
           </p>
-          <button className="b main" onClick={() => void create()} disabled={!target.trim()}>
-            Queue task
-          </button>
+          <div className="row-actions start-row">
+            <button className="b" onClick={() => void create()} disabled={!target.trim()}>
+              Queue task
+            </button>
+            {!campaignShown && (selectedTask ? (
+              <>
+                <span className="muted small">
+                  runs task {selectedTask.id.slice(0, 8)} → {selectedTask.target}
+                </span>
+                <button
+                  className="b main"
+                  onClick={() => void startRun(selectedTask.id)}
+                  disabled={!!runActive && run?.task_id === selectedTask.id}
+                >
+                  {runActive && run?.task_id === selectedTask.id ? "Running…" : "Run campaign"}
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="muted small">queues a task from Target/Goal above, then starts the campaign</span>
+                <button className="b main" onClick={() => void queueAndRun()} disabled={!target.trim()}>
+                  Queue &amp; run
+                </button>
+              </>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -1185,27 +1208,6 @@ export function AutonomousScreen() {
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </label>
-            {selectedTask ? (
-              <>
-                <button
-                  className="b main"
-                  onClick={() => void startRun(selectedTask.id)}
-                  disabled={!!runActive && run?.task_id === selectedTask.id}
-                >
-                  {runActive && run?.task_id === selectedTask.id ? "Running…" : "Run campaign"}
-                </button>
-                <span className="muted small">
-                  runs task {selectedTask.id.slice(0, 8)} → {selectedTask.target}
-                </span>
-              </>
-            ) : (
-              <>
-                <button className="b main" onClick={() => void queueAndRun()} disabled={!target.trim()}>
-                  Queue &amp; run
-                </button>
-                <span className="muted small">queues a task from Target/Goal above, then starts the campaign</span>
-              </>
-            )}
           </div>
           <EngagementFields value={engagement} onChange={setEngagement} />
         </div>

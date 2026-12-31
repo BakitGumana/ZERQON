@@ -63,9 +63,39 @@ export function Tabs<K extends string>({ label, tabs, active, onPick }: {
     <div className="scr-tabs" role="tablist" aria-label={label}>
       {tabs.map((t) => (
         <button key={t.key} type="button" role="tab" aria-selected={t.key === active} onClick={() => onPick(t.key)}>
-          {t.label}{t.count !== undefined && <span className="n">{t.count}</span>}
+          <span className="t" data-t={t.label}>{t.label}</span>{t.count !== undefined && <span className="n">{t.count}</span>}
         </button>
       ))}
     </div>
+  );
+}
+
+// SidePanel: details over the right side of the screen, so the list under it
+// never moves. Esc or ✕ closes it and focus returns to the row it came from.
+export function SidePanel({ title, sub, onClose, children }: { title: string; sub?: ReactNode; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const close = useRef(onClose);
+  useEffect(() => { close.current = onClose; });
+  useEffect(() => {
+    const from = document.activeElement as HTMLElement | null;
+    ref.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      // Esc belongs to an open dialog, menu or text field first
+      if (e.key !== "Escape" || document.querySelector("dialog[open], :popover-open")) return;
+      if ((e.target as HTMLElement | null)?.matches?.("input, textarea, select")) return;
+      close.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); from?.focus({ preventScroll: true }); };
+  }, []);
+  return (
+    <aside className="drawer over" ref={ref} tabIndex={-1} role="dialog" aria-label={title}>
+      <div className="drawer-head">
+        <button type="button" className="btn-icon drawer-close" aria-label="Close" title="Close (Esc)" onClick={onClose}>✕</button>
+        <h3 className="wrap-anywhere">{title}</h3>
+        {sub && <div className="meta">{sub}</div>}
+      </div>
+      <div className="drawer-body">{children}</div>
+    </aside>
   );
 }

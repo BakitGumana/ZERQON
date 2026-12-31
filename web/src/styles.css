@@ -1061,7 +1061,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
   overflow: hidden;
 }
 /* over the list, never beside it: opening a finding must not move the rows */
-.ev > .drawer { position: fixed; top: 0; right: 0; bottom: 0; height: auto; z-index: 40; box-shadow: var(--shadow); outline: none; }
+.ev > .drawer, .drawer.over { position: fixed; top: 0; right: 0; bottom: 0; height: auto; z-index: 40; box-shadow: var(--shadow); outline: none; }
 .drawer-close { float: right; margin-left: 8px; }
 .drawer-head { padding: 16px; border-bottom: 1px solid var(--glass-border); }
 .drawer-head h3 { font-size: 14px; line-height: 1.4; margin: 8px 0; }
@@ -1094,62 +1094,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
   font-family: var(--mono); color: var(--text); max-height: 420px; overflow-y: auto;
 }
 .diffpre .add { color: var(--ok); background: rgba(78, 173, 131, 0.08); display: block; }
-
-/* ---- traffic detail pane ----
-   The right pane lives in a grid row sized by the traffic table, so it must
-   fill that row: the response body takes every remaining pixel instead of
-   stopping at a fixed max-height and leaving a blank card below. */
-.traffic-detail {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-  padding: 14px 16px;
-}
-.traffic-detail h3 { flex: none; margin-bottom: 5px; }
-.traffic-detail > p { flex: none; margin-bottom: 9px; }
-.traffic-detail details {
-  display: block;
-  min-height: 0;
-  flex: none;
-  margin-bottom: 10px;
-}
-.traffic-detail details.traffic-resp {
-  flex: 1 1 auto;
-  margin-bottom: 0;
-  position: relative;
-}
-.traffic-detail details.traffic-resp:not([open]) { flex: 0 0 auto; }
-.traffic-detail summary {
-  flex: none;
-  cursor: pointer;
-  user-select: none;
-  margin-bottom: 6px;
-}
-.traffic-detail .traffic-pre {
-  min-height: 0;
-  margin: 0;
-  padding: 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-sm);
-  font-family: var(--mono);
-  white-space: pre-wrap;
-  word-break: break-all;
-  overflow: auto;
-}
-.traffic-pre-req { max-height: 240px; }
-/* the response body is absolutely positioned inside its details box: the
-   details height is flex-driven by the panel, and an in-flow pre inside
-   <details> does not inherit that height across the UA content slot */
-.traffic-detail .traffic-pre-resp {
-  position: absolute;
-  top: 27px;
-  left: 0;
-  right: 0;
-  bottom: 0;
-}
-
 
 /* ---- scraper page drawer (overlay form of the evidence drawer) ---- */
 .scrape-drawer-overlay {
@@ -2033,7 +1977,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
   .content > .ev { padding: 0; }
   .ev-table-wrap { padding: 14px 14px 28px; }
   .ev { flex-direction: column; }
-  .ev > .drawer { top: auto; }
+  .ev > .drawer, .drawer.over { top: auto; }
   .drawer { width: 100%; max-height: 72vh; border-left: none; border-top: 1px solid var(--glass-border); border-radius: var(--radius); }
   .scanbar { flex-wrap: wrap; }
   .scanbar input[type=text] { flex-basis: 100%; }
@@ -3000,6 +2944,7 @@ select:disabled {
 .scr-head { display: flex; align-items: center; gap: 12px; min-height: 36px; margin-bottom: 8px; }
 .scr-head h2 { font-size: 20px; letter-spacing: -0.015em; }
 .scr-head .end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.scr-head .sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scr .none { color: var(--muted); padding: 24px 16px; text-align: center; }
 
 .b {
@@ -3031,7 +2976,7 @@ select:disabled {
 .menu-pop .danger-item { color: var(--crit); }
 
 /* one row under the title: tabs on the left, search on the right */
-.scr-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; border-bottom: 1px solid var(--glass-border); margin-bottom: 16px; }
+.scr-filter { min-height: 51px; display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; border-bottom: 1px solid var(--glass-border); margin-bottom: 16px; }
 .scr-filter input[type=search] { flex: 0 1 280px; min-width: 0; margin: 4px 0 4px auto; min-height: 36px; padding: 7px 12px; font-size: 13px; }
 .scr-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; align-self: end; margin-bottom: -1px; }
 .scr-tabs button {
@@ -3041,6 +2986,8 @@ select:disabled {
 .scr-tabs button:hover { background: var(--nav-hover); }
 .scr-tabs button[aria-selected=true] { border-bottom-color: var(--primary); font-weight: 600; }
 .scr-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* reserves the bold width, so picking a tab never moves its neighbours */
+.scr-tabs .t::after { content: attr(data-t); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .scr-tabs .n { font-size: 11px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .card { background: var(--glass); border: 1px solid var(--glass-border); border-radius: var(--radius); }
@@ -3050,6 +2997,31 @@ select:disabled {
 .scr-table tr:last-child td { border-bottom: 0; }
 .scr-table tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .scr-table .date { white-space: nowrap; }
+.scr .more { padding: 12px; text-align: center; }
+.scr-filter.picks { gap: 8px; }
+.scr-filter.picks > input[type=search] { margin: 4px 0; }
+.scr-filter.picks > .scr-tabs { margin-right: auto; }
+
+/* label above input, one height, the button bottom right */
+.scr-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; padding: 16px; margin-bottom: 16px; }
+.scr-form label { display: grid; gap: 4px; align-content: start; font-size: 12px; min-width: 0; }
+.scr-form :is(input, select) { width: 100%; height: 36px; min-height: 36px; padding: 0 12px; font-size: 13px; }
+.scr-form .foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+
+.scr .drawer h4 { font-size: 13px; margin: 16px 0 8px; }
+.scr .drawer h4:first-child { margin-top: 0; }
+.scr .drawer .n { font-size: 11px; font-weight: 400; color: var(--muted); }
+.scr .drawer pre { margin: 0; padding: 12px; border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--input-bg); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.facts { margin: 0; display: grid; gap: 16px; }
+.facts dt { font-size: 12px; color: var(--muted); }
+.facts dd { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.scr tr.selected td { background: var(--nav-active); }
+
+.scr-steps { flex: 1; min-height: 0; overflow-y: auto; }
+.scr-steps .group { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--hairline); background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
+.scr-steps .group:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.scr-steps .group .n { font-size: 11px; font-weight: 400; color: var(--muted); }
+.scr-steps .rstep { padding: 4px 16px; }
 .row-end { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* screens whose content fills the window and scrolls inside itself */
