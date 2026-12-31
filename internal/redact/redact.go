@@ -145,6 +145,39 @@ func Verify(document string, profile Profile) []Hit {
 	return hits
 }
 
+// credentialRules are the rules whose match is itself a secret, as opposed
+// to identifying data (emails, hostnames, addresses).
+var credentialRules = map[string]bool{
+	"bearer-token": true, "aws-access-key": true, "private-key-block": true,
+	"password-assignment": true, "jwt": true,
+}
+
+var privateKeyHeader = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)
+
+// Secrets reports credential-shaped strings in a document. Hits carry the
+// rule and line only, never the matched text, so they are safe to print.
+func Secrets(document string) []Hit {
+	var hits []Hit
+	for li, line := range strings.Split(document, "\n") {
+		if privateKeyHeader.MatchString(line) {
+			hits = append(hits, Hit{Rule: "private-key-block", Line: li + 1})
+			continue
+		}
+		for _, r := range rules {
+			if !credentialRules[r.name] {
+				continue
+			}
+			for _, m := range r.re.FindAllString(line, -1) {
+				if !strings.Contains(m, maskMarker) {
+					hits = append(hits, Hit{Rule: r.name, Line: li + 1})
+					break
+				}
+			}
+		}
+	}
+	return hits
+}
+
 // maskMarker is the pipeline's replacement token: Verify never reports it
 // as a hit (a mask re-triggering its own rule would loop the pipeline
 // against itself).
