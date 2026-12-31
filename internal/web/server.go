@@ -167,6 +167,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerCapabilities(mux)
 	s.registerV2Run(mux)
 	s.registerV2Retest(mux)
+	s.registerProofCheck(mux)
 	s.registerBrowser(mux)
 	s.registerHARImport(mux)
 	s.registerIngest(mux)

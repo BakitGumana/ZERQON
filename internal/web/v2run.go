@@ -561,7 +561,13 @@ func (s *Server) finishV2Run(job *v2RunJob, state, errMsg string, terminal ...co
 	// operator can still Generate by hand). Error paths never auto-write:
 	// a failed run's case file is the operator's to judge.
 	if finalState == "done" && taskID != "" {
-		go s.autoNarrative(taskID)
+		// Proof check first, so its advisory notes are on the findings the
+		// narrative then reads. Both are best-effort and off the critical
+		// path; neither changes a verdict.
+		go func() {
+			s.autoProofCheck(taskID)
+			s.autoNarrative(taskID)
+		}()
 	}
 }
 
