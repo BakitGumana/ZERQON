@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/graph"
 	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
@@ -484,4 +486,26 @@ func decodeSurface(t *testing.T, out map[string]any) *surfaceGraph {
 		t.Fatal(err)
 	}
 	return &g
+}
+
+// A finding informs the first decision made after it, and only that one, even
+// when both fall in the same microsecond (trace times are stored truncated).
+func TestSurfaceInformedEdgeFollowsDecisionOrder(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 1000, time.UTC)
+	plan := func(id string, when time.Time) core.Trace {
+		return core.Trace{ID: id, Role: "planner", Kind: "plan", CreatedAt: when, Payload: []byte(`{"action":"noop"}`)}
+	}
+	g := buildSurface(&graph.Overview{Task: &core.Task{ID: "t"}},
+		[]evidence.Finding{{ID: "f", CreatedAt: at.Add(800 * time.Nanosecond)}}, nil,
+		// newest first, as the store returns them
+		[]core.Trace{plan("last", at.Add(time.Second)), plan("next", at), plan("first", at.Add(-time.Second))}, false)
+	var got []string
+	for _, e := range g.Edges {
+		if e.Kind == edgeInformed {
+			got = append(got, e.From+" "+e.To)
+		}
+	}
+	if len(got) != 1 || got[0] != "finding:f plan:next" {
+		t.Fatalf("informed edges = %v, want the finding into the next decision only", got)
+	}
 }

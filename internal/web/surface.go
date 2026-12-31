@@ -616,13 +616,20 @@ func buildSurface(ov *graph.Overview, findings []evidence.Finding, evRows map[st
 		copy(chron, findings)
 		sort.Slice(chron, func(i, j int) bool { return chron[i].CreatedAt.Before(chron[j].CreatedAt) })
 		prev := time.Time{}
-		for _, tr := range decisions {
+		// decisions is newest-first; "since the previous decision" needs
+		// them oldest-first.
+		for d := len(decisions) - 1; d >= 0; d-- {
+			tr := decisions[d]
 			if tr.CreatedAt.IsZero() {
 				continue
 			}
 			var fed *evidence.Finding
 			for i := range chron {
-				if chron[i].CreatedAt.After(prev) && !chron[i].CreatedAt.After(tr.CreatedAt) {
+				// Trace times are stored in microseconds; compare findings
+				// at that precision or one can look later than the decision
+				// that read it.
+				at := chron[i].CreatedAt.Truncate(time.Microsecond)
+				if at.After(prev) && !at.After(tr.CreatedAt) {
 					fed = &chron[i]
 				}
 			}
