@@ -701,13 +701,28 @@ export default function App() {
 
   // restore a running scan after a page reload: re-attach the Live entry
   // (the server keeps the scan running; WS rejoins by scan id)
+  // An autonomous run keeps a scan row under its own task id, but it has no
+  // live scan stream and does not occupy the scan slot: the Autonomous screen
+  // owns it, so those rows are never attached here.
   useEffect(() => {
-    const running = scans.find((s) => s.status === "running");
-    if (running && !runningId) {
+    const candidates = scans.filter((s) => s.status === "running");
+    if (runningId || candidates.length === 0) return;
+    let stale = false;
+    void (async () => {
+      let autonomous: Set<string>;
+      try {
+        autonomous = new Set((await api.v2Tasks()).map((t) => t.id));
+      } catch (e) {
+        if (!String(e).includes("503")) return; // unknown: do not guess
+        autonomous = new Set(); // no v2 engine, so every row is a regular scan
+      }
+      const running = candidates.find((s) => !autonomous.has(s.id));
+      if (stale || !running) return;
       setRunningId(running.id);
       setLiveTarget(running.target);
       setLiveMode(running.mission || running.mode);
-    }
+    })();
+    return () => { stale = true; };
   }, [scans, runningId]);
   // poll the scan list every 5s while a scan runs, so History/Live stay fresh
   useEffect(() => {
