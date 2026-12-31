@@ -25,7 +25,6 @@ import { RepeaterScreen } from "./screens/repeater";
 import { HistoryScreen } from "./screens/history";
 import { AIScreen } from "./screens/ai";
 import { AutonomousScreen } from "./screens/autonomous";
-import { AgentsScreen } from "./screens/agents";
 import { ApprovalsScreen, InterceptRulesScreen } from "./screens/interception";
 import { TrafficScreen } from "./screens/traffic";
 import { BrowserScreen } from "./screens/browser";
@@ -1395,7 +1394,6 @@ export default function App() {
             lastTarget={scans[0]?.target ?? ""}
             authCookie={opts.auth_cookie}
             onSendToRepeater={(seed) => { setRepSeed(seed); setScreen("repeater"); }}
-            onOpenAgents={() => setScreen("agents")}
           />
         )}
 
@@ -1407,14 +1405,6 @@ export default function App() {
             scans={scans}
             activeScanId={openScan?.id ?? null}
             onOpenFindings={(id) => void openScanById(id)}
-            onOpenAgents={() => setScreen("agents")}
-          />
-        )}
-
-        {screen === "agents" && (
-          <AgentsScreen
-            scans={scans}
-            onOpenScan={(id) => void openScanById(id)}
           />
         )}
 

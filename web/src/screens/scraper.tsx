@@ -50,7 +50,6 @@ export function ScraperScreen(props: {
   lastTarget: string;
   authCookie: string;
   onSendToRepeater?: (seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string }) => void;
-  onOpenAgents?: () => void;
 }) {
   const [target, setTarget] = useKept("scraper.target", props.lastTarget);
   const [maxPages, setMaxPages] = useKept("scraper.maxPages", 50);
@@ -404,7 +403,6 @@ export function ScraperScreen(props: {
           onClose={() => { setOpenID(""); setDetail(null); }}
           onOpenPage={(m) => void openDrawer(m)}
           onSendToRepeater={props.onSendToRepeater}
-          onOpenAgents={props.onOpenAgents}
         />
       )}
 
@@ -440,7 +438,6 @@ function ScrapeDetail(props: {
   onClose: () => void;
   onOpenPage: (m: ScrapePageMeta) => void;
   onSendToRepeater?: (seed: { method: string; url: string; headers: Array<[string, string]>; body?: string; name?: string }) => void;
-  onOpenAgents?: () => void;
 }) {
   const { scrape, pages, bundles, apis, configs, exposures, configleaks, dumps } = props.detail;
   const { harvest } = props;
@@ -725,11 +722,6 @@ function ScrapeDetail(props: {
             <b className="small">🤖 AI crawl agent</b>
             <span className="muted small">
               GET-only · same host · every fetch logged · Stop anytime
-              {props.onOpenAgents && (
-                <button className="b sm" style={{ marginLeft: 8 }} onClick={props.onOpenAgents}>
-                  ◉ Mission Control
-                </button>
-              )}
             </span>
           </div>
 

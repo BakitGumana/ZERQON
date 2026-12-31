@@ -7,7 +7,7 @@
 
 export type ScreenKey =
   | "dashboard" | "scan" | "live" | "workspaces" | "findings" | "target" | "recon" | "brain" | "extracted" | "scraper" | "compare"
-  | "repeater" | "export" | "reasoning" | "history" | "modules" | "templates" | "settings" | "landing" | "ai" | "agents" | "hammer"
+  | "repeater" | "export" | "reasoning" | "history" | "modules" | "templates" | "settings" | "landing" | "ai" | "hammer"
   | "autonomous" | "interceptrules" | "approvals" | "traffic" | "coverage" | "surface" | "llm" | "logs" | "agentregistry" | "chat" | "browser"
   | "lab" | "modeloutput";
 
@@ -124,7 +124,6 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: "agents",
         children: [
           { kind: "leaf", screen: "agentregistry", label: "Registry", icon: "agents" },
-          { kind: "leaf", screen: "agents", label: "AI loop", icon: "brain" },
         ],
       },
       { kind: "leaf", screen: "llm", label: "LLM", icon: "brain" },

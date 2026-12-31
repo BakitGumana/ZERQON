@@ -8,7 +8,9 @@ import { t } from "../i18n";
 
 // Agent registry (gap-closure G2.3): the engine's built-in agent cast and
 // the standard tool catalog, read-only. Custom agents + per-agent prompts
-// arrive with the chat stack (G4); the advisory AI loop stays on Agents ▸ Loop.
+// arrive with the chat stack (G4). The standalone AI-loop screen was retired
+// in favor of the v2 Autonomous campaign; the AI analyst still runs an
+// on-scan agent pass.
 //
 // Strings ride the i18n tables (G5): this screen is the extraction pattern
 // the rest of the console follows in the i18n sweep.
