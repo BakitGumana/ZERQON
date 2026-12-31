@@ -102,13 +102,13 @@ func (p *PostgresStore) findByFingerprint(ctx context.Context, f *Finding) (stri
 
 func (p *PostgresStore) GetFinding(ctx context.Context, id string) (*Finding, error) {
 	const qry = `
-SELECT id, task_id, title, severity, verdict, confidence, description, remediation, remediation_source, module, fingerprint, status, url, COALESCE(intent_id::text,'')
+SELECT id, task_id, title, severity, verdict, confidence, description, remediation, remediation_source, module, fingerprint, status, url, COALESCE(intent_id::text,''), created_at, updated_at
 FROM engine.findings WHERE id = $1`
 	f := &Finding{}
 	var severity, verdict, description, remediation, remediationSource, module, status, url, intentID sql.NullString
 	if err := p.db.QueryRowContext(ctx, qry, id).Scan(
 		&f.ID, &f.TaskID, &f.Title, &severity, &verdict, &f.Confidence,
-		&description, &remediation, &remediationSource, &module, &f.Fingerprint, &status, &url, &intentID); err != nil {
+		&description, &remediation, &remediationSource, &module, &f.Fingerprint, &status, &url, &intentID, &f.CreatedAt, &f.UpdatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -124,7 +124,7 @@ FROM engine.findings WHERE id = $1`
 
 func (p *PostgresStore) ListFindings(ctx context.Context, taskID string, limit int) ([]Finding, error) {
 	qry := `
-SELECT id, task_id, title, severity, verdict, confidence, description, remediation, remediation_source, module, fingerprint, status, url, COALESCE(intent_id::text,'')
+SELECT id, task_id, title, severity, verdict, confidence, description, remediation, remediation_source, module, fingerprint, status, url, COALESCE(intent_id::text,''), created_at, updated_at
 FROM engine.findings WHERE task_id = $1
 ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
 	created_at DESC`
@@ -141,7 +141,7 @@ ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' T
 		var f Finding
 		var severity, verdict, description, remediation, remediationSource, module, status, url, intentID sql.NullString
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.Title, &severity, &verdict, &f.Confidence,
-			&description, &remediation, &remediationSource, &module, &f.Fingerprint, &status, &url, &intentID); err != nil {
+			&description, &remediation, &remediationSource, &module, &f.Fingerprint, &status, &url, &intentID, &f.CreatedAt, &f.UpdatedAt); err != nil {
 			return nil, err
 		}
 		f.Severity = Severity(severity.String)

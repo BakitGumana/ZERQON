@@ -70,6 +70,19 @@ func TestPostgresEvidence(t *testing.T) {
 	if created2 || id2 != id {
 		t.Fatalf("dedup failed: %s/%v", id2, created2)
 	}
+	// Both reads must carry the recorded time: the Surface links a finding to
+	// the next plan by it, and a zero time silently drops every link.
+	one, err := store.GetFinding(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := store.ListFindings(ctx, taskID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one.CreatedAt.IsZero() || len(all) != 1 || all[0].CreatedAt.IsZero() {
+		t.Fatalf("finding read without its recorded time: get=%v list=%+v", one.CreatedAt, all)
+	}
 	// The same fingerprint under a DIFFERENT task must stay its own row.
 	otherTask := graph.NewID()
 	if err := gs.CreateTask(ctx, &core.Task{
