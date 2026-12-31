@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Help } from "../components/frame";
 import { useErrorToast } from "../components/toast";
 import { useKept } from "../hooks/useKept";
 import { api, type CorpusReport, type CoverageRow, type GraphAsset, type GraphGoal, type GraphNode, type GraphTrace, type V2TaskLite } from "../api";
@@ -627,15 +628,13 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
   };
 
   const header = (
-    <header className="page-head">
-      <div>
-        <h2>{mode === "exploration" ? "Exploration graph" : "Coverage"}</h2>
-        <p className="muted small">
+    <header className="scr-head">
+      <h2>{mode === "exploration" ? "Exploration graph" : "Coverage"}</h2>
+      <Help about="this view">
           {mode === "exploration"
             ? "What the engine actually explored for this task - goals, worker intents, facts, findings and hints, wired by the planner's edges."
             : "Every asset the company graph knows, colored by what this task did to it. Untested is the honest default."}
-        </p>
-      </div>
+        </Help>
     </header>
   );
 
@@ -726,7 +725,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
     <div className="panel panel-pad" style={{ marginTop: 16 }}>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
         <h3 style={{ margin: 0 }}>Import assets</h3>
-        <button className="btn-back small" onClick={() => setCorpusOpen((v) => !v)}>
+        <button className="b sm" onClick={() => setCorpusOpen((v) => !v)}>
           {corpusOpen ? "Hide" : "Open"}
         </button>
       </div>
@@ -749,10 +748,10 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
               <span>Contain to hosts <span className="muted">(comma separated)</span></span>
               <input value={corpusContain} onChange={(e) => setCorpusContain(e.target.value)} placeholder="example.com, example.org" />
             </label>
-            <button className="btn-back" disabled={corpusBusy || !corpusText.trim()} onClick={() => void importCorpus(true)}>
+            <button className="b" disabled={corpusBusy || !corpusText.trim()} onClick={() => void importCorpus(true)}>
               Preview
             </button>
-            <button className="btn-primary" disabled={corpusBusy || !corpusText.trim()} onClick={() => void importCorpus(false)}>
+            <button className="b main" disabled={corpusBusy || !corpusText.trim()} onClick={() => void importCorpus(false)}>
               Import
             </button>
           </div>
@@ -795,8 +794,8 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
             </select>
           </label>
           <div style={{ display: "flex", gap: 8 }}>
-            <button className={`btn-secondary${mode === "exploration" ? " active" : ""}`} onClick={() => setMode("exploration")}>Exploration</button>
-            <button className={`btn-secondary${mode === "coverage" ? " active" : ""}`} onClick={() => setMode("coverage")}>Coverage</button>
+            <button className={`b${mode === "exploration" ? " active" : ""}`} onClick={() => setMode("exploration")}>Exploration</button>
+            <button className={`b${mode === "coverage" ? " active" : ""}`} onClick={() => setMode("coverage")}>Coverage</button>
           </div>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
@@ -850,7 +849,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
                   the facts it asserts, the findings it proves and the hints it leaves behind.
                 </p>
                 {props.onOpenAutonomous && (
-                  <button className="btn-secondary" onClick={props.onOpenAutonomous}>Open Autonomous</button>
+                  <button className="b" onClick={props.onOpenAutonomous}>Open Autonomous</button>
                 )}
               </div>
             )}

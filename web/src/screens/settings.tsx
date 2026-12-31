@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Help } from "../components/frame";
 import { useKept } from "../hooks/useKept";
 import { api, defaultScanOptions, type LLMConfig, type LLMTestResult, type SandboxPosture, type ScanOptions } from "../api";
 import { Select } from "../components/select";
@@ -25,14 +26,12 @@ export function SettingsScreen(props: {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Settings</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Settings</h2>
+        <Help about="Settings">
             Per-scan defaults used by the GO button. Saved automatically in this browser.
             Local AI settings are stored on the server so the CLI and console share them.
-          </p>
-        </div>
+          </Help>
       </header>
       <div className="tabs" role="tablist" aria-label="Settings sections">
         {([["defaults", "Scan defaults"], ["stealth", "Stealth & WAF"], ["auth", "Authenticated"], ["network", "Network & OOB"], ["ai", "Local AI"], ["sandbox", "Docker sandbox"], ["appearance", "Appearance"]] as Array<[Tab, string]>).map(([k, label]) => (
@@ -138,10 +137,10 @@ function SandboxTab() {
             ))}
             {note && <p className="mono small">{note}</p>}
             <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-              <button className="btn-primary" disabled={busy !== "" || posture.building} onClick={() => void setup()}>
+              <button className="b main" disabled={busy !== "" || posture.building} onClick={() => void setup()}>
                 Build images
               </button>
-              <button className="btn-back" disabled={busy !== ""} onClick={() => void clean()}>
+              <button className="b" disabled={busy !== ""} onClick={() => void clean()}>
                 Sweep orphan networks
               </button>
             </div>
@@ -174,7 +173,7 @@ function AppearanceTab() {
         {opts.map(([name, label, desc]) => (
           <button
             key={name}
-            className={theme === name ? "primary theme-opt on" : "btn-back theme-opt"}
+            className={theme === name ? "b main theme-opt on" : "b theme-opt"}
             aria-pressed={theme === name}
             onClick={() => pick(name)}
           >
@@ -510,10 +509,10 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
                     browser open · <b>{capStatus?.cookie_count ?? 0}</b> cookies captured{capStatus?.user_agent ? " · UA seen" : ""}
                   </p>
                   <div className="pill-row" style={{ flexWrap: "wrap", gap: 8 }}>
-                    <button className="btn-primary" disabled={capBusy} onClick={() => void finishCapture()}>
+                    <button className="b main" disabled={capBusy} onClick={() => void finishCapture()}>
                       Use these cookies
                     </button>
-                    <button className="btn-back" disabled={capBusy} onClick={() => void abortCapture()}>Cancel</button>
+                    <button className="b" disabled={capBusy} onClick={() => void abortCapture()}>Cancel</button>
                   </div>
                 </div>
               ) : (
@@ -523,7 +522,7 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
                     <input type="text" placeholder="https://your-target.example/login" value={capLoginUrl}
                       onChange={(e) => setCapLoginUrl(e.target.value)} />
                   </div>
-                  <button className="btn-curl" disabled={capBusy} onClick={() => void openCapture()}>
+                  <button className="b" disabled={capBusy} onClick={() => void openCapture()}>
                     {capBusy ? "Opening…" : "Open login window"}
                   </button>
                 </div>
@@ -583,7 +582,7 @@ function AuthTab({ opts, setOpt, lastTarget }: { opts: ScanOptions; setOpt: SetO
           <input type="text" placeholder="https://your-target.example" value={testTarget}
             onChange={(e) => setTestTarget(e.target.value)} disabled={!opts.auth_enabled} />
         </label>
-        <button className="btn-go" style={{ padding: "10px 22px", width: "100%" }}
+        <button className="b main" style={{ padding: "10px 22px", width: "100%" }}
           disabled={!opts.auth_enabled || !testTarget || testing}
           onClick={() => void runTest()}>
           {testing ? "testing…" : "Test login"}
@@ -952,11 +951,11 @@ function LocalAITab() {
 
       <Card title="Connection">
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-          <button className="btn-primary" disabled={testing || !hasSetup}
+          <button className="b main" disabled={testing || !hasSetup}
             onClick={() => void runTest()}>
             {testing ? "testing…" : "Test connection"}
           </button>
-          <button className="btn-back" disabled={saving || !dirty} onClick={() => void save()}>
+          <button className="b" disabled={saving || !dirty} onClick={() => void save()}>
             {saving ? "saving…" : "Save changes"}
           </button>
         </div>

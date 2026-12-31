@@ -43,17 +43,15 @@ export function DashboardScreen(props: {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Dashboard</h2>
-          {stats?.target && (
-            <p className="muted small mono">
+      <header className="scr-head">
+        <h2>Dashboard</h2>
+        {stats?.target && (
+            <span className="muted sub mono">
               latest scan: {stats.target} · {stats.mode} · <StatusWord s={stats.status} />
-            </p>
+            </span>
           )}
-        </div>
-        <div className="page-actions">
-          <button className="btn-primary" onClick={props.onGoScan}>New scan</button>
+        <div className="end">
+          <button className="b main" onClick={props.onGoScan}>New scan</button>
         </div>
       </header>
 
@@ -73,7 +71,7 @@ export function DashboardScreen(props: {
               )}
             </div>
             {props.onRerun && (
-              <button className="btn-secondary" onClick={props.onRerun} aria-label="re-run workspace scan" title="re-run this workspace's latest scan and diff it">
+              <button className="b" onClick={props.onRerun} aria-label="re-run workspace scan" title="re-run this workspace's latest scan and diff it">
                 ⟳ Re-run workspace
               </button>
             )}
@@ -87,7 +85,7 @@ export function DashboardScreen(props: {
           </div>
           {reconErr && (
             <p className="muted small" style={{ marginTop: 6, color: "var(--crit)" }}>
-              couldn't load recon/ecosystem - <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={loadRecon}>retry</button>
+              couldn't load recon/ecosystem - <button className="b" style={{ padding: "2px 8px", fontSize: 11 }} onClick={loadRecon}>retry</button>
             </p>
           )}
           {eco.length > 0 && (

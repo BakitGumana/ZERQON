@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Help } from "../components/frame";
 import { api, type AgentRegistryTiers } from "../api";
 import { CapabilitiesList } from "../components/capabilities";
 import { t } from "../i18n";
@@ -41,11 +42,9 @@ export function AgentRegistryScreen() {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>{t("agents.title")}</h2>
-          <p className="muted small">{t("agents.subtitle")}</p>
-        </div>
+      <header className="scr-head">
+        <h2>{t("agents.title")}</h2>
+        <Help about={t("agents.title")}>{t("agents.subtitle")}</Help>
       </header>
 
       <div className="panel panel-pad" style={{ marginBottom: 12 }}>

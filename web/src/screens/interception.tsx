@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Help } from "../components/frame";
 import { useErrorToast } from "../components/toast";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
@@ -104,18 +105,16 @@ export function InterceptRulesScreen() {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Interception rules</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Interception rules</h2>
+        <Help about="Interception rules">
             Every agent tool call passes one pipeline; a matching rule allows it, refuses it,
             or holds it for your approval below. First match wins; a deny rule you write here
             always refuses (turbo never overrides it). Your rules are evaluated BEFORE the
             built-in asklist below, so a broad operator <span className="mono">allow</span> rule
             (for example <span className="mono">string: bash</span>) silently pre-empts the
             built-in asks for sqlmap, dalfox and the heavy tier. Keep allow rules narrow.
-          </p>
-        </div>
+          </Help>
       </header>
 
       <div className="panel panel-pad">
@@ -135,7 +134,7 @@ export function InterceptRulesScreen() {
               {ACTIONS.map((x) => <option key={x.a} value={x.a}>{x.label}</option>)}
             </select>
           </label>
-          <button className="primary" disabled={!pattern.trim()} onClick={create}>Add rule</button>
+          <button className="b main" disabled={!pattern.trim()} onClick={create}>Add rule</button>
         </div>
         <p className="muted small">{kindHint}{kind === "argv" && argvPreview(pattern) && <> - matches commands starting with <span className="mono">{argvPreview(pattern)}</span></>}</p>
         {error && <p className="chip err" style={{ display: "inline-block" }}>{error}</p>}
@@ -159,8 +158,8 @@ export function InterceptRulesScreen() {
                     <td><RuleBadges rule={r} /></td>
                     <td className="mono" style={{ wordBreak: "break-all" }}>{r.pattern}</td>
                     <td>
-                      <button className="btn-back small" onClick={() => toggle(r)}>{r.enabled ? "disable" : "enable"}</button>{" "}
-                      <button className="btn-back small danger" onClick={() => remove(r.id)}>delete</button>
+                      <button className="b sm" onClick={() => toggle(r)}>{r.enabled ? "disable" : "enable"}</button>{" "}
+                      <button className="b sm danger" onClick={() => remove(r.id)}>delete</button>
                     </td>
                     <td className="muted small" style={{ textAlign: "right" }}>{r.created_at ? new Date(r.created_at).toLocaleString() : ""}</td>
                   </tr>
@@ -254,14 +253,12 @@ export function ApprovalsScreen() {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Approval records</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Approval records</h2>
+        <Help about="Approval records">
             Tool calls an <span className="mono">ask</span> rule held for a human. Approving lets the call run;
             denying attributes the refusal to you. Unanswered asks expire deny-closed (default 24h).
-          </p>
-        </div>
+          </Help>
       </header>
 
       <div className="tabs" role="tablist" aria-label="Approval queue state">
@@ -311,7 +308,7 @@ export function ApprovalsScreen() {
                     <td className="small">{a.reason}</td>
                     {state === "pending" && (
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                        <button className="primary" disabled={busy === a.id} onClick={() => decide(a.id, true)}>approve</button>{" "}
+                        <button className="b main" disabled={busy === a.id} onClick={() => decide(a.id, true)}>approve</button>{" "}
                         <button className="danger" disabled={busy === a.id} onClick={() => decide(a.id, false)}>deny</button>
                       </td>
                     )}

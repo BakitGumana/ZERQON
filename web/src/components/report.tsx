@@ -20,11 +20,11 @@ export function ReportDownloads({ scanId }: { scanId: string }) {
   return (
     <div className="pill-row" style={{ flexWrap: "wrap", gap: 8 }}>
       {REPORT_FORMATS.map((f) => (
-        <a key={f.format} className="btn-curl" href={authedURL(`/api/scans/${scanId}/report?format=${f.format}`)} download>
+        <a key={f.format} className="b" href={authedURL(`/api/scans/${scanId}/report?format=${f.format}`)} download>
           {f.label}
         </a>
       ))}
-      <a className="btn-curl" href={authedURL(`/api/scans/${scanId}/bounty`)} download>Bounty (per-scan)</a>
+      <a className="b" href={authedURL(`/api/scans/${scanId}/bounty`)} download>Bounty (per-scan)</a>
     </div>
   );
 }
@@ -99,11 +99,11 @@ export function NarrativeCard({ scanId, showDownloads = false }: { scanId: strin
       )}
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <b className="small">AI narrative</b>
-        <button className="btn-primary small" disabled={busy} onClick={() => void generate()}>
+        <button className="b sm main" disabled={busy} onClick={() => void generate()}>
           {busy ? "Generating..." : narrative ? "Regenerate" : "Generate AI report narrative"}
         </button>
         {narrative && (
-          <button className="btn-back small" disabled={busy} onClick={() => void clear()}>Clear</button>
+          <button className="b sm" disabled={busy} onClick={() => void clear()}>Clear</button>
         )}
         <span className="muted small">
           One model pass over this scan's findings (autonomous engine, chat drafts and v1 modules) - the summary, observations and
@@ -155,7 +155,7 @@ export function ReportDrawer(props: { scanId: string; title?: string; onClose: (
           <div className="meta">
             <b className="small">{props.title ?? "Report"}</b>
             <span className="muted small mono">scan {props.scanId.slice(0, 8)}</span>
-            <button className="btn-back small" style={{ marginLeft: "auto" }} onClick={props.onClose}>close</button>
+            <button className="b sm" style={{ marginLeft: "auto" }} onClick={props.onClose}>close</button>
           </div>
           <p className="muted small" style={{ margin: "6px 0 0" }}>
             The report merges v1 findings, chat drafts and the v2 campaign's evidence store. Downloads carry the stored AI narrative.

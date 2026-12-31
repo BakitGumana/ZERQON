@@ -53,7 +53,7 @@ function FileField({ label, hint, accept, file, onFile }: {
       {file ? (
         <span>
           <span className="mono small">{file.name}</span>{" "}
-          <button type="button" className="btn-back small" aria-label={`Remove ${file.name}`} onClick={() => onFile(null)}>
+          <button type="button" className="b sm" aria-label={`Remove ${file.name}`} onClick={() => onFile(null)}>
             Remove
           </button>
         </span>

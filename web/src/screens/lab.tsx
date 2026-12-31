@@ -122,7 +122,7 @@ export function LabScreen() {
         {st?.corpus && <span className="muted small mono">{st.corpus} · manifest {st.manifest?.slice(0, 10)} · reps {st.reps}</span>}
         <span style={{ flex: 1 }} />
         {running ? (
-          <button className="btn-back" disabled={busy} onClick={stop} style={{ padding: "8px 18px" }}>STOP</button>
+          <button className="b" disabled={busy} onClick={stop} style={{ padding: "8px 18px" }}>STOP</button>
         ) : (
           <>
             <input
@@ -136,7 +136,7 @@ export function LabScreen() {
             {[1, 3, 5].map((n) => (
               <button
                 key={n}
-                className={reps === n ? "primary" : "btn-back"}
+                className={reps === n ? "b main" : "b"}
                 disabled={busy}
                 onClick={() => setReps(n)}
                 style={{ padding: "8px 14px", minWidth: 46 }}
@@ -145,7 +145,7 @@ export function LabScreen() {
                 ×{n}
               </button>
             ))}
-            <button className="primary" disabled={busy} onClick={start} style={{ padding: "8px 22px", fontWeight: 700 }}>
+            <button className="b main" disabled={busy} onClick={start} style={{ padding: "8px 22px", fontWeight: 700 }}>
               RUN
             </button>
           </>

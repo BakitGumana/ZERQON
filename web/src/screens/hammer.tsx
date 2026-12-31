@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Help } from "../components/frame";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
 import { api, authedURL, type HammerJob, type HammerResultRow, type HammerWordlistFile, type Scan } from "../api";
@@ -431,16 +432,14 @@ export function HammerScreen(props: { scans: Scan[] }) {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Hammer</h2>
-          <p className="muted small hammer-intro">
+      <header className="scr-head">
+        <h2>Hammer</h2>
+        <Help about="Hammer">
             ffuf-style content discovery, the operator owns the throttle.
             Results are records - promote a hit to make it a finding.{" "}
             <span className="mono muted">FUZZ</span> marks the injection point;
             it can appear anywhere in the URL.
-          </p>
-        </div>
+          </Help>
       </header>
 
       <div className="hammer-split">
@@ -455,11 +454,11 @@ export function HammerScreen(props: { scans: Scan[] }) {
               onKeyDown={(e) => { if (e.key === "Enter" && !busy) void launch(); }}
               placeholder="https://your-target.example/FUZZ"
             />
-            <button className="btn-go" disabled={busy} onClick={() => void launch()}>
+            <button className="b main" disabled={busy} onClick={() => void launch()}>
               {busy ? "Launching…" : "Launch"}
             </button>
             {running && (
-              <button className="btn-stop" onClick={() => void stop(jobView!.id)}>Stop</button>
+              <button className="b danger" onClick={() => void stop(jobView!.id)}>Stop</button>
             )}
           </div>
           {err && <p className="mono small hammer-err">{err}</p>}
@@ -500,9 +499,9 @@ export function HammerScreen(props: { scans: Scan[] }) {
               <span className="rule" />
               {form.source === "file" && (
                 <span className="form-group-actions">
-                  <button type="button" className="btn-go compact"
+                  <button type="button" className="b sm main"
                     onClick={() => set("files", wordlists.map((w) => w.name))}>All</button>
-                  <button type="button" className="btn-secondary compact"
+                  <button type="button" className="b sm"
                     onClick={() => set("files", [])}>None</button>
                 </span>
               )}
@@ -553,7 +552,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
             <label className="set-card-label" style={{ marginTop: 12 }}>
               <span className="field-head">
                 <span>Extensions (-e, comma separated)</span>
-                <button type="button" className="btn-ghost small"
+                <button type="button" className="b sm"
                   onClick={(e) => { e.preventDefault(); set("extensions", COMMON_EXTENSIONS); }}
                   title="fill the shipped extension preset">common preset</button>
               </span>
@@ -632,9 +631,9 @@ export function HammerScreen(props: { scans: Scan[] }) {
               </div>
               {jobView && <span className={STATUS_CHIP[jobView.status] || "chip"}>{jobView.status}</span>}
               <span className="hammer-term-actions">
-                {running && <button className="btn-stop small" onClick={() => void stop(jobView!.id)}>Stop</button>}
+                {running && <button className="b sm danger" onClick={() => void stop(jobView!.id)}>Stop</button>}
                 {jobView && (
-                  <button className="btn-ghost small" onClick={() => void remove(jobView.id)}>Delete</button>
+                  <button className="b sm" onClick={() => void remove(jobView.id)}>Delete</button>
                 )}
               </span>
             </div>
@@ -661,11 +660,11 @@ export function HammerScreen(props: { scans: Scan[] }) {
                 {!autoScroll && <span className="chip warn" style={{ marginLeft: 8 }}>paused</span>}
               </span>
               <span className="hammer-term-tools-actions">
-                <button className="btn-ghost small" onClick={() => setAutoScroll((v) => !v)}>
+                <button className="b sm" onClick={() => setAutoScroll((v) => !v)}>
                   {autoScroll ? "⏸ autoscroll" : "▶ resume"}
                 </button>
-                <button className="btn-ghost small" onClick={() => setResults([])}>clear</button>
-                <button className="btn-ghost small" onClick={downloadLog} disabled={results.length === 0}>download .log</button>
+                <button className="b sm" onClick={() => setResults([])}>clear</button>
+                <button className="b sm" onClick={downloadLog} disabled={results.length === 0}>download .log</button>
               </span>
             </div>
 
@@ -711,7 +710,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
               matched only
             </label>
             <button
-              className="btn-ghost small"
+              className="b sm"
               onClick={loadAll}
               disabled={loadingAll || !selectedJob || selectedJob.status === "running"}
               title="Fetch all records from the API (bypasses the live terminal's 800-row window)"
@@ -719,9 +718,9 @@ export function HammerScreen(props: { scans: Scan[] }) {
               {loadingAll ? "Loading…" : "Load all"}
             </button>
             <span className="small">
-              <a className="btn-ghost small" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=json`)} download>JSON</a>{" "}
-              <a className="btn-ghost small" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=csv`)} download>CSV</a>{" "}
-              <a className="btn-ghost small" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=md`)} download>MD</a>
+              <a className="b sm" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=json`)} download>JSON</a>{" "}
+              <a className="b sm" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=csv`)} download>CSV</a>{" "}
+              <a className="b sm" href={authedURL(`/api/hammer/jobs/${selectedJob.id}/export?format=md`)} download>MD</a>
             </span>
           </div>
           {visible.length === 0 ? (
@@ -756,7 +755,7 @@ export function HammerScreen(props: { scans: Scan[] }) {
                       <td className="mono muted num">{r.time_ms}</td>
                       <td className="num">
                         {r.matched && selectedJob.scan_id && (
-                          <button className="btn-ghost small" onClick={() => void promote(r)}>Promote</button>
+                          <button className="b sm" onClick={() => void promote(r)}>Promote</button>
                         )}
                       </td>
                     </tr>

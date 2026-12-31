@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Help } from "./components/frame";
 import { ConfirmHost, confirmDelete } from "./components/confirm";
 import { useKept } from "./hooks/useKept";
 import { api, authedURL, defaultScanOptions, MISSIONS, type Finding, type ModuleInfo, type NextStepPlan, type Note, type PayloadDraft, type Scan, type ScanOptions, type Stats, type SuppressedCandidate, type TemplateT, type Workspace } from "./api";
@@ -158,7 +159,7 @@ function OnboardingCard(props: { done: Record<string, boolean>; onDismiss: () =>
     <div className="panel onboarding">
       <div className="panel-head">
         <b>{allDone ? "You're set - every guide step completed." : "Getting started"}</b>
-        <button className="btn-back" onClick={props.onDismiss}>dismiss</button>
+        <button className="b" onClick={props.onDismiss}>dismiss</button>
       </div>
       <ul className="echain" style={{ marginTop: 10 }}>
         {steps.map(([key, label, hint]) => {
@@ -194,16 +195,14 @@ function TemplatesScreen() {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Templates</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Templates</h2>
+        <Help about="Templates">
             Drop <span className="mono">*.yaml</span> files into{" "}
             <span className="mono">templates/</span> next to zerqon.exe (or{" "}
             <span className="mono">%APPDATA%\zerqon\templates</span>) - they run
             as regular scan modules. {data.templates.length} loaded.
-          </p>
-        </div>
+          </Help>
       </header>
       {data.templates.length === 0 && errors.length === 0 && (
         <div className="panel soon">
@@ -271,14 +270,12 @@ function ModulesScreen() {  const [mods, setMods] = useState<ModuleInfo[]>([]);
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Modules</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Modules</h2>
+        <Help about="Modules">
             {mods.length} built-in checks in two groups. Click a card to see what it checks,
             how it runs, and its false-positive guards.
-          </p>
-        </div>
+          </Help>
       </header>
       <h2 className="sect">Recon ({recon.length})</h2>
       <div className="mgrid">{recon.map(card)}</div>
@@ -304,7 +301,7 @@ function ModulesScreen() {  const [mods, setMods] = useState<ModuleInfo[]>([]);
               <div className="msec"><h4>False-positive guards</h4><ul>{open.fp_guards.map((g) => <li key={g}>{g}</li>)}</ul></div>
             </div>
             <div className="modal-foot">
-              <button className="btn-back" onClick={() => setOpen(null)}>Close</button>
+              <button className="b" onClick={() => setOpen(null)}>Close</button>
             </div>
           </div>
         </div>
@@ -422,7 +419,7 @@ function EvidenceDrawer({
               />
               <button
                 type="button"
-                className="btn-curl"
+                className="b"
                 onClick={() => {
                   if (noteDraft.trim()) {
                     onAddNote(noteDraft);
@@ -513,7 +510,7 @@ function EvidenceDrawer({
                     <div className="row-actions">
                       <button
                         type="button"
-                        className="btn-curl"
+                        className="b"
                         onClick={() => void copyAsCurl(finding).then(() => setCopied(true))}
                       >
                         {copied ? "Copied ✓" : "Copy as cURL"}
@@ -1090,9 +1087,9 @@ export default function App() {
               <p className="muted">Only one scan runs at a time. You can watch it live, or stop it before starting another.</p>
             </div>
             <div className="modal-foot">
-              <button className="btn-back" onClick={() => setGuard(false)}>Cancel</button>
-              <button className="btn-secondary" onClick={() => { setGuard(false); setScreen("live"); }}>Go to live scan</button>
-              <button className="btn-stop" onClick={() => void stopAndStart()}>Stop it and start new</button>
+              <button className="b" onClick={() => setGuard(false)}>Cancel</button>
+              <button className="b" onClick={() => { setGuard(false); setScreen("live"); }}>Go to live scan</button>
+              <button className="b danger" onClick={() => void stopAndStart()}>Stop it and start new</button>
             </div>
           </div>
         </div>
@@ -1173,14 +1170,12 @@ export default function App() {
         )}
         {screen === "live" && !runningId && (
           <>
-            <header className="page-head">
-              <div>
-                <h2>Live scan</h2>
-                <p className="muted small">
+            <header className="scr-head">
+              <h2>Live scan</h2>
+              <Help about="Live scan">
                   The live event stream appears here while a scan is running. Start a task,
                   or open a completed scan from History to review its transcript.
-                </p>
-              </div>
+                </Help>
             </header>
             <div className="panel soon">
               <p><b>No scan is running.</b></p>
@@ -1188,8 +1183,8 @@ export default function App() {
                 Start a new task to watch discovery, probes and findings stream in real time.
               </p>
               <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-                <button className="btn-primary" onClick={() => setScreen("scan")}>Start a task</button>
-                <button className="btn-secondary" onClick={() => setScreen("history")}>Browse history</button>
+                <button className="b main" onClick={() => setScreen("scan")}>Start a task</button>
+                <button className="b" onClick={() => setScreen("history")}>Browse history</button>
               </div>
             </div>
           </>
@@ -1197,14 +1192,12 @@ export default function App() {
 
         {screen === "scan" && (
           <>
-            <header className="page-head">
-              <div>
-                <h2>New task</h2>
-                <p className="muted small">
+            <header className="scr-head">
+              <h2>New task</h2>
+              <Help about="New task">
                   Point the scanner at a target and choose what the brain should do. Scans run one at a time;
                   queue the next target while the current one is live.
-                </p>
-              </div>
+                </Help>
             </header>
             <div className="panel scanbar">
               <input
@@ -1215,9 +1208,9 @@ export default function App() {
                 onChange={(e) => setTarget(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && runScan()}
               />
-              <button className="btn-go" onClick={() => void runScan()}>GO</button>
+              <button className="b main" onClick={() => void runScan()}>GO</button>
               {runningId && (
-                <button className="btn-secondary" onClick={() => void queueCurrent()} title="add this target to the scan queue - it launches when the current scan finishes">
+                <button className="b" onClick={() => void queueCurrent()} title="add this target to the scan queue - it launches when the current scan finishes">
                   + Queue
                 </button>
               )}
@@ -1229,7 +1222,7 @@ export default function App() {
                   <span className="dot-live small" />
                   <span className="mono small">running</span>
                   <button
-                    className="btn-stop small"
+                    className="b sm danger"
                     title="stop scan"
                     onClick={(e) => { e.stopPropagation(); void stopScanById(runningId); }}
                   >
@@ -1423,8 +1416,8 @@ export default function App() {
                 start a new one from the Scan screen.
               </p>
               <div className="pill-row" style={{ marginTop: 12 }}>
-                <button className="btn-primary" onClick={() => setScreen("history")}>Browse history</button>
-                <button className="btn-back" onClick={() => setScreen("scan")}>Start a scan</button>
+                <button className="b main" onClick={() => setScreen("history")}>Browse history</button>
+                <button className="b" onClick={() => setScreen("scan")}>Start a scan</button>
               </div>
             </div>
           </>
@@ -1434,7 +1427,7 @@ export default function App() {
           <div className={`ev ${selected ? "" : "no-drawer"}`}>
             <div className="ev-table-wrap">
               <div className="detail-head">
-                <button className="btn-back" onClick={() => setScreen("scan")}>← Back</button>
+                <button className="b" onClick={() => setScreen("scan")}>← Back</button>
                 <span className="mono">{openScan.target}</span>
                 <span className={`badge status-${openScan.status}`}>{openScan.status}</span>
                 <div className="detail-side">
@@ -1450,7 +1443,7 @@ export default function App() {
                       onOpenAnalyst={() => setScreen("ai")}
                     />
                     <span className="vdiv" />
-                    <button className="btn-back small"
+                    <button className="b sm"
                       title="select every vulnerable + suspected finding for the pentester handoff" onClick={() => {
                         const next: Record<string, boolean> = {};
                         findings.forEach((f) => { if (f.verdict === "vulnerable" || f.verdict === "suspected") next[f.id] = true; });
@@ -1486,7 +1479,7 @@ export default function App() {
                         <span className="chip info mono">{c.module}</span>
                         <span className="wrap-anywhere">{c.title}</span>
                         <span className="muted small mono" title={c.candidate_json}>reason: {c.reason}</span>
-                        <button className="btn-back small push"
+                        <button className="b sm push"
                           title="drop this suppression record - re-evaluated next run"
                           onClick={() => void unSuppress(c)}>Un-suppress</button>
                       </div>
@@ -1500,7 +1493,7 @@ export default function App() {
                     <b>✦ AI next-step plan</b>
                     <span className="count">{plan.steps.length} steps</span>
                     <span className="push-row">
-                      <button className="btn-back small" onClick={(e) => { e.stopPropagation(); void removePlan(); }}>Clear plan</button>
+                      <button className="b sm" onClick={(e) => { e.stopPropagation(); void removePlan(); }}>Clear plan</button>
                     </span>
                   </summary>
                   <p className="muted small">
@@ -1568,10 +1561,10 @@ export default function App() {
                           title="suppress for 90 days, then re-evaluate (v4 TTL)">Mark FP 90d</button>
                         <button className="btn-tri ignore" onClick={() => void bulkTriage("ignored")}>Ignore</button>
                         <button className="btn-tri confirm" onClick={() => void bulkTriage("confirmed")}>Confirm</button>
-                        <button className="btn-primary small" title="launch a pentester child run for these findings - inherits this scan's target model, no re-profiling" onClick={() => void pentestSelected()}>
+                        <button className="b sm main" title="launch a pentester child run for these findings - inherits this scan's target model, no re-profiling" onClick={() => void pentestSelected()}>
                           ⛓ Pentest this
                         </button>
-                        <button className="btn-back" onClick={() => setBulkSel({})}>Clear</button>
+                        <button className="b" onClick={() => setBulkSel({})}>Clear</button>
                       </div>
                     )}
                     <div className="panel">
@@ -1672,7 +1665,7 @@ export default function App() {
             <div className="overlay-card">
               <div className="panel-head">
                 <b>✦ Payload draft - advisory only, nothing is sent</b>
-                <button className="btn-back" onClick={() => setPayloadDraft(null)}>close</button>
+                <button className="b" onClick={() => setPayloadDraft(null)}>close</button>
               </div>
               <p className="muted small" style={{ marginTop: 6 }}>
                 Local model {payloadDraft.model}, prompt v{payloadDraft.prompt_version}. This is a suggestion - the
@@ -1723,9 +1716,9 @@ export default function App() {
                 <div className="muted small" style={{ marginTop: 4 }}><b>Safety note:</b> {payloadDraft.safety_note}</div>
               )}
               <div className="pill-row" style={{ marginTop: 14 }}>
-                <button className="btn-primary" onClick={() => openDraftInRepeater()}>Open in Repeater (nothing is sent yet)</button>
-                <button className="btn-back" onClick={() => { navigator.clipboard?.writeText(`${payloadDraft.method} ${payloadDraft.url}`); showToast("copied request line", "ok"); }}>Copy request line</button>
-                <button className="btn-back" onClick={() => setPayloadDraft(null)}>Discard</button>
+                <button className="b main" onClick={() => openDraftInRepeater()}>Open in Repeater (nothing is sent yet)</button>
+                <button className="b" onClick={() => { navigator.clipboard?.writeText(`${payloadDraft.method} ${payloadDraft.url}`); showToast("copied request line", "ok"); }}>Copy request line</button>
+                <button className="b" onClick={() => setPayloadDraft(null)}>Discard</button>
               </div>
             </div>
           </div>

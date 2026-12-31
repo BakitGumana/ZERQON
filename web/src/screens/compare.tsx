@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Help } from "../components/frame";
 import { authedURL, type Scan } from "../api";
 import { Select } from "../components/select";
 import { Skeleton } from "../components/skeleton";
@@ -65,11 +66,9 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
   if (props.scans.length < 1) {
     return (
       <>
-        <header className="page-head">
-          <div>
-            <h2>Compare scans</h2>
-            <p className="muted small">Run a target twice to read what is new, resolved and changed between scans.</p>
-          </div>
+        <header className="scr-head">
+          <h2>Compare scans</h2>
+          <Help about="Compare scans">Run a target twice to read what is new, resolved and changed between scans.</Help>
         </header>
         <div className="panel soon"><p><b>Need two scans of the same target.</b></p>
           <p className="muted">Run a target twice - the compare view reads the delta: what's new, what's resolved, what changed. A workspace rerun (monitoring) records its baseline automatically.</p></div>
@@ -79,14 +78,12 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Compare scans</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Compare scans</h2>
+        <Help about="Compare scans">
             The continuous-monitoring view: re-scan a target and read the delta. Leave the baseline
             empty to use the scan's recorded monitoring baseline automatically.
-          </p>
-        </div>
+          </Help>
       </header>
       <div className="panel rfilter">
         <Select value={baseId} onChange={setBaseId}
@@ -95,7 +92,7 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
         <Select value={againstId} onChange={setAgainstId}
           options={[{ value: "", label: "auto (recorded monitoring baseline)" }, ...props.scans.filter((s) => s.id !== baseId).map((s) => ({ value: s.id, label: `${s.target} · ${new Date(s.started_at || "").toLocaleDateString()} (${s.status})` }))]} />
         {data && baseId && (
-          <a className="btn-secondary" href={authedURL(`/api/scans/${baseId}/compare?${againstId ? `against=${encodeURIComponent(againstId)}&` : ""}format=md`)} download
+          <a className="b" href={authedURL(`/api/scans/${baseId}/compare?${againstId ? `against=${encodeURIComponent(againstId)}&` : ""}format=md`)} download
             title="export the delta as a markdown changelog">Export delta .md</a>
         )}
       </div>
@@ -111,7 +108,7 @@ export function CompareScreen(props: { scans: Scan[]; baseId: string | null; onO
       ) : err ? (
         <div className="panel err">
           couldn't load the comparison ({err}) -{" "}
-          <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => setReloadKey((k) => k + 1)}>retry</button>
+          <button className="b" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => setReloadKey((k) => k + 1)}>retry</button>
         </div>
       ) : null}
       {!data && !err && baseId && <Skeleton lines={5} />}

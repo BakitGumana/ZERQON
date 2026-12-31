@@ -830,31 +830,29 @@ export function SurfaceScreen() {
 
   return (
     <div className="surface-host">
-      <header className="page-head">
-        <div>
-          <h2>Surface</h2>
-        </div>
-        <div className="row-actions">
+      <header className="scr-head">
+        <h2>Surface</h2>
+        <div className="end">
           <button
-            className="btn-back"
+            className="b"
             disabled={!taskId}
             onClick={() => { setSelectedId(""); setReportOpen(true); }}
           >
             Report
           </button>
-          <button className="btn-back" onClick={() => setView(view === "chart" ? "table" : "chart")}>
+          <button className="b" onClick={() => setView(view === "chart" ? "table" : "chart")}>
             {view === "chart" ? "Table view" : "Graph view"}
           </button>
           {view === "chart" && (
             <button
-              className={`btn-back${compact ? " active" : ""}`}
+              className={`b${compact ? " active" : ""}`}
               title="Finished intents fold into summary cards carrying their finding and proof counts"
               onClick={() => setCompact((v) => !v)}
             >
               {compact ? "Compact: on" : "Compact: off"}
             </button>
           )}
-          <button className="btn-back" onClick={() => void load(taskId)}>Refresh</button>
+          <button className="b" onClick={() => void load(taskId)}>Refresh</button>
         </div>
       </header>
 
@@ -975,7 +973,7 @@ export function SurfaceScreen() {
                   <span className={`chip ${selectedNode.verify_status === "verified" ? "ok" : "muted"}`}>{selectedNode.verify_status}</span>
                 )}
                 <span className="chip muted">{selectedNode.kind}</span>
-                <button className="btn-back small" style={{ marginLeft: "auto" }} onClick={() => setSelectedId("")}>close</button>
+                <button className="b sm" style={{ marginLeft: "auto" }} onClick={() => setSelectedId("")}>close</button>
               </div>
               {(selectedNode.started_at || selectedNode.finished_at || selectedNode.created_at) && (
                 <p className="muted small" style={{ margin: "8px 0 0" }}>
@@ -1002,7 +1000,7 @@ export function SurfaceScreen() {
                     </span>
                     {selectedNode.module && <span className="muted small mono">{selectedNode.module}</span>}
                     {selectedNode.refs?.url && <span className="muted small mono wrap-anywhere">{selectedNode.refs.url}</span>}
-                    <button className="btn-back small" onClick={() => void navigator.clipboard?.writeText(selectedNode.remediation ?? "")}>
+                    <button className="b sm" onClick={() => void navigator.clipboard?.writeText(selectedNode.remediation ?? "")}>
                       copy
                     </button>
                   </div>
@@ -1050,7 +1048,7 @@ export function SurfaceScreen() {
                       ? "The campaign's narrative is written: one advisory model pass over the merged case file (v1 findings, chat drafts, v2 evidence), labelled AI-GENERATED in every download. It never changes a verdict."
                       : "The narrative writes itself when the campaign completes - one advisory model pass over the merged case file. If it stays pending, no model is configured or the report feature is off; Generate works by hand."}
                   </p>
-                  <button className="btn-primary small" style={{ marginTop: 8 }} onClick={() => setReportOpen(true)}>
+                  <button className="b sm main" style={{ marginTop: 8 }} onClick={() => setReportOpen(true)}>
                     Open the report
                   </button>
                 </>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Help } from "../components/frame";
 import { useErrorToast } from "../components/toast";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
@@ -188,20 +189,18 @@ export function LLMScreen() {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>LLM profiles</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>LLM profiles</h2>
+        <Help about="LLM profiles">
             The providers your engine agents and chat can call. The starred profile is the only
             model used - nothing else is dialed while it is active (transient errors are retried on
             the same model). Without a star, lower priority runs first and the next profile takes
             over on failure. Keys are sealed at rest - only a hint is shown. ZERQON ships with no
             profiles, providers, models or API keys; add your own below.
-          </p>
-        </div>
-        <div className="row-actions">
-          <button className="btn-back" onClick={() => void probeAll()} disabled={probing}>{probing ? "probing…" : "Probe all"}</button>
-          <button className="btn-primary small" onClick={() => { setDraft((d) => (d && !d.id ? d : { ...emptyDraft })); setDraftProbe(null); }}>+ Add profile</button>
+          </Help>
+        <div className="end">
+          <button className="b" onClick={() => void probeAll()} disabled={probing}>{probing ? "probing…" : "Probe all"}</button>
+          <button className="b sm main" onClick={() => { setDraft((d) => (d && !d.id ? d : { ...emptyDraft })); setDraftProbe(null); }}>+ Add profile</button>
         </div>
       </header>
 
@@ -244,7 +243,7 @@ export function LLMScreen() {
             <label className="muted small">api key {draft.id && <span className="mono">({profiles?.find((p) => p.id === draft.id)?.key_hint || "none"})</span>}
               <span style={{ display: "flex", gap: 4 }}>
                 <input className="mono" type={showKey ? "text" : "password"} value={draft.api_key} onChange={(e) => setDraft({ ...draft, api_key: e.target.value })} placeholder={draft.id ? "leave empty to keep" : "sk-… / nvapi-…"} style={{ width: "100%" }} />
-                <button type="button" className="btn-back" onClick={() => setShowKey(!showKey)}>{showKey ? "hide" : "show"}</button>
+                <button type="button" className="b" onClick={() => setShowKey(!showKey)}>{showKey ? "hide" : "show"}</button>
               </span>
             </label>
             <label className="muted small">priority
@@ -258,12 +257,12 @@ export function LLMScreen() {
               <input type="number" min={0} step={1024} value={draft.max_tokens} onChange={(e) => setDraft({ ...draft, max_tokens: Number(e.target.value) })} style={{ width: "100%" }} />
             </label>
             <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-              <button className="primary" disabled={!draft.name.trim() || !draft.model.trim()} onClick={() => void save()}>Save</button>
-              <button className="btn-back" onClick={() => { setDraft(null); setDraftProbe(null); }}>Cancel</button>
+              <button className="b main" disabled={!draft.name.trim() || !draft.model.trim()} onClick={() => void save()}>Save</button>
+              <button className="b" onClick={() => { setDraft(null); setDraftProbe(null); }}>Cancel</button>
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", margin: "8px 0 4px" }}>
-            <button className="btn-back" disabled={draftProbing || !draft.model.trim()} onClick={() => void testDraft()}>
+            <button className="b" disabled={draftProbing || !draft.model.trim()} onClick={() => void testDraft()}>
               {draftProbing ? "testing…" : "Test this profile"}
             </button>
             <span className="muted small">
@@ -341,13 +340,13 @@ export function LLMScreen() {
                         )}
                       </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                        <button className="btn-back small" onClick={() => void probeRow(p.id)}>test</button>{" "}
-                        <button className="btn-back small" title="list the provider's models"
+                        <button className="b sm" onClick={() => void probeRow(p.id)}>test</button>{" "}
+                        <button className="b sm" title="list the provider's models"
                           onClick={() => void fetchRowModels(p.id)}>
                           models{models ? ` (${models.length})` : ""}
                         </button>{" "}
-                        <button className="btn-back small" onClick={() => { setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: p.model, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0, max_tokens: p.max_tokens ?? 0 }); setDraftProbe(null); }}>edit</button>{" "}
-                        <button className="btn-back small danger" onClick={() => void remove(p.id)}>delete</button>
+                        <button className="b sm" onClick={() => { setDraft({ id: p.id, name: p.name, format: p.format, base_url: p.base_url ?? "", model: p.model, api_key: "", priority: p.priority, rate_rpm: p.rate_rpm ?? 0, max_tokens: p.max_tokens ?? 0 }); setDraftProbe(null); }}>edit</button>{" "}
+                        <button className="b sm danger" onClick={() => void remove(p.id)}>delete</button>
                         {models && models.length > 0 && (
                           <div className="pchips" style={{ justifyContent: "flex-end", marginTop: 4 }}>
                             {models.slice(0, 8).map((m) => (

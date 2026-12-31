@@ -56,6 +56,11 @@ export function Menu({ about, items }: { about: string; items: MenuItem[] }) {
   );
 }
 
+// Help: the "?" beside a title, holding what used to be a long intro.
+export function Help({ about, children }: { about: string; children: ReactNode }) {
+  return <Pop label="?" ariaLabel={`About ${about}`} className="b sm help" panelClass="pop help-pop">{children}</Pop>;
+}
+
 export function Tabs<K extends string>({ label, tabs, active, onPick }: {
   label: string; tabs: Array<{ key: K; label: string; count?: number }>; active: K; onPick: (k: K) => void;
 }) {

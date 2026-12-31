@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Help } from "../components/frame";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
 import { api, type Scan, type Workspace } from "../api";
@@ -170,7 +171,7 @@ function ImportSection(props: { wsID: string }) {
           placeholder="paste the spec JSON here…" spellCheck={false} />
       </label>
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <button className="btn-primary" style={{ padding: "4px 12px", fontSize: 12 }} disabled={busy || !content.trim()} onClick={() => void doImport()}>
+        <button className="b main" style={{ padding: "4px 12px", fontSize: 12 }} disabled={busy || !content.trim()} onClick={() => void doImport()}>
           Import
         </button>
         {result && <span className="muted small mono">{result}</span>}
@@ -178,7 +179,7 @@ function ImportSection(props: { wsID: string }) {
       {tmplErr && (
         <p className="muted small" style={{ marginTop: 4, color: "var(--crit)" }}>
           couldn't load saved templates -
-          <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => { window.location.reload(); }}>retry</button>
+          <button className="b" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => { window.location.reload(); }}>retry</button>
         </p>
       )}
       {tmpls.length > 0 && (
@@ -244,28 +245,26 @@ function ImportSection(props: { wsID: string }) {
       </details>
       {id !== "new" && <ImportSection wsID={id} />}
       <div style={{ display: "flex", gap: 8 }}>
-        <button className="btn-primary" onClick={() => void save(id)}>{id === "new" ? "Create" : "Save"}</button>
-        <button className="btn-back" onClick={() => { setEditing(""); setCreating(false); }}>Cancel</button>
+        <button className="b main" onClick={() => void save(id)}>{id === "new" ? "Create" : "Save"}</button>
+        <button className="b" onClick={() => { setEditing(""); setCreating(false); }}>Cancel</button>
       </div>
     </div>
   );
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Workspaces</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Workspaces</h2>
+        <Help about="Workspaces">
             One workspace per program. The active workspace (pickable in the sidebar) drives the asset-value
             context used by impact economics, the monitoring baseline, and the workspace-wide inventory.
-          </p>
-        </div>
+          </Help>
       </header>
       {err && <div className="panel err mono small">{err}</div>}
       {wsErr && (
         <div className="panel err mono small">
           couldn't load workspaces -
-          <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => void window.location.reload()}>retry</button>
+          <button className="b" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => void window.location.reload()}>retry</button>
         </div>
       )}
       <div className="lgrid">
@@ -296,11 +295,11 @@ function ImportSection(props: { wsID: string }) {
                   {w.scope_doc && <div className="mono small muted" style={{ marginBottom: 4 }}>scope: {w.scope_doc}</div>}
                   <div className="card-actions">
                     {!active && props.onWorkspace && (
-                      <button className="btn-curl" onClick={() => props.onWorkspace!(w.id)}>Use</button>
+                      <button className="b" onClick={() => props.onWorkspace!(w.id)}>Use</button>
                     )}
-                    <button className="btn-curl" onClick={() => startEdit(w)}>Edit</button>
+                    <button className="b" onClick={() => startEdit(w)}>Edit</button>
                     {w.id !== "default" && (
-                      <button className="btn-stop" onClick={() => void remove(w.id)}>Delete</button>
+                      <button className="b danger" onClick={() => void remove(w.id)}>Delete</button>
                     )}
                   </div>
                 </>
@@ -312,7 +311,7 @@ function ImportSection(props: { wsID: string }) {
       {creating ? (
         <div className="panel set-card" style={{ marginTop: 14, maxWidth: 560 }}>{wsEditForm("new")}</div>
       ) : (
-        <button className="btn-secondary" style={{ marginTop: 14 }} onClick={() => { setCreating(true); setEditing(""); blank(); }}>
+        <button className="b" style={{ marginTop: 14 }} onClick={() => { setCreating(true); setEditing(""); blank(); }}>
           + New workspace
         </button>
       )}

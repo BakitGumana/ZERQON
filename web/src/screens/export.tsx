@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Help } from "../components/frame";
 import { showToast } from "../components/toast";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
@@ -93,11 +94,9 @@ export function ExportScreen(props: {
   if (!props.workspaceId) {
     return (
       <>
-        <header className="page-head">
-          <div>
-            <h2>Export</h2>
-            <p className="muted small">Deliverables are per workspace - pick a program in the sidebar.</p>
-          </div>
+        <header className="scr-head">
+          <h2>Export</h2>
+          <Help about="Export">Deliverables are per workspace - pick a program in the sidebar.</Help>
         </header>
         <div className="panel soon"><p><b>No workspace active.</b></p>
           <p className="muted">Pick a workspace in the sidebar - exports are per-program.</p></div>
@@ -107,14 +106,12 @@ export function ExportScreen(props: {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Export</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Export</h2>
+        <Help about="Export">
             Deliverables for workspace <span className="mono">{props.workspaceName ?? props.workspaceId}</span> · {scans.length} completed scan{scans.length === 1 ? "" : "s"}.
             Pick a submission format, preview it, then download.
-          </p>
-        </div>
+          </Help>
       </header>
       <div className="tabs" role="tablist" aria-label="Export format">
         {([["bounty", "Bounty", BOUNTY_HINT], ["report", "Report", "per-scan reports"], ["delta", "Delta", "what changed between two scans"]] as Array<[Tab, string, string]>).map(([k, label, hint]) => (
@@ -160,14 +157,14 @@ export function ExportScreen(props: {
           {!bountyLoading && bounty && (
             <>
               <div style={{ display: "flex", gap: 8, marginBottom: 10, alignItems: "center" }}>
-                <button className="btn-primary" onClick={downloadBounty}>Download .md</button>
+                <button className="b main" onClick={downloadBounty}>Download .md</button>
                 {editing ? (
                   <>
-                    <button className="btn-curl" onClick={() => { setEdited(bounty); setEditing(false); }}>Revert</button>
+                    <button className="b" onClick={() => { setEdited(bounty); setEditing(false); }}>Revert</button>
                     <span className="muted small">editing - changes apply to the download</span>
                   </>
                 ) : (
-                  <button className="btn-curl" onClick={() => { setEditing(true); }}>Edit inline</button>
+                  <button className="b" onClick={() => { setEditing(true); }}>Edit inline</button>
                 )}
               </div>
               {editing ? (
@@ -278,7 +275,7 @@ function WorkspaceNotes(props: { workspaceId: string | null }) {
           value={draft} style={{ flex: 1, minWidth: 0 }}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") void add(); }} />
-        <button className="btn-primary" style={{ padding: "6px 16px", fontSize: 12 }} disabled={saving || !draft.trim()}
+        <button className="b main" style={{ padding: "6px 16px", fontSize: 12 }} disabled={saving || !draft.trim()}
           onClick={() => void add()}>{saving ? "…" : "Add note"}</button>
       </div>
       {(notes ?? []).length === 0 ? (
@@ -288,7 +285,7 @@ function WorkspaceNotes(props: { workspaceId: string | null }) {
           <div key={n.id} className="panel" style={{ padding: "8px 12px", marginBottom: 6, background: "var(--glass-soft)" }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <span className="muted small" style={{ flex: 1, overflowWrap: "anywhere" }}>{n.body}</span>
-              <button className="btn-curl" style={{ padding: "1px 8px", fontSize: 11, flex: "none" }}
+              <button className="b" style={{ padding: "1px 8px", fontSize: 11, flex: "none" }}
                 onClick={() => void remove(n.id)}>delete</button>
             </div>
           </div>

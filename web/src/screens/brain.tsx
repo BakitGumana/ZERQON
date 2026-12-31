@@ -11,7 +11,7 @@ import { Skeleton } from "../components/skeleton";
 export function BrainScreen(props: { scanId: string | null; target: string; mission?: string }) {
   const { model, state } = useTargetModel(props.scanId);
 
-  const head = <header className="page-head"><div><h2>Brain</h2></div></header>;
+  const head = <header className="scr-head"><h2>Brain</h2></header>;
 
   if (!props.scanId) {
     return (
@@ -42,13 +42,11 @@ export function BrainScreen(props: { scanId: string | null; target: string; miss
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Brain</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Brain</h2>
+        <span className="muted sub">
             what the engine learned about <span className="mono">{model.target}</span> · {model.noise.samples} profiling requests
-          </p>
-        </div>
+          </span>
       </header>
 
       {props.mission && (

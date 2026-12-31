@@ -34,8 +34,8 @@ export function ConfirmHost() {
         <h3 id="confirm-title">{ask.title}</h3>
         <p id="confirm-body">{ask.body}</p>
         <div className="confirm-foot">
-          <button className="btn-secondary" autoFocus onClick={() => answer(false)}>Cancel</button>
-          <button className="btn-stop" onClick={() => answer(true)}>{ask.action}</button>
+          <button className="b" autoFocus onClick={() => answer(false)}>Cancel</button>
+          <button className="b danger" onClick={() => answer(true)}>{ask.action}</button>
         </div>
       </div>
     </dialog>

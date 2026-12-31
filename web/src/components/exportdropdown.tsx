@@ -34,7 +34,7 @@ export function ExportDropdown(props: {
     <div className={`dropdown${open ? " open" : ""}`} ref={ref}>
       <button
         type="button"
-        className="btn small primary"
+        className="b sm main"
         onClick={() => setOpen((v) => !v)}
         title="export the report or open the AI analyst"
         aria-haspopup="menu"

@@ -12,7 +12,7 @@ export function ShortcutsModal(props: { onClose: () => void }) {
           <div><b className="mono">Esc</b> - close overlays &amp; drawer</div>
           <div>In the evidence drawer: <b className="mono">Enter</b> confirm · <b className="mono">F</b> false-positive · <b className="mono">I</b> ignore · <b className="mono">C</b> copy probe</div>
         </div>
-        <div className="modal-foot"><button className="btn-back" onClick={props.onClose}>Close</button></div>
+        <div className="modal-foot"><button className="b" onClick={props.onClose}>Close</button></div>
       </div>
     </div>
   );

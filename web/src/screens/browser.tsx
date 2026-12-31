@@ -239,13 +239,13 @@ export function BrowserScreen() {
           placeholder={held ? "https://your-target.example/login" : "Take over to open a page"}
           disabled={!held}
         />
-        <button className="btn-secondary" disabled={!held || busy !== "" || !navURL.trim()} onClick={go}>Go</button>
-        <button className="btn-secondary" aria-expanded={logOpen} disabled={actions.length === 0} onClick={() => setLogOpen((o) => !o)}>Log</button>
-        <button className="btn-secondary" onClick={toggleFullscreen}>Full screen</button>
+        <button className="b" disabled={!held || busy !== "" || !navURL.trim()} onClick={go}>Go</button>
+        <button className="b" aria-expanded={logOpen} disabled={actions.length === 0} onClick={() => setLogOpen((o) => !o)}>Log</button>
+        <button className="b" onClick={toggleFullscreen}>Full screen</button>
         {held ? (
-          <button className="btn-primary" disabled={busy !== ""} onClick={() => void op("handback", { by: "operator" })}>Hand back</button>
+          <button className="b main" disabled={busy !== ""} onClick={() => void op("handback", { by: "operator" })}>Hand back</button>
         ) : (
-          <button className="btn-primary" title="For captchas, email codes and 2FA. Agents wait while you are in control." disabled={busy !== ""} onClick={takeOver}>Take over</button>
+          <button className="b main" title="For captchas, email codes and 2FA. Agents wait while you are in control." disabled={busy !== ""} onClick={takeOver}>Take over</button>
         )}
       </header>
 

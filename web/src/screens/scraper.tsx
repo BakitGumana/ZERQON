@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Help } from "../components/frame";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
 import { api, authedURL, type AgentCrawlJob, type AgentCrawlRow, type HarvestReport, type ScrapeAnnotateJob, type ScrapeAnnotation, type ScrapeDigest, type ScrapeItem, type ScrapePageMeta, type ScrapeRow, type ScrapeSearchHit, type ScrapeStatus } from "../api";
@@ -210,15 +211,13 @@ export function ScraperScreen(props: {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Scraper</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Scraper</h2>
+        <Help about="Scraper">
             Standalone website dump - pages, raw HTML, JS bundles, same-host API surface. Read-only
             (GET only): write tests are <b>planned</b> for the Repeater, never fired automatically.
             Full values visible here; exports are redacted.
-          </p>
-        </div>
+          </Help>
       </header>
 
       {/* launch form */}
@@ -233,9 +232,9 @@ export function ScraperScreen(props: {
             disabled={running}
           />
           {running ? (
-            <button className="btn-stop" onClick={() => void stop()}>Stop</button>
+            <button className="b danger" onClick={() => void stop()}>Stop</button>
           ) : (
-            <button className="btn-go" disabled={busy || !target.trim()} onClick={() => void start()}>
+            <button className="b main" disabled={busy || !target.trim()} onClick={() => void start()}>
               {busy ? "Starting…" : "Scrape"}
             </button>
           )}
@@ -360,7 +359,7 @@ export function ScraperScreen(props: {
         {scrapeErr && (
           <p className="muted small" style={{ margin: 0, color: "var(--crit)" }}>
             couldn't load scrape runs -
-            <button className="btn-curl" style={{ padding: "2px 8px", fontSize: 11 }} onClick={loadList}>retry</button>
+            <button className="b" style={{ padding: "2px 8px", fontSize: 11 }} onClick={loadList}>retry</button>
           </p>
         )}
         {rows.length === 0 && !scrapeErr ? (
@@ -388,7 +387,7 @@ export function ScraperScreen(props: {
                   <td className="mono num">{fmtBytes(r.total_bytes)}</td>
                   <td className="mono muted num">{r.started_at ? new Date(r.started_at).toLocaleString() : "-"}</td>
                   <td>
-                    <button className="btn-back small"
+                    <button className="b sm"
                       onClick={(e) => { e.stopPropagation(); void remove(r.id); }}>Delete</button>
                   </td>
                 </tr>
@@ -665,26 +664,26 @@ function ScrapeDetail(props: {
       <div className="sect-bar">
         <h3 className="mono small wrap-anywhere">{scrape.target}</h3>
           <div className="pill-row">
-            <button className="btn-primary" disabled={annBusy}
+            <button className="b main" disabled={annBusy}
               title="advisory local-AI labels for pages, bundles and API paths (enable under Settings → Local AI)"
               onClick={() => void annotate(false)}>
               {annBusy ? "annotating…" : "✦ Annotate"}
             </button>
-            <button className="btn-back" disabled={crawlActive}
+            <button className="b" disabled={crawlActive}
               title="the AI picks which same-host pages to fetch next (GET-only, capped, logged)"
               onClick={() => setCrawlOpen((v) => !v)}>🤖 AI crawl</button>
-            <button className="btn-back" disabled={annBusy}
+            <button className="b" disabled={annBusy}
               title="delete every AI label + the semantic index - the scrape itself is untouched"
               onClick={() => void clearAnnotations()}>Clear AI</button>
-            <a className="btn-curl"
+            <a className="b"
               href={authedURL(`/api/scrapes/${props.openID}/export?format=md`)} download>MD</a>
-            <a className="btn-curl"
+            <a className="b"
               href={authedURL(`/api/scrapes/${props.openID}/export?format=json`)} download>JSON</a>
-            <a className="btn-curl"
+            <a className="b"
               href={authedURL(`/api/scrapes/${props.openID}/export?format=csv`)} download>CSV</a>
-            <a className="btn-curl"
+            <a className="b"
               href={authedURL(`/api/scrapes/${props.openID}/export?format=zip`)} download>ZIP</a>
-            <button className="btn-back" onClick={props.onClose}>Close</button>
+            <button className="b" onClick={props.onClose}>Close</button>
           </div>
       </div>
 
@@ -703,7 +702,7 @@ function ScrapeDetail(props: {
           </span>
           <span className="push-row">
             {annJob && (annJob.state === "queued" || annJob.state === "running") && (
-              <button className="btn-back"
+              <button className="b"
                 title="cancel the annotation pass - labels made so far are kept"
                 onClick={() => void stopAnnotate()}>■ Stop</button>
             )}
@@ -711,7 +710,7 @@ function ScrapeDetail(props: {
               className="mono" style={{ maxWidth: 260, padding: "3px 8px", fontSize: 12 }}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void runSearch()} />
-            <button className="btn-curl" disabled={searching || !query.trim()}
+            <button className="b" disabled={searching || !query.trim()}
               title="semantic search over the indexed pages/bundles/API paths (needs the semantic index enabled)"
               onClick={() => void runSearch()}>{searching ? "…" : "Find"}</button>
           </span>
@@ -726,7 +725,7 @@ function ScrapeDetail(props: {
             <span className="muted small">
               GET-only · same host · every fetch logged · Stop anytime
               {props.onOpenAgents && (
-                <button className="btn-curl small" style={{ marginLeft: 8 }} onClick={props.onOpenAgents}>
+                <button className="b sm" style={{ marginLeft: 8 }} onClick={props.onOpenAgents}>
                   ◉ Mission Control
                 </button>
               )}
@@ -736,7 +735,7 @@ function ScrapeDetail(props: {
           {crawlActive ? (
             <p className="muted small" style={{ margin: "8px 0" }}>
               ✦ {crawlJob?.state} - the model is picking the next pages…
-              <button className="btn-back small" style={{ marginLeft: 8 }} onClick={() => void stopCrawl()}>■ Stop</button>
+              <button className="b sm" style={{ marginLeft: 8 }} onClick={() => void stopCrawl()}>■ Stop</button>
             </p>
           ) : crawlOpen ? (
             <div style={{ marginTop: 8 }}>
@@ -745,10 +744,10 @@ function ScrapeDetail(props: {
                 <input id="crawl-steps" type="number" min={1} max={60} value={crawlSteps}
                   onChange={(e) => setCrawlSteps(Number(e.target.value))}
                   style={{ width: 80 }} />
-                <button className="btn-primary" onClick={() => void startCrawl()}>
+                <button className="b main" onClick={() => void startCrawl()}>
                   🤖 Start crawl
                 </button>
-                <button className="btn-back" onClick={() => setCrawlOpen(false)}>Cancel</button>
+                <button className="b" onClick={() => setCrawlOpen(false)}>Cancel</button>
               </div>
             </div>
           ) : (
@@ -780,7 +779,7 @@ function ScrapeDetail(props: {
                 </tbody>
               </table>
               <div className="pill-row" style={{ padding: "8px 14px" }}>
-                <button className="btn-back small" onClick={() => void clearCrawl()}>Clear transcript</button>
+                <button className="b sm" onClick={() => void clearCrawl()}>Clear transcript</button>
               </div>
             </div>
           )}
@@ -792,7 +791,7 @@ function ScrapeDetail(props: {
           <div className="panel-head-bar">
             <div className="panel-head">
               <b className="small">Semantic hits ({hits.length})</b>
-              <button className="btn-back small" onClick={() => setHits(null)}>close</button>
+              <button className="b sm" onClick={() => setHits(null)}>close</button>
             </div>
           </div>
           {hits.length === 0 ? (
@@ -1013,8 +1012,8 @@ function ScrapeDetail(props: {
           <h3 className="sect">Dumped collections</h3>
           <div className="panel panel-pad row1">
             <span className="small muted">Full-values dataset (the dump is the point - these are not redacted):</span>
-            <a className="btn-secondary small" href={authedURL(`/api/scrapes/${scrape.id}/dump?format=csv`)}>Download CSV (zip)</a>
-            <a className="btn-secondary small" href={authedURL(`/api/scrapes/${scrape.id}/dump?format=jsonl`)}>Download JSONL</a>
+            <a className="b sm" href={authedURL(`/api/scrapes/${scrape.id}/dump?format=csv`)}>Download CSV (zip)</a>
+            <a className="b sm" href={authedURL(`/api/scrapes/${scrape.id}/dump?format=jsonl`)}>Download JSONL</a>
           </div>
           <div className="panel">
             <table>
@@ -1180,13 +1179,13 @@ function ScrapeDetail(props: {
             <div key={it.id} className="panel" style={{ padding: "10px 12px", marginBottom: 8, background: "var(--glass-soft)" }}>
               <p className="mono small" style={{ margin: "0 0 4px" }}>
                 <b>{ap!.write_probe!.method}</b> {ap!.path} · body <b>{ap!.write_probe!.body}</b>
-                <button className="btn-curl small" style={{ marginLeft: 10, padding: "1px 8px", fontSize: 11 }}
+                <button className="b sm" style={{ marginLeft: 10, padding: "1px 8px", fontSize: 11 }}
                   onClick={() => {
                     void navigator.clipboard.writeText(`${ap!.write_probe!.method} ${ap!.path}\n\n${ap!.write_probe!.body}`);
                     showToast("probe copied");
                   }}>Copy</button>
                 {props.onSendToRepeater && (
-                  <button className="btn-curl small" style={{ marginLeft: 6, padding: "1px 8px", fontSize: 11 }}
+                  <button className="b sm" style={{ marginLeft: 6, padding: "1px 8px", fontSize: 11 }}
                     onClick={() => props.onSendToRepeater!({
                       method: ap!.write_probe!.method,
                       url: (props.detail.scrape.target || "").replace(/\/+$/, "") + ap!.path,
@@ -1270,7 +1269,7 @@ function PageDrawer(props: { data: { meta: ScrapePageMeta; page: ScrapeDigest; h
         <div className="drawer-head">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
             <span className="mono small" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{page.url}</span>
-            <button className="btn-back" style={{ flex: "none", padding: "3px 10px", fontSize: 11 }} onClick={props.onClose}>Esc</button>
+            <button className="b" style={{ flex: "none", padding: "3px 10px", fontSize: 11 }} onClick={props.onClose}>Esc</button>
           </div>
           <div className="meta">
             <span className={kindChip(page.kind)}>{page.kind}</span>

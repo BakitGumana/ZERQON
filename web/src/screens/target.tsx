@@ -9,7 +9,7 @@ import { Skeleton } from "../components/skeleton";
 export function TargetScreen(props: { scanId: string | null; target: string }) {
   const { model, state } = useTargetModel(props.scanId);
 
-  const head = <header className="page-head"><div><h2>Target</h2></div></header>;
+  const head = <header className="scr-head"><h2>Target</h2></header>;
 
   if (!props.scanId) {
     return (
@@ -37,13 +37,11 @@ export function TargetScreen(props: { scanId: string | null; target: string }) {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>Target</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Target</h2>
+        <span className="muted sub">
             recon picture for <span className="mono">{model.target}</span> · what the stack and the auth flow look like from outside
-          </p>
-        </div>
+          </span>
       </header>
 
       <h2 className="sect">Technology</h2>

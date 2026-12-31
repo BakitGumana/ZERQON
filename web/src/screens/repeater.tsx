@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Help } from "../components/frame";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
 import { api, type RepeaterHistoryEntry, type RepeaterTab } from "../api";
@@ -216,14 +217,12 @@ export function RepeaterScreen(props: {
 
   return (
     <div className="rep-page">
-      <header className="page-head">
-        <div>
-          <h2>Repeater</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>Repeater</h2>
+        <Help about="Repeater">
             Free-form request workbench for a target you are authorized to test. Send a request,
             inspect the response, then save it as a template to seed the scan agent.
-          </p>
-        </div>
+          </Help>
       </header>
       {/* tab strip (Burp: named sub-tabs + add) */}
       <div className="rep-top">
@@ -235,7 +234,7 @@ export function RepeaterScreen(props: {
                 onClick={(e) => { e.stopPropagation(); void closeTab(t.id); }}>×</span>
             </span>
           ))}
-          <button className="btn-curl" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => void newTab()}>
+          <button className="b" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => void newTab()}>
             + New tab
           </button>
         </div>
@@ -253,12 +252,12 @@ export function RepeaterScreen(props: {
           <section className="rep-pane">
             <div className="rep-toolbar">
               <span className="rep-viewtab on">Raw</span>
-              <button className="btn-curl" style={{ padding: "4px 10px", fontSize: 11, marginLeft: "auto" }}
+              <button className="b" style={{ padding: "4px 10px", fontSize: 11, marginLeft: "auto" }}
                 title="save this request as a template - the scan agent seeds from it"
                 disabled={!raw.trim()} onClick={() => void saveAsTemplate()}>
                 Save as template
               </button>
-              <button className="btn-go compact" style={{ padding: "7px 22px" }}
+              <button className="b sm main" style={{ padding: "7px 22px" }}
                 disabled={sending || !raw.trim()} onClick={() => void send()}>
                 {sending ? "sending…" : "Send"}
               </button>
@@ -284,7 +283,7 @@ export function RepeaterScreen(props: {
                 </>
               )}
               {active?.history && active.history.length > 0 && (
-                <button className="btn-curl" style={{ marginLeft: "auto", padding: "2px 10px", fontSize: 11 }}
+                <button className="b" style={{ marginLeft: "auto", padding: "2px 10px", fontSize: 11 }}
                   onClick={() => setHistOpen((v) => !v)}>
                   history ({active.history.length}/{HISTORY_CAP})
                 </button>
@@ -304,7 +303,7 @@ export function RepeaterScreen(props: {
                       {h.method} {h.url}
                     </span>
                     <span className="muted small">{h.duration_ms} ms</span>
-                    <button className="btn-curl" style={{ padding: "1px 8px", fontSize: 11, flex: "none" }}
+                    <button className="b" style={{ padding: "1px 8px", fontSize: 11, flex: "none" }}
                       onClick={() => loadFromHistory(h)}>load</button>
                   </div>
                 ))}

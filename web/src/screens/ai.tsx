@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Help } from "../components/frame";
 import { confirmDelete } from "../components/confirm";
 import { useKept } from "../hooks/useKept";
 import { api, type AgentLogRow, type AgentPendingProbe, type AgentRunJob, type AIResolve, type AnalysisJob, type Finding, type NextStepPlan, type Scan } from "../api";
@@ -296,14 +297,12 @@ export function AIScreen(props: {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h2>AI analyst</h2>
-          <p className="muted small">
+      <header className="scr-head">
+        <h2>AI analyst</h2>
+        <Help about="AI analyst">
             Advisory passes over stored evidence. The engine's verdict, severity and confidence are
             never modified - configure the models under <b>Settings → Local AI</b>.
-          </p>
-        </div>
+          </Help>
       </header>
 
       {/* scan picker */}
@@ -348,7 +347,7 @@ export function AIScreen(props: {
               </div>
             ))}
             <div style={{ borderTop: "1px solid var(--glass-border, #273449)", margin: "8px 0" }} />
-            <button className="btn-back" style={{ width: "100%", padding: "5px 10px", fontSize: 12 }} onClick={() => void clearAI()}>
+            <button className="b" style={{ width: "100%", padding: "5px 10px", fontSize: 12 }} onClick={() => void clearAI()}>
               Clear AI annotations
             </button>
           </div>
@@ -386,15 +385,15 @@ export function AIScreen(props: {
                       onChange={(e) => setAgentSteps(Number(e.target.value))} />
                   </label>
                   <div className="pill-row" style={{ marginTop: 10 }}>
-                    <button className="btn-primary" disabled={agentActive} onClick={() => void startAgent()}>
+                    <button className="b main" disabled={agentActive} onClick={() => void startAgent()}>
                       {agentActive ? "agent running…" : "🤖 Start agent"}
                     </button>
                     {agentActive && (
-                      <button className="btn-back" onClick={() => void stopAgent()}>■ Stop</button>
+                      <button className="b" onClick={() => void stopAgent()}>■ Stop</button>
                     )}
-                    <button className="btn-back" onClick={() => void clearAgent()}>Clear transcript</button>
-                    <button className="btn-back" onClick={() => props.onOpenFindings(scanId)}>Open findings</button>
-                    <button className="btn-back" onClick={props.onOpenAgents} title="live terminal: watch the agents think and act">◉ Mission Control</button>
+                    <button className="b" onClick={() => void clearAgent()}>Clear transcript</button>
+                    <button className="b" onClick={() => props.onOpenFindings(scanId)}>Open findings</button>
+                    <button className="b" onClick={props.onOpenAgents} title="live terminal: watch the agents think and act">◉ Mission Control</button>
                   </div>
                   {agentJob?.state === "error" && (
                     <p className="muted small" style={{ marginTop: 8, color: "var(--warn, #d29922)" }}>last run failed: {agentJob.error}</p>
@@ -407,8 +406,8 @@ export function AIScreen(props: {
                       {agentPending.expect && <p className="muted small" style={{ margin: "4px 0" }}>expect: {agentPending.expect}</p>}
                       {agentPending.body && <pre className="evpre" style={{ margin: "6px 0" }}>{agentPending.body}</pre>}
                       <div className="pill-row" style={{ marginTop: 8 }}>
-                        <button className="btn-primary" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => void decidePending(true)}>Approve &amp; send</button>
-                        <button className="btn-back" style={{ padding: "5px 10px", fontSize: 12 }} onClick={() => void decidePending(false)}>Decline</button>
+                        <button className="b main" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => void decidePending(true)}>Approve &amp; send</button>
+                        <button className="b" style={{ padding: "5px 10px", fontSize: 12 }} onClick={() => void decidePending(false)}>Decline</button>
                       </div>
                     </div>
                   )}
@@ -449,23 +448,23 @@ export function AIScreen(props: {
                     re-analyze findings that already have an opinion
                   </label>
                   <div className="pill-row" style={{ marginTop: 10 }}>
-                    <button className="btn-primary" disabled={jobActive}
+                    <button className="b main" disabled={jobActive}
                       onClick={() => void start(false)}>
                       {jobActive && !deep ? "working…" : `✦ Run triage${fastModel ? ` (${fastModel})` : ""}`}
                     </button>
-                    <button className="btn-back" disabled={jobActive}
+                    <button className="b" disabled={jobActive}
                       title="slower, better judgment - batch when idle"
                       onClick={() => void start(true)}>
                       {jobActive && deep ? "working…" : `✦✦ Run deep review${deepName ? ` (${deepName})` : ""}`}
                     </button>
-                    <button className="btn-back" onClick={() => props.onOpenFindings(scanId)}>Open findings</button>
+                    <button className="b" onClick={() => props.onOpenFindings(scanId)}>Open findings</button>
                   </div>
                   {jobActive && (
                     <div className="pill-row" style={{ marginTop: 8 }}>
                       <span className="muted small" style={{ alignSelf: "center" }}>
                         ✦ {job?.state} - one pass at a time (the analysis worker is shared). You can keep using the console.
                       </span>
-                      <button className="btn-back" style={{ padding: "4px 10px", fontSize: 12 }}
+                      <button className="b" style={{ padding: "4px 10px", fontSize: 12 }}
                         title="cancel the running pass - annotations already made are kept"
                         onClick={() => void stopAnalysis()}>■ Stop</button>
                     </div>
@@ -483,10 +482,10 @@ export function AIScreen(props: {
               ) : (
                 <>
                   <div className="pill-row" style={{ marginTop: 4 }}>
-                    <button className="btn-primary" disabled={planBusy} onClick={() => void makePlan()}>
+                    <button className="b main" disabled={planBusy} onClick={() => void makePlan()}>
                       {planBusy ? "planning…" : plan ? "✦ Regenerate plan" : "✦ Generate plan"}
                     </button>
-                    {plan && <button className="btn-back" onClick={() => void removePlan()}>Clear plan</button>}
+                    {plan && <button className="b" onClick={() => void removePlan()}>Clear plan</button>}
                   </div>
                   {plan ? (
                     <div style={{ marginTop: 12 }}>

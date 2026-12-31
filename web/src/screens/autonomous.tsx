@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useErrorToast } from "../components/toast";
 import { confirmDelete } from "../components/confirm";
-import { Tabs } from "../components/frame";
+import { Help, Tabs } from "../components/frame";
 import { useKept } from "../hooks/useKept";
 import { api, authedURL, type Category, type CoverageLedger, type DumpPrefill, type DumpPrefillEntity, type EgressView, type FrontierLedger, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
 import { EngagementFields, engagementBody, noEngagement } from "../components/engagement";
@@ -798,15 +798,13 @@ export function AutonomousScreen() {
   };
 
   const header = (
-    <header className="page-head">
-      <div>
-        <h2>Autonomous</h2>
-        <p className="muted small">
+    <header className="scr-head">
+      <h2>Autonomous</h2>
+      <Help about="Autonomous">
           Queue a task for the v2 engine, run the campaign (planner → workers → sandbox),
           then watch the planner's graph, worker traces, evidence-grade findings and
           captured traffic in one place. Needs a model under Settings → Local AI.
-        </p>
-      </div>
+        </Help>
     </header>
   );
 
