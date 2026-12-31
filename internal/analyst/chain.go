@@ -129,6 +129,7 @@ func normalizeChain(raw *rawChain, known map[string]string) []core.AIChainPath {
 			break
 		}
 		var steps []core.AIChainStep
+		seen := make(map[string]bool)
 		for _, s := range p.Steps {
 			if len(steps) >= chainMaxSteps {
 				break
@@ -137,13 +138,17 @@ func normalizeChain(raw *rawChain, known map[string]string) []core.AIChainPath {
 			if !ok {
 				continue // references a finding the scan never recorded: drop it
 			}
+			if seen[canon] {
+				continue // same finding twice: a chain links two or more distinct findings
+			}
+			seen[canon] = true
 			steps = append(steps, core.AIChainStep{
 				Finding: canon,
 				Action:  truncate(strings.TrimSpace(s.Action), 160),
 			})
 		}
 		if len(steps) < 2 {
-			continue // not a chain
+			continue // not a chain: fewer than two distinct findings
 		}
 		title := truncate(strings.TrimSpace(p.Title), 120)
 		if title == "" {
