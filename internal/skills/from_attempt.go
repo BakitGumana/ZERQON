@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -84,11 +85,15 @@ func skillNameFrom(objective, attemptID string) string {
 	if i := strings.LastIndex(attemptID, "_"); i >= 0 {
 		suffix = attemptID[i+1:]
 	}
+	suffix = strings.Trim(distillNameSanitize.ReplaceAllString(strings.ToLower(suffix), "-"), "-")
 	if suffix == "" {
 		suffix = fmt.Sprint(time.Now().Unix())
 	}
 	return "win-" + name + "-" + suffix
 }
+
+// packName is the grammar of a persisted pack name.
+var packName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 // Persist writes the skill into the operator's local skill dir as a pack
 // the Store.Load reads back: markdown with front matter, same shape as the
@@ -97,6 +102,11 @@ func skillNameFrom(objective, attemptID string) string {
 func Persist(dir string, sk Skill) (string, error) {
 	if strings.TrimSpace(sk.Name) == "" {
 		return "", fmt.Errorf("skill: unnamed skill")
+	}
+	// The name becomes a file name and a front-matter line: a separator,
+	// "..", or newline would escape one or the other.
+	if len(sk.Name) > 128 || !packName.MatchString(sk.Name) {
+		return "", fmt.Errorf("skill: %q is not a valid pack name", sk.Name)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err

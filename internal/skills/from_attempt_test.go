@@ -67,3 +67,18 @@ func TestPersistAndReload(t *testing.T) {
 		t.Fatalf("reloaded body lost the approach: %q", got.Body)
 	}
 }
+
+func TestSkillNamesCannotEscapeTheDir(t *testing.T) {
+	sk, err := SkillFromAttempt(AttemptSkillInput{AttemptID: "att_../../../x\nname: y", Objective: "o", Approach: "a"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(sk.Name, "./\\\n") {
+		t.Fatalf("unsafe name %q", sk.Name)
+	}
+	for _, name := range []string{"../x", `..\x`, "a/b", "C:x", "a\ntags: [z]", ".hidden", ".."} {
+		if p, err := Persist(t.TempDir(), Skill{Name: name, Body: "b"}); err == nil {
+			t.Errorf("%q must be refused, wrote %s", name, p)
+		}
+	}
+}
