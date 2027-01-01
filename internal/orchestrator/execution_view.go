@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -97,7 +98,7 @@ func (e *Engine) livePasses(ctx context.Context, view *PlanView) []LivePass {
 	}
 
 	e.mu.Lock()
-	attemptByIntent := e.attemptByIntent
+	attemptByIntent := maps.Clone(e.attemptByIntent) // workers write to it
 	e.mu.Unlock()
 
 	goalTitle := make(map[string]string, len(planGoals(view)))
