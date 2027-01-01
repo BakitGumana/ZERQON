@@ -313,6 +313,10 @@ export function AutonomousScreen() {
   const [steerGoal, setSteerGoal] = useKept("auto.steerGoal", "");
   const [continueGoal, setContinueGoal] = useKept("auto.continueGoal", "");
   const [continueBudget, setContinueBudget] = useKept("auto.continueBudget", "0");
+  // The continued run's write-tools choice defaults to the previous run's
+  // (off after a console restart, which does not carry the setting): safe,
+  // and the operator sees and can change it in the continue box.
+  const [continueWrites, setContinueWrites] = useState(false);
   // Live egress control: the operator's revoke/deny inputs and the
   // allowlist the boundary is currently serving.
   const [egressEntry, setEgressEntry] = useKept("auto.egressEntry", "");
@@ -559,6 +563,7 @@ export function AutonomousScreen() {
         continue_goal: g,
         ...runOptions(),
         budget: Number(continueBudget) || 0,
+        allow_writes: continueWrites,
       });
       setContinueGoal("");
       setScope(null);
@@ -568,6 +573,10 @@ export function AutonomousScreen() {
       setError(String(e));
     }
   };
+
+  useEffect(() => {
+    setContinueWrites(!!run?.allow_writes);
+  }, [run?.task_id, run?.allow_writes]);
 
   // Engagement layer (F): templates/categories load once; relations +
   // egress follow the selected task.
@@ -1274,6 +1283,17 @@ export function AutonomousScreen() {
                     value={continueBudget}
                     onChange={(e) => setContinueBudget(e.target.value)}
                   />
+                </label>
+                <label className="set-card-label" title="Unlock risk:write/destructive tools for the continued run. Every call still passes the policy pipeline, your rules and the sandbox. Defaults to the previous run's setting.">
+                  <span style={{ whiteSpace: "nowrap" }}>
+                    <input
+                      type="checkbox"
+                      checked={continueWrites}
+                      onChange={(e) => setContinueWrites(e.target.checked)}
+                      style={{ marginRight: 6 }}
+                    />
+                    Allow write tools
+                  </span>
                 </label>
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <button className="b main sm" disabled={!continueGoal.trim()} onClick={() => void continueRun(selected)}>
