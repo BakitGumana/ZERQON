@@ -61,6 +61,10 @@ type Config struct {
 	// Briefing is reference data the operator brought to the campaign
 	// (imported endpoints, engagement memory). Empty = no section.
 	Briefing string
+	// ContinueGoal, when set, reopens a resumed campaign for a new
+	// objective (see RuntimeConfig.ContinueGoal): a fresh budget, with the
+	// recorded goals kept as proved context.
+	ContinueGoal string
 	// EnvFailLimit ends the campaign (reason environment_failed) after this
 	// many consecutive environment-class failures - the execution layer is
 	// down and no retry inside the run can fix it.

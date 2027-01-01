@@ -47,6 +47,11 @@ type RuntimeConfig struct {
 	Target string
 	Goal   string
 	Mode   string // v1 mode string, reused as the task mode
+	// ContinueGoal reopens a finished task for a new objective: the recorded
+	// goals, findings and evidence stay as proved context, this goal is
+	// decomposed into fresh open goals, and the budget starts fresh.
+	// Empty = a normal run or resume.
+	ContinueGoal string
 
 	Store *storage.Store // findings + scan row (required)
 	Model llm.ChatClient // the exploiter workers' model (required)
@@ -253,6 +258,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	cfg.WrapUpReserve = 50_000
 	cfg.TimeBox = rc.TimeBox
 	cfg.Briefing = rc.Briefing
+	cfg.ContinueGoal = strings.TrimSpace(rc.ContinueGoal)
 	if rc.Budget > 0 {
 		cfg.TaskBudget, cfg.TaskBudgetDefaulted = rc.Budget, false
 	}

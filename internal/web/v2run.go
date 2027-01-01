@@ -119,8 +119,12 @@ func (j *v2RunJob) streamSnapshot() []streamChunk {
 // v2RunStartBody is the POST /api/v2/tasks/{id}/run payload. The task row
 // must already exist (POST /api/v2/tasks) or target/goal are given inline.
 type v2RunStartBody struct {
-	Target         string            `json:"target,omitempty"`
-	Goal           string            `json:"goal,omitempty"`
+	Target string `json:"target,omitempty"`
+	Goal   string `json:"goal,omitempty"`
+	// ContinueGoal reopens a finished task for this new objective: the
+	// prior run's goals, findings and evidence stay as proved context, and
+	// the budget starts fresh. Empty = a normal run or resume.
+	ContinueGoal   string            `json:"continue_goal,omitempty"`
 	Mode           string            `json:"mode,omitempty"`
 	Budget         int64             `json:"budget,omitempty"`       // task token budget; 0 = v2 default
 	WorkspaceID    string            `json:"workspace_id,omitempty"` // workspace the scan row belongs to (Export is per-workspace)
@@ -295,6 +299,10 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	if target == "" {
 		return nil, &analysisError{http.StatusBadRequest, "no target: give body.target, an existing scan row, or a queued task"}
 	}
+	// A continue names the new objective: it is the run's goal from here.
+	if cg := strings.TrimSpace(body.ContinueGoal); cg != "" {
+		goal = cg
+	}
 	inputs, err := body.load(target)
 	if err != nil {
 		return nil, &analysisError{http.StatusBadRequest, err.Error()}
@@ -451,11 +459,12 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 			// (the run endpoint already refuses to start without a model).
 			// The LLM planner's own model-failure fallback stays as engine
 			// error handling - an operator never selects it.
-			PlannerMode: "llm",
-			Budget:      body.Budget,
-			AllowWrites: body.AllowWrites,
-			Graph:       depsGraph(deps),
-			Findings:    findings,
+			PlannerMode:  "llm",
+			Budget:       body.Budget,
+			ContinueGoal: strings.TrimSpace(body.ContinueGoal),
+			AllowWrites:  body.AllowWrites,
+			Graph:        depsGraph(deps),
+			Findings:     findings,
 			// The console's traffic store: the workers' tool calls land in
 			// the SAME store the Traffic screen reads (without this the
 			// campaign wrote into a throwaway in-memory store and every

@@ -51,6 +51,57 @@ const (
 	strictDrainWait = 10 * time.Minute
 )
 
+// continueWithNewGoal reopens a finished campaign for a new objective. The
+// recorded goals, findings and evidence stay as proved context; the new goal
+// becomes the campaign's contract and is decomposed into fresh OPEN goals the
+// planner pursues, so the run does not close at once on the proved old ones.
+func (e *Engine) continueWithNewGoal(ctx context.Context, ks *knowledge.Service, task *core.Task, goal string) {
+	goal = strings.TrimSpace(goal)
+	if goal == "" {
+		return
+	}
+	if err := e.deps.Graph.SetGoal(ctx, task.ID, goal); err != nil {
+		log.Printf("orchestrator: continue: set goal: %v", err)
+	}
+	e.mu.Lock()
+	task.Goal = goal
+	e.attempts = 0 // a new objective earns a clean no-learning budget
+	e.mu.Unlock()
+	var goals []*core.Goal
+	if e.deps.GoalSplitter != nil {
+		var derr error
+		goals, derr = e.deps.GoalSplitter(ctx, task)
+		if (derr != nil || len(goals) == 0) && ctx.Err() == nil {
+			var outage *llm.OutageError
+			if !errors.As(derr, &outage) {
+				goals, derr = e.deps.GoalSplitter(ctx, task)
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if derr != nil {
+			log.Printf("orchestrator: continue: decomposition unavailable: %v", derr)
+		}
+	}
+	if len(goals) == 0 {
+		// No split: the objective itself is one open goal, so the planner
+		// still has new work instead of finishing on the proved old ones.
+		goals = []*core.Goal{{Title: goal}}
+	}
+	added := 0
+	for _, g := range goals {
+		if g == nil || strings.TrimSpace(g.Title) == "" {
+			continue
+		}
+		if err := e.recordGoal(ctx, ks, task, g); err != nil {
+			break
+		}
+		added++
+	}
+	e.planTrace(ctx, "plan", map[string]any{"action": "continue", "goal": truncateStr(goal, 120), "goals": added})
+}
+
 func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -145,6 +196,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	// against the raw goal text.
 	if resuming {
 		e.planTrace(ctx, "plan", map[string]any{"action": "resume", "goals": len(existing.Goals), "attempts": len(existing.Attempts)})
+		if e.cfg.ContinueGoal != "" {
+			e.continueWithNewGoal(ctx, ks, task, e.cfg.ContinueGoal)
+		}
 	} else if e.deps.GoalSplitter != nil {
 		goals, derr := e.deps.GoalSplitter(ctx, task)
 		if derr != nil || len(goals) == 0 {

@@ -295,7 +295,13 @@ func (e *Engine) validateResumeCheckpoint(ctx context.Context, task *core.Task, 
 		return
 	}
 	payload["status"] = "valid"
-	e.restoreSpend(cp, payload)
+	if e.cfg.ContinueGoal != "" {
+		// A continue is a new objective on a fresh budget: the prior spend
+		// is history, not a cap on the new work.
+		payload["fresh_budget"] = true
+	} else {
+		e.restoreSpend(cp, payload)
+	}
 	if snap != nil && cp.KnowledgeSeq > snap.Seq {
 		// The manifest is AHEAD of the canonical record: a partial write
 		// was detected (the queue/checkpoint commit landed, the knowledge
