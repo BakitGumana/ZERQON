@@ -82,7 +82,7 @@ func TestPlannerApproachEndToEnd(t *testing.T) {
 	pm := &approachPlannerModel{replies: []string{
 		`{"action":"add_goals","goal":{"title":"` + goalTitle + `","body":"evidence of unauthenticated access"},"reason":"decompose the task"}`,
 		`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove the admin panel is reachable","approach":"` + approach + `","goal":"1"}],"reason":"assign the first approach"}`,
-		`{"action":"finish","reason":"goal proved"}`,
+		`{"action":"finish","reason":"goal proved","report":"admin area exposure test completed; goal marked proved by the fixture"}`,
 	}}
 	// The worker's model: no tool calls, the pass finishes on the first
 	// reply - but the REQUEST (the briefing) is recorded for the assertion.

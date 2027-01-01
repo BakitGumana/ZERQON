@@ -471,6 +471,16 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// the queue is quiet the finish proceeds (bounded - a wedged
 			// attempt cannot hold the campaign open forever).
 			e.drainInFlight(ctx, task.ID)
+			// Goal-report gate: open goals cannot be silently skipped. The
+			// planner must finish with a report answering the task goal and
+			// accounting for each open goal/tier and its blocker (or prove
+			// them first). Absence of findings is not completion.
+			if open := openGoalTitles(planGoals(view)); len(open) > 0 && strings.TrimSpace(decision.GoalReport) == "" {
+				reject(`finish needs "report": answer the TASK GOAL and account for the open goal(s): ` +
+					strings.Join(open, "; ") +
+					`. State what was achieved or the tier you stopped at and why; absence of findings is not completion`)
+				break
+			}
 			// Frontier feedback is a chassis refusal, not a replacement
 			// decision: the model is asked again and may cover the cells or
 			// consciously repeat finish with accept.
@@ -481,6 +491,16 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			reason := decision.Reason
 			if reason == "" {
 				reason = core.ReasonGoalProved
+			}
+			// Persist the planner's closing answer so the final report can
+			// quote the campaign's own determination instead of only
+			// summarizing findings by severity.
+			if report := strings.TrimSpace(decision.GoalReport); report != "" && e.deps.Graph != nil && e.deps.Graph.Store() != nil {
+				_ = e.deps.Graph.Store().AddEvent(ctx, &core.TaskEvent{
+					TaskID: task.ID, Kind: "planner_finish_report",
+					Payload:   map[string]any{"report": report, "reason": string(reason)},
+					CreatedAt: time.Now().UTC(),
+				})
 			}
 			e.finish(reason, core.TaskDone)
 			return

@@ -643,7 +643,7 @@ func TestStrictLoopInspectReturnsGraphReadOnNextTurn(t *testing.T) {
 			if !strings.Contains(view.InspectResult, "change #") {
 				t.Errorf("since_seq inspect returned no changes: %q", view.InspectResult)
 			}
-			return Decision{Kind: DecisionFinish}, nil
+			return Decision{Kind: DecisionFinish, GoalReport: "inspect fixtures complete; goal not proved, stopped here"}, nil
 		default:
 			t.Errorf("unexpected turn %d", turn)
 			return Decision{Kind: DecisionFinish}, nil
@@ -741,6 +741,59 @@ func TestStrictLoopWaitDeadlineReturnsToPlanner(t *testing.T) {
 	}
 }
 
+func TestStrictLoopFinishRequiresGoalReportAndPersistsIt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var h *strictHarness
+	turn := 0
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		switch turn {
+		case 1:
+			return Decision{Kind: DecisionAddGoal, Goal: &core.Goal{Title: "Verify T2 admin API"}}, nil
+		case 2:
+			// Unexplained finish with an open goal must be refused.
+			return Decision{Kind: DecisionFinish, Reason: core.ReasonModelFinish}, nil
+		case 3:
+			if !strings.Contains(view.Correction, "report") || !strings.Contains(view.Correction, "T2") {
+				t.Errorf("missing goal-report rejection in correction: %q", view.Correction)
+			}
+			return Decision{Kind: DecisionFinish, Reason: core.ReasonModelFinish,
+				GoalReport: "No tier verified. Stopped at T2: login gate blocked the admin API; T3-T5 not tested."}, nil
+		default:
+			t.Errorf("unexpected turn %d", turn)
+			return Decision{Kind: DecisionFinish, Reason: core.ReasonModelFinish}, nil
+		}
+	})
+	h = newStrictHarness(t, planner)
+	if err := h.eng.Run(ctx, &core.Task{ID: "strict-report", Target: "https://app.example.test", Goal: "tiered goal"}); err != nil {
+		t.Fatal(err)
+	}
+	if turn != 3 {
+		t.Fatalf("planner turns=%d, want 3 (goal, refused finish, reported finish)", turn)
+	}
+	if h.eng.TerminalReason() != core.ReasonModelFinish {
+		t.Fatalf("terminal reason = %s, want model_finish", h.eng.TerminalReason())
+	}
+	evs, err := h.graph.Store().ListEvents(ctx, "strict-report", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, ev := range evs {
+		if ev.Kind != "planner_finish_report" {
+			continue
+		}
+		found = true
+		if got, _ := ev.Payload["report"].(string); !strings.Contains(got, "Stopped at T2") {
+			t.Fatalf("persisted report = %q", got)
+		}
+	}
+	if !found {
+		t.Fatal("planner_finish_report event was not persisted")
+	}
+}
+
 func TestStrictLoopAttemptMayCarryPlanRevision(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -777,7 +830,7 @@ func TestStrictLoopAttemptMayCarryPlanRevision(t *testing.T) {
 			if view.Knowledge.Attempts[0].GoalID != newGoalID {
 				t.Fatalf("attempt attached to %q, want new goal %q", view.Knowledge.Attempts[0].GoalID, newGoalID)
 			}
-			return Decision{Kind: DecisionFinish}, nil
+			return Decision{Kind: DecisionFinish, GoalReport: "plan revision fixture complete; goal open, stopped here"}, nil
 		default:
 			t.Errorf("unexpected turn %d", turn)
 			return Decision{Kind: DecisionFinish}, nil

@@ -58,6 +58,7 @@ func (s *Server) generateScanNarrative(ctx context.Context, scanID string) (*cor
 	// no evidence store and the narrative renders from the table).
 	if deps := s.v2(); deps != nil {
 		a.Evidence = deps.Evidence
+		a.Graph = deps.Graph
 	}
 	narr, err := a.Narrative(ctx, scanID)
 	if err != nil {

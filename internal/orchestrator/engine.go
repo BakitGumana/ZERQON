@@ -161,6 +161,12 @@ type Decision struct {
 	GoalID  string
 	Hint    string
 	Reason  core.TerminalReason
+	// GoalReport (finish) is the planner's closing answer to the TASK GOAL:
+	// the highest tier/level reached or the tier stopped at and why, plus
+	// each unreached goal/tier and its blocker. Persisted as a task event so
+	// the final report answers the operator's goal instead of only counting
+	// findings by severity.
+	GoalReport string
 	// ServedModel (C8): the profile/model that actually answered this
 	// decision - rotation means the case file is sometimes read by a
 	// failover model, and the trace records which one it was.

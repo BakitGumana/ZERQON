@@ -40,7 +40,7 @@ const ScrapePromptVersion = 1
 const PlanPromptVersion = 1
 
 // NarrativePromptVersion pins the AI-report-narrative prompt contract.
-const NarrativePromptVersion = 1
+const NarrativePromptVersion = 2
 
 // AINarrative is the advisory report narrative: one model pass over a
 // scan's verified findings (autonomous engine, chat drafts and v1 modules

@@ -88,6 +88,31 @@ func TestLLMPlannerAddsIntent(t *testing.T) {
 	}
 }
 
+func TestLLMPlannerFinishRequiresReportForOpenGoals(t *testing.T) {
+	view := &PlanView{TokensLeft: 100_000, Strict: true, Overview: &graph.Overview{Goals: []core.Goal{
+		{ID: "g1", Title: "Verify T1 admin page", Status: core.GoalProved},
+		{ID: "g2", Title: "Verify T2 admin API", Status: core.GoalOpen},
+	}}}
+	p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
+		`{"action":"finish","reason":"no high or critical findings"}`,
+		`{"action":"finish","reason":"stopped","report":"No tier verified. Stopped at T2 due to the login gate; T3-T5 not tested."}`,
+	}}}
+	d, err := p.Decide(context.Background(), view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Kind != DecisionNoop || !d.Retry || !strings.Contains(d.Hint, "report") || !strings.Contains(d.Hint, "T2") {
+		t.Fatalf("unexplained finish must be rejected with the open goal named: %+v", d)
+	}
+	d2, err := p.Decide(context.Background(), view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d2.Kind != DecisionFinish || !strings.Contains(d2.GoalReport, "Stopped at T2") {
+		t.Fatalf("finish with report must carry it: %+v", d2)
+	}
+}
+
 func TestLLMPlannerFinishAndNoopFallsBack(t *testing.T) {
 	p := &LLMPlanner{Model: &scriptedPlannerModel{replies: []string{
 		`{"action":"finish","reason":"goal proved"}`,

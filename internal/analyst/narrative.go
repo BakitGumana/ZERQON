@@ -40,6 +40,13 @@ You receive the VERIFIED findings of one scan (from its modules, its autonomous 
 Write the narrative a security report needs around that evidence. Rules:
 - The evidence is the truth; you CONNECT it, you never invent findings, severities or capabilities the rows do not support.
 - Findings marked "suspected" stay suspected in your prose; never upgrade them to confirmed.
+- If the case file has a CAMPAIGN GOAL, the narrative MUST answer that goal directly, not just describe findings by severity:
+  * State the highest tier/level the goal defines that was reached with VERIFIED evidence, or if none was verified, the tier you stopped at and why.
+  * Use the TODOLIST and PLANNER FINAL REPORT as the campaign's recorded plan and closing statement, but the findings/evidence remain the truth: never upgrade a tier, verdict or capability beyond what the rows support.
+  * For every open/unreached tier or goal, say it is unreached or unverified and name its blocker (or say no blocker was recorded / it was not tested).
+  * Absence of severity findings is NOT completion of the goal: a low-risk result that never tested a tier stopped at that tier.
+  * Label each tier/claim verified or inferred as the evidence supports (verified = captured request+response).
+  * Never hand verification back to the operator ("merits verification", "warrants review"); state what the evidence establishes and what remains untested.
 - Stay strictly inside the described target. Never name other hosts, users or services.
 - A reader is a technical stakeholder: concrete, no filler, no scare language.
 
@@ -96,7 +103,8 @@ func (a *Analyzer) Narrative(ctx context.Context, scanID string) (*core.AINarrat
 		counts["verdict:"+string(f.Verdict)]++
 	}
 
-	user := narrativeCaseFile(scan, findings, counts)
+	campaign := a.narrativeCampaign(ctx, scanID)
+	user := narrativeCaseFile(scan, findings, counts, campaign)
 	var raw rawNarrative
 	if _, err := a.client.ChatJSON(ctx, NarrativeSystemPrompt, user, &raw); err != nil {
 		return nil, err
@@ -114,11 +122,80 @@ func (a *Analyzer) Narrative(ctx context.Context, scanID string) (*core.AINarrat
 	return narr, nil
 }
 
+// narrativeCampaign is the v2 campaign context the narrative needs to
+// answer the operator's goal: what was asked, what happened to the plan,
+// and the planner's own closing statement.
+type narrativeCampaign struct {
+	Goal        string
+	Status      string
+	Terminal    string
+	Goals       []core.Goal
+	FinalReport string
+}
+
+// narrativeCampaign reads the task goal, todolist and planner finish report
+// (nil-safe when no v2 graph is wired, or for v1-only scans).
+func (a *Analyzer) narrativeCampaign(ctx context.Context, taskID string) narrativeCampaign {
+	var c narrativeCampaign
+	if a.Graph == nil {
+		return c
+	}
+	if t, err := a.Graph.Task(ctx, taskID); err == nil && t != nil {
+		c.Goal = strings.TrimSpace(t.Goal)
+		c.Status = string(t.Status)
+		c.Terminal = string(t.TerminalReason)
+	}
+	if gs, err := a.Graph.Goals(ctx, taskID); err == nil {
+		c.Goals = gs
+	}
+	if st := a.Graph.Store(); st != nil {
+		if evs, err := st.ListEvents(ctx, taskID, 100); err == nil {
+			// Newest matching report wins regardless of store ordering.
+			for _, ev := range evs {
+				if ev.Kind != "planner_finish_report" {
+					continue
+				}
+				if v, ok := ev.Payload["report"]; ok {
+					if s := strings.TrimSpace(fmt.Sprint(v)); s != "" {
+						c.FinalReport = s
+					}
+				}
+			}
+		}
+	}
+	return c
+}
+
 // narrativeCaseFile renders the model's input: one line per finding
 // (capped), the counts, and the scan's shape. Every row is already the
 // detection engine's honest verdict - the model connects, never judges.
-func narrativeCaseFile(scan *storage.ScanRow, findings []storage.Finding, counts map[string]int) string {
+func narrativeCaseFile(scan *storage.ScanRow, findings []storage.Finding, counts map[string]int, campaign narrativeCampaign) string {
 	var b strings.Builder
+	if campaign.Goal != "" {
+		fmt.Fprintf(&b, "CAMPAIGN GOAL (the operator's contract - the narrative must answer this directly):\n%s\n", campaign.Goal)
+		if campaign.Status != "" || campaign.Terminal != "" {
+			fmt.Fprintf(&b, "CAMPAIGN STATUS: status=%s terminal_reason=%s\n", campaign.Status, campaign.Terminal)
+		}
+		if len(campaign.Goals) > 0 {
+			b.WriteString("TODOLIST (the campaign's recorded plan goals and statuses):\n")
+			for i, g := range campaign.Goals {
+				if i >= 16 {
+					fmt.Fprintf(&b, "  ... and %d more goals\n", len(campaign.Goals)-i)
+					break
+				}
+				fmt.Fprintf(&b, "  [%s] %s", g.Status, clamp(g.Title, 140))
+				if strings.TrimSpace(g.DoneWhen) != "" {
+					fmt.Fprintf(&b, " (done when: %s)", clamp(g.DoneWhen, 200))
+				}
+				b.WriteString("\n")
+			}
+		}
+		if campaign.FinalReport != "" {
+			b.WriteString("PLANNER FINAL REPORT (the campaign's own closing statement; use it to answer the goal):\n")
+			b.WriteString(clamp(campaign.FinalReport, 1200) + "\n")
+		}
+		b.WriteString("\n")
+	}
 	scanned := "unknown"
 	if scan.StartedAt != nil {
 		scanned = scan.StartedAt.Format("2006-01-02 15:04")

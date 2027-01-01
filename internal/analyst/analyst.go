@@ -14,6 +14,7 @@ import (
 
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/graph"
 	"github.com/BakitGumana/zerqon/internal/llm"
 	"github.com/BakitGumana/zerqon/internal/storage"
 )
@@ -63,6 +64,11 @@ type Analyzer struct {
 	// the narrative's case file merges the campaign's verified findings
 	// with the classic table's rows - the report covers both sources.
 	Evidence evidence.Store
+	// Graph (optional) is the v2 campaign graph: when set, the narrative
+	// also receives the task goal, the todolist statuses and the planner's
+	// final report, so the narrative answers the operator's actual goal
+	// (tier reached / stopped and why) instead of only severity counts.
+	Graph *graph.Service
 }
 
 // New wires an analyzer to a client built from cfg.

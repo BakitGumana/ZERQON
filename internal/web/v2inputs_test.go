@@ -42,7 +42,7 @@ func TestV2RunOperatorInputs(t *testing.T) {
 		case <-r.Context().Done():
 			return
 		}
-		reply := `{"action":"finish","accept":true,"reason":"done"}`
+		reply := `{"action":"finish","accept":true,"reason":"done","report":"attack surface only; no tier verified, stopped before testing"}`
 		if bytes.Contains(b, []byte("goal decomposer")) {
 			reply = `{"goals":[{"title":"Map the attack surface","body":"the inventory is recorded"}]}`
 		}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/evidence"
+	"github.com/BakitGumana/zerqon/internal/graph"
 	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
@@ -131,6 +132,50 @@ func TestNarrativeCoversV2Evidence(t *testing.T) {
 	}
 	if strings.Contains(fc2.lastUsr, "Unauthenticated entity API exposes student PII") {
 		t.Fatal("case file contains v2 findings without the evidence store wired - the test premise broke")
+	}
+}
+
+func TestNarrativeSeesCampaignGoalAndPlannerReport(t *testing.T) {
+	st := testStore(t)
+	scanID, _ := seedScan(t, st)
+	ctx := context.Background()
+	gs := graph.New(graph.NewMemoryStore())
+	if err := gs.CreateTask(ctx, &core.Task{
+		ID: scanID, Target: "https://lab.local", Status: core.TaskDone,
+		Goal:           "Goal: establish admin access T1-T5 and report the highest tier reached",
+		TerminalReason: core.ReasonNoIntents,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gs.AddGoal(ctx, &core.Goal{TaskID: scanID, Title: "T1 admin page retrievable", Status: core.GoalProved}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gs.AddGoal(ctx, &core.Goal{TaskID: scanID, Title: "T2 admin API responds", Status: core.GoalOpen}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gs.Store().AddEvent(ctx, &core.TaskEvent{
+		TaskID: scanID, Kind: "planner_finish_report",
+		Payload: map[string]any{"report": "No tier verified. Stopped at T2: login gate; T3-T5 not tested."},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fc := &fakeClient{model: "m", reply: narrativeReply()}
+	a := analyzerFor(t, st, fc, llm.DefaultConfig())
+	a.Graph = gs
+	if _, err := a.Narrative(ctx, scanID); err != nil {
+		t.Fatalf("Narrative: %v", err)
+	}
+	for _, want := range []string{
+		"CAMPAIGN GOAL", "highest tier reached", "TODOLIST",
+		"[proved] T1 admin page retrievable", "[open] T2 admin API responds",
+		"PLANNER FINAL REPORT", "Stopped at T2",
+	} {
+		if !strings.Contains(fc.lastUsr, want) {
+			t.Errorf("narrative case file missing %q:\n%s", want, fc.lastUsr)
+		}
+	}
+	if !strings.Contains(NarrativeSystemPrompt, "Absence of severity findings is NOT completion") {
+		t.Fatal("narrative prompt lost the goal-completion rule")
 	}
 }
 

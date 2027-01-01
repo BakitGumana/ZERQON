@@ -82,7 +82,7 @@ var planScript = []string{
 	`{"goals":[{"title":"Map the attack surface","body":"the recon inventory is recorded with routes, technologies and input points"}]}`,
 	`{"action":"add_intents","intents":[{"kind":"recon","objective":"map the attack surface","approach":"run the passive recon ladder","expected":"a definitive observable signal","evidence_expectation":"http_exchange"}],"reason":"first look"}`,
 	`{"action":"add_intents","intents":[{"kind":"exploit","objective":"prove impact on what recon found","approach":"probe the discovered routes for injection","expected":"a definitive observable signal","evidence_expectation":"http_exchange"}],"reason":"the map is ready"}`,
-	`{"action":"finish","reason":"goal proved"}`,
+	`{"action":"finish","reason":"goal proved","report":"attack surface mapped; goal marked proved by the fixture"}`,
 }
 
 // fakeExec answers every gated call with a canned ok.

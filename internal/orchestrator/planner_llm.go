@@ -140,6 +140,12 @@ type plannerDecision struct {
 	Goal    *plannerGoal    `json:"goal"`     // add_goals
 	GoalRef flexString      `json:"goal_ref"` // prove_goal: index or title
 	Reason  string          `json:"reason"`
+	// Report (finish only): the closing statement answering the TASK GOAL -
+	// what was achieved, or the highest tier/level reached or the tier
+	// stopped at and why, plus every unreached goal/tier with its blocker.
+	// Required when the todolist still has open goals: an unexplained
+	// finish would silently skip them.
+	Report string `json:"report"`
 	// Accept (finish only, Phase 3.3): the model consciously repeats its
 	// finish after a frontier rejection - "the listed open cells are
 	// consciously skipped". The engine accepts the skip.
@@ -272,10 +278,19 @@ Rules:
   "goal_ref" is a TOP-LEVEL field naming the goal (todolist index or exact
   title) - never inside "goal": {"action":"prove_goal","goal_ref":"1"}.
 - action "finish": the task goal is proved, the budget is nearly spent, or
-  further intents would repeat finished work. When the FINDINGS section
-  already satisfies the task goal, finish - do NOT queue another intent to
-  re-verify what finished intents already reported. Every turn you keep a
-  proven goal open spends the operator's budget for nothing.
+  further intents would repeat finished work. "report" is REQUIRED and must
+  answer the TASK GOAL in plain text: state what was achieved, or the highest
+  tier/level reached or the tier you stopped at and why, and name every
+  unreached goal/tier with its named blocker (or "not tested"). Absence of
+  severity findings is NOT completion: a clean scan that never tested a tier
+  stopped at that tier - it did not satisfy the goal. Never finish while
+  goals are open unless "report" accounts for each open goal; the chassis
+  refuses an unexplained finish. Do not hand verification back to the
+  operator - state what the evidence verified and what remains unverified.
+  When the FINDINGS section already satisfies the task goal, finish - do NOT
+  queue another intent to re-verify what finished intents already reported.
+  Every turn you keep a proven goal open spends the operator's budget for
+  nothing.
 - action "wait": park until an asynchronous condition arrives (an OOB
   callback, an operator hint, a scheduled wake). Give "condition" (what you
   are waiting for) and "wait_seconds" (1-900; the chassis consults you again
@@ -321,10 +336,16 @@ Rules:
   STRICT LOOP mode prefer "wait" with a deadline).
 - The TASK GOAL is the operator's contract, and your todolist is the plan
   for ACHIEVING it: when every goal is proved, the TASK GOAL should be
-  achieved. Never replace an offensive goal (gain access, prove impact,
-  extract data) with an easier reconnaissance goal (map, list, enumerate) -
-  mapping is a step toward the destination, never the destination itself.
-  "Find the login form" does not satisfy "gain admin access".
+  achieved. A goal hit with named blockers is still a result: report it
+  honestly on finish, never silently skip it. Never replace an offensive
+  goal (gain access, prove impact, extract data) with an easier
+  reconnaissance goal (map, list, enumerate) - mapping is a step toward the
+  destination, never the destination itself. "Find the login form" does not
+  satisfy "gain admin access".
+- A clean result is not completion by itself. If the TASK GOAL defines tiers,
+  levels or conditions, at finish state the highest one VERIFIED or the one
+  where you stopped and why; never substitute "no high/critical findings"
+  for the goal's answer.
 - Use the FINDINGS as stepping stones toward the TASK GOAL: when a finding
   opens a path (exposed credentials -> try them against the login; an open
   panel -> probe it; a leaked token -> use it), the next intent should
@@ -613,7 +634,21 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 		// it. An accept with NO bounce in the view is just the model
 		// echoing the schema; harmless either way.
 		accept := view.FinishBounced && d.Accept
-		return Decision{Kind: DecisionFinish, Reason: reason, FrontierAccept: accept}, nil
+		report := strings.TrimSpace(d.Report)
+		if len(planGoals(view)) > 0 && report == "" {
+			var open []string
+			for i, g := range planGoals(view) {
+				if g.Status != core.GoalProved {
+					open = append(open, fmt.Sprintf("%d. %s", i+1, truncateStr(g.Title, 80)))
+				}
+			}
+			if len(open) > 0 {
+				return p.reject(`finish needs "report": answer the TASK GOAL and account for the open goal(s) (` +
+					strings.Join(open, "; ") +
+					`). State what was achieved or the tier you stopped at and why, name each unreached goal/tier and its blocker, and remember absence of findings is not completion.`)
+			}
+		}
+		return Decision{Kind: DecisionFinish, Reason: reason, FrontierAccept: accept, GoalReport: report}, nil
 
 	case "add_goals", "add_goal":
 		if d.Goal == nil || strings.TrimSpace(d.Goal.Title) == "" {
@@ -1150,6 +1185,19 @@ func resolveGoalRef(goals []core.Goal, ref string) string {
 		}
 	}
 	return ""
+}
+
+// openGoalTitles lists the todolist goals that are not proved (open, or
+// abandoned while still part of the operator's contract), numbered as the
+// planner sees them. Used to refuse an unexplained finish.
+func openGoalTitles(goals []core.Goal) []string {
+	var out []string
+	for i, g := range goals {
+		if g.Status != core.GoalProved {
+			out = append(out, fmt.Sprintf("%d. %s", i+1, truncateStr(g.Title, 80)))
+		}
+	}
+	return out
 }
 
 func goalTitleExists(goals []core.Goal, title string) bool {
@@ -1946,7 +1994,7 @@ func caseFileSections(view *PlanView) []caseSection {
 			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_kills_if":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","stop_condition":"...","changed_because":"...","premise_refs":["..."]}],` +
 			`"intent_id":"...","message":"...","accept":false,` +
 			`"condition":"...","wait_seconds":0,"inspect_entity":"...","inspect_attempt":"...","inspect_hypothesis":"...","inspect_finding":"...","inspect_evidence":"...","inspect_target":"...","since_seq":0,` +
-			`"reason":"..."}`)
+			`"reason":"...","report":"<finish only: answer the TASK GOAL and account for every open goal>"}`)
 	})
 	return sections
 }
