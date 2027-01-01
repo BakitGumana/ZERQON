@@ -1706,7 +1706,8 @@ func caseFileSections(view *PlanView) []caseSection {
 		if len(view.Findings) == 0 {
 			b.WriteString("  (none recorded yet)\n")
 		}
-		for _, f := range view.Findings {
+		shown, more := topFindings(view.Findings)
+		for _, f := range shown {
 			line := fmt.Sprintf("  [%s] %s", strings.ToLower(orFindingSev(f.Severity)), truncateStr(f.Title, 90))
 			if f.Asset != "" {
 				line += " - " + truncateStr(f.Asset, 80)
@@ -1715,6 +1716,9 @@ func caseFileSections(view *PlanView) []caseSection {
 				line += " (" + f.Status + ")"
 			}
 			b.WriteString(line + "\n")
+		}
+		if more > 0 {
+			fmt.Fprintf(b, "  (+%d more, no more severe than these)\n", more)
 		}
 	})
 	// MUTATIONS: the durable audit log of state-changing calls already

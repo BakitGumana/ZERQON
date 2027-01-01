@@ -830,6 +830,8 @@ type Engine struct {
 	// attempt id so asynchronous sensor observations (OOB callbacks) can be
 	// attached to the attempt that produced the canary. Guarded by mu.
 	attemptByIntent map[string]string
+	// reportedFindings are the finding ids tool-level passes already reported.
+	reportedFindings map[string]bool
 	// strictTargetAsset is the campaign's target entity in the canonical
 	// graph, resolved once at startup so parallel workers can attribute
 	// their attempts without re-reading the store. Guarded by mu.
@@ -2300,10 +2302,10 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 	passCtx, unregister := e.registerIntentPass(ctx, in.ID)
 	defer unregister()
 	defer e.forgetKill(in.ID)
-	spend := &passSpend{}
-	passCtx = context.WithValue(passCtx, passSpendKey{}, spend)
+	spend := &passRun{intentID: in.ID}
+	passCtx = context.WithValue(passCtx, passRunKey{}, spend)
 	tokensLeft := e.passTokensLeft(in, spend)
-	defer e.settleSpend(ctx, owner, in, spend)
+	defer e.settlePass(ctx, owner, in, spend)
 	step := 0
 	for in.TurnsUsed < in.MaxTurns {
 		if ctx.Err() != nil {
@@ -2414,7 +2416,7 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 				continue
 			}
 			if action.Write.Kind == WriteFinding {
-				e.reportFinding(ctx, in, owner, step, action.Write)
+				e.reportFinding(passCtx, in, owner, step, action.Write)
 				e.persistProgress(ctx, owner, in, turnTokens)
 				continue
 			}
@@ -2564,6 +2566,14 @@ func (e *Engine) reportFinding(ctx context.Context, in *core.Intent, owner strin
 		})
 		return
 	}
+	e.mu.Lock()
+	fresh := !e.reportedFindings[id]
+	if e.reportedFindings == nil {
+		e.reportedFindings = map[string]bool{}
+	}
+	e.reportedFindings[id] = true
+	e.mu.Unlock()
+	passRunFrom(ctx).noteFinding(fresh)
 	_ = e.appendTrace(ctx, in, step, owner, "finding_reported", "", map[string]any{
 		"finding_id": id,
 		"verified":   verified,

@@ -253,9 +253,8 @@ func recordModelOutage(g *graph.Service, taskID string, cause error, limit time.
 // same program-owned path as agent reports (fingerprint, dedup, verdict are
 // computed here, never by the model).
 type evidenceFindingSink struct {
-	v        *evidence.Verifier
-	taskID   string
-	intentID string
+	v      *evidence.Verifier
+	taskID string
 }
 
 func (s evidenceFindingSink) SubmitFinding(ctx context.Context, c tools.FindingCandidate) (string, error) {
@@ -263,8 +262,13 @@ func (s evidenceFindingSink) SubmitFinding(ctx context.Context, c tools.FindingC
 	if severity == "" {
 		severity = evidence.SevInfo
 	}
+	pass := passRunFrom(ctx)
+	intentID := ""
+	if pass != nil {
+		intentID = pass.intentID
+	}
 	spec := &evidence.ReportSpec{
-		TaskID: s.taskID, IntentID: s.intentID,
+		TaskID: s.taskID, IntentID: intentID,
 		Module: firstNonEmptyStr(c.Module, "v2-worker"), Title: c.Title,
 		Severity: severity, Detail: c.Detail, URL: c.URL,
 	}
@@ -277,6 +281,8 @@ func (s evidenceFindingSink) SubmitFinding(ctx context.Context, c tools.FindingC
 	if err != nil || f == nil {
 		return "", err
 	}
+	// A finding stays credited to the intent that reported it first.
+	pass.noteFinding(f.IntentID == intentID)
 	return f.ID, nil
 }
 

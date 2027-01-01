@@ -344,7 +344,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// B3: ingest_scan_output proposes findings through the same
 		// program-owned verifier path (fingerprint, verdict, dedup).
 		env.Findings = evidenceFindingSink{
-			v: env.Evidence, taskID: taskID, intentID: env.IntentID,
+			v: env.Evidence, taskID: taskID,
 		}
 	}
 
@@ -467,7 +467,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	findingsForPlanner := func(ctx context.Context, taskID string) []FindingBrief {
 		var evs []evidence.Finding
 		if rc.EvidenceStore != nil {
-			if list, err := rc.EvidenceStore.ListFindings(ctx, taskID, 12); err == nil {
+			if list, err := rc.EvidenceStore.ListFindings(ctx, taskID, 0); err == nil {
 				evs = list
 			}
 		}
@@ -695,34 +695,56 @@ func orDefault(s, def string) string {
 }
 
 // plannerFindingsFrom merges the evidence store's and the relational scan's
-// findings into the planner's brief: severity-ordered (most severe first),
-// capped at 16 so the case file stays bounded. Store read errors degrade to
-// "whatever the other store returned" - a planner turn is best-effort.
+// findings into one list, proven and most severe first. Passes write a finding
+// to both stores, so a claim found in both is one entry: the evidence row,
+// unless only the scan row is proven. The list is complete; whoever renders it
+// bounds it with topFindings. Store read errors degrade to "whatever the other
+// store returned" - a planner turn is best-effort.
 func plannerFindingsFrom(evs []evidence.Finding, sfs []storage.Finding) []FindingBrief {
 	var out []FindingBrief
+	at := map[string]int{} // claim -> index in out
+	add := func(asset string, b FindingBrief) {
+		claim := strings.ToLower(strings.TrimSpace(b.Title)) + "\n" + strings.TrimSpace(asset)
+		i, known := at[claim]
+		switch {
+		case !known:
+			at[claim] = len(out)
+			out = append(out, b)
+		case b.proven() && !out[i].proven():
+			out[i] = b
+		}
+	}
 	for _, f := range evs {
 		asset := f.URL
 		if asset == "" {
 			asset = f.Module
 		}
-		out = append(out, FindingBrief{Title: f.Title, Severity: string(f.Severity),
+		add(f.URL, FindingBrief{Title: f.Title, Severity: string(f.Severity),
 			Asset: asset, Status: string(f.Verdict), Source: "evidence"})
 	}
 	for _, f := range sfs {
-		out = append(out, FindingBrief{Title: f.Title, Severity: string(f.Severity),
+		add(f.Asset, FindingBrief{Title: f.Title, Severity: string(f.Severity),
 			Asset: f.Asset, Status: string(f.Verdict), Source: "scan"})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if a, b := severityRank(out[i].Severity), severityRank(out[j].Severity); a != b {
 			return a < b
 		}
-		// Proven first, so the cap below never hides one behind suspicions.
+		// Proven first, so topFindings never hides one behind suspicions.
 		return out[i].proven() && !out[j].proven()
 	})
-	if len(out) > 16 {
-		out = out[:16]
-	}
 	return out
+}
+
+// findingsShown bounds the findings a prompt lists.
+const findingsShown = 16
+
+// topFindings returns the findings a prompt lists, and how many it leaves out.
+func topFindings(all []FindingBrief) (shown []FindingBrief, more int) {
+	if len(all) <= findingsShown {
+		return all, 0
+	}
+	return all[:findingsShown], len(all) - findingsShown
 }
 
 // dispatchWorker routes one intent to its kind's worker. The engine's

@@ -368,7 +368,7 @@ func TestExploiterWorkerBridgesFindingsToEvidence(t *testing.T) {
 	sink := &recordingSink{}
 	w := &ExploiterWorker{Store: st, Findings: sink}
 	intent := &core.Intent{ID: "intent-expl", TaskID: scan, Objective: "prove impact"}
-	w.bridgeFindings(context.Background(), intent)
+	w.bridgeFinding(context.Background(), intent, "")
 
 	if len(sink.got) != 1 {
 		t.Fatalf("bridged %d findings, want 1 (exploiter only): %+v", len(sink.got), sink.got)

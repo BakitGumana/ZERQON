@@ -160,6 +160,9 @@ type Intent struct {
 	// model failed, the step cap, repeated invalid calls); empty = it
 	// finished. In-memory only: the engine sets it between run and commit.
 	Incomplete string
+	// Found counts the findings this pass reported, FoundNew those the
+	// campaign did not know yet. In-memory only, like Incomplete.
+	Found, FoundNew int
 	// Blocked is a read-model hint: the todolist gate currently refuses
 	// this intent. It is never persisted.
 	Blocked       bool

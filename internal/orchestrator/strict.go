@@ -764,10 +764,6 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 		e.mu.Lock()
 		targetAssetID := e.strictTargetAsset
 		e.mu.Unlock()
-		beforeFindings := 0
-		if e.deps.FindingsForPlanner != nil {
-			beforeFindings = len(e.deps.FindingsForPlanner(ctx, taskID))
-		}
 		katt, kerr := e.beginKnowledgeAttempt(ctx, ks, e.task, targetAssetID, in)
 		if kerr != nil {
 			// Chassis state could not be recorded: do not run target work
@@ -819,14 +815,10 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 		e.checkpointIntent(ctx, in, state, summary)
 		e.settleHypothesis(ctx, in, state, summary)
 		e.flushLoopPause(ctx)
-		afterFindings := beforeFindings
-		if e.deps.FindingsForPlanner != nil {
-			afterFindings = len(e.deps.FindingsForPlanner(ctx, taskID))
-		}
 		if errors.Is(completeErr, ErrLeaseLost) {
 			_, _ = ks.InterruptAttempt(ctx, taskID, katt.ID, "attempt lease lost before commit")
 		} else {
-			progress := e.finishKnowledgeAttempt(ctx, ks, taskID, katt, in, state, summary, class, beforeFindings, afterFindings)
+			progress := e.finishKnowledgeAttempt(ctx, ks, taskID, katt, in, state, summary, class)
 			// Measured productivity (Phase 3A): the goal_blocked guard reads
 			// what this attempt actually committed, not the model's prose.
 			progress.Measured = true
@@ -1195,7 +1187,7 @@ func (e *Engine) beginKnowledgeAttempt(ctx context.Context, ks *knowledge.Servic
 // committed to the canonical graph.
 func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Service, taskID string,
 	att knowledge.Attempt, in *core.Intent, state core.IntentState, summary string,
-	class ErrClass, beforeFindings, afterFindings int) attemptProgress {
+	class ErrClass) attemptProgress {
 	now := time.Now().UTC()
 	var evidence []knowledge.EvidenceInput
 	if traces, err := e.toolTraces(ctx, in); err != nil {
@@ -1224,7 +1216,7 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledgeFailure(class)
 		default:
 			input.Result, input.Valid = knowledge.ResultNoSignal, true
-			if afterFindings > beforeFindings {
+			if in.Found > 0 {
 				input.Result = knowledge.ResultSignal
 			}
 		}
@@ -1254,7 +1246,7 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 		Evidence:    finished.EvidenceNew,
 		Valid:       input.Valid,
 		SettledHypo: input.Valid && att.HypothesisID != "",
-		NewFindings: afterFindings > beforeFindings,
+		NewFindings: in.FoundNew > 0,
 	}
 }
 
