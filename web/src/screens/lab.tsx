@@ -224,7 +224,7 @@ export function LabScreen() {
         <div
           ref={termRef}
           style={{
-            background: "#101014", border: "1px solid var(--line)", borderRadius: 4,
+            background: "var(--stream-bg)", border: "1px solid var(--line)", borderRadius: 4,
             padding: "10px 12px", height: 320, overflowY: "auto",
             fontFamily: "ui-monospace, 'Cascadia Mono', Consolas, monospace",
             fontSize: 12, lineHeight: 1.55,
@@ -240,7 +240,7 @@ export function LabScreen() {
           )}
           {(st?.traces ?? []).slice(-90).map((t: LabTraceHit, i: number) => (
             <div key={i} style={{ display: "flex", gap: 8, alignItems: "baseline", whiteSpace: "pre-wrap" }}>
-              <span style={{ color: "#5b6068", flexShrink: 0 }}>{t.at}</span>
+              <span style={{ color: "var(--stream-dim)", flexShrink: 0 }}>{t.at}</span>
               <span style={{
                 flexShrink: 0, width: 76, textAlign: "center",
                 color: t.role === "planner" ? "var(--low)" : t.role === "engine" ? "var(--med)" : "var(--ok)",
@@ -250,7 +250,7 @@ export function LabScreen() {
               </span>
               {t.tool && <span style={{ color: "var(--med)", flexShrink: 0 }}>{t.tool}</span>}
               <span style={{
-                color: t.is_err ? "var(--crit)" : t.kind === "finding_reported" ? "var(--ok)" : "#c9cdd4",
+                color: t.is_err ? "var(--crit)" : t.kind === "finding_reported" ? "var(--ok)" : "var(--stream-text)",
                 wordBreak: "break-word",
               }}>
                 {t.text || t.kind}
@@ -258,7 +258,7 @@ export function LabScreen() {
             </div>
           ))}
           {running && (
-            <div style={{ color: "#5b6068" }}>▌</div>
+            <div style={{ color: "var(--stream-dim)" }}>▌</div>
           )}
         </div>
       </div>

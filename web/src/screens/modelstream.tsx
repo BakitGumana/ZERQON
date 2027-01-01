@@ -91,7 +91,7 @@ function Terminal({ blocks, live, height, fontSize, fill }: {
     <div
       ref={termRef}
       style={{
-        background: "#101014", border: "1px solid var(--line)", borderRadius: 4,
+        background: "var(--stream-bg)", border: "1px solid var(--line)", borderRadius: 4,
         padding: "12px 14px",
         ...(fill ? { flex: "1 1 0", minHeight: 0, height: "auto" } : { height }),
         overflowY: "auto",
@@ -110,7 +110,7 @@ function Terminal({ blocks, live, height, fontSize, fill }: {
       {blocks.map((b, i) => {
         if (b.kind === "call_start") {
           return (
-            <div key={i} style={{ color: "#4d525a", margin: "10px 0 4px", fontSize: fontSize - 0.5, letterSpacing: 1.5 }}>
+            <div key={i} style={{ color: "var(--stream-dim)", margin: "10px 0 4px", fontSize: fontSize - 0.5, letterSpacing: 1.5 }}>
               ── NEW MODEL CALL ─────────────────────────────
             </div>
           );
@@ -126,7 +126,7 @@ function Terminal({ blocks, live, height, fontSize, fill }: {
               {isReasoning ? "THINKING" : "ANSWER"}
             </span>
             <span style={{
-              color: isReasoning ? "#8a8f98" : "#d6d9de",
+              color: isReasoning ? "var(--stream-thinking)" : "var(--stream-text)",
               fontStyle: isReasoning ? "italic" : "normal",
             }}>
               {b.text}
@@ -134,7 +134,7 @@ function Terminal({ blocks, live, height, fontSize, fill }: {
           </div>
         );
       })}
-      {typing && <div style={{ color: "#5b6068" }}>▌</div>}
+      {typing && <div style={{ color: "var(--stream-dim)" }}>▌</div>}
     </div>
   );
 }

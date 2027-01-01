@@ -88,10 +88,19 @@
   --acc: #d4d4d8;
   --line: #333333;
   --panel-2: rgba(127, 127, 127, 0.12);
+  /* ---- live model output panels (model output, lab activity) ---- */
+  --stream-bg: #101014;
+  --stream-text: #d6d9de;
+  --stream-thinking: #8a8f98;
+  --stream-dim: #5b6068;
 }
 /* ---- light theme (G5): same variable contract, daylight palette ---- */
 :root[data-theme="light"] {
   color-scheme: light;
+  --stream-bg: #ffffff;
+  --stream-text: #0a0a09;
+  --stream-thinking: #52524d;
+  --stream-dim: #6b6b66;
   --bg: #f4f4f2;
   --surface: #ffffff;
   --border: #d8d8d4;
