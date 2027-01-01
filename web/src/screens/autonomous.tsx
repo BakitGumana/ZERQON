@@ -312,6 +312,7 @@ export function AutonomousScreen() {
   const [steerHint, setSteerHint] = useKept("auto.steerHint", "");
   const [steerGoal, setSteerGoal] = useKept("auto.steerGoal", "");
   const [continueGoal, setContinueGoal] = useKept("auto.continueGoal", "");
+  const [continueBudget, setContinueBudget] = useKept("auto.continueBudget", "0");
   // Live egress control: the operator's revoke/deny inputs and the
   // allowlist the boundary is currently serving.
   const [egressEntry, setEgressEntry] = useKept("auto.egressEntry", "");
@@ -557,6 +558,7 @@ export function AutonomousScreen() {
         target: t.target,
         continue_goal: g,
         ...runOptions(),
+        budget: Number(continueBudget) || 0,
       });
       setContinueGoal("");
       setScope(null);
@@ -1262,11 +1264,23 @@ export function AutonomousScreen() {
                   placeholder="e.g. use the leaked admin token to read another tenant's orders"
                 />
               </label>
-              <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
+              <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "end", flexWrap: "wrap" }}>
+                <label className="set-card-label" style={{ maxWidth: 220 }}>
+                  <span>Token budget <span className="muted">(0 = default 2M)</span></span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={100_000}
+                    value={continueBudget}
+                    onChange={(e) => setContinueBudget(e.target.value)}
+                  />
+                </label>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <button className="b main sm" disabled={!continueGoal.trim()} onClick={() => void continueRun(selected)}>
                   Continue with new goal
                 </button>
                 <span className="muted small">works on a finished, stopped or out-of-budget run: a fresh campaign that remembers what this one found</span>
+                </div>
               </div>
             </div>
           )}
