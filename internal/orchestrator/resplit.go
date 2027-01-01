@@ -3,7 +3,7 @@ package orchestrator
 // Re-decomposition. The round-0 split runs before anything is known about
 // the target, so it can only be as good as the task goal's wording. Two
 // moments say it may be stale: the first finding, and every goal proved
-// without a single finding. Each asks the decomposer ONCE which deliverables
+// (with or without findings). Each asks the decomposer ONCE which deliverables
 // are missing, and the answer is diffed against the plan: existing goals are
 // never renamed, reopened or removed.
 
@@ -19,7 +19,7 @@ import (
 
 const (
 	resplitFirstFinding = "first_finding"
-	resplitAllProved    = "all_goals_proved_without_findings"
+	resplitAllProved    = "all_goals_proved"
 
 	resplitMaxGoals        = 3  // goals one re-split may add
 	resplitMaxObservations = 40 // observations the decomposer reads
@@ -41,11 +41,8 @@ func (s resplitState) trigger(view *PlanView) string {
 	if len(goals) == 0 {
 		return ""
 	}
-	if countFindings(view.Findings, view.Knowledge) > 0 {
-		if !s[resplitFirstFinding] {
-			return resplitFirstFinding
-		}
-		return ""
+	if !s[resplitFirstFinding] && countFindings(view.Findings, view.Knowledge) > 0 {
+		return resplitFirstFinding
 	}
 	if s[resplitAllProved] || view.Pending+view.Claimed > 0 || len(openGoalTitles(goals)) > 0 {
 		return ""

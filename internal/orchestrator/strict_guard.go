@@ -101,12 +101,13 @@ func (e *Engine) recordGoal(ctx context.Context, ks *knowledge.Service, task *co
 
 // goalEvidence returns the trusted evidence observed by attempts that worked
 // on the goal, recorded since the goal exists, plus how much trusted
-// evidence the whole campaign holds.
-func goalEvidence(snap *knowledge.Snapshot, goalID string) (scoped []string, campaign int) {
+// evidence the whole campaign holds. known is false when the canonical graph
+// has no such goal: its creation time is then unknown, so nothing is scoped.
+func goalEvidence(snap *knowledge.Snapshot, goalID string) (scoped []string, campaign int, known bool) {
 	var created time.Time
 	for _, g := range snap.Goals {
 		if g.ID == goalID {
-			created = g.CreatedAt
+			created, known = g.CreatedAt, true
 		}
 	}
 	trusted := map[string]bool{}
@@ -115,7 +116,7 @@ func goalEvidence(snap *knowledge.Snapshot, goalID string) (scoped []string, cam
 		case "tool", "sensor", "imported", "observation":
 			campaign++
 			// CreatedAt, not Seq: a goal's Seq moves with its status.
-			trusted[ev.ID] = !ev.RecordedAt.Before(created)
+			trusted[ev.ID] = known && !ev.RecordedAt.Before(created)
 		}
 	}
 	for _, a := range snap.Attempts {
@@ -129,7 +130,7 @@ func goalEvidence(snap *knowledge.Snapshot, goalID string) (scoped []string, cam
 			}
 		}
 	}
-	return scoped, campaign
+	return scoped, campaign, known
 }
 
 // missingAuthContext refuses an intent that does not say who it acts as once

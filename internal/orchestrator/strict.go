@@ -336,9 +336,13 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				reject("knowledge graph unavailable; cannot prove the goal without evidence")
 				break
 			}
-			evidenceIDs, campaignEvidence := goalEvidence(snap, decision.GoalID)
+			evidenceIDs, campaignEvidence, known := goalEvidence(snap, decision.GoalID)
 			if campaignEvidence == 0 {
 				reject("prove_goal refused: no valid evidence has been recorded yet. Run a test that produces tool or sensor evidence first; model assertions cannot prove a goal")
+				break
+			}
+			if !known {
+				reject("prove_goal refused: this goal is missing from the assessment graph, so no evidence can be tied to it. Account for it in the finish report, or add the outcome as a new goal and test that")
 				break
 			}
 			if len(evidenceIDs) == 0 {
