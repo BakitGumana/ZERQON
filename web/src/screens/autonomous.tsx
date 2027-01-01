@@ -311,6 +311,7 @@ export function AutonomousScreen() {
   // edit repoints the live campaign.
   const [steerHint, setSteerHint] = useKept("auto.steerHint", "");
   const [steerGoal, setSteerGoal] = useKept("auto.steerGoal", "");
+  const [continueGoal, setContinueGoal] = useKept("auto.continueGoal", "");
   // Live egress control: the operator's revoke/deny inputs and the
   // allowlist the boundary is currently serving.
   const [egressEntry, setEgressEntry] = useKept("auto.egressEntry", "");
@@ -531,6 +532,33 @@ export function AutonomousScreen() {
         goal: t.goal,
         ...runOptions(),
       });
+      setScope(null);
+      setCoverage(null);
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  // Continue a finished run with a new goal: a fresh campaign on the same
+  // task that keeps the recorded findings/evidence as proved context and a
+  // fresh token budget (the server decomposes the new goal into open goals).
+  const continueRun = async (id: string) => {
+    setError("");
+    const g = continueGoal.trim();
+    if (!g) return;
+    const t = tasks.find((x) => x.id === id);
+    if (!t) {
+      setError("that task no longer exists - queue a task, then run it");
+      return;
+    }
+    try {
+      await v2Post<{ task_id: string }>(`tasks/${id}/run`, {
+        target: t.target,
+        continue_goal: g,
+        ...runOptions(),
+      });
+      setContinueGoal("");
       setScope(null);
       setCoverage(null);
       await refresh();
@@ -1222,6 +1250,26 @@ export function AutonomousScreen() {
             </button>
           </div>
           {!runActive && <EngagementFields value={engagement} onChange={setEngagement} />}
+          {!runActive && (run.terminal || run.finished_at || run.state === "cancelled" || run.state === "error" || run.state === "done") && (
+            <div style={{ marginTop: 10, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+              <label className="set-card-label">
+                Continue with a new goal{" "}
+                <span className="muted">(keeps this run's findings as context; fresh token budget)</span>
+                <input
+                  value={continueGoal}
+                  onChange={(e) => setContinueGoal(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") void continueRun(selected); }}
+                  placeholder="e.g. use the leaked admin token to read another tenant's orders"
+                />
+              </label>
+              <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
+                <button className="b main sm" disabled={!continueGoal.trim()} onClick={() => void continueRun(selected)}>
+                  Continue with new goal
+                </button>
+                <span className="muted small">works on a finished, stopped or out-of-budget run: a fresh campaign that remembers what this one found</span>
+              </div>
+            </div>
+          )}
           {runActive && (
             <div style={{ marginTop: 10, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
               <div className="form-2" style={{ alignItems: "end" }}>
