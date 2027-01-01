@@ -248,13 +248,13 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	// v1-derived 500k default truncated campaigns mid-pass and the 2M
 	// first guess still died mid-investigation (budget_exhausted with
 	// claimed intents and the planner never consulted about wrapping up).
-	cfg.TaskBudget = 8_000_000
+	cfg.TaskBudget, cfg.TaskBudgetDefaulted = 8_000_000, true
 	cfg.IntentBudget = 600_000
 	cfg.WrapUpReserve = 50_000
 	cfg.TimeBox = rc.TimeBox
 	cfg.Briefing = rc.Briefing
 	if rc.Budget > 0 {
-		cfg.TaskBudget = rc.Budget
+		cfg.TaskBudget, cfg.TaskBudgetDefaulted = rc.Budget, false
 	}
 	switch {
 	case rc.GoalAttempts > 0:

@@ -120,6 +120,12 @@ func checkPassResumes(t *testing.T, g *graph.Service, durableQueue bool) {
 	if !strings.Contains(talk.String(), "the page") || !strings.Contains(talk.String(), "RESUMED") {
 		t.Errorf("the resumed pass lost its conversation:\n%s", talk.String())
 	}
+	if durableQueue { // the spend travels in the durable checkpoint
+		billed := first.plan.Load() + first.pass.Load() + second.plan.Load() + second.pass.Load()
+		if used, _ := eng2.Spend(); used != billed {
+			t.Errorf("campaign spend after the restart = %d, provider billed %d over both runs", used, billed)
+		}
+	}
 	intents, err := eng2.deps.Queue.Pending(context.Background(), rc.TaskID)
 	if err != nil {
 		t.Fatal(err)

@@ -242,9 +242,10 @@ func (e *Engine) checkpointCampaign(ctx context.Context, reason string) {
 	// since the previous manifest - no row. Spend is deliberately EXCLUDED:
 	// turns tick every planner turn, and per-turn rows are noise; the
 	// fingerprint tracks committed campaign state (and the live task
-	// status, so the terminal manifest is always written).
+	// status, so the terminal manifest is always written). Only a large
+	// spend counts as change, so a crash cannot hide one from the resume.
 	e.mu.Lock()
-	fingerprint := fmt.Sprintf("%d/%d/%d/%d/%s", snap.Seq, pending, claimed, len(attemptIDs), liveStatus)
+	fingerprint := fmt.Sprintf("%d/%d/%d/%d/%s/%d", snap.Seq, pending, claimed, len(attemptIDs), liveStatus, task.TokensUsed/checkpointSpendStep)
 	same := fingerprint == e.lastCheckpointFingerprint
 	e.lastCheckpointFingerprint = fingerprint
 	e.mu.Unlock()
@@ -294,6 +295,7 @@ func (e *Engine) validateResumeCheckpoint(ctx context.Context, task *core.Task, 
 		return
 	}
 	payload["status"] = "valid"
+	e.restoreSpend(cp, payload)
 	if snap != nil && cp.KnowledgeSeq > snap.Seq {
 		// The manifest is AHEAD of the canonical record: a partial write
 		// was detected (the queue/checkpoint commit landed, the knowledge
@@ -312,6 +314,36 @@ func (e *Engine) validateResumeCheckpoint(ctx context.Context, task *core.Task, 
 		payload["goals"] = len(snap.Goals)
 	}
 	e.planTrace(ctx, "plan", payload)
+}
+
+// checkpointSpendStep is the spend that is worth a manifest of its own.
+const checkpointSpendStep = 250_000
+
+// restoreSpend continues the campaign's budget where the manifest left it. A
+// budget the operator names for this run replaces the recorded one; either way
+// it caps the whole campaign, earlier runs included. When that leaves only the
+// wrap-up window, resuming is the decision to spend more, so the run gets one
+// more allowance instead of closing at once.
+func (e *Engine) restoreSpend(cp *CampaignCheckpoint, payload map[string]any) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.task
+	if t == nil || cp.TokensUsed <= 0 && cp.TurnsUsed <= 0 {
+		return
+	}
+	t.TokensUsed += cp.TokensUsed
+	t.TurnsUsed += cp.TurnsUsed
+	if e.cfg.TaskBudgetDefaulted && cp.BudgetTokens > 0 {
+		t.BudgetTokens = cp.BudgetTokens
+	}
+	if t.BudgetTokens > 0 && t.TokensUsed+wrapUpWindow(t) >= t.BudgetTokens {
+		t.BudgetTokens = t.TokensUsed + min(t.BudgetTokens, e.cfg.TaskBudget)
+		payload["budget_extended"] = true
+	}
+	if t.BudgetTurns > 0 && t.TurnsUsed+t.BudgetTurns/10 >= t.BudgetTurns {
+		t.BudgetTurns = t.TurnsUsed + e.cfg.TaskTurns
+	}
+	payload["tokens_used"], payload["budget_tokens"] = t.TokensUsed, t.BudgetTokens
 }
 
 // snapshotTask returns a copy of the engine's task under lock.

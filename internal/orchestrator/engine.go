@@ -32,13 +32,16 @@ var ErrNotWired = errors.New("orchestrator: engine dependencies are not wired")
 
 // Config is the engine's per-task configuration.
 type Config struct {
-	Workers        int
-	TaskBudget     int64 // tokens
-	TaskTurns      int
-	IntentBudget   int64 // tokens
-	IntentTurns    int
-	WrapUpReserve  int64
-	MaxConcurrency int
+	Workers    int
+	TaskBudget int64 // tokens
+	// TaskBudgetDefaulted says nobody chose TaskBudget for this run, so a
+	// resumed campaign keeps the budget it was started with.
+	TaskBudgetDefaulted bool
+	TaskTurns           int
+	IntentBudget        int64 // tokens
+	IntentTurns         int
+	WrapUpReserve       int64
+	MaxConcurrency      int
 
 	Lease           time.Duration // intent lease; 0 = 2m
 	TaskDeadline    time.Duration // wall clock; 0 = no deadline
@@ -2846,12 +2849,11 @@ func (e *Engine) budgetWrapUp() bool {
 		_ = reason
 		return false // hard stop owns it from here
 	}
-	window := t.WrapUpReserve
-	if w := t.BudgetTokens / 10; w > window {
-		window = w
-	}
-	return t.TokensUsed+window >= t.BudgetTokens
+	return t.TokensUsed+wrapUpWindow(t) >= t.BudgetTokens
 }
+
+// wrapUpWindow is the last part of the token budget, kept for concluding.
+func wrapUpWindow(t *core.Task) int64 { return max(t.WrapUpReserve, t.BudgetTokens/10) }
 
 func (e *Engine) intentBudgetExhausted(in *core.Intent) bool {
 	if in.BudgetTokens > 0 && in.TokensUsed >= in.BudgetTokens {
