@@ -150,6 +150,12 @@ type plannerDecision struct {
 	// finish after a frontier rejection - "the listed open cells are
 	// consciously skipped". The engine accepts the skip.
 	Accept bool `json:"accept"`
+	// Waive (finish only, strict loop) names each open cell the finish
+	// skips, with a reason specific to that cell.
+	Waive []struct {
+		Cell   flexString `json:"cell"`
+		Reason string     `json:"reason"`
+	} `json:"waive"`
 	// IntentID serves kill_work (the RUNNING pass to retire) and
 	// drop_intent (the QUEUED intent to retract) and steer_work (the
 	// RUNNING pass to course-correct) — the action name
@@ -277,6 +283,9 @@ Rules:
   satisfy the goal's body - the findings ARE the evidence, read them.
   "goal_ref" is a TOP-LEVEL field naming the goal (todolist index or exact
   title) - never inside "goal": {"action":"prove_goal","goal_ref":"1"}.
+  In STRICT LOOP mode the proof must rest on evidence from an intent that
+  named THIS goal in its "goal" field; evidence gathered for another goal,
+  or by an intent with no goal, does not count. Always name the goal.
 - action "finish": the task goal is proved, the budget is nearly spent, or
   further intents would repeat finished work. "report" is REQUIRED and must
   answer the TASK GOAL in plain text: state what was achieved, or the highest
@@ -321,6 +330,11 @@ Rules:
   not a premise. Citing an unknown id is refused. Rewording does not make a
   repeat new: an approach that paraphrases a VALID completed attempt on the
   same host needs both "changed_because" and "premise_refs".
+- Once the campaign has recorded an identity (a user, role or session), every
+  intent must say who it acts as: "auth_context" is "anonymous" or the
+  identity used. The same test as another principal is a different test.
+- A batch is judged per intent: valid ones run, and CORRECTION lists the
+  refused ones. Fix only those; do not resend what was dispatched.
 - Falsifiable contract (strict loop): every intent carries "expected" -
   what you expect to OBSERVE if the approach holds ("login error message
   leaks the SQL clause", "response differs by 20+ bytes") - and
@@ -384,11 +398,12 @@ Rules:
   that re-proves a held power. The evidence pointers are ids, never
   secrets.
 - TOP UNCOVERED are the frontier cells with no evidence yet. A finish with
-  open cells is REJECTED once with the cells listed: plan them, or repeat
-  the finish with "accept": true to skip them consciously (the skip is
-  recorded). Do not finish with open cells you have not either covered or
-  consciously decided to skip - and do not pad "accept": true onto a
-  finish that was never rejected.
+  open cells is REJECTED with the cells listed: plan them, or repeat the
+  finish with "waive": [{"cell":"c3","reason":"..."}] - one entry per open
+  cell, each with a reason specific to THAT cell (a copied reason is
+  refused, and every skip is recorded). "accept": true alone skips nothing
+  in STRICT LOOP mode, and waivers on a finish that was never rejected are
+  ignored.
 - HYPOTHESES are claims the campaign tests ("the login form is injectable
   via id"). Give every exploit intent a "hypothesis": the engine settles
   it at completion - a pass without a finding REFUTES the claim, a pass
@@ -634,6 +649,10 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 		// it. An accept with NO bounce in the view is just the model
 		// echoing the schema; harmless either way.
 		accept := view.FinishBounced && d.Accept
+		var waivers []FrontierWaiver
+		for _, w := range d.Waive {
+			waivers = append(waivers, FrontierWaiver{Cell: string(w.Cell), Reason: w.Reason})
+		}
 		report := strings.TrimSpace(d.Report)
 		if len(planGoals(view)) > 0 && report == "" {
 			var open []string
@@ -648,7 +667,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 					`). State what was achieved or the tier you stopped at and why, name each unreached goal/tier and its blocker, and remember absence of findings is not completion.`)
 			}
 		}
-		return Decision{Kind: DecisionFinish, Reason: reason, FrontierAccept: accept, GoalReport: report}, nil
+		return Decision{Kind: DecisionFinish, Reason: reason, FrontierAccept: accept, FrontierWaivers: waivers, GoalReport: report}, nil
 
 	case "add_goals", "add_goal":
 		if d.Goal == nil || strings.TrimSpace(d.Goal.Title) == "" {
@@ -736,6 +755,9 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 		}
 		batch := make([]*core.Intent, 0, MaxPlannerIntents)
 		seen := map[string]bool{}
+		// A refused member does not sink the batch: the strict loop
+		// dispatches the rest and reports every refusal back.
+		var refused []string
 		for _, pi := range d.Intents {
 			if len(batch) >= MaxPlannerIntents {
 				break
@@ -752,14 +774,16 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 			// vagueness. Capability: a promised evidence kind must be one
 			// the ledger can actually bind.
 			if view.Strict && evidenceExpectation != "" && !emitAbleEvidence(evidenceExpectation) {
-				return p.reject("intent " + truncateStr(objective, 40) + " evidence_expectation " + evidenceExpectation + " is not a kind this campaign can bind (http_exchange|tool_output|differential|oob_callback|observation)")
+				refused = append(refused, "intent "+truncateStr(objective, 40)+" evidence_expectation "+evidenceExpectation+" is not a kind this campaign can bind (http_exchange|tool_output|differential|oob_callback|observation)")
+				continue
 			}
 			// Scope refusal (C2): a named host must be the target or a
 			// recorded asset. A host from nowhere is either a hallucination
 			// or out-of-scope - both refuse before anything queues.
 			if view.Strict {
 				if refusal := scopeRefusal(pi.Host, objective, view); refusal != "" {
-					return p.reject(refusal)
+					refused = append(refused, refusal)
+					continue
 				}
 			}
 			key := plannerKey(kind, objective, approach)
@@ -778,10 +802,12 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 					// so the premise gate can bind it to a newer record; a bare
 					// changed_because string does not launder a repeat.
 					if strings.TrimSpace(pi.ChangedBecause) == "" {
-						return p.reject(dup)
+						refused = append(refused, dup)
+						continue
 					}
 					if len(dedupeTrim(pi.PremiseRefs)) == 0 {
-						return p.reject(dup + " - changed_because alone is not enough: cite premise_refs naming the NEW record that justifies the repeat")
+						refused = append(refused, dup+" - changed_because alone is not enough: cite premise_refs naming the NEW record that justifies the repeat")
+						continue
 					}
 				}
 			}
@@ -797,7 +823,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 						// Strict loop: an invented goal reference is a model
 						// error - refuse it with the reason instead of
 						// silently dropping the intent.
-						return p.reject("add_intents referenced an unknown goal: " + truncateStr(ref, 40))
+						refused = append(refused, "add_intents referenced an unknown goal: "+truncateStr(ref, 40))
+						continue
 					} else {
 						// An intent hung off an invented goal would sit
 						// unclaimable forever; skip it and let the model see
@@ -814,9 +841,10 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 			if ref := strings.TrimSpace(pi.HypothesisRef); ref != "" {
 				if h := hypothesisByID(view, ref); h != nil && h.Status == core.HypothesisRefuted {
 					if sameApproach(view, h, approach) {
-						return p.reject("hypothesis " + shortID(h.ID) + " was REFUTED (" +
-							truncateStr(h.Evidence, 80) + ") - re-testing it needs a NEW approach" +
+						refused = append(refused, "hypothesis "+shortID(h.ID)+" was REFUTED ("+
+							truncateStr(h.Evidence, 80)+") - re-testing it needs a NEW approach"+
 							orDefault(" ("+truncateStr(approach, 60)+")", ""))
+						continue
 					}
 				}
 			}
@@ -825,7 +853,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 			// between a test and a belief.
 			if h := strings.TrimSpace(pi.Hypothesis); h != "" && view.Strict {
 				if kills := strings.TrimSpace(pi.HypothesisKillsIf); kills == "" {
-					return p.reject("intent " + truncateStr(objective, 40) + " declares a hypothesis without hypothesis_kills_if - state the observation that would refute it")
+					refused = append(refused, "intent "+truncateStr(objective, 40)+" declares a hypothesis without hypothesis_kills_if - state the observation that would refute it")
+					continue
 				}
 			}
 			// M1 placement gate: the STRUCTURED signature is the canonical
@@ -835,7 +864,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 			// the prose says. Duplicates are impossible by construction.
 			if view.Strict && strings.TrimSpace(pi.ChangedBecause) == "" {
 				if refusal := occupiedCellRefusal(view, pi, objective); refusal != "" {
-					return p.reject(refusal)
+					refused = append(refused, refusal)
+					continue
 				}
 			}
 			// Vagueness gates (C2), after capability/scope/duplicate: the
@@ -843,13 +873,16 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 			// evidence kind success binds.
 			if view.Strict {
 				if approach == "" {
-					return p.reject("intent " + truncateStr(objective, 40) + " has no approach - say HOW the worker should pursue it")
+					refused = append(refused, "intent "+truncateStr(objective, 40)+" has no approach - say HOW the worker should pursue it")
+					continue
 				}
 				if expected == "" {
-					return p.reject("intent " + truncateStr(objective, 40) + " has no expected - say what you expect to observe if the approach holds")
+					refused = append(refused, "intent "+truncateStr(objective, 40)+" has no expected - say what you expect to observe if the approach holds")
+					continue
 				}
 				if evidenceExpectation == "" {
-					return p.reject("intent " + truncateStr(objective, 40) + " has no evidence_expectation - name the evidence kind a success binds (http_exchange|tool_output|differential|oob_callback|observation)")
+					refused = append(refused, "intent "+truncateStr(objective, 40)+" has no evidence_expectation - name the evidence kind a success binds (http_exchange|tool_output|differential|oob_callback|observation)")
+					continue
 				}
 			}
 			// C7: the per-goal spend cap is binding. A goal that burned 3x
@@ -857,7 +890,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 			// line (changed_because) or it stops feeding.
 			if view.Strict && goalID != "" {
 				if refusal := goalSpendCapRefusal(view, goalID, pi.ChangedBecause); refusal != "" {
-					return p.reject(refusal)
+					refused = append(refused, refusal)
+					continue
 				}
 			}
 			// Gate constants (Phase 4.2): an intent targeting a gated
@@ -866,7 +900,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 			if view.Overview != nil {
 				gates := gatesOf(view.Overview.Nodes, 32)
 				if refusal := gateRefusal(objective, pi.Host, targetHostOf(view), strings.TrimSpace(pi.GateRef), gates); refusal != "" {
-					return p.reject(refusal)
+					refused = append(refused, refusal)
+					continue
 				}
 			}
 			seen[key] = true
@@ -894,10 +929,13 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 				PremiseRefs:         dedupeTrim(pi.PremiseRefs),
 			})
 		}
+		if len(refused) > 0 && (len(batch) == 0 || !view.Strict) {
+			return p.reject(strings.Join(refused, " | "))
+		}
 		if len(batch) == 0 {
 			return p.reject("the model listed no usable intents: " + intentsSnippet(d.Intents))
 		}
-		return Decision{Kind: DecisionAddIntent, Intents: batch, Intent: batch[0], Goal: rideGoal}, nil
+		return Decision{Kind: DecisionAddIntent, Intents: batch, Intent: batch[0], Goal: rideGoal, Refused: refused}, nil
 
 	default:
 		return p.reject(fmt.Sprintf("unknown action %q", d.Action))
@@ -1287,18 +1325,30 @@ func (p *LLMPlanner) SplitGoal(ctx context.Context, task *core.Task) ([]*core.Go
 	if goal == "" {
 		return nil, errors.New("goal decomposer: empty task goal")
 	}
+	goals, err := p.decompose(ctx, goalDecomposePrompt, "Task goal:\n"+goal)
+	if err != nil {
+		return nil, err
+	}
+	if len(goals) == 0 {
+		return nil, errors.New("goal decomposer produced no usable goals")
+	}
+	return goals, nil
+}
+
+// decompose runs one decomposer call on the pinned profile.
+func (p *LLMPlanner) decompose(ctx context.Context, system, user string) ([]*core.Goal, error) {
 	var out struct {
 		Goals []struct {
 			Title string `json:"title"`
 			Body  string `json:"body"`
 		} `json:"goals"`
 	}
-	decomposeModel := p.Model
+	model := p.Model
 	if p.SplitModel != nil {
-		decomposeModel = p.SplitModel
+		model = p.SplitModel
 	}
-	if _, err := decomposeModel.ChatJSON(ctx, goalDecomposePrompt, "Task goal:\n"+goal, &out); err != nil {
-		return nil, fmt.Errorf("goal decomposer (pinned %s): %w", decomposeModel.Model(), err)
+	if _, err := model.ChatJSON(ctx, system, user, &out); err != nil {
+		return nil, fmt.Errorf("goal decomposer (pinned %s): %w", model.Model(), err)
 	}
 	seen := map[string]bool{}
 	var goals []*core.Goal
@@ -1311,9 +1361,6 @@ func (p *LLMPlanner) SplitGoal(ctx context.Context, task *core.Task) ([]*core.Go
 		goals = append(goals, &core.Goal{
 			Title: title, Body: strings.TrimSpace(g.Body), Status: core.GoalOpen,
 		})
-	}
-	if len(goals) == 0 {
-		return nil, errors.New("goal decomposer produced no usable goals")
 	}
 	return goals, nil
 }
@@ -1496,8 +1543,12 @@ func caseFileSections(view *PlanView) []caseSection {
 		// unwaived frontier cells. Rendered louder than a section - it is the
 		// reason the model is being asked again.
 		if view.FinishBounced {
+			skip := "reply finish with \"accept\": true to skip them consciously"
+			if view.Strict {
+				skip = "reply finish with \"waive\": [{\"cell\":\"c1\",\"reason\":\"...\"}], one specific reason per cell"
+			}
 			b.WriteString("FINISH REJECTED - your previous finish left UNWAIVED FRONTIER CELLS open (listed below under TOP UNCOVERED).\n" +
-				"Plan them, or reply finish with \"accept\": true to skip them consciously - the engine records the skip.\n")
+				"Plan them, or " + skip + " - the engine records the skip.\n")
 		}
 		// FINAL REVIEW is the engine's honest offer of the last word: every
 		// goal is proved and the queue is empty, and the campaign closes on
@@ -1797,8 +1848,8 @@ func caseFileSections(view *PlanView) []caseSection {
 			if c.Auth != "" && c.Auth != "default" && c.Auth != "anonymous" {
 				auth = " auth=" + c.Auth
 			}
-			b.WriteString(fmt.Sprintf("  - host=%s mechanism=%s%s surface=%s (key=%s)\n",
-				orDash(c.Host), c.Mechanism, auth, truncateStr(c.Surface, 80),
+			b.WriteString(fmt.Sprintf("  - %s host=%s mechanism=%s%s surface=%s (key=%s)\n",
+				orDash(c.ID), orDash(c.Host), c.Mechanism, auth, truncateStr(c.Surface, 80),
 				frontierKeyAuth(c.Host, c.Mechanism, c.Surface, c.Auth)))
 		}
 	})
@@ -1992,7 +2043,7 @@ func caseFileSections(view *PlanView) []caseSection {
 			`"goal_ref":"<todolist number or exact goal title - TOP LEVEL, prove_goal only>",` +
 			`"goal":{"title":"...","body":"...","after":["..."]},` +
 			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_kills_if":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","evidence_expectation":"http_exchange|tool_output|differential|oob_callback|observation","stop_condition":"...","changed_because":"...","premise_refs":["..."]}],` +
-			`"intent_id":"...","message":"...","accept":false,` +
+			`"intent_id":"...","message":"...","accept":false,"waive":[{"cell":"...","reason":"..."}],` +
 			`"condition":"...","wait_seconds":0,"inspect_entity":"...","inspect_attempt":"...","inspect_hypothesis":"...","inspect_finding":"...","inspect_evidence":"...","inspect_target":"...","since_seq":0,` +
 			`"reason":"...","report":"<finish only: answer the TASK GOAL and account for every open goal>"}`)
 	})

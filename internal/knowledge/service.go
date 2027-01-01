@@ -1467,30 +1467,32 @@ func waiveReasonTokens(s string) map[string]bool {
 	return out
 }
 
+// WaiveReasonIsVacuous reports a reason with no word long enough to compare.
+func WaiveReasonIsVacuous(reason string) bool { return len(waiveReasonTokens(reason)) == 0 }
+
+// WaiveReasonsOverlap reports whether two waiver reasons are near-copies:
+// containment >= 0.8 over 4+ char tokens.
+func WaiveReasonsOverlap(a, b string) bool {
+	ta, tb := waiveReasonTokens(a), waiveReasonTokens(b)
+	smaller := min(len(ta), len(tb))
+	if smaller == 0 {
+		return false
+	}
+	inter := 0
+	for t := range ta {
+		if tb[t] {
+			inter++
+		}
+	}
+	return float64(inter)/float64(smaller) >= 0.8
+}
+
 // waiveReasonDuplicates reports whether a reason is a near-copy of another
 // waived cell's reason (containment >= 0.8 over 4+ char tokens): a model
 // copying one waiver's justification across cells is not a reason.
 func waiveReasonDuplicates(st *State, reason string) (string, bool) {
-	tokens := waiveReasonTokens(reason)
-	if len(tokens) == 0 {
-		return "", false
-	}
 	for _, c := range st.Coverage {
-		if c.State != CoverageOutOfScope || c.LastReason == "" {
-			continue
-		}
-		prior := waiveReasonTokens(c.LastReason)
-		inter := 0
-		for t := range tokens {
-			if prior[t] {
-				inter++
-			}
-		}
-		smaller := len(tokens)
-		if len(prior) < smaller {
-			smaller = len(prior)
-		}
-		if smaller > 0 && float64(inter)/float64(smaller) >= 0.8 {
+		if c.State == CoverageOutOfScope && c.LastReason != "" && WaiveReasonsOverlap(reason, c.LastReason) {
 			return c.ID, true
 		}
 	}

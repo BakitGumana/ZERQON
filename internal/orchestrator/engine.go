@@ -181,6 +181,14 @@ type Decision struct {
 	// trace. Set by the LLM planner when its finish follows a bounced one
 	// and the reply says accept.
 	FrontierAccept bool
+	// FrontierWaivers (strict finish) gives each open cell the planner skips
+	// its own reason. The strict loop requires them; accept alone is only
+	// enough in the legacy loop.
+	FrontierWaivers []FrontierWaiver
+	// Refused carries the add_intents members the planner's own validation
+	// rejected while the rest of the batch stood. The strict loop dispatches
+	// the valid members and reports these back.
+	Refused []string
 	// KillIntentID (Phase 4.6, kill_work) is the RUNNING pass the planner
 	// retires. Only a pass that is actually running can be killed; the
 	// engine refuses anything else and the planner re-decides.
@@ -575,6 +583,11 @@ type Deps struct {
 	// the Surface from minute one and the planner dispatches against ready
 	// goals. Nil = the planner plans against the raw task goal.
 	GoalSplitter func(ctx context.Context, task *core.Task) ([]*core.Goal, error)
+	// GoalResplitter (optional, strict chassis) revisits the decomposition
+	// when the campaign learns something the round-0 split could not know.
+	// It returns goals that are missing from the plan; the engine only ever
+	// adds them. Nil = the round-0 split is final.
+	GoalResplitter func(ctx context.Context, task *core.Task, in GoalReplan) ([]*core.Goal, error)
 	// Steers (mid-run control) carries the planner's pending
 	// course-corrections to the running passes. Nil = steer_work is
 	// accepted by the planner and dies unread - honest, harmless.

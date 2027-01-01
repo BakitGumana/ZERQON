@@ -159,16 +159,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			if g == nil || strings.TrimSpace(g.Title) == "" {
 				continue
 			}
-			g.TaskID = task.ID
-			if err := e.addGoal(ctx, g); err != nil {
+			if err := e.recordGoal(ctx, ks, task, g); err != nil {
 				break
 			}
-			if _, kerr := ks.AddGoal(ctx, task.ID, knowledge.GoalInput{
-				ID: g.ID, Title: g.Title, Body: g.Body,
-			}); kerr != nil {
-				log.Printf("orchestrator: strict knowledge decomposed goal: %v", kerr)
-			}
-			e.tracePlanningStep(ctx, ks, task, "add_goal", g.Title)
 			created++
 		}
 		if created > 0 {
@@ -178,16 +171,23 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 
 	correction := ""
 	inspectResult := ""
-	rejects := 0
 	maxRejects := e.cfg.StagnationLimit
 	if maxRejects <= 0 {
 		maxRejects = 3
 	}
+	guard := &rejectGuard{limit: maxRejects}
+	// A resumed campaign that already holds findings spent that trigger.
+	resplit := resplitState{}
+	if resuming && e.deps.FindingsForPlanner != nil {
+		resplit[resplitFirstFinding] = countFindings(e.deps.FindingsForPlanner(ctx, task.ID), existing) > 0
+	}
 	// Startup recovery is done: release the worker pool.
 	releaseReady()
+	refused := false // this turn's decision was refused
+	lastRefusal := ""
 	reject := func(why string) {
-		correction = why
-		rejects++
+		correction, lastRefusal = why, why
+		refused = true
 		e.planTrace(ctx, "plan", map[string]any{"action": "refused", "reason": why})
 	}
 
@@ -264,6 +264,15 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			e.finish(core.ReasonModelFinish, core.TaskDone)
 			return
 		}
+		// Re-decomposition on material change: new goals land before the
+		// planner decides, so the turn is taken on the updated plan.
+		view.WrapUp = wrapUp
+		if added, rerr := e.resplitGoals(ctx, ks, task, view, resplit); rerr != nil {
+			e.finish(core.ReasonError, core.TaskFailed)
+			return
+		} else if added > 0 {
+			continue
+		}
 		// Goal-attempt stop (Phase 3A): the no-learning guard now runs in
 		// the strict loop too, on the measured progress vector - an
 		// unreachable goal ends the campaign honestly instead of riding to
@@ -301,6 +310,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		// once; a fresh decision does not keep seeing stale feedback.
 		inspectResult = ""
 		correction = ""
+		refused = false
 
 		switch decision.Kind {
 		case DecisionAddGoal:
@@ -308,45 +318,31 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				reject("add_goal without a title")
 				break
 			}
-			if rejects >= maxRejects {
+			if err := e.recordGoal(ctx, ks, task, decision.Goal); err != nil {
 				e.finish(core.ReasonError, core.TaskFailed)
 				return
 			}
-			decision.Goal.TaskID = task.ID
-			if err := e.addGoal(ctx, decision.Goal); err != nil {
-				e.finish(core.ReasonError, core.TaskFailed)
-				return
-			}
-			if _, kerr := ks.AddGoal(ctx, task.ID, knowledge.GoalInput{
-				ID: decision.Goal.ID, Title: decision.Goal.Title, Body: decision.Goal.Body,
-				DependsOn: decision.Goal.DependsOn,
-			}); kerr != nil {
-				log.Printf("orchestrator: strict knowledge add goal: %v", kerr)
-			}
-			correction, rejects = "", 0
-			e.tracePlanningStep(ctx, ks, task, "add_goal", decision.Goal.Title)
 
 		case DecisionProveGoal:
 			if decision.GoalID == "" || !hasGoal(view.Goals, decision.GoalID) {
 				reject("prove_goal referenced an unknown goal")
 				break
 			}
-			// Evidence gate: a goal is never proved by model prose. The
-			// canonical graph must hold at least one valid observation; the
-			// proof links those evidence ids to the goal.
+			// Evidence gate: a goal is never proved by model prose, nor by
+			// evidence gathered for something else. At least one trusted
+			// observation must come from an attempt that worked on THIS goal.
 			snap, serr := ks.Snapshot(ctx, task.ID)
 			if serr != nil {
 				reject("knowledge graph unavailable; cannot prove the goal without evidence")
 				break
 			}
-			evidenceIDs := make([]string, 0, len(snap.Evidence))
-			for _, ev := range snap.Evidence {
-				if ev.Trust == "tool" || ev.Trust == "sensor" || ev.Trust == "imported" || ev.Trust == "observation" {
-					evidenceIDs = append(evidenceIDs, ev.ID)
-				}
+			evidenceIDs, campaignEvidence := goalEvidence(snap, decision.GoalID)
+			if campaignEvidence == 0 {
+				reject("prove_goal refused: no valid evidence has been recorded yet. Run a test that produces tool or sensor evidence first; model assertions cannot prove a goal")
+				break
 			}
 			if len(evidenceIDs) == 0 {
-				reject("prove_goal refused: no valid evidence has been recorded yet. Run a test that produces tool or sensor evidence first; model assertions cannot prove a goal")
+				reject(fmt.Sprintf("prove_goal refused: none of the campaign's %d evidence record(s) came from an attempt on this goal. Queue an intent whose \"goal\" names it and prove it from that result", campaignEvidence))
 				break
 			}
 			if err := e.deps.Graph.ProveGoal(ctx, task.ID, decision.GoalID); err != nil {
@@ -360,7 +356,6 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// must not close a campaign whose goals are landing.
 			e.noteGoalProof()
 			e.signalQueue()
-			correction, rejects = "", 0
 			e.tracePlanningStep(ctx, ks, task, "prove_goal", decision.GoalID)
 
 		case DecisionAddIntent:
@@ -376,86 +371,94 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				reject("add_intents listed no intent")
 				break
 			}
-			// Validate the WHOLE batch before dispatching any of it: a
-			// partially-validated batch would silently drop the refused
-			// directions - the model re-decides with the full refusal
-			// instead. Independent directions in one batch run in parallel;
-			// dependent steps belong in separate turns.
-			normalized := make([]*core.Intent, 0, len(batch))
+			// Judge each member on its own: the valid ones run, and every
+			// refusal goes back to the planner, so nothing is dropped
+			// silently and one sloppy intent does not cost the others
+			// their turn. decision.Refused holds the members the planner's
+			// own validation already refused.
+			refusals := append([]string(nil), decision.Refused...)
+			refuse := func(cand *core.Intent, why string) {
+				refusals = append(refusals, fmt.Sprintf("intent %q: %s", truncateStr(cand.Objective, 60), why))
+			}
+			valid := make([]*core.Intent, 0, len(batch))
 			for _, cand := range batch {
 				if cand == nil || strings.TrimSpace(cand.Objective) == "" {
-					reject("an intent in the batch has no objective")
-					break
+					refusals = append(refusals, "an intent in the batch has no objective")
+					continue
 				}
 				if strings.TrimSpace(cand.Approach) == "" {
 					// The canonical attempt record keys on the approach: an
-					// intent without one cannot be recorded as a distinct
-					// test. Refuse the turn; the model decides the how.
-					reject("an intent in the batch has no approach - say HOW the worker should pursue the objective; the attempt record keys on it")
-					break
+					// intent without one cannot be recorded as a distinct test.
+					refuse(cand, "has no approach - say HOW the worker should pursue the objective; the attempt record keys on it")
+					continue
+				}
+				if why := missingAuthContext(view.Knowledge, cand); why != "" {
+					refuse(cand, why)
+					continue
 				}
 				normalizeAttemptFields(cand, task)
-				normalized = append(normalized, cand)
+				if why := e.allowStrictAttempt(ctx, ks, task.ID, cand, view); why != "" {
+					refuse(cand, why)
+					continue
+				}
+				valid = append(valid, cand)
 			}
-			if correction != "" {
-				break // a batch member was refused: the whole turn re-decides
+			if len(valid) == 0 {
+				reject(strings.Join(refusals, " | "))
+				break
 			}
 			// Optional plan revision: the planner may create the goal this
 			// batch works toward in the same turn. The goal is a plan
 			// statement, not target work; creating it never runs anything.
 			// Intents attach to it when they left the goal field empty or
 			// named the new goal's title; an explicit existing-goal
-			// reference wins.
+			// reference wins. With no new goal, an unattached intent goes to
+			// the only open goal: its evidence could prove nothing else.
+			goalsForRef := view.Goals
+			attach := soleOpenGoal(view.Goals)
 			if decision.Goal != nil {
-				decision.Goal.TaskID = task.ID
-				if err := e.addGoal(ctx, decision.Goal); err != nil {
+				if err := e.recordGoal(ctx, ks, task, decision.Goal); err != nil {
 					e.finish(core.ReasonError, core.TaskFailed)
 					return
 				}
-				if _, kerr := ks.AddGoal(ctx, task.ID, knowledge.GoalInput{
-					ID: decision.Goal.ID, Title: decision.Goal.Title, Body: decision.Goal.Body,
-					DependsOn: decision.Goal.DependsOn,
-				}); kerr != nil {
-					log.Printf("orchestrator: strict knowledge add goal: %v", kerr)
-				}
-				e.tracePlanningStep(ctx, ks, task, "add_goal", decision.Goal.Title)
-				for _, cand := range normalized {
-					if strings.TrimSpace(cand.GoalID) == "" {
-						cand.GoalID = decision.Goal.ID
-					}
-				}
-			}
-			goalsForRef := view.Goals
-			if decision.Goal != nil {
 				goalsForRef = append(append([]core.Goal(nil), view.Goals...), *decision.Goal)
+				attach = decision.Goal.ID
 			}
-			for _, cand := range normalized {
-				if bad := badGoalRef(goalsForRef, cand.GoalID, cand.Requires); bad != "" {
-					reject("an intent references unknown goal " + shortID(bad))
-					break
+			ready := make([]*core.Intent, 0, len(valid))
+			for _, cand := range valid {
+				if strings.TrimSpace(cand.GoalID) == "" {
+					cand.GoalID = attach
 				}
-				if why := e.allowStrictAttempt(ctx, ks, task.ID, cand, view); why != "" {
-					reject(why)
-					break
+				if bad := badGoalRef(goalsForRef, cand.GoalID, cand.Requires); bad != "" {
+					refuse(cand, "references unknown goal "+shortID(bad))
+					continue
 				}
 				if !e.claimGate(ctx, task.ID, cand) {
-					reject("an intent's goal or dependency is not ready; prove the dependency first or choose ready work")
-					break
+					refuse(cand, "its goal or dependency is not ready; prove the dependency first or choose ready work")
+					continue
 				}
+				ready = append(ready, cand)
 			}
-			if correction != "" {
-				break // a batch member was refused: the whole turn re-decides
+			if decision.Goal != nil && len(refusals) > 0 {
+				refusals = append(refusals, fmt.Sprintf("(the new goal %q WAS created - refer to it by title, do not add it again)", truncateStr(decision.Goal.Title, 80)))
 			}
-			dispatched := 0
-			for _, cand := range normalized {
+			if len(ready) == 0 {
+				reject(strings.Join(refusals, " | "))
+				break
+			}
+			for _, cand := range ready {
 				if err := e.addIntent(ctx, view, cand); err != nil {
 					e.finish(core.ReasonError, core.TaskFailed)
 					return
 				}
-				dispatched++
 			}
-			e.planTrace(ctx, "plan", map[string]any{"action": "dispatched", "intents": dispatched})
-			correction, rejects = "", 0
+			dispatched := map[string]any{"action": "dispatched", "intents": len(ready)}
+			if len(refusals) > 0 {
+				dispatched["refused"] = refusals
+				correction = fmt.Sprintf("only part of the batch was refused. %d intent(s) WERE dispatched - do not resend them. Refused: %s",
+					len(ready), strings.Join(refusals, " | "))
+			}
+			e.planTrace(ctx, "plan", dispatched)
 			// The planner answered a bounced finish with new work: the
 			// FINISH REJECTED banner is stale from here on.
 			e.mu.Lock()
@@ -465,28 +468,49 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// completion wakes this loop for the next planner turn.
 
 		case DecisionFinish:
-			// In-flight attempts finish first: a finish that discarded
-			// running work would throw away the very evidence the workers
-			// were collecting. The planner is consulted as each lands; when
-			// the queue is quiet the finish proceeds (bounded - a wedged
-			// attempt cannot hold the campaign open forever).
-			e.drainInFlight(ctx, task.ID)
-			// Goal-report gate: open goals cannot be silently skipped. The
-			// planner must finish with a report answering the task goal and
-			// accounting for each open goal/tier and its blocker (or prove
-			// them first). Absence of findings is not completion.
-			if open := openGoalTitles(planGoals(view)); len(open) > 0 && strings.TrimSpace(decision.GoalReport) == "" {
-				reject(`finish needs "report": answer the TASK GOAL and account for the open goal(s): ` +
-					strings.Join(open, "; ") +
-					`. State what was achieved or the tier you stopped at and why; absence of findings is not completion`)
-				break
+			// The gates run BEFORE the drain: a finish that will be refused
+			// must not first wait out the running work, then wait again on
+			// the retry. A budget finish comes from the planner's code guard,
+			// not from a model that could answer a refusal.
+			gated := decision.Reason != core.ReasonBudget
+			if gated {
+				// Goal-report gate: open goals cannot be silently skipped. The
+				// planner must finish with a report answering the task goal and
+				// accounting for each open goal/tier and its blocker (or prove
+				// them first). Absence of findings is not completion.
+				if open := openGoalTitles(planGoals(view)); len(open) > 0 && strings.TrimSpace(decision.GoalReport) == "" {
+					reject(`finish needs "report": answer the TASK GOAL and account for the open goal(s): ` +
+						strings.Join(open, "; ") +
+						`. State what was achieved or the tier you stopped at and why; absence of findings is not completion`)
+					break
+				}
+				if why, waived := e.strictFinishGate(ctx, decision.FrontierWaivers, e.inFlightCells(view)); why != "" {
+					reject(why)
+					// Waiving cells is progress. The matrix is finite, so a
+					// planner working through a long list still terminates.
+					refused = waived == 0
+					break
+				}
 			}
-			// Frontier feedback is a chassis refusal, not a replacement
-			// decision: the model is asked again and may cover the cells or
-			// consciously repeat finish with accept.
-			if !e.frontierGate(ctx, decision.FrontierAccept, "planner finish") && !decision.FrontierAccept {
-				reject("finish left open unwaived coverage cells; plan them or repeat finish with accept=true")
-				break
+			// In-flight attempts finish next: discarding running work would
+			// throw away the very evidence the workers were collecting
+			// (bounded - a wedged attempt cannot hold the campaign open).
+			e.drainInFlight(ctx, task.ID)
+			if gated {
+				// The drained attempts settled their own cells. One that
+				// ended without evidence is open now, and a retry finds the
+				// queue quiet, so the drain is never paid twice.
+				if why, _ := e.strictFinishGate(ctx, nil, nil); why != "" {
+					reject(why)
+					break
+				}
+			}
+			if e.deps.Frontier != nil {
+				if waived := e.plannerWaivedCells(); len(waived) > 0 {
+					e.planTrace(ctx, "plan", map[string]any{
+						"action": "finish", "waived_cells": len(waived), "waived": waived,
+					})
+				}
 			}
 			reason := decision.Reason
 			if reason == "" {
@@ -495,12 +519,8 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// Persist the planner's closing answer so the final report can
 			// quote the campaign's own determination instead of only
 			// summarizing findings by severity.
-			if report := strings.TrimSpace(decision.GoalReport); report != "" && e.deps.Graph != nil && e.deps.Graph.Store() != nil {
-				_ = e.deps.Graph.Store().AddEvent(ctx, &core.TaskEvent{
-					TaskID: task.ID, Kind: "planner_finish_report",
-					Payload:   map[string]any{"report": report, "reason": string(reason)},
-					CreatedAt: time.Now().UTC(),
-				})
+			if report := strings.TrimSpace(decision.GoalReport); report != "" {
+				e.addFinishReport(ctx, task.ID, reason, report)
 			}
 			e.finish(reason, core.TaskDone)
 			return
@@ -516,7 +536,6 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				break
 			}
 			inspectResult = text
-			correction, rejects = "", 0
 
 		case DecisionWait:
 			if decision.Wait <= 0 {
@@ -546,7 +565,6 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				}
 			}
 			timer.Stop()
-			correction, rejects = "", 0
 
 		case DecisionSteer:
 			// Mid-run control: deliver the planner's course-correction to
@@ -566,7 +584,6 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			e.stagnant = 0
 			_ = e.appendTrace(ctx, &core.Intent{ID: id, TaskID: view.Task.ID}, 0, "planner",
 				"steer_work", "", map[string]any{"intent_id": id, "message": decision.SteerMessage})
-			correction, rejects = "", 0
 
 		case DecisionNoop:
 			if decision.Retry {
@@ -579,9 +596,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 					continue
 				}
 				reject(decision.Hint)
-				if rejects >= maxRejects {
-					e.planTrace(ctx, "plan", map[string]any{"action": "finish", "reason": "planner decisions repeatedly refused"})
-					e.finish(core.ReasonError, core.TaskFailed)
+				guard.record(true)
+				if guard.tripped() {
+					e.finishRefused(ctx, ks, task.ID, lastRefusal)
 					return
 				}
 				continue
@@ -608,9 +625,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		// skips turns that committed nothing (noop/wait/inspect).
 		e.checkpointCampaign(ctx, "planner_decision")
 
-		if rejects >= maxRejects {
-			e.planTrace(ctx, "plan", map[string]any{"action": "finish", "reason": "planner decisions repeatedly refused by chassis"})
-			e.finish(core.ReasonError, core.TaskFailed)
+		guard.record(refused)
+		if guard.tripped() {
+			e.finishRefused(ctx, ks, task.ID, lastRefusal)
 			return
 		}
 
@@ -892,7 +909,8 @@ func (e *Engine) recoverRunningAttempt(ctx context.Context, ks *knowledge.Servic
 // normalizeAttemptFields fills the structured signature dimensions from the
 // campaign target, objective and approach when the planner omitted them. The
 // signature stays deterministic: structured fields never stay empty because
-// the planner gave prose instead.
+// the planner gave prose instead. An omitted auth_context becomes "default"
+// only while the campaign knows no identities (see missingAuthContext).
 func normalizeAttemptFields(in *core.Intent, task *core.Task) {
 	if in == nil {
 		return

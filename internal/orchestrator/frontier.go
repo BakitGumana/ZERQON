@@ -17,11 +17,13 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
 // Frontier bounds.
@@ -45,6 +47,8 @@ const (
 
 // FrontierCell is one host × mechanism × surface cell.
 type FrontierCell struct {
+	// ID is the short handle ("c3") a planner waiver names the cell by.
+	ID        string `json:"id"`
 	Host      string `json:"host"`
 	Mechanism string `json:"mechanism"` // injection | auth | transport | info | ...
 	Surface   string `json:"surface"`   // the objective/path the seed named
@@ -54,6 +58,15 @@ type FrontierCell struct {
 	Auth    string `json:"auth,omitempty"`
 	State   string `json:"state"`
 	Outcome string `json:"outcome,omitempty"` // the closing evidence line
+	// WaiveReason is why the PLANNER skipped the cell (empty on operator
+	// waivers, which need no justification).
+	WaiveReason string `json:"waive_reason,omitempty"`
+}
+
+// FrontierWaiver is the planner's reason for finishing without one cell.
+type FrontierWaiver struct {
+	Cell   string // cell id or key
+	Reason string
 }
 
 // frontierKey identifies a cell.
@@ -145,7 +158,7 @@ func (f *Frontier) SeedFromIntent(in *core.Intent, targetHost string) {
 	if len(f.cells) >= frontierMaxCells {
 		return // bounded: a runaway planner cannot grow the matrix forever
 	}
-	f.cells[key] = &FrontierCell{Host: host, Mechanism: classifyMechanism(in.Objective),
+	f.cells[key] = &FrontierCell{ID: fmt.Sprintf("c%d", len(f.order)+1), Host: host, Mechanism: classifyMechanism(in.Objective),
 		Surface: surface, Auth: strings.ToLower(strings.TrimSpace(in.AuthContext)), State: CellUntested}
 	f.order = append(f.order, key)
 }
@@ -207,6 +220,39 @@ func (f *Frontier) Waive(key string) error {
 		return errFrontier("coverage: frontier cell " + key + " is already " + cell.State)
 	}
 	cell.State = CellFrontierWaived
+	return nil
+}
+
+// WaiveWithReason records the planner's conscious skip of one open cell. The
+// reason must be specific to the cell: a near-copy of another waiver's reason
+// is refused, by the same containment check record_coverage applies.
+func (f *Frontier) WaiveWithReason(ref, reason string) error {
+	if f == nil {
+		return errFrontier("no frontier for this run")
+	}
+	ref, reason = strings.TrimSpace(ref), strings.TrimSpace(reason)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cell := f.cells[ref]
+	for _, c := range f.cells {
+		if cell == nil && strings.EqualFold(c.ID, ref) {
+			cell = c
+		}
+	}
+	switch {
+	case cell == nil:
+		return errFrontier("unknown cell " + truncateStr(ref, 40))
+	case cell.State != CellUntested:
+		return errFrontier("cell " + cell.ID + " is already " + cell.State)
+	case knowledge.WaiveReasonIsVacuous(reason):
+		return errFrontier("cell " + cell.ID + " needs a reason")
+	}
+	for _, c := range f.cells {
+		if c.WaiveReason != "" && knowledge.WaiveReasonsOverlap(reason, c.WaiveReason) {
+			return errFrontier("the reason for cell " + cell.ID + " repeats cell " + c.ID + "'s - give a cell-specific reason")
+		}
+	}
+	cell.State, cell.WaiveReason = CellFrontierWaived, reason
 	return nil
 }
 
@@ -359,4 +405,109 @@ func (e *Engine) frontierGate(ctx context.Context, accept bool, via string) bool
 	})
 	e.wakePlanner()
 	return false
+}
+
+// finishCellsListed bounds the open cells one finish refusal lists.
+const finishCellsListed = 20
+
+// strictFinishGate is the closed-loop chassis's frontier gate. A finish with
+// open cells is refused at least once, so the planner has read the list, and
+// after that each open cell needs its own waiver reason. It returns the
+// refusal ("" = the finish may proceed) and how many cells this call waived.
+//
+// inFlight holds the keys of cells whose work has not finished; they are
+// not held against a finish that will wait for them.
+//
+// Unlike frontierGate there is no "stands after N bounces" escape: the
+// reject guard ends a planner that never answers, and closes the campaign as
+// refused instead of letting repetition pass for a decision.
+func (e *Engine) strictFinishGate(ctx context.Context, waivers []FrontierWaiver, inFlight map[string]bool) (string, int) {
+	if e.deps.Frontier == nil {
+		return "", 0
+	}
+	e.mu.Lock()
+	seen := e.finishBounced
+	e.mu.Unlock()
+	waived := 0
+	var bad []string
+	if seen {
+		for _, w := range waivers {
+			if err := e.deps.Frontier.WaiveWithReason(w.Cell, w.Reason); err != nil {
+				bad = append(bad, err.Error())
+				continue
+			}
+			waived++
+		}
+	}
+	var open []FrontierCell
+	for _, c := range e.openFrontier() {
+		if !inFlight[frontierKeyAuth(c.Host, c.Mechanism, c.Surface, c.Auth)] {
+			open = append(open, c)
+		}
+	}
+	if len(open) == 0 {
+		e.mu.Lock()
+		e.finishBounced = false
+		e.mu.Unlock()
+		return "", waived
+	}
+	e.mu.Lock()
+	e.finishBounced = true
+	e.mu.Unlock()
+	e.planTrace(ctx, "finish_rejected", map[string]any{
+		"open_cells": len(open), "waived_cells": waived, "via": "planner finish",
+		"reason": "open unwaived frontier cells - plan them or waive each with a reason",
+	})
+	var b strings.Builder
+	fmt.Fprintf(&b, "finish left %d open coverage cell(s). Plan them, or repeat finish with \"waive\" giving each cell its own reason. Open: ", len(open))
+	for i, c := range open {
+		if i == finishCellsListed {
+			fmt.Fprintf(&b, "; and %d more", len(open)-i)
+			break
+		}
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		fmt.Fprintf(&b, "%s = %s %s %q", c.ID, orDash(c.Host), c.Mechanism, truncateStr(c.Surface, 60))
+		if c.Auth != "" && c.Auth != "default" {
+			b.WriteString(" as " + c.Auth)
+		}
+	}
+	if len(bad) > 0 {
+		b.WriteString(". Waivers refused: " + strings.Join(bad, "; "))
+	}
+	return b.String(), waived
+}
+
+// inFlightCells returns the frontier keys of the view's unfinished intents.
+func (e *Engine) inFlightCells(view *PlanView) map[string]bool {
+	out := map[string]bool{}
+	for i := range view.Intents {
+		in := &view.Intents[i]
+		if in.State != core.IntentPending && in.State != core.IntentClaimed {
+			continue
+		}
+		host := strings.ToLower(strings.TrimSpace(in.Host))
+		if host == "" {
+			host = e.targetHost()
+		}
+		surface := strings.TrimSpace(in.Objective)
+		if len(surface) > 80 {
+			surface = surface[:80]
+		}
+		out[frontierKeyAuth(host, classifyMechanism(in.Objective), surface, in.AuthContext)] = true
+	}
+	return out
+}
+
+// plannerWaivedCells lists the cells the planner skipped, with its reasons.
+func (e *Engine) plannerWaivedCells() []map[string]string {
+	var out []map[string]string
+	for _, c := range e.deps.Frontier.Cells() {
+		if c.WaiveReason != "" {
+			out = append(out, map[string]string{"cell": c.ID, "host": c.Host,
+				"mechanism": c.Mechanism, "surface": c.Surface, "reason": c.WaiveReason})
+		}
+	}
+	return out
 }

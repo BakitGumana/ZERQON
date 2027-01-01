@@ -604,6 +604,13 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 			}
 			return nil, nil
 		},
+		// The same pinned profile revisits the split on material change.
+		GoalResplitter: func(ctx context.Context, task *core.Task, in GoalReplan) ([]*core.Goal, error) {
+			if lp, ok := planner.(*LLMPlanner); ok {
+				return lp.ResplitGoal(ctx, task, in)
+			}
+			return nil, nil
+		},
 	})
 	if err != nil {
 		return nil, nil, err
