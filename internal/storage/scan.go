@@ -200,25 +200,34 @@ func (s *Store) GetFinding(findingID string) (*Finding, error) {
 // campaign - the first row lands with id=”, and every later
 // differently-worded claim collides on the primary key (observed live).
 func (s *Store) AddFinding(f *core.Finding) error {
+	_, err := s.UpsertFinding(f)
+	return err
+}
+
+// UpsertFinding is AddFinding that also reports whether the finding is new to
+// its scan, rather than merged into one already recorded.
+func (s *Store) UpsertFinding(f *core.Finding) (created bool, err error) {
 	if strings.TrimSpace(f.ID) == "" {
 		f.ID = uuid.NewString()
 	}
 	if f.Fingerprint != "" {
+		s.findingMu.Lock()
+		defer s.findingMu.Unlock()
 		var existingID string
-		err := s.db.QueryRow(
+		err = s.db.QueryRow(
 			`SELECT id FROM findings WHERE scan_id = ? AND fingerprint = ? LIMIT 1`,
 			f.ScanID, f.Fingerprint,
 		).Scan(&existingID)
 		switch {
 		case err == nil:
-			return s.mergeIntoExisting(f, existingID)
+			return false, s.mergeIntoExisting(f, existingID)
 		case err != sql.ErrNoRows:
-			return fmt.Errorf("storage: finding dedup: %w", err)
+			return false, fmt.Errorf("storage: finding dedup: %w", err)
 		}
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback() //nolint:errcheck // read-only after commit
 
@@ -248,20 +257,23 @@ func (s *Store) AddFinding(f *core.Finding) error {
 				`SELECT id FROM findings WHERE scan_id = ? AND fingerprint = ? LIMIT 1`,
 				f.ScanID, f.Fingerprint,
 			).Scan(&existingID); qerr == nil {
-				return s.mergeIntoExisting(f, existingID)
+				return false, s.mergeIntoExisting(f, existingID)
 			}
 		}
-		return fmt.Errorf("storage: finding: %w", err)
+		return false, fmt.Errorf("storage: finding: %w", err)
 	}
 	for _, ev := range f.Evidence {
 		if _, err := tx.Exec(
 			`INSERT INTO evidence (finding_id, kind, content, metadata) VALUES (?, ?, ?, ?)`,
 			f.ID, ev.Kind, ev.Content, mustJSON(ev.Metadata),
 		); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Finding is the hydrated row for reporting.

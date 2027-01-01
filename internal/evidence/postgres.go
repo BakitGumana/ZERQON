@@ -51,8 +51,9 @@ func (p *PostgresStore) AddFinding(ctx context.Context, f *Finding) (string, boo
 	// Dedup: same (task, fingerprint) updates the existing row. The unique
 	// index (migration 0003) makes the race safe; a concurrent insert lands
 	// on the DO UPDATE. A later report without a fix must not erase a good
-	// one, a resolver fallback must not overwrite an authored fix, and a
-	// re-report without url/intent must not blank the stored provenance.
+	// one, a resolver fallback must not overwrite an authored fix, a re-report
+	// without url must not blank the stored one, and the finding stays credited
+	// to the intent that found it first.
 	qry := `
 INSERT INTO engine.findings (id, task_id, title, severity, verdict, confidence, description, remediation, remediation_source, module, fingerprint, url, intent_id)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULLIF($13,'')::uuid)
@@ -71,7 +72,7 @@ ON CONFLICT (task_id, fingerprint) DO UPDATE SET
 		ELSE COALESCE(NULLIF(EXCLUDED.remediation_source,''), engine.findings.remediation_source)
 	END,
 	url = COALESCE(NULLIF(EXCLUDED.url,''), engine.findings.url),
-	intent_id = COALESCE(EXCLUDED.intent_id, engine.findings.intent_id),
+	intent_id = COALESCE(engine.findings.intent_id, EXCLUDED.intent_id),
 	severity = EXCLUDED.severity, updated_at = now()
 RETURNING id, (xmax = 0) AS inserted`
 	row := p.db.QueryRowContext(ctx, qry,

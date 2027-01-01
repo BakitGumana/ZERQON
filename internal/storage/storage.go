@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver: keeps the build CGo-free
@@ -22,6 +23,9 @@ import (
 // OpenFile test opener still uses SQLite.
 type Store struct {
 	db *conn
+	// findingMu makes UpsertFinding's look-then-insert one step: parallel
+	// passes report the same finding, and no index refuses the second row.
+	findingMu sync.Mutex
 }
 
 // Open opens the system of record. PostgreSQL is the default (the locked
