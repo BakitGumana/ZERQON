@@ -1,7 +1,7 @@
 package policy
 
-// The one pipeline (invariant 6): budget → approval → sandbox → trace →
-// untrusted frame. Every tool call the engine executes flows through
+// The one pipeline (invariant 6): budget → interception rules (denylist
+// first) → scope gate (opt-in) → approval → sandbox → trace → untrusted frame. Every tool call the engine executes flows through
 // Execute; there is deliberately no other entry point to the sandbox.
 //
 // Operator decision (2026-12): the target and scope gates were REMOVED by
@@ -188,7 +188,14 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 			return p.decline(ctx, req, "budget", err.Error()), nil
 		}
 	}
-	// 1.5. scope (OPT-IN target gate): out-of-scope targets ask through
+	// 2. interception rules, denylist first. A deny settles the call before
+	// anyone is asked about it: prompting the operator to approve a target
+	// for a call a rule refuses anyway is noise. Turbo never overrides a deny.
+	match := p.rules.Match(call)
+	if match != nil && match.Action == ActionDeny {
+		return p.decline(ctx, req, "rule:"+match.RuleID, match.Reason), nil
+	}
+	// 3. scope (OPT-IN target gate): out-of-scope targets ask through
 	// the same approvals queue as any ask rule; no approver wired = deny
 	// closed. Turbo does NOT auto-approve a scope ask - the operator who
 	// enabled the scope named hosts for a reason, and the convenience
@@ -216,17 +223,11 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 			decidedBy = who
 		}
 	}
-	// 2. approval: interception rules, denylist first. Turbo (when the
-	// switch is on) auto-approves asks; it NEVER overrides a deny - an
-	// operator deny rule that silently stops applying while a convenience
-	// switch is on is a governance footgun, and the audit trail recording
-	// the override does not make the blast radius smaller. Deny refuses,
-	// always.
-	if m := p.rules.Match(call); m != nil {
+	// 4. approval: an ask rule waits for the operator. Turbo (when the switch
+	// is on) auto-approves asks, attributed.
+	if m := match; m != nil {
 		turbo := p.turbo.On()
 		switch m.Action {
-		case ActionDeny:
-			return p.decline(ctx, req, "rule:"+m.RuleID, m.Reason), nil
 		case ActionAllow:
 			decidedBy = "rule:" + m.RuleID
 		case ActionAsk:
@@ -250,7 +251,7 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 			decidedBy = who
 		}
 	}
-	// 3. execution boundary: commands go to the sandbox (invariant 8);
+	// 5. execution boundary: commands go to the sandbox (invariant 8);
 	// declared in-process tools go to their runner. Both are gated above.
 	runner := p.sandbox
 	if call.InProcess && p.inProcess != nil {
@@ -264,7 +265,7 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 	if p.budgets != nil {
 		p.budgets.Charge(req.TaskID, outcome.Tokens, 0)
 	}
-	// 4. trace: the audit record of what ran. Risk is resolved from the
+	// 6. trace: the audit record of what ran. Risk is resolved from the
 	// registry here (not supplied by the caller) so mutating calls always
 	// carry the flags the trace sink needs to record the mutation ledger.
 	payload := map[string]any{
@@ -287,7 +288,7 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 		}
 	}
 	p.trace(ctx, req, "tool_exec", payload)
-	// 5. untrusted frame: the model sees data, not instructions (invariant 9).
+	// 7. untrusted frame: the model sees data, not instructions (invariant 9).
 	return &Result{
 		Output:    outcome.Output,
 		Summary:   outcome.Summary,

@@ -25,8 +25,8 @@ const scriptOpaqueRule = "script-opaque"
 const scriptMaxDepth = 4
 
 // matchScript classifies a script body, or returns nil when no rule applies.
-func (r *Rules) matchScript(call *Call) *Match {
-	cmds, opaque := scriptCommands(call.Script, 0)
+func (r *Rules) matchScript(call *Call, body string) *Match {
+	cmds, opaque := scriptCommands(body, 0)
 	var best *Match
 	for _, argv := range cmds {
 		if m := r.matchScriptCommand(call.Tool, argv); m != nil && strictness(m) > strictness(best) {
@@ -133,6 +133,42 @@ var shellKeywords = map[string]bool{
 
 var shellNames = map[string]bool{"bash": true, "sh": true, "dash": true, "zsh": true, "ksh": true}
 
+// shellCommandString returns the command string among a shell's arguments, as
+// in `sh -c "..."` or `bash -euo pipefail -c "..."`.
+func shellCommandString(args []string) (string, bool) {
+	for i, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			if i > 0 && strings.HasPrefix(args[i-1], "-") && strings.HasSuffix(args[i-1], "o") {
+				continue // the value of -o
+			}
+			return "", false // a script file: what follows is its arguments
+		}
+		if !strings.HasPrefix(a, "--") && strings.Contains(a, "c") {
+			// More options may sit before the string: bash -c -e "..."
+			for _, body := range args[i+1:] {
+				if !strings.HasPrefix(body, "-") {
+					return body, true
+				}
+			}
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// inlineScript returns the command string a call hands to a shell, also when
+// the shell sits behind a wrapper (timeout 30 bash -c "...").
+func inlineScript(argv []string) string {
+	for i, w := range argv {
+		if shellNames[path.Base(w)] {
+			if body, ok := shellCommandString(argv[i+1:]); ok {
+				return body
+			}
+		}
+	}
+	return ""
+}
+
 // scriptCommands splits a shell script into the argv of each command it
 // contains, including command substitutions and `sh -c` strings. opaque is
 // non-empty when some command cannot be determined statically.
@@ -179,15 +215,11 @@ func scriptCommands(src string, depth int) (cmds [][]string, opaque string) {
 				if seg.piped && len(rest) == 0 {
 					note("input piped into " + base)
 				}
-				for j, flag := range rest {
-					if strings.HasPrefix(flag, "-") && !strings.HasPrefix(flag, "--") &&
-						strings.HasSuffix(flag, "c") && j+1 < len(rest) {
-						if strings.HasPrefix(rest[j+1], "$") {
-							note(base + " -c with a variable")
-						}
-						nested(rest[j+1])
-						break
+				if body, ok := shellCommandString(rest); ok {
+					if strings.HasPrefix(body, "$") {
+						note(base + " -c with a variable")
 					}
+					nested(body)
 				}
 			}
 		}

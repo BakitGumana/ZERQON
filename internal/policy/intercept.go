@@ -103,10 +103,15 @@ func NewRules(rules, denylist []Rule) *Rules {
 // merely cannot be read, but never an ask or deny rule hit inside it.
 func (r *Rules) Match(call *Call) *Match {
 	m := r.matchCall(call)
-	if call.Script == "" {
+	body := call.Script
+	if body == "" {
+		// sh -c "..." is a script too, just one written into the argv.
+		body = inlineScript(call.Command)
+	}
+	if body == "" {
 		return m
 	}
-	inner := r.matchScript(call)
+	inner := r.matchScript(call, body)
 	if inner != nil && inner.RuleID == scriptOpaqueRule && m != nil {
 		return m
 	}
