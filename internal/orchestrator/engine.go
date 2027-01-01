@@ -290,6 +290,7 @@ type PlanView struct {
 	Pending       int
 	Claimed       int
 	TokensLeft    int64
+	PassRoom      int // strict loop: passes the tokens left can still carry; 0 = unknown
 	TurnsLeft     int
 	StagnantTurns int
 	Findings      []FindingBrief
@@ -2665,7 +2666,7 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	view := &PlanView{
 		Overview: ov, Intents: intents, Pending: pending, Claimed: claimed,
 		TokensLeft: tokensLeft, TurnsLeft: task.BudgetTurns - task.TurnsUsed,
-		StagnantTurns: stagnant,
+		StagnantTurns: stagnant, PassRoom: e.passRoom(pending + claimed),
 	}
 	if e.deps.FindingsForPlanner != nil {
 		view.Findings = e.deps.FindingsForPlanner(ctx, e.task.ID)

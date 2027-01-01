@@ -1518,6 +1518,10 @@ func caseFileSections(view *PlanView) []caseSection {
 			b.WriteString("CORRECTION - your previous decision was refused by the chassis: " + view.Correction + "\n" +
 				"You decide the next move; the refusal does not choose one for you.\n")
 		}
+		if view.Strict && view.PassRoom > 0 && view.PassRoom < strictMaxBatch {
+			fmt.Fprintf(b, "SMALL BUDGET: the tokens left cover %d more pass(es) right now, whatever else this file allows. "+
+				"Put the steps that answer the task goal first and merge related ones into one pass.\n", view.PassRoom)
+		}
 		if view.Strict {
 			b.WriteString("STRICT LOOP: queue up to 4 INDEPENDENT intents per turn - the worker pool runs them in PARALLEL, " +
 				"and you are consulted again as each attempt completes. Batch only mutually independent directions; " +

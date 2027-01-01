@@ -37,6 +37,11 @@ const (
 	// queue: the split the planner is allowed to fan out at once. Dependent
 	// steps belong in separate turns (they need the previous results).
 	strictMaxBatch = 4
+
+	// minPassTokens is what one pass needs to test something and report it:
+	// five or six model calls. With less, passes running side by side only
+	// orient themselves and are then cut off.
+	minPassTokens = 75_000
 	// strictHeartbeat bounds every wait: a slow model call or a missed wake
 	// re-consults the loop instead of stranding the campaign.
 	strictHeartbeat = 90 * time.Second
@@ -391,6 +396,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// their turn. decision.Refused holds the members the planner's
 			// own validation already refused.
 			refusals := append([]string(nil), decision.Refused...)
+			room := e.passRoom(view.Pending + view.Claimed)
 			refuse := func(cand *core.Intent, why string) {
 				refusals = append(refusals, fmt.Sprintf("intent %q: %s", truncateStr(cand.Objective, 60), why))
 			}
@@ -413,6 +419,10 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				normalizeAttemptFields(cand, task)
 				if why := e.allowStrictAttempt(ctx, ks, task.ID, cand, view); why != "" {
 					refuse(cand, why)
+					continue
+				}
+				if len(valid) == room {
+					refuse(cand, fmt.Sprintf("the tokens left cover only %d more pass(es) right now - queue it again when one has finished, or merge it into a pass", room))
 					continue
 				}
 				valid = append(valid, cand)

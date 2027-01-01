@@ -87,6 +87,18 @@ func (e *Engine) passTokensLeft(in *core.Intent, s *passRun) func() int64 {
 	}
 }
 
+// passRoom is how many more passes the campaign's tokens can carry now, next
+// to the busy ones (queued or running). At least one: a small budget still gets its test.
+func (e *Engine) passRoom(busy int) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.task == nil || e.task.BudgetTokens <= 0 {
+		return strictMaxBatch
+	}
+	left := e.task.BudgetTokens - e.task.TokensUsed - e.task.WrapUpReserve
+	return min(strictMaxBatch, max(1, int(left/minPassTokens)-busy))
+}
+
 // settlePass records what a pass found, and what it spent without reporting
 // it: killed, cancelled or failed passes still cost their tokens.
 func (e *Engine) settlePass(ctx context.Context, owner string, in *core.Intent, s *passRun) {

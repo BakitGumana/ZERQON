@@ -217,3 +217,59 @@ func TestPassesShareTheCampaignsHeadroom(t *testing.T) {
 	e.task.TokensUsed = 900
 	check("spent", 0, 0)
 }
+
+// A small budget carries few passes, a large one the full batch, and work
+// already queued or running counts.
+func TestPassRoom(t *testing.T) {
+	for _, tc := range []struct {
+		left int64
+		busy int
+		want int
+	}{
+		{2_000_000, 0, strictMaxBatch}, {200_000, 0, 2}, {200_000, 1, 1}, {200_000, 2, 1}, {10_000, 0, 1}, {0, 0, 1},
+	} {
+		e := &Engine{task: &core.Task{BudgetTokens: tc.left + 150, TokensUsed: 100, WrapUpReserve: 50}}
+		if got := e.passRoom(tc.busy); got != tc.want {
+			t.Errorf("left=%d busy=%d: room %d, want %d", tc.left, tc.busy, got, tc.want)
+		}
+	}
+	if got := (&Engine{task: &core.Task{}}).passRoom(9); got != strictMaxBatch {
+		t.Errorf("no budget: room %d, want the full batch", got)
+	}
+}
+
+// The batch is cut to what the tokens carry, and the planner is told which
+// intents did not go out.
+func TestStrictLoopCutsTheBatchToTheBudget(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var h *strictHarness
+	turn, correction, file := 0, "", ""
+	h = newStrictHarness(t, PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		if p, c, _ := h.queue.Counts(ctx, view.Task.ID); p+c > 0 {
+			return Decision{Kind: DecisionWait, Wait: time.Minute}, nil
+		}
+		if turn++; turn == 1 {
+			file = plannerCaseFile(view)
+			d := Decision{Kind: DecisionAddIntent}
+			for _, name := range []string{"first", "second", "third", "fourth"} {
+				d.Intents = append(d.Intents, &core.Intent{Objective: name, Approach: name})
+			}
+			return d, nil
+		}
+		correction += view.Correction
+		return Decision{Kind: DecisionFinish, Reason: core.ReasonBudget}, nil
+	}))
+	h.eng.cfg.TaskBudget, h.eng.cfg.WrapUpReserve = 200_000, 10_000
+	var ran atomic.Int32
+	h.onStart = func(string) { ran.Add(1) }
+	if err := h.eng.Run(ctx, &core.Task{ID: "strict-small", Target: "https://app.example.test", Goal: "small"}); err != nil {
+		t.Fatal(err)
+	}
+	if ran.Load() != 2 || !strings.Contains(file, "SMALL BUDGET: the tokens left cover 2") {
+		t.Errorf("ran %d passes, want 2; case file warns: %v", ran.Load(), strings.Contains(file, "SMALL BUDGET"))
+	}
+	if !strings.Contains(correction, `"third"`) || !strings.Contains(correction, `"fourth"`) || strings.Contains(correction, `"first"`) {
+		t.Errorf("correction does not name what was held back: %q", correction)
+	}
+}
