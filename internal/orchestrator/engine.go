@@ -615,6 +615,9 @@ type Deps struct {
 	// findings, which is how a run that found its goal still burned its
 	// budget queueing verify passes (observed live).
 	FindingsForPlanner func(ctx context.Context, taskID string) []FindingBrief
+	// CanResume (optional) reports whether an interrupted intent has a saved
+	// conversation to continue from after a restart. Nil = none does.
+	CanResume func(in *core.Intent) bool
 	// Cleanup runs exactly once when the engine reaches a terminal state,
 	// whatever the path (goal proved, budget, error, cancel). The runtime
 	// assembler uses it to tear down the task's egress boundary.
@@ -2331,6 +2334,11 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 		}
 		if e.wasKilled(in.ID) {
 			return core.IntentFailed, killSummary("")
+		}
+		if ctx.Err() != nil {
+			// Stopped mid-pass: the turn is not used up, so the pass can
+			// continue after a restart. settlePass records its tokens.
+			return core.IntentPending, "cancelled"
 		}
 		in.TurnsUsed++
 		step++

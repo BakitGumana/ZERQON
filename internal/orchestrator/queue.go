@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -113,12 +114,13 @@ type DroppableQueue interface {
 // flight when the process died cannot be committed, and queued work from the
 // dead controller must never run behind the new planner's back. Both are
 // marked failed with an explicit summary; the planner then decides fresh.
+// The intents named in resume go back to pending instead.
 type ReconcileQueue interface {
-	ReconcileTask(ctx context.Context, taskID, summary string) (int, error)
+	ReconcileTask(ctx context.Context, taskID, summary string, resume ...string) (int, error)
 }
 
-// ReconcileTask marks every still-active intent of the task as failed.
-func (q *memQueue) ReconcileTask(ctx context.Context, taskID, summary string) (int, error) {
+// ReconcileTask implements ReconcileQueue.
+func (q *memQueue) ReconcileTask(ctx context.Context, taskID, summary string, resume ...string) (int, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	n := 0
@@ -127,17 +129,19 @@ func (q *memQueue) ReconcileTask(ctx context.Context, taskID, summary string) (i
 		if in.State != core.IntentPending && in.State != core.IntentClaimed {
 			continue
 		}
-		in.State = core.IntentFailed
-		in.ResultSummary = summary
 		in.LeaseOwner = ""
 		in.LeaseUntil = time.Time{}
-		in.FinishedAt = now
 		delete(q.claimAt, in.ID)
+		if slices.Contains(resume, in.ID) {
+			in.State = core.IntentPending
+			continue
+		}
+		in.State = core.IntentFailed
+		in.ResultSummary = summary
+		in.FinishedAt = now
 		n++
 	}
-	if n > 0 {
-		q.signal()
-	}
+	q.signal()
 	return n, nil
 }
 

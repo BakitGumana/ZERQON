@@ -558,7 +558,10 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		// The planner reads findings; without this it plans blind and a
 		// satisfied goal never stops the run.
 		FindingsForPlanner: findingsForPlanner,
-		Cleanup:            runner.CloseEgress,
+		CanResume: func(in *core.Intent) bool {
+			return exploiter.HasTranscript(exploitWorker.transcriptPath(in.TaskID, in.ID))
+		},
+		Cleanup: runner.CloseEgress,
 		// Terminal scan-row completion: the v2 task id is its scan id, and
 		// the Export screen only offers completed scans. Without this an
 		// exploit-only campaign never flipped the row out of "running".

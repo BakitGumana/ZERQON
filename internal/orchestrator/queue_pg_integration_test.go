@@ -20,6 +20,7 @@ import (
 
 	dbschema "github.com/BakitGumana/zerqon/db"
 	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/evidence"
 	"github.com/BakitGumana/zerqon/internal/graph"
 	"github.com/BakitGumana/zerqon/internal/storage/migrate"
 )
@@ -368,4 +369,31 @@ func TestPostgresIntentTracesIgnoreOtherIntents(t *testing.T) {
 		}
 	}
 	checkIntentTraces(t, graph.New(graph.NewPostgresStore(q.db)), taskID, a.ID, b.ID)
+}
+
+func TestPostgresInterruptedPassResumesAfterRestart(t *testing.T) {
+	q, _ := openQueuePG(t)
+	checkPassResumes(t, graph.New(graph.NewPostgresStore(q.db)), true)
+}
+
+// A finding stays credited to the intent that reported it first.
+func TestPostgresFindingKeepsItsFirstIntent(t *testing.T) {
+	q, taskID := openQueuePG(t)
+	ctx := context.Background()
+	store := evidence.NewPostgresStore(q.db)
+	first := &core.Intent{TaskID: taskID, Objective: "a"}
+	second := &core.Intent{TaskID: taskID, Objective: "b"}
+	for _, in := range []*core.Intent{first, second} {
+		if err := q.Add(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.AddFinding(ctx, &evidence.Finding{TaskID: taskID, IntentID: in.ID, Title: "Open admin",
+			Severity: evidence.SevHigh, Module: "v2-worker", URL: "https://t.example", Fingerprint: "credit-" + taskID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.ListFindings(ctx, taskID, 0)
+	if err != nil || len(got) != 1 || got[0].IntentID != first.ID {
+		t.Fatalf("findings = %+v err=%v, want one credited to %s", got, err, first.ID)
+	}
 }

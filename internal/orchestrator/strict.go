@@ -82,14 +82,16 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		return
 	}
 	// Crash recovery: a previous controller may have died with an attempt
-	// recorded as running. Its outcome is unknown; mark it interrupted and
-	// let the planner decide what to do next. Never auto-retry it.
+	// recorded as running. Its outcome is unknown, so that attempt is closed
+	// as interrupted; a pass that can continue begins a new one.
 	e.recoverRunningAttempt(ctx, ks, task.ID)
-	// Queue recovery: close any intents left active by a dead controller so
-	// the new planner starts from a clean slate and nothing runs behind its
-	// back. The planner sees these refused attempts in the journal.
+	e.releaseDeadLeases(ctx, task.ID)
+	// Queue recovery: a pass whose conversation was saved goes back to the
+	// queue and continues where it stopped. Everything else the dead
+	// controller left active is closed, and the planner, which sees it in the
+	// journal, decides again.
 	if rq, ok := e.deps.Queue.(ReconcileQueue); ok {
-		if _, rerr := rq.ReconcileTask(ctx, task.ID, "controller restarted before the attempt was committed; outcome unknown"); rerr != nil {
+		if _, rerr := rq.ReconcileTask(ctx, task.ID, "controller restarted before the attempt was committed; outcome unknown", e.resumableIntents(ctx, task.ID)...); rerr != nil {
 			log.Printf("orchestrator: strict reconcile queue: %v", rerr)
 		}
 	}
@@ -913,6 +915,42 @@ func strictDecisionPayload(d Decision, view *PlanView) map[string]any {
 		}
 	}
 	return p
+}
+
+// resumableIntents lists the active intents that can continue from a saved
+// conversation. Without one, running the intent again would repeat it from
+// the start, which is the planner's decision to make.
+func (e *Engine) resumableIntents(ctx context.Context, taskID string) []string {
+	if e.deps.CanResume == nil {
+		return nil
+	}
+	intents, err := e.deps.Queue.Pending(ctx, taskID)
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for i := range intents {
+		in := &intents[i]
+		if (in.State == core.IntentPending || in.State == core.IntentClaimed) && e.deps.CanResume(in) {
+			ids = append(ids, in.ID)
+		}
+	}
+	if len(ids) > 0 {
+		e.planTrace(ctx, "plan", map[string]any{"action": "resume_passes", "intents": ids})
+	}
+	return ids
+}
+
+// releaseDeadLeases frees the hosts a dead controller's passes had reserved
+// for changes. This controller is the task's only one, so no pass holds them.
+func (e *Engine) releaseDeadLeases(ctx context.Context, taskID string) {
+	leases, err := e.deps.Graph.MutationLeases(ctx, taskID)
+	if err != nil {
+		return
+	}
+	for _, l := range leases {
+		_ = e.deps.Graph.ReleaseMutationLease(ctx, taskID, l.Host, l.IntentID, l.Owner)
+	}
 }
 
 func (e *Engine) recoverRunningAttempt(ctx context.Context, ks *knowledge.Service, taskID string) {
