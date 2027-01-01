@@ -326,6 +326,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		inspectResult = ""
 		correction = ""
 		refused = false
+		waited := false
 
 		switch decision.Kind {
 		case DecisionAddGoal:
@@ -589,6 +590,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				}
 			}
 			timer.Stop()
+			waited = true
 
 		case DecisionSteer:
 			// Mid-run control: deliver the planner's course-correction to
@@ -676,7 +678,8 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		// never strand the campaign. When nothing is in flight, consult the
 		// planner again immediately - it may need to dispatch against the
 		// goal it just created, and the budget guards bound the loop.
-		if e.strictWorkInFlight(ctx, task.ID) {
+		// A wait the planner chose has already ended on such a wake.
+		if !waited && e.strictWorkInFlight(ctx, task.ID) {
 			// Drain this turn's own wake first: dispatching wrote to the
 			// graph, and that write's wake is not a completion. Without the
 			// drain the planner would re-consult while the workers are

@@ -1135,3 +1135,40 @@ func TestResumeReleasesPlannerAndEveryWorker(t *testing.T) {
 		t.Fatalf("tool calls=%d, want %d", h.tools.calls.Load(), 2*strictMaxBatch)
 	}
 }
+
+// A wait ends with the first pass that lands, not with the next one after it.
+func TestPlannerWaitEndsWithTheFirstResult(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var h *strictHarness
+	waiting, asked := make(chan struct{}), make(chan struct{})
+	turn := 0
+	h = newStrictHarness(t, PlannerFunc(func(_ context.Context, view *PlanView) (Decision, error) {
+		switch turn++; {
+		case turn == 1:
+			return Decision{Kind: DecisionAddIntent, Intents: []*core.Intent{
+				{Objective: "fast", Approach: "fast"}, {Objective: "slow", Approach: "slow"}}}, nil
+		case len(view.Recent) == 1:
+			close(asked)
+			return Decision{Kind: DecisionFinish, Reason: core.ReasonBudget}, nil
+		case turn == 2:
+			time.AfterFunc(100*time.Millisecond, func() { close(waiting) })
+		}
+		return Decision{Kind: DecisionWait, Wait: time.Minute}, nil
+	}))
+	h.onStart = func(objective string) {
+		if objective == "fast" {
+			h.eng.wakePlanner()
+			<-waiting
+			return
+		}
+		select {
+		case <-asked:
+		case <-time.After(3 * time.Second):
+			t.Error("the planner was not asked while the slow pass ran")
+		}
+	}
+	if err := h.eng.Run(ctx, &core.Task{ID: "wait", Target: "https://app.example.test", Goal: "wait"}); err != nil {
+		t.Fatal(err)
+	}
+}
