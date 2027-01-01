@@ -103,27 +103,27 @@ type Intent struct {
 	// explicitly; the engine falls back to the task target's host when the
 	// planner leaves it empty.
 	Host string
-	// Hypothesis (Phase 4.1, transient - never queued) is the claim this
+	// Hypothesis (Phase 4.1) is the claim this
 	// intent tests, declared by the planner. The engine records it as a
 	// hypothesis-ledger row linked to the intent and settles it at
 	// completion: a completed pass without a finding REFUTES the claim
 	// (tested, not proven), one with a finding SUPPORTS it, an errored
 	// pass leaves it open (inconclusive - the test never ran).
 	Hypothesis string
-	// EvidenceExpectation (C2 decision contract, transient): the evidence
+	// EvidenceExpectation (C2 decision contract): the evidence
 	// kind the planner promises this attempt binds on success. Validated at
 	// planning time against the kinds the ledger can emit; carried to the
 	// attempt record so promise-vs-delivery is scoreable.
 	EvidenceExpectation string
-	// HypothesisKillsIf (C5, transient): the refutation criterion declared
+	// HypothesisKillsIf (C5): the refutation criterion declared
 	// with the intent's hypothesis - what observation kills the claim.
 	HypothesisKillsIf string
-	// HypothesisRef (transient) reopens an existing ledger entry: the
+	// HypothesisRef reopens an existing ledger entry: the
 	// planner cites a refuted hypothesis it wants to re-test with a NEW
 	// approach. The planner's validation rejects re-testing a refuted
 	// claim with the same approach.
 	HypothesisRef string
-	// GateRef (transient, Phase 4.2) cites a GATE fact the intent plans
+	// GateRef (Phase 4.2) cites a GATE fact the intent plans
 	// around: targeting a gated route without citing its id is refused by
 	// the planner's validation.
 	GateRef string
@@ -139,16 +139,16 @@ type Intent struct {
 	AuthContext   string
 	Expected      string
 	StopCondition string
-	// ChangedBecause (transient) is the named premise that changed since a
+	// ChangedBecause is the named premise that changed since a
 	// prior attempt with the same signature. A repeat without one is refused;
 	// the planner must explain what is different now.
 	ChangedBecause string
-	// PremiseRefs (transient, Phase 3B) are the record ids the planner
+	// PremiseRefs (Phase 3B) are the record ids the planner
 	// cites as the changed premise: evidence, entity, hypothesis or
 	// attempt records from the case file. A repeat after a prior VALID
 	// attempt requires at least one premise ref newer than that attempt.
 	PremiseRefs []string
-	// ExtendOf (transient, Phase 5.3) marks this intent as the ONE bounded
+	// ExtendOf (Phase 5.3) marks this intent as the ONE bounded
 	// extension of a delegated pass: the pass finished with a concrete next
 	// step (extend_with) and the engine queued it as its own intent.
 	ExtendOf string
@@ -156,6 +156,10 @@ type Intent struct {
 	// Requires lists goal ids that must be proved before this intent may
 	// run, in addition to the intent's own goal dependencies.
 	Requires []string
+	// Incomplete says why the pass stopped before it finished its test (the
+	// model failed, the step cap, repeated invalid calls); empty = it
+	// finished. In-memory only: the engine sets it between run and commit.
+	Incomplete string
 	// Blocked is a read-model hint: the todolist gate currently refuses
 	// this intent. It is never persisted.
 	Blocked       bool

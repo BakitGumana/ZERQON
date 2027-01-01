@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -451,6 +452,24 @@ func (m *MemoryStore) ListTraces(ctx context.Context, taskID string, limit int) 
 		all = all[:limit]
 	}
 	return all, nil
+}
+
+func (m *MemoryStore) ListIntentTraces(ctx context.Context, taskID, intentID string, limit int, kinds ...string) ([]core.Trace, error) {
+	all, err := m.ListTraces(ctx, taskID, 0)
+	if err != nil {
+		return nil, err
+	}
+	var out []core.Trace
+	for _, t := range all {
+		if t.IntentID != intentID || (len(kinds) > 0 && !slices.Contains(kinds, t.Kind)) {
+			continue
+		}
+		out = append(out, t)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (m *MemoryStore) SearchTraces(ctx context.Context, taskID, query string, limit int) ([]core.Trace, error) {

@@ -87,10 +87,10 @@ func (e *Engine) settleHypothesis(ctx context.Context, in *core.Intent, state co
 	switch {
 	case state == core.IntentDone && findingsInSummary(summary) > 0:
 		_ = e.deps.Graph.SetHypothesis(ctx, in.TaskID, h.ID, core.HypothesisSupported, summary)
-	case state == core.IntentDone:
+	case state == core.IntentDone && in.Incomplete == "":
 		_ = e.deps.Graph.SetHypothesis(ctx, in.TaskID, h.ID, core.HypothesisRefuted, summary)
 	default:
-		// Failed/paused: inconclusive. The claim stays open - a transport
+		// Failed, paused or cut short: inconclusive. The claim stays open - a transport
 		// error is not evidence about the target.
 	}
 }
@@ -209,6 +209,8 @@ func (e *Engine) checkpointIntent(ctx context.Context, in *core.Intent, state co
 	switch {
 	case state == core.IntentFailed:
 		// An error or a loop-guard pause: unfinished.
+	case in.Incomplete != "":
+		// The pass was cut short: unfinished.
 	case state == core.IntentDone && strings.Contains(summary, checkpointExhausted):
 		// The turn cap fired mid-pass: unfinished.
 	default:
@@ -244,32 +246,32 @@ func (e *Engine) checkpointIntent(ctx context.Context, in *core.Intent, state co
 // lastIntentCalls reads the task's traces and returns this intent's last
 // tool calls, oldest first, bounded: the tool name plus its summary line.
 func (e *Engine) lastIntentCalls(ctx context.Context, in *core.Intent) []string {
-	traces, err := e.deps.Graph.Traces(ctx, in.TaskID, 200)
+	traces, err := e.toolTraces(ctx, in)
 	if err != nil {
 		return nil
 	}
-	// Traces are newest first: walk from the end to collect this intent's
-	// tool lines oldest-first, keeping the newest checkpointMaxCalls.
+	// Traces are newest first: keep the newest checkpointMaxCalls and walk
+	// them backwards, so the lines read oldest first.
+	if len(traces) > checkpointMaxCalls {
+		traces = traces[:checkpointMaxCalls]
+	}
 	var calls []string
 	for i := len(traces) - 1; i >= 0; i-- {
 		tr := traces[i]
-		if tr.IntentID != in.ID || tr.Kind != "tool" {
-			continue
-		}
 		line := tr.Tool
 		var payload struct {
 			Summary string `json:"summary"`
+			Call    string `json:"call"`
 		}
-		if jerr := jsonUnmarshal(tr.Payload, &payload); jerr == nil && strings.TrimSpace(payload.Summary) != "" {
-			line += " - " + firstLineOf(payload.Summary)
+		if jerr := jsonUnmarshal(tr.Payload, &payload); jerr == nil {
+			if s := firstLineOf(orDefault(payload.Summary, payload.Call)); s != "" {
+				line += " - " + s
+			}
 		}
 		if len(line) > checkpointCallLen {
 			line = line[:checkpointCallLen-1] + "…"
 		}
 		calls = append(calls, line)
-		if len(calls) >= checkpointMaxCalls {
-			break
-		}
 	}
 	return calls
 }

@@ -450,7 +450,13 @@ type Action struct {
 	// Extend (ActionFinish, Phase 5.3) requests ONE bounded follow-up pass
 	// with a concrete next step. Nil = no extension (the default).
 	Extend *ExtendRequest
+	// Incomplete (ActionFinish) says why the pass stopped before finishing
+	// its test. Such a pass is never a negative result and covers nothing.
+	Incomplete string
 }
+
+// stoppedByModel is the Incomplete reason of a pass whose model call failed.
+const stoppedByModel = "error"
 
 // WriteKind is a graph write-back. Agents submit raw values; the graph
 // service computes canonical assets.
@@ -2342,13 +2348,16 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 			if summary == "" {
 				summary = "finished"
 			}
-			e.deps.Coverage.CloseForIntent(in, summary)
+			in.Incomplete = action.Incomplete
+			if in.Incomplete == "" {
+				e.deps.Coverage.CloseForIntent(in, summary)
+			}
 			// Frontier (Phase 3.3): a finished pass is evidence its cell
 			// was worked ONLY when the pass reported something - a real
 			// summary is the outcome line. The default "finished" (a pass
 			// that said nothing) is not evidence, and a failed pass below
 			// keeps its cell open: coverage needs proof, not attempts.
-			if action.Summary != "" {
+			if action.Summary != "" && in.Incomplete == "" {
 				e.coverFrontier(in, summary)
 			}
 			// Worker extend (Phase 5.3): the pass requested ONE bounded

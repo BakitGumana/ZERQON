@@ -83,6 +83,9 @@ type Store interface {
 
 	AddTrace(ctx context.Context, trace *core.Trace) error
 	ListTraces(ctx context.Context, taskID string, limit int) ([]core.Trace, error)
+	// ListIntentTraces returns one intent's newest traces of the given kinds
+	// (no kinds = all), newest first.
+	ListIntentTraces(ctx context.Context, taskID, intentID string, limit int, kinds ...string) ([]core.Trace, error)
 	SearchTraces(ctx context.Context, taskID, query string, limit int) ([]core.Trace, error)
 
 	AddHypothesis(ctx context.Context, h *core.Hypothesis) error
@@ -598,6 +601,13 @@ func (s *Service) stampTraceTime(trace *core.Trace) {
 
 func (s *Service) Traces(ctx context.Context, taskID string, limit int) ([]core.Trace, error) {
 	return s.store.ListTraces(ctx, taskID, limit)
+}
+
+// IntentTraces returns one intent's newest traces of the given kinds, newest
+// first. Parallel passes write thousands of rows, so a task-wide window can
+// miss an intent entirely.
+func (s *Service) IntentTraces(ctx context.Context, taskID, intentID string, limit int, kinds ...string) ([]core.Trace, error) {
+	return s.store.ListIntentTraces(ctx, taskID, intentID, limit, kinds...)
 }
 
 // SearchTraces lets a worker read across other workers' transcripts without

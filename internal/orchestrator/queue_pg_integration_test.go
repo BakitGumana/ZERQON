@@ -12,6 +12,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -323,4 +324,48 @@ func TestPostgresCompleteAsPendingLeavesNoResult(t *testing.T) {
 			t.Fatalf("after %s: %+v", state, got[0])
 		}
 	}
+}
+
+// Every field the planner set survives the queue: the worker builds the
+// attempt record from the claimed row.
+func TestPostgresQueueKeepsThePlan(t *testing.T) {
+	ctx := context.Background()
+	q, taskID := openQueuePG(t)
+	want := &core.Intent{TaskID: taskID, Objective: "o", Approach: "a", Surface: "/login", Question: "q",
+		Technique: "t", PayloadFamily: "pf", AuthContext: "admin", Expected: "e", StopCondition: "s",
+		EvidenceExpectation: "differential", ChangedBecause: "c", PremiseRefs: []string{"ev_1", "ev_2"},
+		Hypothesis: "h", HypothesisKillsIf: "k", HypothesisRef: "hr", GateRef: "g", ExtendOf: "x"}
+	if err := q.Add(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := q.Pending(ctx, taskID)
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("pending = %+v err=%v", listed, err)
+	}
+	claimed, err := q.Claim(ctx, taskID, "w", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]*core.Intent{"pending": &listed[0], "claimed": claimed} {
+		if !reflect.DeepEqual(planOf(got), planOf(want)) {
+			t.Errorf("%s plan = %+v, want %+v", name, planOf(got), planOf(want))
+		}
+	}
+}
+
+func TestPostgresRuntimeRecordsWhatPassesDid(t *testing.T) {
+	q, _ := openQueuePG(t)
+	checkRuntimeRecord(t, graph.New(graph.NewPostgresStore(q.db)))
+}
+
+func TestPostgresIntentTracesIgnoreOtherIntents(t *testing.T) {
+	q, taskID := openQueuePG(t)
+	a := &core.Intent{TaskID: taskID, Objective: "a"}
+	b := &core.Intent{TaskID: taskID, Objective: "b"}
+	for _, in := range []*core.Intent{a, b} {
+		if err := q.Add(context.Background(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkIntentTraces(t, graph.New(graph.NewPostgresStore(q.db)), taskID, a.ID, b.ID)
 }

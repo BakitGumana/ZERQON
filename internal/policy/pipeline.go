@@ -273,6 +273,8 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 		"traffic_id": outcome.TrafficID,
 		"tokens":     outcome.Tokens,
 		"bytes":      len(outcome.Output),
+		"status":     outcome.Status,
+		"call":       summarizeCall(call),
 		"decided_by": decidedBy,
 	}
 	if p.toolRisk != nil {
@@ -306,7 +308,7 @@ func (p *Pipeline) decline(ctx context.Context, req *Request, by, reason string)
 	return &Result{DeclinedBy: by, Reason: reason}
 }
 
-// summarizeCall bounds the rendered call for the mutation ledger. It is
+// summarizeCall bounds the rendered call for the trace and mutation ledger. It is
 // derived by code from the structured call, never from model prose.
 func summarizeCall(call *Call) string {
 	if call == nil {

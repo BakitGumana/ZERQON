@@ -591,6 +591,18 @@ ORDER BY created_at DESC, id DESC`
 	return p.scanTraces(p.db.QueryContext(ctx, q, taskID))
 }
 
+func (p *PostgresStore) ListIntentTraces(ctx context.Context, taskID, intentID string, limit int, kinds ...string) ([]core.Trace, error) {
+	q := `
+SELECT id, task_id, intent_id, step, role, kind, tool, payload, created_at
+FROM engine.traces
+WHERE task_id = $1 AND intent_id = $2 AND ($3 = '' OR kind = ANY(string_to_array($3, ',')))
+ORDER BY created_at DESC, id DESC`
+	if limit > 0 {
+		q += fmt.Sprintf(" LIMIT %d", limit)
+	}
+	return p.scanTraces(p.db.QueryContext(ctx, q, taskID, intentID, strings.Join(kinds, ",")))
+}
+
 func (p *PostgresStore) SearchTraces(ctx context.Context, taskID, query string, limit int) ([]core.Trace, error) {
 	q := `
 SELECT id, task_id, intent_id, step, role, kind, tool, payload, created_at

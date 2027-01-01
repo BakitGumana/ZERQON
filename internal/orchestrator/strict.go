@@ -15,11 +15,14 @@ package orchestrator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -770,6 +773,9 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 			return
 		}
 		class := classifyFailure(state, summary)
+		if in.Incomplete == stoppedByModel {
+			class = ErrClassProvider // the model died; the target answered nothing wrong
+		}
 		if class != "" {
 			summary = stampClass(class, summary)
 		}
@@ -1135,39 +1141,10 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 	class ErrClass, beforeFindings, afterFindings int) attemptProgress {
 	now := time.Now().UTC()
 	var evidence []knowledge.EvidenceInput
-	if traces, err := e.deps.Graph.Traces(ctx, taskID, 200); err == nil {
-		// Traces scan newest-first; take the newest matching entries, then
-		// present them chronologically.
-		var matched []core.Trace
-		for _, tr := range traces {
-			if tr.IntentID != in.ID {
-				continue
-			}
-			// Only actual tool executions that returned a result are
-			// observations. Errors, denials, loop pauses and worker prose
-			// are failure information, never target evidence.
-			if tr.Kind == "tool" {
-				matched = append(matched, tr)
-			}
-			if len(matched) >= 12 {
-				break
-			}
-		}
-		for i := len(matched) - 1; i >= 0; i-- {
-			tr := matched[i]
-			summary := traceSummary(tr)
-			if summary == "" {
-				continue
-			}
-			source := "engine:" + tr.Kind
-			if tr.Tool != "" {
-				source = "tool:" + tr.Tool
-			}
-			evidence = append(evidence, knowledge.EvidenceInput{
-				Kind: knowledge.EvidenceTool, Source: source, Summary: summary,
-				ArtifactRef: "trace:" + tr.ID, ObservedAt: tr.CreatedAt,
-			})
-		}
+	if traces, err := e.toolTraces(ctx, in); err != nil {
+		log.Printf("orchestrator: strict read attempt traces %s: %v", att.ID, err)
+	} else {
+		evidence = attemptEvidence(traces)
 	}
 
 	input := knowledge.FinishAttemptInput{
@@ -1179,6 +1156,8 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 		// A budget/turn-truncated pass did not complete a valid test.
 		lower := strings.ToLower(summary)
 		switch {
+		case in.Incomplete != "":
+			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledgeFailure(class)
 		case strings.Contains(lower, "max turns reached") || strings.Contains(lower, "intent budget exhausted"):
 			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledge.FailureUnknown
 		case class != "":
@@ -1237,6 +1216,87 @@ func knowledgeFailure(class ErrClass) knowledge.FailureClass {
 	default:
 		return knowledge.FailureUnknown
 	}
+}
+
+// attemptEvidenceMax bounds the observations one attempt commits.
+const attemptEvidenceMax = 12
+
+// toolTraces returns the intent's newest tool executions, newest first. A
+// delegated pass runs its tools through the policy pipeline, which records
+// them as "tool_exec"; "tool" is the engine's own ActionTool.
+func (e *Engine) toolTraces(ctx context.Context, in *core.Intent) ([]core.Trace, error) {
+	return e.deps.Graph.IntentTraces(ctx, in.TaskID, in.ID, 200, "tool", "tool_exec")
+}
+
+// attemptEvidence turns an attempt's tool executions (newest first) into
+// observations, oldest first. Errors, denials, loop pauses and worker prose
+// are failure information, never target evidence, and neither is a call that
+// failed, returned nothing or only touched the campaign's own records.
+func attemptEvidence(traces []core.Trace) []knowledge.EvidenceInput {
+	var out []knowledge.EvidenceInput
+	for _, tr := range traces {
+		if len(out) >= attemptEvidenceMax {
+			break
+		}
+		summary := ""
+		if tr.Kind == "tool_exec" {
+			summary = execObservation(tr)
+		} else {
+			summary = traceSummary(tr)
+		}
+		if summary == "" {
+			continue
+		}
+		source := "engine:" + tr.Kind
+		if tr.Tool != "" {
+			source = "tool:" + tr.Tool
+		}
+		ev := knowledge.EvidenceInput{
+			Kind: knowledge.EvidenceTool, Source: source, Summary: summary,
+			ArtifactRef: "trace:" + tr.ID, ObservedAt: tr.CreatedAt,
+		}
+		if tr.Kind == "tool_exec" {
+			// The same call with the same answer is one observation, however
+			// often it runs: hash the content, not the trace id.
+			sum := sha256.Sum256([]byte(source + "\n" + summary))
+			ev.ContentHash = hex.EncodeToString(sum[:])
+		}
+		out = append(out, ev)
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// bookkeepingTools reach past the sandbox but never observe the target.
+var bookkeepingTools = map[string]bool{
+	"web_search": true, "bind_finding_traffic": true, "ingest_scan_output": true,
+}
+
+// execObservation renders a pipeline execution as one observation line, or ""
+// when it observed nothing. Every part is program-recorded: the target's own
+// words never enter the planner's case file this way.
+func execObservation(tr core.Trace) string {
+	var p struct {
+		Exit      int    `json:"exit"`
+		Bytes     int    `json:"bytes"`
+		Status    int    `json:"status"`
+		TrafficID string `json:"traffic_id"`
+		Risk      string `json:"risk"`
+		Call      string `json:"call"`
+	}
+	if json.Unmarshal(tr.Payload, &p) != nil || p.Exit != 0 || p.Bytes == 0 || bookkeepingTools[tr.Tool] {
+		return ""
+	}
+	// Read-risk tools are the campaign's own notes, graph and files, unless
+	// the call captured an exchange.
+	if p.TrafficID == "" && (p.Risk == "" || p.Risk == "read") {
+		return ""
+	}
+	line := truncateStr(orDefault(p.Call, tr.Tool), 240)
+	if p.Status > 0 {
+		line += fmt.Sprintf(" -> HTTP %d", p.Status)
+	}
+	return line + fmt.Sprintf(" (%d bytes)", p.Bytes)
 }
 
 func traceSummary(tr core.Trace) string {
