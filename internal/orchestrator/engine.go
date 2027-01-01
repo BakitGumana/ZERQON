@@ -286,11 +286,16 @@ func severityRank(sev string) int {
 // live handle.
 type PlanView struct {
 	*graph.Overview
-	Intents       []core.Intent
-	Pending       int
-	Claimed       int
-	TokensLeft    int64
-	PassRoom      int // strict loop: passes the tokens left can still carry; 0 = unknown
+	Intents    []core.Intent
+	Pending    int
+	Claimed    int
+	TokensLeft int64
+	PassRoom   int // strict loop: passes the tokens left can still carry; 0 = unknown
+	// FollowUpHeld is the part of TokensLeft the first round may not spend.
+	FollowUpHeld int64
+	// NewSerious names the high and critical findings proven since the
+	// planner last decided.
+	NewSerious    []string
 	TurnsLeft     int
 	StagnantTurns int
 	Findings      []FindingBrief
@@ -806,8 +811,15 @@ type Engine struct {
 	// Guarded by mu. extends (Phase 5.3) marks the objective chains that
 	// used their one worker extension.
 	intentCancels map[string]context.CancelFunc
-	killed        map[string]bool
-	extends       map[string]bool
+	// firstRound marks the intents that leave the held tokens alone. Not
+	// persisted: a resumed pass may use them.
+	firstRound map[string]bool
+	// serious lists proven high and critical findings the planner was not
+	// given yet; seriousSeen keeps each one to a single wake.
+	serious     []string
+	seriousSeen map[string]bool
+	killed      map[string]bool
+	extends     map[string]bool
 	// lastFindingsN is the findings-brief watermark the attempt accounting
 	// compares against: a completion is productive when the brief grew.
 	lastFindingsN int
@@ -2666,7 +2678,7 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	view := &PlanView{
 		Overview: ov, Intents: intents, Pending: pending, Claimed: claimed,
 		TokensLeft: tokensLeft, TurnsLeft: task.BudgetTurns - task.TurnsUsed,
-		StagnantTurns: stagnant, PassRoom: e.passRoom(pending + claimed),
+		StagnantTurns: stagnant,
 	}
 	if e.deps.FindingsForPlanner != nil {
 		view.Findings = e.deps.FindingsForPlanner(ctx, e.task.ID)
@@ -2706,6 +2718,11 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 			}
 			view.Cold = coldDigests(rec, func(id string) string { return titleByID[id] })
 		}
+	}
+	followUp := followingUp(view)
+	view.PassRoom = e.passRoom(pending+claimed, followUp)
+	if !followUp && task.BudgetTokens > 0 {
+		view.FollowUpHeld = min(tokensLeft, followUpHold(&task))
 	}
 	view.Fixations = fixationWarnings(view.Recent, view.Intents)
 	// The attempt ledger, so the model can see how close the campaign is to

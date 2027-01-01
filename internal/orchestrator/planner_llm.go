@@ -1518,6 +1518,16 @@ func caseFileSections(view *PlanView) []caseSection {
 			b.WriteString("CORRECTION - your previous decision was refused by the chassis: " + view.Correction + "\n" +
 				"You decide the next move; the refusal does not choose one for you.\n")
 		}
+		if len(view.NewSerious) > 0 {
+			b.WriteString("NEW SERIOUS FINDING(S), proven since your last decision:\n")
+			for _, f := range view.NewSerious {
+				b.WriteString("  - " + f + "\n")
+			}
+			b.WriteString("Consider first whether one opens a further step toward the TASK GOAL: queue that step, or steer a running pass to it.\n")
+		}
+		if view.Strict && view.FollowUpHeld > 0 {
+			fmt.Fprintf(b, "HELD: %d of these tokens are kept for following up what the first passes find.\n", view.FollowUpHeld)
+		}
 		if view.Strict && view.PassRoom > 0 && view.PassRoom < strictMaxBatch {
 			fmt.Fprintf(b, "SMALL BUDGET: the tokens left cover %d more pass(es) right now, whatever else this file allows. "+
 				"Put the steps that answer the task goal first and merge related ones into one pass.\n", view.PassRoom)

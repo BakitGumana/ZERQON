@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/BakitGumana/zerqon/internal/core"
+	"github.com/BakitGumana/zerqon/internal/graph"
 	"github.com/BakitGumana/zerqon/internal/knowledge"
 	"github.com/BakitGumana/zerqon/internal/llm"
 )
@@ -207,6 +208,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	}
 
 	wrapUp := false
+	var newSerious []string // proven since the planner last decided
 	for {
 		if ctx.Err() != nil {
 			return
@@ -234,6 +236,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		// in the view. Clearing the wake here means a later Noop only sees
 		// wakes that arrived while the planner was thinking.
 		e.takeWake()
+		newSerious = append(newSerious, e.takeSerious()...)
 
 		view, err := e.planView(ctx)
 		if err != nil {
@@ -308,6 +311,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		view.Strict = true
 		view.Correction = correction
 		view.InspectResult = inspectResult
+		view.NewSerious = newSerious
 		view.WrapUp = wrapUp
 		decision, err := e.deps.Planner.Decide(ctx, view)
 		if err != nil {
@@ -321,6 +325,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		e.charge(0, 1)
 		e.markPlannerSeq(view)
 		e.planTrace(ctx, "plan", strictDecisionPayload(decision, view))
+		if !decision.Transient {
+			newSerious = nil // a failed model call read nothing
+		}
 		// The inspection answer and the previous correction are delivered
 		// once; a fresh decision does not keep seeing stale feedback.
 		inspectResult = ""
@@ -397,7 +404,8 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// their turn. decision.Refused holds the members the planner's
 			// own validation already refused.
 			refusals := append([]string(nil), decision.Refused...)
-			room := e.passRoom(view.Pending + view.Claimed)
+			followUp := followingUp(view)
+			room := e.passRoom(view.Pending+view.Claimed, followUp)
 			refuse := func(cand *core.Intent, why string) {
 				refusals = append(refusals, fmt.Sprintf("intent %q: %s", truncateStr(cand.Objective, 60), why))
 			}
@@ -472,6 +480,17 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				break
 			}
 			for _, cand := range ready {
+				if !followUp {
+					if cand.ID == "" {
+						cand.ID = graph.NewID()
+					}
+					e.mu.Lock()
+					if e.firstRound == nil {
+						e.firstRound = map[string]bool{}
+					}
+					e.firstRound[cand.ID] = true
+					e.mu.Unlock()
+				}
 				if err := e.addIntent(ctx, view, cand); err != nil {
 					e.finish(core.ReasonError, core.TaskFailed)
 					return
@@ -527,6 +546,13 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				// queue quiet, so the drain is never paid twice.
 				if why, _ := e.strictFinishGate(ctx, nil, nil); why != "" {
 					reject(why)
+					break
+				}
+				// So can a serious finding: the planner has not seen it, and
+				// may finish again once it has.
+				if e.seriousWaiting() {
+					reject("finish held: a pass proved a serious finding while it was completing (listed above). Follow it up, or finish again with a report that includes it")
+					refused = false
 					break
 				}
 			}
@@ -685,6 +711,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// drain the planner would re-consult while the workers are
 			// still picking the batch up.
 			e.takeWake()
+			if e.seriousWaiting() {
+				continue // proven while the planner was deciding
+			}
 			heartbeat := time.NewTimer(strictHeartbeat)
 			select {
 			case <-ctx.Done():
@@ -871,6 +900,9 @@ func strictDecisionPayload(d Decision, view *PlanView) map[string]any {
 		p["prompt_chars"] = view.Prompt.Chars
 		p["prompt_est_tokens"] = view.Prompt.EstTokens
 		p["prompt_sections"] = view.Prompt.Sections
+	}
+	if len(view.NewSerious) > 0 {
+		p["new_serious"] = view.NewSerious
 	}
 	if len(view.Changes) > 0 {
 		p["changes_since"] = view.ChangesSince

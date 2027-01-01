@@ -650,6 +650,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	if rc.OOB != nil {
 		exploitWorker.RegisterCanary = eng.registerOOBCanary
 	}
+	exploitWorker.OnProven = eng.noteProven
 	// Terminal-state teardown is the engine's job from here on.
 	boundaryOwnedByEngine = true
 

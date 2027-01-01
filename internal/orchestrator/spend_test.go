@@ -167,8 +167,8 @@ func TestRunningPassStopsAtItsBudget(t *testing.T) {
 		calls  int64
 		valid  bool
 	}{
-		"its own budget":        {calls: 4}, // the last one is the closing turn
-		"the campaign's budget": {budget: 300_000, calls: 3},
+		"its own budget":        {calls: 4},                  // the last one is the closing turn
+		"the campaign's budget": {budget: 300_000, calls: 2}, // one call reaches the tokens held for follow-up
 		"finishes when told":    {obeys: true, calls: 2, valid: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -229,11 +229,11 @@ func TestPassRoom(t *testing.T) {
 		{2_000_000, 0, strictMaxBatch}, {200_000, 0, 2}, {200_000, 1, 1}, {200_000, 2, 1}, {10_000, 0, 1}, {0, 0, 1},
 	} {
 		e := &Engine{task: &core.Task{BudgetTokens: tc.left + 150, TokensUsed: 100, WrapUpReserve: 50}}
-		if got := e.passRoom(tc.busy); got != tc.want {
+		if got := e.passRoom(tc.busy, true); got != tc.want {
 			t.Errorf("left=%d busy=%d: room %d, want %d", tc.left, tc.busy, got, tc.want)
 		}
 	}
-	if got := (&Engine{task: &core.Task{}}).passRoom(9); got != strictMaxBatch {
+	if got := (&Engine{task: &core.Task{}}).passRoom(9, true); got != strictMaxBatch {
 		t.Errorf("no budget: room %d, want the full batch", got)
 	}
 }

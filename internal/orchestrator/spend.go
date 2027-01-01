@@ -7,7 +7,9 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"strings"
 	"sync/atomic"
 
 	"github.com/BakitGumana/zerqon/internal/core"
@@ -77,25 +79,109 @@ func (e *Engine) passTokensLeft(in *core.Intent, s *passRun) func() int64 {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		if t := e.task; t != nil && t.BudgetTokens > 0 {
-			shared := t.BudgetTokens - t.TokensUsed - t.WrapUpReserve
-			if n := int64(len(e.intentCancels)); n > 1 && shared > 0 {
-				shared = max(shared/n, 1) // zero means spent, and it is not
-			}
-			left = min(left, shared)
+			left = min(left, e.passShare(in.ID))
 		}
 		return left
 	}
 }
 
+// passShare is a running pass's part of the campaign's tokens. First-round
+// passes leave the held tokens to the others. Call with mu held.
+func (e *Engine) passShare(id string) int64 {
+	left := e.task.BudgetTokens - e.task.TokensUsed - e.task.WrapUpReserve
+	passes, first := int64(max(len(e.intentCancels), 1)), int64(0)
+	for running := range e.intentCancels {
+		if e.firstRound[running] {
+			first++
+		}
+	}
+	open, held := left, int64(0)
+	if first > 0 || e.firstRound[id] {
+		held = min(max(left, 0), followUpHold(e.task))
+		open -= held
+	}
+	share := open
+	if open > 0 {
+		share = max(open/passes, 1) // zero means spent, and it is not
+	}
+	if !e.firstRound[id] && held > 0 {
+		share = max(share, 0) + max(held/max(passes-first, 1), 1)
+	}
+	return share
+}
+
+// followUpHold is how many of the tokens left the first round may not touch:
+// one pass to follow up what it finds, above the wrap-up window, where no new
+// work starts. Zero when the budget carries fewer than three passes.
+func followUpHold(t *core.Task) int64 {
+	window := wrapUpWindow(t)
+	if t.BudgetTokens-window < 3*minPassTokens {
+		return 0
+	}
+	return window - t.WrapUpReserve + minPassTokens
+}
+
+// followingUp reports that work dispatched on this view may use the held
+// tokens: something serious is proven, or the first round is over.
+func followingUp(view *PlanView) bool {
+	for _, f := range view.Findings {
+		if f.proven() && severityRank(f.Severity) <= severityRank("high") {
+			return true
+		}
+	}
+	return view.Pending+view.Claimed == 0 && len(view.Recent) > 0
+}
+
+// noteProven wakes the planner for a high or critical finding the moment its
+// proof holds, once per finding. The list, unlike the wake, survives a planner
+// that was deciding when the finding arrived.
+func (e *Engine) noteProven(id, title, severity string) {
+	if severityRank(severity) > severityRank("high") {
+		return
+	}
+	e.mu.Lock()
+	if e.seriousSeen[id] {
+		e.mu.Unlock()
+		return
+	}
+	if e.seriousSeen == nil {
+		e.seriousSeen = map[string]bool{}
+	}
+	e.seriousSeen[id] = true
+	e.serious = append(e.serious, fmt.Sprintf("[%s] %s", strings.ToLower(severity), truncateStr(title, 120)))
+	e.mu.Unlock()
+	e.wakePlanner()
+}
+
+// takeSerious returns the serious findings no planner turn was given yet.
+func (e *Engine) takeSerious() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := e.serious
+	e.serious = nil
+	return out
+}
+
+// seriousWaiting reports one that is ready to be planned on. A pass that is
+// committing its result wakes the planner when it is done.
+func (e *Engine) seriousWaiting() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.serious) > 0 && e.completing == 0
+}
+
 // passRoom is how many more passes the campaign's tokens can carry now, next
 // to the busy ones (queued or running). At least one: a small budget still gets its test.
-func (e *Engine) passRoom(busy int) int {
+func (e *Engine) passRoom(busy int, followUp bool) int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.task == nil || e.task.BudgetTokens <= 0 {
 		return strictMaxBatch
 	}
 	left := e.task.BudgetTokens - e.task.TokensUsed - e.task.WrapUpReserve
+	if !followUp {
+		left -= followUpHold(e.task)
+	}
 	return min(strictMaxBatch, max(1, int(left/minPassTokens)-busy))
 }
 
