@@ -54,7 +54,7 @@ func NewCoverage() *Coverage {
 // cellKey derives the ledger key from an intent: kind + objective, so the
 // planner that re-proposes the same work hits the same cell.
 func cellKey(in *core.Intent) string {
-	o := strings.TrimSpace(in.Objective)
+	o := strings.TrimSpace(retryBaseObjective(in.Objective)) // a retry is the same commitment
 	if len(o) > 80 {
 		o = o[:80]
 	}

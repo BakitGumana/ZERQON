@@ -130,6 +130,16 @@ type Frontier struct {
 // NewFrontier builds an empty matrix.
 func NewFrontier() *Frontier { return &Frontier{cells: map[string]*FrontierCell{}} }
 
+// frontierSurface is the surface an objective names. The engine annotates an
+// environment retry "(retry n/m)"; it is the same ground, so the same cell.
+func frontierSurface(objective string) string {
+	surface := strings.TrimSpace(retryBaseObjective(objective))
+	if len(surface) > 80 {
+		surface = surface[:80]
+	}
+	return surface
+}
+
 // SeedFromIntent adds the cells an intent's plan names: the host the
 // intent acts on (explicit or the task target) × the mechanism its
 // objective claims × the objective line as the surface. Idempotent by
@@ -147,10 +157,7 @@ func (f *Frontier) SeedFromIntent(in *core.Intent, targetHost string) {
 	if host == "" {
 		return
 	}
-	surface := strings.TrimSpace(in.Objective)
-	if len(surface) > 80 {
-		surface = surface[:80]
-	}
+	surface := frontierSurface(in.Objective)
 	key := frontierKeyAuth(host, classifyMechanism(in.Objective), surface, in.AuthContext)
 	if _, ok := f.cells[key]; ok {
 		return
@@ -198,10 +205,7 @@ func (f *Frontier) CoverForIntent(in *core.Intent, targetHost, evidence string) 
 	if host == "" {
 		host = targetHost
 	}
-	surface := strings.TrimSpace(in.Objective)
-	if len(surface) > 80 {
-		surface = surface[:80]
-	}
+	surface := frontierSurface(in.Objective)
 	f.coverAuth(host, classifyMechanism(in.Objective), surface, in.AuthContext, evidence)
 }
 
@@ -491,10 +495,7 @@ func (e *Engine) inFlightCells(view *PlanView) map[string]bool {
 		if host == "" {
 			host = e.targetHost()
 		}
-		surface := strings.TrimSpace(in.Objective)
-		if len(surface) > 80 {
-			surface = surface[:80]
-		}
+		surface := frontierSurface(in.Objective)
 		out[frontierKeyAuth(host, classifyMechanism(in.Objective), surface, in.AuthContext)] = true
 	}
 	return out
