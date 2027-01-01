@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useKept } from "../hooks/useKept";
 import { api, type TrafficBody, type TrafficRecord } from "../api";
-import { confirmDelete } from "../components/confirm";
+import { chooseDelete } from "../components/confirm";
 import { Menu, SidePanel, Tabs } from "../components/frame";
 import { Select } from "../components/select";
 import { showToast, useErrorToast } from "../components/toast";
@@ -72,15 +72,23 @@ export function TrafficScreen() {
   };
 
   const prune = async () => {
-    if (!(await confirmDelete("Delete old captured traffic?", "Everything older than the retention limit is deleted, except exchanges bound to evidence. This cannot be undone."))) return;
+    const pick = await chooseDelete(
+      "Delete old captured traffic?",
+      "Traffic used as evidence for a finding is always kept. This cannot be undone.",
+      [
+        { value: "30", label: "Older than 30 days" },
+        { value: "7", label: "Older than 7 days" },
+        { value: "1", label: "Older than 1 day" },
+        { value: "0", label: "Everything" },
+      ],
+    );
+    if (pick === null) return;
     try {
-      const res = await api.pruneTraffic();
-      showToast(`Deleted ${res.removed} exchange${res.removed === 1 ? "" : "s"} older than ${res.retention_days} days.`, "ok");
+      const { removed } = await api.pruneTraffic(Number(pick));
+      showToast(removed ? `Deleted ${removed} exchange${removed === 1 ? "" : "s"}.` : "Nothing to delete for that choice.", removed ? "ok" : "info");
+      close();
       await load();
-    } catch (e) {
-      const off = String(e).includes("retention is off");
-      showToast(off ? "Nothing deleted: no retention limit is set (ZERQON_TRAFFIC_RETENTION_DAYS)." : String(e), off ? "info" : "err");
-    }
+    } catch (e) { showToast(`Could not delete traffic: ${String(e)}`, "err"); }
   };
 
   if (unavailable) {

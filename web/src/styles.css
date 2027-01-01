@@ -1315,6 +1315,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .confirm-box { padding: 20px; }
 .confirm h3 { font-size: 15px; line-height: 1.4; margin: 0 0 8px; overflow-wrap: anywhere; }
 .confirm p { font-size: 13px; line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
+.confirm-choices { display: grid; gap: 10px; margin-top: 16px; font-size: 13px; }
+.confirm-choices label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .confirm-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .confirm-foot button { height: 36px; padding: 0 16px; }
 

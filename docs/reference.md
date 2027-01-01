@@ -78,7 +78,7 @@ Environment variables the binary reads. PostgreSQL is the default store; the con
 | `ZERQON_SECRET_KEY` | Sealing key override (32 bytes hex/base64) for headless hosts; otherwise `keys/secret.key`. |
 | `ZERQON_S3_ENDPOINT`, `ZERQON_S3_ACCESS_KEY_ID`, `ZERQON_S3_SECRET_ACCESS_KEY` | Object store for `s3://` archive destinations. |
 | `ZERQON_S3_REGION`, `ZERQON_S3_USE_PATH_STYLE` | Region (default `us-east-1`) and MinIO path-style. |
-| `ZERQON_TRAFFIC_RETENTION_DAYS` | Traffic capture retention. |
+| `ZERQON_TRAFFIC_RETENTION_DAYS` | Delete captured traffic older than this many days, every hour (off by default). The Traffic screen can delete old traffic without it. |
 | `ZERQON_APPROVAL_TIMEOUT`, `ZERQON_CHAT_MAX_TURNS` | Approval queue timeout, chat turn cap. |
 | `ZERQON_MCP_CONFIG` | MCP server config path. |
 | `ZERQON_SKILLS_DIR`, `ZERQON_WORDLIST_DIR` | Skills and hammer wordlist drop folders. |

@@ -1674,7 +1674,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ task_id: taskId, har: harText }),
     }),
-  pruneTraffic: () => req<{ removed: number; retention_days: number }>("/api/v2/traffic/prune", { method: "POST" }),
+  // days: delete everything older than this (0 = all); omitted = the configured retention
+  pruneTraffic: (days?: number) => req<{ removed: number; retention_days: number }>("/api/v2/traffic/prune", {
+    method: "POST",
+    ...(days === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ older_than_days: days }) }),
+  }),
   // Governance F: engagement layer.
   categories: () => req<Category[]>("/api/v2/categories"),
   createCategory: (name: string, color?: string) => req<Category>("/api/v2/categories", { method: "POST", body: JSON.stringify({ name, color }) }),

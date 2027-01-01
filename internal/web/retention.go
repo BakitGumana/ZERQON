@@ -9,6 +9,10 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -75,12 +79,41 @@ func (s *Server) pruneTraffic(ctx context.Context, days int) (int, error) {
 	return deps.Traffic.Prune(ctx, cutoff, keep)
 }
 
-// v2TrafficPrune is the operator's "Prune now": the same pass the sweeper
-// runs, on demand.
+// maxPruneDays bounds the age an operator can ask for.
+const maxPruneDays = 3650
+
+// v2TrafficPrune deletes old captured traffic on demand. The body names the
+// age, {"older_than_days": N}, where 0 means everything; without a body the
+// configured retention applies. Bound evidence is protected either way.
 func (s *Server) v2TrafficPrune(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		OlderThanDays *int `json:"older_than_days"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, "bad JSON body")
+		return
+	}
 	days := trafficRetentionDays()
-	if days == 0 {
-		writeErr(w, http.StatusConflict, "retention is off - set ZERQON_TRAFFIC_RETENTION_DAYS to enable pruning")
+	if body.OlderThanDays != nil {
+		days = *body.OlderThanDays
+		if days < 0 || days > maxPruneDays {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("older_than_days must be between 0 and %d", maxPruneDays))
+			return
+		}
+		deps := s.v2()
+		if deps == nil || deps.Traffic == nil || deps.Evidence == nil {
+			// without the evidence store nothing can tell proof from noise
+			s.v2Unavailable(w)
+			return
+		}
+		// A running campaign binds an exchange to its finding after capturing
+		// it, so its newest traffic is not protected yet.
+		if days == 0 && s.v2RunActive() {
+			writeErr(w, http.StatusConflict, "a campaign is running - stop it or wait for it to finish before deleting all traffic")
+			return
+		}
+	} else if days == 0 {
+		writeErr(w, http.StatusConflict, "retention is off - name an age, or set ZERQON_TRAFFIC_RETENTION_DAYS")
 		return
 	}
 	n, err := s.pruneTraffic(r.Context(), days)
@@ -89,4 +122,17 @@ func (s *Server) v2TrafficPrune(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"removed": n, "retention_days": days})
+}
+
+// v2RunActive reports whether any v2 campaign is queued or running.
+func (s *Server) v2RunActive() bool {
+	jobs := s.v2RunState()
+	s.analysisMu.Lock()
+	defer s.analysisMu.Unlock()
+	for _, job := range jobs {
+		if job != nil && (job.State == "queued" || job.State == "running") {
+			return true
+		}
+	}
+	return false
 }
