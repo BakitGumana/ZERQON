@@ -236,3 +236,37 @@ func TestProbeGuardsJunkArgs(t *testing.T) {
 		t.Fatal("probe_body_contract needs the __PROBE__ placeholder")
 	}
 }
+
+// Paths of one host go in one batch, each with its own url. Names never chose
+// a path: a batch that only names them says so.
+func TestBatchProbeSeveralPaths(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		_, _ = w.Write([]byte("page " + r.URL.Path))
+	}))
+	defer srv.Close()
+	run := func(requests string) (string, error) {
+		paths = nil
+		res, err := (&batchProbeTool{}).Run(context.Background(), probeEnv(), json.RawMessage(`{"url":"`+srv.URL+`/one","requests":[`+requests+`]}`))
+		if err != nil {
+			return "", err
+		}
+		return string(res.Output), nil
+	}
+	out, err := run(`{"name":"one"},{"name":"two","url":"` + srv.URL + `/two"}`)
+	if err != nil || strings.Join(paths, " ") != "/one /two" || !strings.Contains(out, "url="+srv.URL+"/two") || strings.Contains(out, "NOTE") {
+		t.Errorf("paths=%v err=%v table:\n%s", paths, err, out)
+	}
+	if out, err = run(`{"name":"/one"},{"name":"/two"}`); err != nil || !strings.Contains(out, "were the same one") {
+		t.Errorf("identical requests are not pointed out: %v\n%s", err, out)
+	}
+	if out, err = run(`{"name":"a"},{"name":"b","body":"x"}`); err != nil || strings.Contains(out, "NOTE") {
+		t.Errorf("variants called identical: %v\n%s", err, out)
+	}
+	for _, other := range []string{"https://other.example/two", "/two"} {
+		if _, err = run(`{"name":"one"},{"name":"two","url":"` + other + `"}`); err == nil || len(paths) != 0 {
+			t.Errorf("%s: err=%v, %d requests sent, want a refusal before any", other, err, len(paths))
+		}
+	}
+}

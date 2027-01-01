@@ -484,6 +484,13 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		QuotePresent: func(ctx context.Context, trafficID, quote string) (bool, error) {
 			return evidence.QuotePresent(ctx, trafficStore, trafficID, quote)
 		},
+		TrafficURL: func(ctx context.Context, trafficID string) string {
+			rec, _, _, err := trafficStore.Get(ctx, trafficID)
+			if err != nil || rec == nil {
+				return ""
+			}
+			return rec.URL
+		},
 		Model:       model,
 		Exec:        &exploiter.PipelineExecutor{Pipe: pipe},
 		Registry:    reg,

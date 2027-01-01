@@ -20,7 +20,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	neturl "net/url"
 	"sort"
 	"strings"
 	"time"
@@ -36,6 +38,7 @@ type probeMeasurement struct {
 	Bytes       int    `json:"bytes"`
 	BodyHash    string `json:"body_hash"`
 	ContentType string `json:"content_type,omitempty"`
+	URL         string `json:"url,omitempty"` // shown when a batch covers several
 	TrafficID   string `json:"traffic_id,omitempty"`
 	Error       string `json:"error,omitempty"`
 }
@@ -112,6 +115,13 @@ func probeSend(ctx context.Context, env *Env, client *http.Client, name, method,
 	return m, nil
 }
 
+// sameOrigin reports whether two full URLs share scheme, host and port.
+func sameOrigin(a, b string) bool {
+	ua, errA := neturl.Parse(strings.TrimSpace(a))
+	ub, errB := neturl.Parse(b)
+	return errA == nil && errB == nil && ua.Host != "" && strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
 // probeResult is a probe tool's answer: its measurements as text.
 func probeResult(summary, out string) *Result {
 	return &Result{Summary: summary, Output: []byte(out), TimingBytes: timingBytes(out)}
@@ -124,6 +134,9 @@ func probeTable(ms []probeMeasurement) string {
 		line := fmt.Sprintf("%-24s status=%d bytes=%d ms=%d hash=%s", m.Name, m.Status, m.Bytes, m.MS, shortHash(m.BodyHash))
 		if m.ContentType != "" {
 			line += " ct=" + m.ContentType
+		}
+		if m.URL != "" {
+			line += " url=" + m.URL
 		}
 		if m.TrafficID != "" {
 			line += " traffic=" + m.TrafficID
@@ -183,13 +196,13 @@ type batchProbeTool struct{ probeClientShared }
 func (t *batchProbeTool) Name() string { return "batch_probe" }
 func (t *batchProbeTool) Risk() Risk   { return RiskNetwork }
 func (t *batchProbeTool) Summary() string {
-	return "Send 2-20 named variants of one request and measure every response (status/bytes/ms/body-hash) in one table. You design the comparison; this measures it."
+	return "Send 2-20 named requests and measure every response (status/bytes/ms/body-hash) in one table: variants of one request, or several paths of one host (give each request its own url). You design the comparison; this measures it."
 }
 func (t *batchProbeTool) Describe() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "url":      {"type": "string", "description": "the request URL (one per call)"},
+    "url":      {"type": "string", "description": "the request URL, for every request that names none of its own"},
     "method":   {"type": "string", "description": "default GET"},
     "headers":  {"type": "object", "additionalProperties": {"type": "string"}, "description": "headers shared by every variant"},
     "requests": {
@@ -198,6 +211,7 @@ func (t *batchProbeTool) Describe() json.RawMessage {
         "type": "object",
         "properties": {
           "name":    {"type": "string", "description": "variant label, e.g. baseline / single-quote / payload-union"},
+          "url":     {"type": "string", "description": "this request's own full URL, on the same host; default: the shared url. The name does not choose a path"},
           "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "variant-specific headers (merged over shared)"},
           "body":    {"type": "string", "description": "variant body"}
         },
@@ -217,6 +231,7 @@ func (t *batchProbeTool) Run(ctx context.Context, env *Env, raw json.RawMessage)
 		Headers  map[string]string `json:"headers"`
 		Requests []struct {
 			Name    string            `json:"name"`
+			URL     string            `json:"url"`
 			Headers map[string]string `json:"headers"`
 			Body    string            `json:"body"`
 		} `json:"requests"`
@@ -229,6 +244,22 @@ func (t *batchProbeTool) Run(ctx context.Context, env *Env, raw json.RawMessage)
 	}
 	if len(a.Requests) < 2 || len(a.Requests) > 20 {
 		return nil, fmt.Errorf("batch_probe: 2-20 requests per call")
+	}
+	// Checked before anything is sent. The session rides every request, so
+	// none may leave the host the call names.
+	urls, several := make([]string, len(a.Requests)), false
+	for i, r := range a.Requests {
+		urls[i] = a.URL
+		if own := strings.TrimSpace(r.URL); own != "" && own != a.URL {
+			if !sameOrigin(a.URL, own) {
+				return nil, fmt.Errorf("batch_probe: request %q: url must be a full URL on the same scheme and host as %s", r.Name, a.URL)
+			}
+			urls[i], several = own, true
+		}
+	}
+	identical := !several
+	for _, r := range a.Requests[1:] {
+		identical = identical && r.Body == a.Requests[0].Body && maps.Equal(r.Headers, a.Requests[0].Headers)
 	}
 	var out []probeMeasurement
 	for i, r := range a.Requests {
@@ -243,13 +274,20 @@ func (t *batchProbeTool) Run(ctx context.Context, env *Env, raw json.RawMessage)
 		if name == "" {
 			name = fmt.Sprintf("variant-%d", i)
 		}
-		m, err := probeSend(ctx, env, t.Client, name, a.Method, a.URL, merged, r.Body)
+		m, err := probeSend(ctx, env, t.Client, name, a.Method, urls[i], merged, r.Body)
 		if err != nil {
 			return nil, fmt.Errorf("batch_probe: %w", err)
 		}
+		if several {
+			m.URL = urls[i]
+		}
 		out = append(out, *m)
 	}
-	return probeResult(fmt.Sprintf("batch_probe: %d variants measured - compare the table, bind traffic ids as proof", len(out)), probeTable(out)), nil
+	table := probeTable(out)
+	if identical {
+		table += fmt.Sprintf("NOTE: all %d requests were the same one, to %s. A name does not choose a path; to compare paths give each request its own url.\n", len(out), a.URL)
+	}
+	return probeResult(fmt.Sprintf("batch_probe: %d variants measured - compare the table, bind traffic ids as proof", len(out)), table), nil
 }
 
 // ---- verify_timing ---------------------------------------------------------
