@@ -110,7 +110,7 @@ function Terminal({ blocks, live, height, fontSize, fill }: {
       {blocks.map((b, i) => {
         if (b.kind === "call_start") {
           return (
-            <div key={i} style={{ color: "#4d525a", margin: "10px 0 4px", fontSize: fontSize - 2, letterSpacing: 1.5 }}>
+            <div key={i} style={{ color: "#4d525a", margin: "10px 0 4px", fontSize: fontSize - 0.5, letterSpacing: 1.5 }}>
               ── NEW MODEL CALL ─────────────────────────────
             </div>
           );
@@ -119,7 +119,7 @@ function Terminal({ blocks, live, height, fontSize, fill }: {
         return (
           <div key={i} style={{ marginBottom: 6, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
             <span style={{
-              fontSize: fontSize - 3, letterSpacing: 1.2, fontWeight: 700,
+              fontSize: fontSize - 1.5, letterSpacing: 1.2, fontWeight: 700,
               color: isReasoning ? "var(--med)" : "var(--low)",
               display: "block", marginBottom: 2,
             }}>
@@ -198,7 +198,7 @@ export function ModelStreamScreen() {
           ))}
         </select>
       </header>
-      <Terminal blocks={blocks} live={live} fill fontSize={13.5} />
+      <Terminal blocks={blocks} live={live} fill fontSize={12} />
     </div>
   );
 }
