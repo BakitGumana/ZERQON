@@ -712,28 +712,20 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 	case <-ctx.Done():
 		return
 	}
+	claimFailures := 0
 	for {
 		if !e.waitIfPaused(ctx) {
 			return
 		}
 		in, err := e.deps.Queue.Claim(ctx, taskID, owner, e.cfg.Lease)
 		if err != nil {
-			if errors.Is(err, ErrNoIntent) || in == nil {
-				// Both queues block in Claim; one that reports "nothing
-				// claimable" instead is polled. Never wait on e.wake here:
-				// that token is the planner's.
-				if ctx.Err() != nil {
-					return
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(250 * time.Millisecond):
-				}
-				continue
+			if !retryClaim(ctx, owner, err, claimFailures) {
+				return
 			}
-			return
+			claimFailures++
+			continue
 		}
+		claimFailures = 0
 		if in == nil {
 			continue
 		}

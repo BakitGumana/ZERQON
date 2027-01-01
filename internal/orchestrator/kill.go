@@ -138,7 +138,7 @@ func (e *Engine) dropIntent(ctx context.Context, taskID, intentID string) (dropp
 	if target == nil {
 		// Not in the pending list: claimed or terminal. A claimed pass is
 		// kill_work's job — tell the model, never silently refuse.
-		if e.runningIntentID(intentID) {
+		if e.runningIntentID(ctx, intentID) {
 			return false, "intent " + shortID(intentID) + " is RUNNING - retire it with kill_work, not drop_intent"
 		}
 		return false, "" // unknown id: nothing to drop, the planner re-decides
@@ -155,8 +155,10 @@ func (e *Engine) dropIntent(ctx context.Context, taskID, intentID string) (dropp
 
 // runningIntentID reports whether the id is a pass that is currently
 // claimed by a worker loop.
-func (e *Engine) runningIntentID(intentID string) bool {
-	_, claimed, _ := e.deps.Queue.Counts(context.Background(), e.taskID())
+func (e *Engine) runningIntentID(ctx context.Context, intentID string) bool {
+	ctx, cancel := context.WithTimeout(ctx, guardQueryTimeout)
+	defer cancel()
+	_, claimed, _ := e.deps.Queue.Counts(ctx, e.taskID())
 	if claimed == 0 {
 		return false
 	}

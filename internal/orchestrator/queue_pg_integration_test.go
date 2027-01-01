@@ -298,3 +298,29 @@ UPDATE engine.plan_goals SET depends_on = ARRAY[$1]::uuid[] WHERE id = $2`,
 		t.Fatal("an intent whose requirement is unproved was claimed")
 	}
 }
+
+// A pass handed back to pending carries no result; a real completion does.
+func TestPostgresCompleteAsPendingLeavesNoResult(t *testing.T) {
+	ctx := context.Background()
+	q, taskID := openQueuePG(t)
+	if err := q.Add(ctx, &core.Intent{TaskID: taskID, Objective: "handed back"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []core.IntentState{core.IntentPending, core.IntentDone} {
+		in, err := q.Claim(ctx, taskID, "w", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := q.Complete(ctx, in.ID, "w", state, "summary"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := q.Pending(ctx, taskID)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("intents=%+v err=%v", got, err)
+		}
+		finished := state == core.IntentDone
+		if got[0].State != state || got[0].FinishedAt.IsZero() == finished || (got[0].ResultSummary != "") != finished {
+			t.Fatalf("after %s: %+v", state, got[0])
+		}
+	}
+}

@@ -1655,7 +1655,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 				// is planner malfunction: re-ask immediately so consecutive
 				// rejections reach the stagnation limit instead of parking
 				// the campaign with no wake coming.
-				e.noteStagnation()
+				e.noteStagnation(ctx)
 				e.wakePlanner()
 				continue
 			}
@@ -1710,22 +1710,28 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			}
 			if added > 0 {
 				e.stagnant = 0
+				// Like add_goal: the model answered the bounce with a plan,
+				// so a later noop must not close on the superseded finish.
+				e.mu.Lock()
+				e.bouncedFinish = ""
+				e.finishBounced = false
+				e.mu.Unlock()
 			} else if malformed > 0 {
 				// Malformed candidates (empty objectives, invented goals):
 				// planner malfunction, not a wait. Re-ask immediately (see
 				// DecisionAddGoal) so consecutive malformations reach the
 				// stagnation limit instead of parking the run.
-				e.noteStagnation()
+				e.noteStagnation(ctx)
 				e.wakePlanner()
 			} else {
-				e.noteStagnation()
+				e.noteStagnation(ctx)
 			}
 
 		case DecisionProveGoal:
 			if decision.GoalID == "" {
 				// A rejected decision: re-ask immediately (see
 				// DecisionAddGoal).
-				e.noteStagnation()
+				e.noteStagnation(ctx)
 				e.wakePlanner()
 				continue
 			}
@@ -1765,7 +1771,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 				// The pass completes FAILED on its own unwind and wakes the
 				// planner; nothing more to do this wake.
 			} else {
-				e.noteStagnation()
+				e.noteStagnation(ctx)
 			}
 
 		case DecisionSteer:
@@ -1777,7 +1783,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 				_ = e.appendTrace(ctx, &core.Intent{ID: id, TaskID: view.Task.ID}, 0, "planner",
 					"steer_work", "", map[string]any{"intent_id": id, "message": decision.SteerMessage})
 			} else {
-				e.noteStagnation()
+				e.noteStagnation(ctx)
 			}
 
 		case DecisionDropIntent:
@@ -1789,7 +1795,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			// work is not covered work).
 			id := strings.TrimSpace(decision.DropIntentID)
 			if id == "" {
-				e.noteStagnation()
+				e.noteStagnation(ctx)
 				break
 			}
 			dropped, refusal := e.dropIntent(ctx, view.Task.ID, id)
@@ -1806,10 +1812,10 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 				e.planTrace(ctx, "drop_refused", map[string]any{
 					"intent_id": id, "reason": refusal,
 				})
-				e.noteStagnation()
+				e.noteStagnation(ctx)
 				e.wakePlanner()
 			default:
-				e.noteStagnation()
+				e.noteStagnation(ctx)
 			}
 
 		case DecisionFinish:
@@ -1852,7 +1858,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			return
 
 		default:
-			e.noteStagnation()
+			e.noteStagnation(ctx)
 		}
 
 		// Re-check budgets after every decision: a Noop produces no graph
@@ -2000,11 +2006,11 @@ func (e *Engine) addIntent(ctx context.Context, view *PlanView, in *core.Intent)
 	return nil
 }
 
-func (e *Engine) noteStagnation() {
+func (e *Engine) noteStagnation(ctx context.Context) {
 	// A pass in flight or claimable work is progress: planner noops decided
 	// while workers run must not accumulate toward the stall limit, or three
 	// wakes during one long tool call would cancel a live campaign.
-	if e.workInFlight() {
+	if e.workInFlight(ctx) {
 		e.stagnant = 0
 		return
 	}
@@ -2014,12 +2020,18 @@ func (e *Engine) noteStagnation() {
 	}
 }
 
+// guardQueryTimeout bounds the queue reads behind the planner loop's guards.
+const guardQueryTimeout = 10 * time.Second
+
 // workInFlight reports whether the queue has claimed work or claimable
 // pending work. Blocked intents do not count: they need a planner decision
 // (a goal proved, a dependency added), and noop-ing past them forever is
 // exactly the stall the stagnation limit exists to end.
-func (e *Engine) workInFlight() bool {
-	ctx := context.Background()
+func (e *Engine) workInFlight(ctx context.Context) bool {
+	// Bounded: this is the stall guard, so it must not stall on the queue. A
+	// timeout reads as work in flight, like any other read error.
+	ctx, cancel := context.WithTimeout(ctx, guardQueryTimeout)
+	defer cancel()
 	_, claimed, _ := e.deps.Queue.Counts(ctx, e.task.ID)
 	if claimed > 0 {
 		return true
@@ -2047,14 +2059,20 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 			e.finish(core.ReasonError, core.TaskFailed)
 		}
 	}()
+	claimFailures := 0
 	for {
 		if !e.waitIfPaused(ctx) {
 			return
 		}
 		in, err := e.deps.Queue.Claim(ctx, e.task.ID, owner, e.cfg.Lease)
 		if err != nil {
-			return
+			if !retryClaim(ctx, owner, err, claimFailures) {
+				return
+			}
+			claimFailures++
+			continue
 		}
+		claimFailures = 0
 		if e.campaignHeld() {
 			// The operator paused the campaign while this claim raced the
 			// pause landing. Never run the pass. Release is conditional on
@@ -2394,9 +2412,16 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 				_ = e.appendTrace(ctx, in, step, owner, "tool_denied", action.Name, map[string]any{"reason": "no tool runner wired"})
 				return core.IntentFailed, "tool runner is not wired"
 			}
-			res, err := e.deps.Tools.Execute(ctx, in, &ToolCall{Name: action.Name, Args: action.Args})
+			// passCtx, not ctx: a kill must unwind the call that is running.
+			res, err := e.deps.Tools.Execute(passCtx, in, &ToolCall{Name: action.Name, Args: action.Args})
 			if err != nil {
 				_ = e.appendTrace(ctx, in, step, owner, "tool_error", action.Name, map[string]any{"error": err.Error()})
+				if e.wasKilled(in.ID) {
+					return core.IntentFailed, killSummary("")
+				}
+				if ctx.Err() != nil {
+					return core.IntentPending, "cancelled"
+				}
 				return core.IntentFailed, err.Error()
 			}
 			turnTokens += res.Tokens

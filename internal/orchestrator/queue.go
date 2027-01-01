@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"log"
 	"sort"
 	"sync"
 	"time"
@@ -22,6 +23,34 @@ var ErrNotPending = errors.New("orchestrator: intent is not pending")
 // on an intent whose lease it no longer holds (reaped after expiry and
 // possibly re-claimed by another worker).
 var ErrLeaseLost = errors.New("orchestrator: intent lease lost")
+
+// ErrQueueClosed is returned once the queue is closed for good. Every other
+// Claim error may be transient.
+var ErrQueueClosed = errors.New("orchestrator: queue closed")
+
+// retryClaim decides what a worker does about a failed Claim: false when it
+// must exit (shutdown, closed queue), otherwise true after a backoff. A
+// database blip must not shrink the worker pool for the rest of the run.
+func retryClaim(ctx context.Context, owner string, err error, failures int) bool {
+	if ctx.Err() != nil || errors.Is(err, ErrQueueClosed) {
+		return false
+	}
+	delay := 250 * time.Millisecond
+	if !errors.Is(err, ErrNoIntent) {
+		if failures == 0 {
+			log.Printf("orchestrator: %s claim failed, retrying: %v", owner, err)
+		}
+		delay <<= min(failures, 4) // at most 4s
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
 
 // Queue is the intent queue contract: one producer (the planner) and N
 // consumers (workers). A claim is a lease, not a pop: an expired lease is
@@ -188,7 +217,7 @@ func (q *memQueue) Add(ctx context.Context, intent *core.Intent) error {
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
-		return errors.New("orchestrator: queue closed")
+		return ErrQueueClosed
 	}
 	if _, exists := q.byID[intent.ID]; exists {
 		q.mu.Unlock()
@@ -210,7 +239,7 @@ func (q *memQueue) Claim(ctx context.Context, taskID, owner string, lease time.D
 		q.mu.Lock()
 		if q.closed {
 			q.mu.Unlock()
-			return nil, errors.New("orchestrator: queue closed")
+			return nil, ErrQueueClosed
 		}
 		now := time.Now().UTC()
 		q.reapLocked(now)
@@ -281,6 +310,10 @@ func (q *memQueue) Complete(ctx context.Context, intentID, owner string, state c
 	in.LeaseOwner = ""
 	in.LeaseUntil = time.Time{}
 	in.FinishedAt = time.Now().UTC()
+	if state == core.IntentPending {
+		// Handed back, not finished: it must not read as a past result.
+		in.ResultSummary, in.FinishedAt = "", time.Time{}
+	}
 	delete(q.claimAt, intentID)
 	q.signal()
 	return nil

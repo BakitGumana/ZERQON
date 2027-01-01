@@ -208,9 +208,14 @@ RETURNING ` + intentCols
 func (q *PostgresQueue) Complete(ctx context.Context, intentID, owner string, state core.IntentState, summary string) error {
 	qry := `
 UPDATE engine.intents SET state=$2, result_summary=$3, lease_owner=NULL, lease_until=NULL,
-	finished_at = COALESCE(finished_at, now())
+	finished_at = CASE WHEN $5::boolean THEN NULL ELSE COALESCE(finished_at, now()) END
 WHERE id = $1 AND state = 'claimed' AND lease_owner = $4`
-	res, err := q.db.ExecContext(ctx, qry, intentID, string(state), textOrNull(summary), owner)
+	// Handed back, not finished: it must not read as a past result.
+	requeued := state == core.IntentPending
+	if requeued {
+		summary = ""
+	}
+	res, err := q.db.ExecContext(ctx, qry, intentID, string(state), textOrNull(summary), owner, requeued)
 	if err != nil {
 		return err
 	}
