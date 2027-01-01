@@ -570,6 +570,14 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 
 		case DecisionNoop:
 			if decision.Retry {
+				if decision.Transient {
+					// A failed model call (empty/truncated reply, transport
+					// error) is not a refused decision: re-ask without
+					// spending the rejection budget or feeding a CORRECTION
+					// back. The LLM planner's failStreak still bounds a
+					// persistent outage and returns an honest error.
+					continue
+				}
 				reject(decision.Hint)
 				if rejects >= maxRejects {
 					e.planTrace(ctx, "plan", map[string]any{"action": "finish", "reason": "planner decisions repeatedly refused"})

@@ -88,6 +88,24 @@ func TestLLMPlannerAddsIntent(t *testing.T) {
 	}
 }
 
+func TestPlannerReplyContractCarriesStrictRequiredFields(t *testing.T) {
+	// The case file's reply contract is the only schema the model sees. A
+	// strict validator requirement omitted there is a trap (the model
+	// cannot know to send it), so keep the contract honest.
+	p := &LLMPlanner{}
+	text := p.caseFile(&PlanView{TokensLeft: 100_000, Strict: true})
+	for _, want := range []string{
+		`"evidence_expectation"`,
+		`"hypothesis_kills_if"`,
+		`"expected"`,
+		`"report"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("reply contract missing strict-required field %s", want)
+		}
+	}
+}
+
 func TestLLMPlannerFinishRequiresReportForOpenGoals(t *testing.T) {
 	view := &PlanView{TokensLeft: 100_000, Strict: true, Overview: &graph.Overview{Goals: []core.Goal{
 		{ID: "g1", Title: "Verify T1 admin page", Status: core.GoalProved},
@@ -244,8 +262,8 @@ func TestLLMPlannerModelOutageFailsHonest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("attempt %d: transient failure must be a retry noop: %v", i, err)
 		}
-		if d.Kind != DecisionNoop || !strings.Contains(d.Hint, "retrying next wake") {
-			t.Fatalf("attempt %d: want a retrying noop, got %+v", i, d)
+		if d.Kind != DecisionNoop || !d.Retry || !d.Transient || !strings.Contains(d.Hint, "retrying next wake") {
+			t.Fatalf("attempt %d: want a transient retrying noop, got %+v", i, d)
 		}
 	}
 	if _, err := p.Decide(context.Background(), &PlanView{TokensLeft: 100_000}); err == nil {

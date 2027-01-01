@@ -199,6 +199,12 @@ type Decision struct {
 	// the planner again immediately with the correction; the legacy loop
 	// keeps its wake-based behaviour.
 	Retry bool
+	// Transient marks a Retry Noop caused by a failed model call (empty or
+	// truncated reply, transport error) rather than a refused decision. The
+	// strict loop does not spend its rejection budget or attach a CORRECTION
+	// for it; the LLM planner's own consecutive-failure limit still ends a
+	// persistent model outage honestly.
+	Transient bool
 	// Inspect carries a DecisionInspect request.
 	Inspect *InspectRequest
 	// Wait / WaitCondition carry a DecisionWait: wait until Condition is

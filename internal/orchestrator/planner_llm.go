@@ -472,7 +472,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 			return Decision{}, fmt.Errorf("planner model unavailable after %d attempts: %s",
 				p.failStreak, snippetOf(rawErr))
 		}
-		return Decision{Kind: DecisionNoop, Hint: "model call failed (retrying next wake): " + snippetOf(rawErr), Retry: true}, nil
+		return Decision{Kind: DecisionNoop, Hint: "model call failed (retrying next wake): " + snippetOf(rawErr), Retry: true, Transient: true}, nil
 	}
 	p.failStreak = 0
 	// C8: record WHICH model served this decision - the profile chain may
@@ -1991,7 +1991,7 @@ func caseFileSections(view *PlanView) []caseSection {
 			`{"action":"add_goals|prove_goal|add_intents|finish|wait|inspect|noop|kill_work|drop_intent|steer_work",` +
 			`"goal_ref":"<todolist number or exact goal title - TOP LEVEL, prove_goal only>",` +
 			`"goal":{"title":"...","body":"...","after":["..."]},` +
-			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_kills_if":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","stop_condition":"...","changed_because":"...","premise_refs":["..."]}],` +
+			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_kills_if":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","evidence_expectation":"http_exchange|tool_output|differential|oob_callback|observation","stop_condition":"...","changed_because":"...","premise_refs":["..."]}],` +
 			`"intent_id":"...","message":"...","accept":false,` +
 			`"condition":"...","wait_seconds":0,"inspect_entity":"...","inspect_attempt":"...","inspect_hypothesis":"...","inspect_finding":"...","inspect_evidence":"...","inspect_target":"...","since_seq":0,` +
 			`"reason":"...","report":"<finish only: answer the TASK GOAL and account for every open goal>"}`)

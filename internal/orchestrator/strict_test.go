@@ -794,6 +794,48 @@ func TestStrictLoopFinishRequiresGoalReportAndPersistsIt(t *testing.T) {
 	}
 }
 
+func TestStrictLoopTransientModelFailuresDoNotConsumeRejectBudget(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	turn := 0
+	planner := PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		turn++
+		switch turn {
+		case 1:
+			return Decision{Kind: DecisionAddGoal, Goal: &core.Goal{Title: "Verify T2 admin API"}}, nil
+		case 2:
+			// One genuine validation refusal uses the first reject slot.
+			return Decision{Kind: DecisionAddGoal, Goal: &core.Goal{Title: ""}}, nil
+		case 3, 4:
+			// Two transient model failures must not share that budget.
+			if view.Correction != "" && turn == 4 {
+				t.Errorf("transient failures should not carry a stale correction: %q", view.Correction)
+			}
+			return Decision{Kind: DecisionNoop, Retry: true, Transient: true,
+				Hint: "model call failed (retrying next wake): llm: reply was not valid JSON: empty reply"}, nil
+		case 5:
+			if view.Correction != "" {
+				t.Errorf("transient failures must not leave a correction: %q", view.Correction)
+			}
+			return Decision{Kind: DecisionFinish, Reason: core.ReasonModelFinish,
+				GoalReport: "No tier verified. Stopped at T2: login gate; T3-T5 not tested."}, nil
+		default:
+			t.Errorf("unexpected turn %d", turn)
+			return Decision{Kind: DecisionFinish, Reason: core.ReasonModelFinish}, nil
+		}
+	})
+	h := newStrictHarness(t, planner)
+	if err := h.eng.Run(ctx, &core.Task{ID: "strict-transient", Target: "https://app.example.test", Goal: "tiered goal"}); err != nil {
+		t.Fatal(err)
+	}
+	if turn != 5 {
+		t.Fatalf("planner turns=%d, want 5 (goal, refusal, two transient retries, reported finish)", turn)
+	}
+	if h.eng.TerminalReason() != core.ReasonModelFinish {
+		t.Fatalf("terminal reason = %s, want model_finish", h.eng.TerminalReason())
+	}
+}
+
 func TestStrictLoopAttemptMayCarryPlanRevision(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
