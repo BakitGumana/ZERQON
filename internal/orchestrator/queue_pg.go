@@ -8,7 +8,9 @@ package orchestrator
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -28,7 +30,55 @@ const intentCols = `id, task_id, goal_id, objective, approach, array_to_string(a
 	array_to_string(requires, ',') AS requires,
 	priority, state, lease_owner, lease_until, max_turns, budget_tokens,
 	tokens_used, turns_used, result_summary, created_at, started_at, finished_at,
-	mutation, host`
+	mutation, host, plan`
+
+// intentPlan is the plan column: the intent's structured fields, which the
+// attempt record and the repeat check are built from.
+type intentPlan struct {
+	Surface             string   `json:"surface,omitempty"`
+	Question            string   `json:"question,omitempty"`
+	Technique           string   `json:"technique,omitempty"`
+	PayloadFamily       string   `json:"payload_family,omitempty"`
+	AuthContext         string   `json:"auth_context,omitempty"`
+	Expected            string   `json:"expected,omitempty"`
+	StopCondition       string   `json:"stop_condition,omitempty"`
+	EvidenceExpectation string   `json:"evidence_expectation,omitempty"`
+	ChangedBecause      string   `json:"changed_because,omitempty"`
+	PremiseRefs         []string `json:"premise_refs,omitempty"`
+	Hypothesis          string   `json:"hypothesis,omitempty"`
+	HypothesisKillsIf   string   `json:"hypothesis_kills_if,omitempty"`
+	HypothesisRef       string   `json:"hypothesis_ref,omitempty"`
+	GateRef             string   `json:"gate_ref,omitempty"`
+	ExtendOf            string   `json:"extend_of,omitempty"`
+}
+
+func planOf(in *core.Intent) intentPlan {
+	return intentPlan{
+		Surface: in.Surface, Question: in.Question, Technique: in.Technique,
+		PayloadFamily: in.PayloadFamily, AuthContext: in.AuthContext,
+		Expected: in.Expected, StopCondition: in.StopCondition,
+		EvidenceExpectation: in.EvidenceExpectation,
+		ChangedBecause:      in.ChangedBecause, PremiseRefs: in.PremiseRefs,
+		Hypothesis: in.Hypothesis, HypothesisKillsIf: in.HypothesisKillsIf,
+		HypothesisRef: in.HypothesisRef, GateRef: in.GateRef, ExtendOf: in.ExtendOf,
+	}
+}
+
+// applyPlan restores the plan column onto a scanned intent.
+func applyPlan(in *core.Intent, raw []byte) error {
+	var p intentPlan
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return fmt.Errorf("orchestrator: intent %s plan: %w", in.ID, err)
+	}
+	in.Surface, in.Question, in.Technique = p.Surface, p.Question, p.Technique
+	in.PayloadFamily, in.AuthContext = p.PayloadFamily, p.AuthContext
+	in.Expected, in.StopCondition = p.Expected, p.StopCondition
+	in.EvidenceExpectation = p.EvidenceExpectation
+	in.ChangedBecause, in.PremiseRefs = p.ChangedBecause, p.PremiseRefs
+	in.Hypothesis, in.HypothesisKillsIf = p.Hypothesis, p.HypothesisKillsIf
+	in.HypothesisRef, in.GateRef, in.ExtendOf = p.HypothesisRef, p.GateRef, p.ExtendOf
+	return nil
+}
 
 func scanIntent(row *sql.Row) (*core.Intent, error) {
 	in := &core.Intent{}
@@ -36,11 +86,15 @@ func scanIntent(row *sql.Row) (*core.Intent, error) {
 	var lease sql.NullTime
 	var started, finished sql.NullTime
 	var assetIDs, requires string
+	var plan []byte
 	err := row.Scan(&in.ID, &in.TaskID, &goal, &in.Objective, &in.Approach, &assetIDs, &requires,
 		&in.Priority, &in.State, &leaseOwner, &lease, &in.MaxTurns, &in.BudgetTokens,
 		&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished,
-		&in.Mutation, &in.Host)
+		&in.Mutation, &in.Host, &plan)
 	if err != nil {
+		return nil, err
+	}
+	if err := applyPlan(in, plan); err != nil {
 		return nil, err
 	}
 	in.GoalID, in.LeaseOwner, in.ResultSummary = goal.String, leaseOwner.String, result.String
@@ -61,14 +115,18 @@ func scanIntents(rows *sql.Rows, withBlocked bool) ([]core.Intent, error) {
 		var lease, started, finished sql.NullTime
 		var assetIDs, requires string
 		var blocked bool
+		var plan []byte
 		dest := []any{&in.ID, &in.TaskID, &goal, &in.Objective, &in.Approach, &assetIDs, &requires,
 			&in.Priority, &in.State, &leaseOwner, &lease, &in.MaxTurns, &in.BudgetTokens,
 			&in.TokensUsed, &in.TurnsUsed, &result, &in.CreatedAt, &started, &finished,
-			&in.Mutation, &in.Host}
+			&in.Mutation, &in.Host, &plan}
 		if withBlocked {
 			dest = append(dest, &blocked)
 		}
 		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		if err := applyPlan(&in, plan); err != nil {
 			return nil, err
 		}
 		in.GoalID, in.LeaseOwner, in.ResultSummary = goal.String, leaseOwner.String, result.String
@@ -144,18 +202,22 @@ func (q *PostgresQueue) Add(ctx context.Context, intent *core.Intent) error {
 	}
 	assetIDs := strings.Join(intent.AssetIDs, ",")
 	requires := strings.Join(intent.Requires, ",")
+	plan, err := json.Marshal(planOf(intent))
+	if err != nil {
+		return err
+	}
 	qry := `
 INSERT INTO engine.intents (id, task_id, goal_id, objective, approach, asset_ids, requires, priority, state,
-	max_turns, budget_tokens, tokens_used, turns_used, created_at, mutation, host)
+	max_turns, budget_tokens, tokens_used, turns_used, created_at, mutation, host, plan)
 VALUES ($1,$2,$3,$4,$5,
 	CASE WHEN $6 = '' THEN '{}'::uuid[] ELSE string_to_array($6, ',')::uuid[] END,
 	CASE WHEN $7 = '' THEN '{}'::uuid[] ELSE string_to_array($7, ',')::uuid[] END,
-	$8,$9,$10,$11,$12,$13,$14,$15,$16)
+	$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 ON CONFLICT (id) DO NOTHING`
-	_, err := q.db.ExecContext(ctx, qry, intent.ID, intent.TaskID, textOrNull(intent.GoalID),
+	_, err = q.db.ExecContext(ctx, qry, intent.ID, intent.TaskID, textOrNull(intent.GoalID),
 		intent.Objective, intent.Approach, assetIDs, requires, intent.Priority, string(intent.State),
 		intent.MaxTurns, intent.BudgetTokens, intent.TokensUsed, intent.TurnsUsed,
-		intent.CreatedAt, intent.Mutation, intent.Host)
+		intent.CreatedAt, intent.Mutation, intent.Host, string(plan))
 	if err != nil {
 		// A duplicate insert under concurrency is not an error for the caller:
 		// the planner is the only writer and uses fresh ids.
