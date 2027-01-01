@@ -87,6 +87,9 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 	if err := validTaskID(taskID); err != nil {
 		return nil, err
 	}
+	if target := loopbackTarget(req.Call.Command); target != "" {
+		return nil, fmt.Errorf("sandbox: %s runs in a container, where %s is the container itself and not the target, so nothing would be tested. Use http or batch_probe: they run on the operator's machine and reach it", req.Call.Tool, target)
+	}
 	net := r.Net
 	if net == "" {
 		net = NetAllowlist
@@ -119,7 +122,7 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 		TaskID:     taskID,
 		IntentID:   req.IntentID,
 		Image:      r.Image,
-		Argv:       req.Call.Command,
+		Argv:       audibleArgv(req.Call.Command),
 		Env:        map[string]string{"ZERQON_TASK": taskID, "ZERQON_INTENT": req.IntentID},
 		WorkDir:    "/task",
 		Timeout:    timeout,
@@ -135,10 +138,8 @@ func (r *PolicyRunner) Exec(ctx context.Context, req *policy.Request) (*policy.E
 	if err != nil {
 		return nil, err
 	}
-	return &policy.ExecOutcome{
-		Output:   append(append([]byte{}, res.Stdout...), res.Stderr...),
-		ExitCode: res.ExitCode,
-	}, nil
+	output, exit := describeScan(req.Call.Command, res.Stdout, res.Stderr, res.ExitCode)
+	return &policy.ExecOutcome{Output: output, ExitCode: exit}, nil
 }
 
 // ensureImage verifies the worker image exists, building it from
