@@ -54,6 +54,9 @@ type Call struct {
 	// sandbox. Command-shaped calls ignore this and always hit the sandbox
 	// (invariant 8).
 	InProcess bool `json:"in_process,omitempty"`
+	// Script is the body of a model-authored script this call executes. The
+	// argv only names the file, so the rules classify the body as well.
+	Script string `json:"script,omitempty"`
 }
 
 // Render is the text string/regex rules run against.
@@ -94,8 +97,23 @@ func NewRules(rules, denylist []Rule) *Rules {
 	return &Rules{list: rules, denylist: denylist}
 }
 
-// Match returns the first matching rule, or nil.
+// Match returns the first matching rule, or nil. A call that executes a
+// script is also classified by the commands in its body; the strictest
+// outcome wins. An explicit allow for the call itself covers a script that
+// merely cannot be read, but never an ask or deny rule hit inside it.
 func (r *Rules) Match(call *Call) *Match {
+	m := r.matchCall(call)
+	if call.Script == "" {
+		return m
+	}
+	inner := r.matchScript(call)
+	if inner != nil && inner.RuleID == scriptOpaqueRule && m != nil {
+		return m
+	}
+	return strictest(m, inner)
+}
+
+func (r *Rules) matchCall(call *Call) *Match {
 	rendered := call.Render()
 	for i := range r.denylist {
 		if m := matchOne(&r.denylist[i], call, rendered); m != nil {

@@ -1808,6 +1808,9 @@ func (c *ChatAgent) fillCall(call *policy.Call, args json.RawMessage) error {
 				}
 				call.Command = argv
 				call.InProcess = false
+				if sc, ok := entry.Tool.(interface{ ScriptBody() string }); ok {
+					call.Script = sc.ScriptBody()
+				}
 				return nil
 			}
 		} else {

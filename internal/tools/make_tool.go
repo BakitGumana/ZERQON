@@ -12,7 +12,9 @@ package tools
 // bounded JSON Schema, registration is capped per campaign, and the built
 // tool is WRITE-CLASS - it executes through the same policy pipeline as
 // every other command (the write gate applies; a safe-mode campaign can
-// define tools but never run them).
+// define tools but never run them). The interception rules see the script
+// BODY, not just its name: an ask- or deny-ruled binary inside a script is
+// gated exactly as if it had been called directly.
 
 import (
 	"context"
@@ -81,7 +83,13 @@ type scriptTool struct {
 	desc      string
 	schema    json.RawMessage
 	container string // the script path INSIDE the worker (/task/...)
+	hostPath  string // the same file on the host
+	script    string // the body as registered
 }
+
+// ScriptBody returns the registered body, which the policy rules classify at
+// call time: the rendered argv only names the script file.
+func (s *scriptTool) ScriptBody() string { return s.script }
 
 func (s *scriptTool) Name() string { return s.name }
 func (s *scriptTool) Risk() Risk   { return RiskWrite }
@@ -97,6 +105,13 @@ func (s *scriptTool) Run(ctx context.Context, env *Env, raw json.RawMessage) (*R
 // BuildCommand renders the model's structured arguments as bounded argv:
 // bash <script> KEY=VALUE... (sorted keys, capped count and size).
 func (s *scriptTool) BuildCommand(raw json.RawMessage) ([]string, error) {
+	// The task directory is writable from the sandbox. A body that changed
+	// since registration is not the one the rules are about to classify.
+	if onDisk, err := os.ReadFile(s.hostPath); err != nil {
+		return nil, fmt.Errorf("%s: read script: %w", s.name, err)
+	} else if string(onDisk) != s.script {
+		return nil, fmt.Errorf("%s: the script changed since registration - tools are immutable, author a new mk_<variant>", s.name)
+	}
 	var args map[string]any
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -197,6 +212,7 @@ func (t *MakeTool) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Res
 	container := "/task/" + makeToolDir + "/" + name + ".sh"
 	if err := t.reg.Register(&scriptTool{
 		name: name, desc: desc, schema: json.RawMessage(schema), container: container,
+		hostPath: hostPath, script: script,
 	}, false); err != nil {
 		return nil, fmt.Errorf("make_tool: register: %w", err)
 	}

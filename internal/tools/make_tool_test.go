@@ -106,3 +106,27 @@ func TestMakeToolCapAndImmutable(t *testing.T) {
 		t.Fatalf("re-authoring must be refused: %v", err)
 	}
 }
+
+// The rules classify the registered body, so the tool must expose it and must
+// refuse to run a file that no longer matches it.
+func TestMakeToolScriptIsPinnedToItsRegisteredBody(t *testing.T) {
+	mt, reg, env := makeWired(t)
+	if _, err := mt.Run(context.Background(), env,
+		[]byte(`{"name":"mk_pin","description":"x","parameters":{},"script":"echo hi"}`)); err != nil {
+		t.Fatal(err)
+	}
+	entry, _ := reg.Get("mk_pin")
+	if got := entry.Tool.(interface{ ScriptBody() string }).ScriptBody(); got != "echo hi" {
+		t.Fatalf("script body = %q", got)
+	}
+	cb := entry.Tool.(CommandBuilder)
+	if _, err := cb.BuildCommand(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(env.TaskDir, "scripts", "mk_pin.sh"), []byte("sqlmap"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cb.BuildCommand(nil); err == nil || !strings.Contains(err.Error(), "changed since registration") {
+		t.Fatalf("a rewritten script still runs: %v", err)
+	}
+}
