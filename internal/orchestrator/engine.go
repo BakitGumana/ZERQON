@@ -2682,7 +2682,6 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	view.Stalled = e.stagnant > 0 && e.cfg.StagnationLimit > 1 && e.stagnant >= e.cfg.StagnationLimit-1
 	e.mu.Unlock()
 	view.Checkpoints = e.checkpointView(ctx)
-	view.Fixations = fixationWarnings(view.Recent, view.Intents)
 	e.attachKnowledgeView(ctx, &task, view)
 	// The campaign journal: the newest terminal intents, for the case file's
 	// JOURNAL section (hot window), with the older ones rolled into the
@@ -2698,6 +2697,7 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 			view.Cold = coldDigests(rec, func(id string) string { return titleByID[id] })
 		}
 	}
+	view.Fixations = fixationWarnings(view.Recent, view.Intents)
 	// The attempt ledger, so the model can see how close the campaign is to
 	// its goal_blocked stop and finish honestly before the code does it.
 	if e.cfg.GoalAttempts > 0 {

@@ -123,11 +123,20 @@ func renderHypotheses(hs []core.Hypothesis) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// fixationWarnings reads the terminal history + live intents for stuck
-// planning patterns. Deterministic, bounded.
+// fixationWarnings reads the campaign's intents for stuck planning patterns.
+// Deterministic, bounded. recent and intents overlap: a queue lists finished
+// work too, so an intent in both counts once.
 func fixationWarnings(recent []core.Intent, intents []core.Intent) []string {
-	terminal := append(append([]core.Intent{}, recent...), intents...)
-	if len(terminal) < fixationRouteRuns {
+	seen := map[string]bool{}
+	var all []core.Intent
+	for _, in := range append(append([]core.Intent{}, recent...), intents...) {
+		if in.ID != "" && seen[in.ID] {
+			continue
+		}
+		seen[in.ID] = true
+		all = append(all, in)
+	}
+	if len(all) < fixationRouteRuns {
 		return nil
 	}
 	var out []string
@@ -138,7 +147,7 @@ func fixationWarnings(recent []core.Intent, intents []core.Intent) []string {
 	runs := map[string]int{}
 	var maxObjective string
 	max := 0
-	for _, in := range terminal {
+	for _, in := range all {
 		key := strings.ToLower(strings.Join(strings.Fields(objectiveText(in)), " "))
 		runs[key]++
 		if runs[key] > max {
@@ -152,14 +161,16 @@ func fixationWarnings(recent []core.Intent, intents []core.Intent) []string {
 	}
 
 	// shallow_switching: many distinct objectives with exactly one
-	// attempt and nothing to show - breadth without depth.
-	oneShots := map[string]bool{}
+	// attempt and nothing to show - breadth without depth. Work that is
+	// still queued or running has not been abandoned.
 	perObjective := map[string]int{}
-	for _, in := range terminal {
+	for _, in := range all {
 		key := strings.ToLower(strings.Join(strings.Fields(objectiveText(in)), " "))
 		perObjective[key]++
+		if in.State == core.IntentPending || in.State == core.IntentClaimed || findingsInSummary(in.ResultSummary) > 0 {
+			perObjective[key]++ // live or fruitful: never a one-shot
+		}
 	}
-	_ = oneShots
 	distinctOnce := 0
 	for _, n := range perObjective {
 		if n == 1 {

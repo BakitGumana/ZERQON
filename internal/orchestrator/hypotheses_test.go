@@ -198,6 +198,20 @@ func TestFixationWarnings(t *testing.T) {
 	if len(w) != 1 || !strings.Contains(w[0], "shallow switching") {
 		t.Fatalf("shallow switching missed: %v", w)
 	}
+	// The queue and the journal list the same finished passes: two passes on
+	// one objective are two, not four.
+	twice := rep(2)
+	twice[0].ID, twice[1].ID = "i1", "i2"
+	if w := fixationWarnings(twice, twice); len(w) != 0 {
+		t.Fatalf("passes counted twice: %v", w)
+	}
+	// A first batch that is still queued or running is not abandoned work.
+	for i := range shallow {
+		shallow[i].State = core.IntentPending
+	}
+	if w := fixationWarnings(nil, shallow); len(w) != 0 {
+		t.Fatalf("live work called abandoned: %v", w)
+	}
 	// Healthy history: no warnings.
 	healthy := []core.Intent{
 		{Objective: IntentObjective(IntentKindExploit, "prove sqli on login")},
