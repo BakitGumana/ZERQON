@@ -1752,7 +1752,7 @@ export const api = {
       body: JSON.stringify({}),
     }),
   // Draft probe: fields not saved yet; the key rides this one request only.
-  testLLMProfileDraft: (p: { format: LLMProfile["format"]; base_url?: string; model: string; api_key?: string }) =>
+  testLLMProfileDraft: (p: { id?: string; format: LLMProfile["format"]; base_url?: string; model: string; api_key?: string }) =>
     req<LLMProbeResult>("/api/v2/llm/profiles/test", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

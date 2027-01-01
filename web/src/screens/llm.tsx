@@ -117,7 +117,7 @@ export function LLMScreen() {
     setDraftProbe(null);
     try {
       setDraftProbe(await api.testLLMProfileDraft({
-        format: draft.format, base_url: draft.base_url.trim(), model: draft.model.trim(), api_key: draft.api_key || undefined,
+        id: draft.id, format: draft.format, base_url: draft.base_url.trim(), model: draft.model.trim(), api_key: draft.api_key || undefined,
       }));
     } catch (e) {
       setDraftProbe({ ok: false, error: String(e).replace(/^\d+: /, ""), native_tools: false });
@@ -186,6 +186,7 @@ export function LLMScreen() {
   }
 
   const healthFor = (name: string): LLMHealth | undefined => health.find((h) => h.profile === name);
+  const savedKeyHint = draft?.id ? profiles?.find((p) => p.id === draft.id)?.key_hint ?? "" : "";
 
   return (
     <>
@@ -240,11 +241,12 @@ export function LLMScreen() {
             <label className="muted small">model
               <input className="mono" list="zerqon-profile-models" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} style={{ width: "100%" }} />
             </label>
-            <label className="muted small">api key {draft.id && <span className="mono">({profiles?.find((p) => p.id === draft.id)?.key_hint || "none"})</span>}
+            <label className="muted small">api key {draft.id && <span className="mono">({savedKeyHint ? `saved ${savedKeyHint}` : "none saved"})</span>}
               <span style={{ display: "flex", gap: 4 }}>
-                <input className="mono" type={showKey ? "text" : "password"} value={draft.api_key} onChange={(e) => setDraft({ ...draft, api_key: e.target.value })} placeholder={draft.id ? "leave empty to keep" : "sk-… / nvapi-…"} style={{ width: "100%" }} />
+                <input className="mono" type={showKey ? "text" : "password"} value={draft.api_key} onChange={(e) => setDraft({ ...draft, api_key: e.target.value })} placeholder={draft.id ? (savedKeyHint ? `leave blank to keep saved key (${savedKeyHint})` : "leave blank to keep saved key") : "sk-... / nvapi-..."} style={{ width: "100%" }} />
                 <button type="button" className="b" onClick={() => setShowKey(!showKey)}>{showKey ? "hide" : "show"}</button>
               </span>
+              {draft.id && <span className="muted" style={{ display: "block", marginTop: 2 }}>Saved keys are never shown back. Leave this blank to keep the existing key; type here only to replace it.</span>}
             </label>
             <label className="muted small">priority
               <input type="number" min={0} value={draft.priority} onChange={(e) => setDraft({ ...draft, priority: Number(e.target.value) })} style={{ width: "100%" }} />

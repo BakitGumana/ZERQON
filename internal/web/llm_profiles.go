@@ -310,6 +310,7 @@ func (s *Server) v2LLMProfileProbe(w http.ResponseWriter, r *http.Request) {
 // llmProfileTestBody is the draft probe: fields not saved yet, the key is
 // used in memory only (never stored, never logged).
 type llmProfileTestBody struct {
+	ID      string `json:"id"`
 	Format  string `json:"format"`
 	BaseURL string `json:"base_url"`
 	Model   string `json:"model"`
@@ -340,6 +341,22 @@ func (s *Server) v2LLMProfileTest(w http.ResponseWriter, r *http.Request) {
 	if b.Format != storage.LLMFormatOllama && b.BaseURL == "" {
 		writeErr(w, http.StatusBadRequest, "base_url is required for hosted providers")
 		return
+	}
+	// Editing an existing profile: the key field is blank because saved keys
+	// are never sent back. Reuse the stored key for the draft probe unless
+	// the operator typed a replacement.
+	if b.APIKey == "" && b.Format != storage.LLMFormatOllama && strings.TrimSpace(b.ID) != "" {
+		st := s.llmProfiles()
+		if st == nil {
+			s.v2Unavailable(w)
+			return
+		}
+		key, err := st.APIKey(r.Context(), strings.TrimSpace(b.ID))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "saved api key is unavailable for this profile; enter the key again to test it")
+			return
+		}
+		b.APIKey = key
 	}
 	lp := llmpool.Profile{Name: "draft", Format: llmpool.Format(b.Format), BaseURL: b.BaseURL, Model: b.Model, APIKey: b.APIKey}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)

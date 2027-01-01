@@ -113,6 +113,31 @@ func TestV2LLMProfileLifecycle(t *testing.T) {
 		}
 	}
 
+	// update with no api_key (the edit form leaves it blank because the key
+	// is never returned): the saved key and its hint must survive.
+	res, _ = v2Request(t, srv, http.MethodPatch, "/api/v2/llm/profiles/"+id,
+		map[string]any{"max_tokens": 16384})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("update without api_key = %d", res.StatusCode)
+	}
+	if k, err := st.APIKey(context.Background(), id); err != nil || k != "sealed-key-0002" {
+		t.Fatalf("blank-key update lost the saved key: %q %v", k, err)
+	}
+	var kept []storage.LLMProfile
+	if code := v2List(t, srv, "/api/v2/llm/profiles", &kept); code != http.StatusOK {
+		t.Fatalf("list after blank-key update = %d", code)
+	}
+	for _, p := range kept {
+		if p.ID == id {
+			if p.MaxTokens != 16384 {
+				t.Fatalf("max_tokens after blank-key update = %d, want 16384", p.MaxTokens)
+			}
+			if !strings.HasSuffix(p.KeyHint, "0002") {
+				t.Fatalf("blank-key update rewrote key hint: %q", p.KeyHint)
+			}
+		}
+	}
+
 	// delete
 	res, _ = v2Request(t, srv, http.MethodDelete, "/api/v2/llm/profiles/"+id, nil)
 	if res.StatusCode != http.StatusOK {
@@ -252,6 +277,40 @@ func TestV2LLMProfileTestDraftAndModels(t *testing.T) {
 		t.Errorf("probe for unknown profile = %d, want 404", res.StatusCode)
 	}
 	_ = st
+}
+
+// Editing an existing profile leaves the key field blank (saved keys are
+// never sent back). "Test this profile" must reuse the stored key instead of
+// failing auth and making the operator re-enter the key.
+func TestV2LLMProfileDraftTestReusesSavedKey(t *testing.T) {
+	srv, _ := newLLMServer(t)
+	prov := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-stored" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid api key"}`))
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models") {
+			_, _ = w.Write([]byte(`{"data":[{"id":"test-model"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"pong"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	defer prov.Close()
+
+	res, out := v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles",
+		map[string]any{"name": "stub", "format": "openai", "base_url": prov.URL, "model": "test-model", "api_key": "sk-stored"})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create = %d (%v)", res.StatusCode, out)
+	}
+	id, _ := out["id"].(string)
+
+	// No api_key in the draft body, but id identifies the saved profile.
+	res, out = v2Request(t, srv, http.MethodPost, "/api/v2/llm/profiles/test",
+		map[string]any{"id": id, "format": "openai", "base_url": prov.URL, "model": "test-model"})
+	if res.StatusCode != http.StatusOK || out["ok"] != true {
+		t.Fatalf("draft test with saved key = %d (%v)", res.StatusCode, out)
+	}
 }
 
 // The first profile a fresh install adds becomes the active star: adding one
