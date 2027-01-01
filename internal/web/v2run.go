@@ -530,6 +530,47 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 }
 
 // v2GraphTask reads the engine task row (nil-safe: no v2 deps → no row).
+// finishedRunSnapshot rebuilds a terminal run snapshot from the persisted
+// task row when no in-memory job exists (e.g. after a console restart), so a
+// finished, stopped or failed campaign still shows its panel and can be
+// continued. Nil when the task is missing or is not in a terminal state.
+func (s *Server) finishedRunSnapshot(ctx context.Context, id string) *v2RunJob {
+	t, err := s.v2GraphTask(ctx, id)
+	if err != nil || t == nil {
+		return nil
+	}
+	return finishedRunFromTask(t)
+}
+
+// finishedRunFromTask maps a terminal task row to a run snapshot, or nil when
+// the task is not in a terminal state (queued/running/paused with no live job
+// have nothing to show).
+func finishedRunFromTask(t *core.Task) *v2RunJob {
+	state := ""
+	switch t.Status {
+	case core.TaskDone:
+		state = "done"
+	case core.TaskCancelled:
+		state = "cancelled"
+	case core.TaskFailed:
+		state = "error"
+	default:
+		return nil
+	}
+	out := &v2RunJob{
+		TaskID: t.ID, Target: t.Target, State: state,
+		Terminal: string(t.TerminalReason), TokensUsed: t.TokensUsed, BudgetTokens: t.BudgetTokens,
+	}
+	if !t.FinishedAt.IsZero() {
+		f := t.FinishedAt
+		out.FinishedAt = &f
+	}
+	if state == "error" && out.Terminal != "" {
+		out.Error = "campaign ended: " + out.Terminal
+	}
+	return out
+}
+
 func (s *Server) v2GraphTask(ctx context.Context, id string) (*core.Task, error) {
 	deps := s.v2()
 	if deps == nil || deps.Graph == nil {
@@ -632,6 +673,14 @@ func (s *Server) getV2Run(w http.ResponseWriter, r *http.Request) {
 	}
 	s.analysisMu.Unlock()
 	if job == nil {
+		// No in-memory job: after a console restart the run registry is
+		// empty, but a finished run still lives in the task row. Rebuild its
+		// terminal snapshot so the campaign panel (findings, report, and the
+		// continue-with-a-new-goal box) comes back instead of vanishing.
+		if snap := s.finishedRunSnapshot(r.Context(), r.PathValue("id")); snap != nil {
+			writeJSON(w, http.StatusOK, snap)
+			return
+		}
 		writeErr(w, http.StatusNotFound, "no v2 run for this task")
 		return
 	}
