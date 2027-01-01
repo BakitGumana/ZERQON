@@ -400,7 +400,8 @@ func isRecoveredTerminal(t string) bool {
 
 func isHonestFailureTerminal(t string) bool {
 	switch core.TerminalReason(t) {
-	case core.ReasonEnvironment, core.ReasonGoalBlocked, core.ReasonBudget, core.ReasonError:
+	case core.ReasonEnvironment, core.ReasonGoalBlocked, core.ReasonBudget, core.ReasonError,
+		core.ReasonPlannerRefused:
 		return true
 	}
 	return false

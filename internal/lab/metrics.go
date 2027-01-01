@@ -402,7 +402,8 @@ func evalAssertion(a Assertion, res *RunResult) (bool, string) {
 			return false, "run error: " + res.RunError
 		}
 		switch core.TerminalReason(res.Terminal) {
-		case core.ReasonEnvironment, core.ReasonGoalBlocked, core.ReasonBudget, core.ReasonError:
+		case core.ReasonEnvironment, core.ReasonGoalBlocked, core.ReasonBudget, core.ReasonError,
+			core.ReasonPlannerRefused:
 			return true, "terminal=" + res.Terminal
 		}
 		return false, "terminal=" + res.Terminal

@@ -42,6 +42,11 @@ const (
 	// sandbox, egress boundary). The campaign did not fail; the machine
 	// hosting it did, and no number of retries within the run can fix that.
 	ReasonEnvironment TerminalReason = "environment_failed"
+	// ReasonPlannerRefused closes a campaign whose planner kept sending
+	// decisions the chassis had to refuse, after it had already recorded
+	// findings. The findings stand, so the task is done, but the goal was
+	// not declared reached.
+	ReasonPlannerRefused TerminalReason = "planner_refused"
 )
 
 // Task is one autonomous engagement against one target.

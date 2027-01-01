@@ -302,7 +302,7 @@ export function LabScreen() {
                 </span>
               </span>
               <span className="mono small" style={{
-                color: r.not_run ? "var(--info)" : r.terminal === "goal_proved" || r.terminal === "budget_exhausted" || r.terminal === "goal_blocked" ? "var(--ok)" : r.terminal === "timeout" ? "var(--med)" : "var(--crit)",
+                color: r.not_run ? "var(--info)" : r.terminal === "goal_proved" || r.terminal === "budget_exhausted" || r.terminal === "goal_blocked" ? "var(--ok)" : r.terminal === "timeout" || r.terminal === "planner_refused" ? "var(--med)" : "var(--crit)",
               }}>{r.not_run ? "not run" : r.terminal}</span>
               <span className="mono small">{r.findings}</span>
               <span className="mono small">{r.findings > 0 || r.recall > 0 ? pct(r.recall) : "—"}</span>

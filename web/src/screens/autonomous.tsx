@@ -1120,6 +1120,12 @@ export function AutonomousScreen() {
               <b>Token budget</b> and run again to continue.
             </p>
           )}
+          {run.terminal === "planner_refused" && (
+            <p className="muted small" style={{ margin: "6px 0 0" }}>
+              The planner kept sending decisions the engine had to refuse, so the run closed early.
+              The findings it recorded <b>stand</b>; the goal was not declared reached.
+            </p>
+          )}
           {run.error && <p className="err mono small">{run.error}</p>}
           <p className="muted small" style={{ marginTop: 6 }}>
             task <span className="mono">{run.task_id.slice(0, 8)}</span> →{" "}
