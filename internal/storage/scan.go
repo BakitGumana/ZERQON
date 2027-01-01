@@ -207,6 +207,18 @@ func (s *Store) AddFinding(f *core.Finding) error {
 // UpsertFinding is AddFinding that also reports whether the finding is new to
 // its scan, rather than merged into one already recorded.
 func (s *Store) UpsertFinding(f *core.Finding) (created bool, err error) {
+	return s.upsertFinding(f, false)
+}
+
+// UpsertProvenFinding is UpsertFinding for a claim whose quote identifies it:
+// a finding of the same module and scan that rests on the same exchange and
+// quote is the same finding, whatever its title. The claim is then added to
+// that finding, and f takes its identity (ID, fingerprint and title).
+func (s *Store) UpsertProvenFinding(f *core.Finding) (created bool, err error) {
+	return s.upsertFinding(f, true)
+}
+
+func (s *Store) upsertFinding(f *core.Finding, proven bool) (created bool, err error) {
 	if strings.TrimSpace(f.ID) == "" {
 		f.ID = uuid.NewString()
 	}
@@ -223,6 +235,19 @@ func (s *Store) UpsertFinding(f *core.Finding) (created bool, err error) {
 			return false, s.mergeIntoExisting(f, existingID)
 		case err != sql.ErrNoRows:
 			return false, fmt.Errorf("storage: finding dedup: %w", err)
+		}
+		if proven {
+			twin, terr := s.sameProof(f)
+			if terr != nil {
+				return false, terr
+			}
+			if twin != nil {
+				// The other wording stays readable on the finding.
+				f.Evidence = append([]core.Evidence{{Kind: "note", Content: fmt.Sprintf(
+					"also reported as %q (%s): %s", f.Title, f.Severity, f.Description)}}, f.Evidence...)
+				f.Title, f.Fingerprint = twin.Title, twin.Fingerprint
+				return false, s.mergeIntoExisting(f, twin.ID)
+			}
 		}
 	}
 	tx, err := s.db.Begin()
@@ -274,6 +299,55 @@ func (s *Store) UpsertFinding(f *core.Finding) (created bool, err error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// proofKeys returns the exchange and quote of every "traffic" evidence row.
+func proofKeys(evidence []core.Evidence) map[[2]string]bool {
+	out := map[[2]string]bool{}
+	for _, ev := range evidence {
+		var ptr struct {
+			TrafficID string `json:"traffic_id"`
+			Quote     string `json:"quote"`
+		}
+		if ev.Kind != "traffic" || json.Unmarshal([]byte(ev.Content), &ptr) != nil {
+			continue
+		}
+		if quote := strings.TrimSpace(ptr.Quote); ptr.TrafficID != "" && quote != "" {
+			out[[2]string{ptr.TrafficID, quote}] = true
+		}
+	}
+	return out
+}
+
+// sameProof finds the oldest finding that shares a proof with f, or nil. The
+// caller holds findingMu.
+func (s *Store) sameProof(f *core.Finding) (*core.Finding, error) {
+	want := proofKeys(f.Evidence)
+	if len(want) == 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(
+		`SELECT f.id, f.title, f.fingerprint, e.content
+		 FROM findings f JOIN evidence e ON e.finding_id = f.id
+		 WHERE f.scan_id = ? AND f.module = ? AND f.fingerprint <> '' AND e.kind = 'traffic'
+		 ORDER BY f.created_at, f.id`, f.ScanID, f.Module)
+	if err != nil {
+		return nil, fmt.Errorf("storage: finding proof: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	for rows.Next() {
+		var twin core.Finding
+		var content string
+		if err := rows.Scan(&twin.ID, &twin.Title, &twin.Fingerprint, &content); err != nil {
+			return nil, fmt.Errorf("storage: finding proof: %w", err)
+		}
+		for key := range proofKeys([]core.Evidence{{Kind: "traffic", Content: content}}) {
+			if want[key] {
+				return &twin, nil
+			}
+		}
+	}
+	return nil, rows.Err()
 }
 
 // Finding is the hydrated row for reporting.
