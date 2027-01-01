@@ -64,7 +64,7 @@ Every tool call the autonomous engine makes passes through one gate sequence - t
 - Live model output: openai-format completions stream their reasoning and answer fragments to an observer as the provider writes them (opt-in per context; the returned result is identical to the buffered decode, and nothing feeds back into the campaign). It powers the console's live views - the models' hidden thinking, then the answer, call by call.
 - Coverage ledger: one cell per intent, auto-closed with its recorded outcome, operator waiver for stuck ones.
 - Async enrichment: every discovered host gets a DNS + light-HTTP fact harvest off the critical path.
-- Multi-provider model chains: active profile first, failover, rotation across intents; MCP servers extend the catalog under the same policy pipeline.
+- Multi-provider model chains: active profile first, failover, rotation across intents; a campaign waits out a temporary provider outage (rate limit, 5xx, timeout, lost connection) for up to 10 minutes before it fails, and fails at once on errors waiting cannot fix; MCP servers extend the catalog under the same policy pipeline.
 - Findings flow into the evidence store with bound proof.
 
 ```mermaid

@@ -124,6 +124,21 @@ var ErrNoProvider = errors.New("llmpool: no provider configured")
 // ErrAllFailed is returned when every profile in the chain failed.
 var ErrAllFailed = errors.New("llmpool: all providers failed")
 
+// chainError is ErrAllFailed with what each profile answered. transient says
+// whether at least one of them may answer a later call.
+type chainError struct {
+	attempts  []string
+	transient bool
+}
+
+func (e *chainError) Error() string {
+	return ErrAllFailed.Error() + ": " + strings.Join(e.attempts, " | ")
+}
+func (e *chainError) Unwrap() error { return ErrAllFailed }
+
+// Transient implements the llm.IsTransient contract.
+func (e *chainError) Transient() bool { return e.transient }
+
 // ReasoningBudgetError is the reasoning model's "the cap cut the answer
 // off": the model spent the whole completion budget on visible reasoning
 // and produced no answer and no tool calls. The pool retries the same
@@ -382,6 +397,7 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 	}
 
 	var attempts []string
+	transient := false
 	// Rotation order first, then the offline-cooldown filter: a profile that
 	// refused connections recently is skipped instead of dialed. All-dead
 	// fails open - the chain still tries everything rather than locking out.
@@ -395,6 +411,7 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 	for _, prof := range ordered {
 		if p.inCooldown(prof) {
 			attempts = append(attempts, fmt.Sprintf("%s: skipped (offline cooldown)", prof.Name))
+			transient = true
 			continue
 		}
 		usable = append(usable, prof)
@@ -504,8 +521,9 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 			p.cool(prof)
 		}
 		attempts = append(attempts, fmt.Sprintf("%s: %v", prof.Name, err))
+		transient = transient || llm.IsTransient(err)
 	}
-	chainErr := fmt.Errorf("%w: %s", ErrAllFailed, strings.Join(attempts, " | "))
+	chainErr := &chainError{attempts: attempts, transient: transient}
 	if pin := strings.TrimSpace(req.PinProfile); pin != "" {
 		// C8: a pinned request fails CLOSED and names the pin - the
 		// caller (round-0 decomposition) surfaces the card, it does not
@@ -527,9 +545,7 @@ func isRetryableStatus(err error) bool {
 	if !errors.As(err, &he) {
 		return false
 	}
-	return he.Status == http.StatusTooManyRequests ||
-		he.Status == http.StatusRequestTimeout ||
-		he.Status >= 500
+	return he.Transient()
 }
 
 // sleepRetry waits before another attempt on the starred profile, honoring

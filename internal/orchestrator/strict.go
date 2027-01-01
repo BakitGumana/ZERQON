@@ -28,6 +28,7 @@ import (
 
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/knowledge"
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // The closed-loop chassis's parallel-execution constants.
@@ -142,7 +143,11 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			goals, derr = e.deps.GoalSplitter(ctx, task)
+			// An outage was already waited out; anything else gets one retry.
+			var outage *llm.OutageError
+			if !errors.As(derr, &outage) {
+				goals, derr = e.deps.GoalSplitter(ctx, task)
+			}
 		}
 		if derr != nil || len(goals) == 0 {
 			if ctx.Err() != nil {

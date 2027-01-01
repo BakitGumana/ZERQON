@@ -482,8 +482,10 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 		// that fails plannerFailLimit times in a row is down, and the
 		// honest outcome is a failed campaign the operator can see - not
 		// a deterministic campaign running behind the AI's back.
+		// An outage that was already waited out ends it at once.
 		p.failStreak++
-		if p.failStreak >= plannerFailLimit {
+		var outage *llm.OutageError
+		if errors.As(rawErr, &outage) || p.failStreak >= plannerFailLimit {
 			return Decision{}, fmt.Errorf("planner model unavailable after %d attempts: %s",
 				p.failStreak, snippetOf(rawErr))
 		}

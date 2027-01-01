@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+
+	"github.com/BakitGumana/zerqon/internal/llm"
 )
 
 // apiRoot normalizes a profile base URL: trimmed, no trailing slash.
@@ -94,6 +96,9 @@ type httpError struct {
 	Status  int
 	Body    string
 }
+
+// Transient implements the llm.IsTransient contract.
+func (e *httpError) Transient() bool { return llm.TransientStatus(e.Status) }
 
 func (e *httpError) Error() string {
 	return fmt.Sprintf("%s: HTTP %d: %s", e.Profile, e.Status, truncate(e.Body, 300))

@@ -231,6 +231,23 @@ func (w *campaignWarnings) warn(msg string) {
 	}
 }
 
+// recordModelOutage traces that a model call started waiting for its
+// provider, so a quiet campaign explains itself.
+func recordModelOutage(g *graph.Service, taskID string, cause error, limit time.Duration) {
+	log.Printf("orchestrator: task=%s model provider unavailable, retrying for up to %s: %s", taskID, limit, snippetOf(cause))
+	payload, err := json.Marshal(map[string]any{
+		"reason": snippetOf(cause), "give_up_after_seconds": int(limit.Seconds()),
+	})
+	if err != nil {
+		return
+	}
+	if err := g.AddTrace(context.Background(), &core.Trace{
+		TaskID: taskID, Role: "system", Kind: "model_unavailable", Payload: payload,
+	}); err != nil {
+		log.Printf("orchestrator: persist model outage task=%s: %v", taskID, err)
+	}
+}
+
 // evidenceFindingSink adapts the evidence verifier to the tools'
 // FindingSubmitter seam: scan-output ingest proposes findings through the
 // same program-owned path as agent reports (fingerprint, dedup, verdict are

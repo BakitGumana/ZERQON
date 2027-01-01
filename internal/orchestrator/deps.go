@@ -51,6 +51,10 @@ type RuntimeConfig struct {
 	Store *storage.Store // findings + scan row (required)
 	Model llm.ChatClient // the exploiter workers' model (required)
 
+	// ModelOutage is how long the campaign waits out a model provider that is
+	// temporarily unavailable. Zero = the llm package defaults.
+	ModelOutage llm.Outage
+
 	Session     *tools.SessionCreds    // optional: authed runs
 	Reauth      *tools.SessionReauther // optional: live re-login when the session expires mid-run
 	Skills      []string               // optional: pack names for the briefing
@@ -299,6 +303,15 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 			log.Printf("orchestrator: checkpoints disabled (%v); resume proceeds from the canonical record", cpErr)
 		}
 	}
+	// Every model call of the campaign (planner, decomposition, passes, child
+	// agents) waits out a temporary provider outage instead of failing.
+	patient := func(c llm.ChatClient) llm.ChatClient {
+		return &llm.Patient{ChatClient: c, Outage: rc.ModelOutage,
+			OnOutage: func(err error, limit time.Duration) {
+				recordModelOutage(campaignGraph, taskID, err, limit)
+			}}
+	}
+	model := patient(rc.Model)
 	// The frontier matrix (Phase 3.3) is built here so the terminal hook
 	// can distill its mechanism vocabulary into the campaign's skill pack.
 	frontier := NewFrontier()
@@ -433,7 +446,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 			// replies get a correction and the model retries its own
 			// decision; a model that keeps failing ends the campaign
 			// honestly instead of running a secret deterministic one.
-			planner = &LLMPlanner{Model: rc.Model}
+			planner = &LLMPlanner{Model: model}
 		default:
 			// AI-only campaigns (the operator's requirement): there is no
 			// deterministic planner mode and no fallback behind the LLM. A
@@ -468,7 +481,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		QuotePresent: func(ctx context.Context, trafficID, quote string) (bool, error) {
 			return evidence.QuotePresent(ctx, trafficStore, trafficID, quote)
 		},
-		Model:       rc.Model,
+		Model:       model,
 		Exec:        &exploiter.PipelineExecutor{Pipe: pipe},
 		Registry:    reg,
 		Store:       rc.Store,
@@ -598,16 +611,17 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		GoalSplitter: func(ctx context.Context, task *core.Task) ([]*core.Goal, error) {
 			if lp, ok := planner.(*LLMPlanner); ok {
 				if cm, ok := rc.Model.(*llmpool.ChainModel); ok {
-					lp.SplitModel = cm.Primary()
+					lp.SplitModel = patient(cm.Primary())
 				}
 				return lp.SplitGoal(ctx, task)
 			}
 			return nil, nil
 		},
-		// The same pinned profile revisits the split on material change.
+		// The same pinned profile revisits the split on material change. The
+		// campaign already has a plan, so an outage here does not hold it up.
 		GoalResplitter: func(ctx context.Context, task *core.Task, in GoalReplan) ([]*core.Goal, error) {
 			if lp, ok := planner.(*LLMPlanner); ok {
-				return lp.ResplitGoal(ctx, task, in)
+				return lp.ResplitGoal(llm.WithoutWait(ctx), task, in)
 			}
 			return nil, nil
 		},
