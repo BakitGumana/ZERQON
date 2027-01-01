@@ -160,7 +160,7 @@ export function LabScreen() {
       }} role="progressbar" aria-valuemin={0} aria-valuemax={st?.total_runs ?? 0} aria-valuenow={st?.done_runs ?? 0}>
         <div style={{
           width: `${progress * 100}%`, height: "100%",
-          background: "var(--low)", transition: "width 1s ease",
+          background: "var(--low-fill)", transition: "width 1s ease",
         }} />
         <span style={{
           position: "absolute", inset: 0, display: "flex", alignItems: "center",
@@ -204,7 +204,7 @@ export function LabScreen() {
           border: "1px solid var(--low)", borderRadius: 4, padding: "12px 16px",
           display: "flex", alignItems: "baseline", gap: 14,
         }}>
-          <span className="chip" style={{ background: "var(--low)" }}>RUNNING</span>
+          <span className="chip low">RUNNING</span>
           <span style={{ fontSize: 20, fontWeight: 700 }}>{st.current.case_name}</span>
           <span className="muted small mono">
             {st.current.category} · rep {st.current.rep} · {currentElapsed}

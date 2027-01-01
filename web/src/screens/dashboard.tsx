@@ -32,11 +32,11 @@ export function DashboardScreen(props: {
   const counts = stats?.counts ?? {};
   const sevOrder = ["critical", "high", "medium", "low", "info"] as const;
   const sevColors: Record<string, string> = {
-    critical: "var(--crit)", high: "var(--high)", medium: "var(--med)", low: "var(--low)", info: "var(--muted)",
+    critical: "var(--crit-fill)", high: "var(--high-fill)", medium: "var(--med-fill)", low: "var(--low-fill)", info: "var(--muted)",
   };
   const verdictOrder = ["vulnerable", "suspected", "filtered", "inconclusive"] as const;
   const verdictColors: Record<string, string> = {
-    vulnerable: "var(--crit)", suspected: "var(--high)", filtered: "var(--low)", inconclusive: "var(--muted)",
+    vulnerable: "var(--crit-fill)", suspected: "var(--high-fill)", filtered: "var(--low-fill)", inconclusive: "var(--muted)",
   };
   const maxSev = Math.max(1, ...sevOrder.map((s) => counts[s] ?? 0));
   const maxVerdict = Math.max(1, ...verdictOrder.map((v) => counts["verdict:" + v] ?? 0));
