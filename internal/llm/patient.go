@@ -104,12 +104,22 @@ type Patient struct {
 	Outage Outage
 	// OnOutage runs once per call that starts waiting. Optional.
 	OnOutage func(err error, limit time.Duration)
+	// OnUsage runs after every call that reported usage, failed ones
+	// included, with the caller's context. Optional.
+	OnUsage func(ctx context.Context, u Usage)
+}
+
+func (p *Patient) report(ctx context.Context, u Usage) {
+	if p.OnUsage != nil && u.Total() > 0 {
+		p.OnUsage(ctx, u)
+	}
 }
 
 // ChatJSON implements Client.
 func (p *Patient) ChatJSON(ctx context.Context, system, user string, out any) (usage Usage, err error) {
 	err = p.hold(ctx, func() (cerr error) {
 		usage, cerr = p.ChatClient.ChatJSON(ctx, system, user, out)
+		p.report(ctx, usage)
 		return cerr
 	})
 	return usage, err
@@ -119,6 +129,7 @@ func (p *Patient) ChatJSON(ctx context.Context, system, user string, out any) (u
 func (p *Patient) Chat(ctx context.Context, req *ChatRequest) (reply *ChatReply, usage Usage, err error) {
 	err = p.hold(ctx, func() (cerr error) {
 		reply, usage, cerr = p.ChatClient.Chat(ctx, req)
+		p.report(ctx, usage)
 		return cerr
 	})
 	return reply, usage, err

@@ -304,12 +304,15 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		}
 	}
 	// Every model call of the campaign (planner, decomposition, passes, child
-	// agents) waits out a temporary provider outage instead of failing.
+	// agents) waits out a temporary provider outage instead of failing, and is
+	// charged to the campaign as it returns.
+	var eng *Engine
 	patient := func(c llm.ChatClient) llm.ChatClient {
 		return &llm.Patient{ChatClient: c, Outage: rc.ModelOutage,
 			OnOutage: func(err error, limit time.Duration) {
 				recordModelOutage(campaignGraph, taskID, err, limit)
-			}}
+			},
+			OnUsage: func(ctx context.Context, u llm.Usage) { eng.chargeModel(ctx, u) }}
 	}
 	model := patient(rc.Model)
 	// The frontier matrix (Phase 3.3) is built here so the terminal hook
@@ -545,7 +548,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 	go enricher.Run(ctx)
 	reconWorker.Enrich = enricher
 
-	eng, err := NewWithDeps(cfg, Deps{
+	eng, err = NewWithDeps(cfg, Deps{
 		Graph:    campaignGraph,
 		Queue:    queue,
 		Planner:  planner,

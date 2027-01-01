@@ -530,6 +530,9 @@ type WorkContext struct {
 	// guard's refused-call memory). The pass refuses them, so a re-planned
 	// objective does not immediately rediscover the same rut.
 	LoopSkips []LoopPause
+	// TokensLeft is the pass's live token headroom; at or below zero it must
+	// stop. Nil = unlimited.
+	TokensLeft func() int64
 }
 
 // ToolCall is one invocation handed to the policy/sandbox pipeline in later
@@ -2306,6 +2309,10 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 	passCtx, unregister := e.registerIntentPass(ctx, in.ID)
 	defer unregister()
 	defer e.forgetKill(in.ID)
+	spend := &passSpend{}
+	passCtx = context.WithValue(passCtx, passSpendKey{}, spend)
+	tokensLeft := e.passTokensLeft(in, spend)
+	defer e.settleSpend(ctx, owner, in, spend)
 	step := 0
 	for in.TurnsUsed < in.MaxTurns {
 		if ctx.Err() != nil {
@@ -2321,6 +2328,7 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 		if err != nil {
 			return core.IntentFailed, err.Error()
 		}
+		work.TokensLeft = tokensLeft
 		action, err := e.deps.Workers[step%len(e.deps.Workers)].Act(passCtx, work)
 		if err != nil {
 			_ = e.appendTrace(ctx, in, step, owner, "error", "", map[string]any{"error": err.Error()})
@@ -2338,8 +2346,12 @@ func (e *Engine) runIntent(ctx context.Context, owner string, in *core.Intent) (
 		}
 		in.TurnsUsed++
 		step++
-		turnTokens := action.Tokens
-		e.charge(turnTokens, 0)
+		// Metered calls are already charged to the task; only what the worker
+		// spent beyond them is new.
+		metered := spend.take()
+		unmetered := max(0, action.Tokens-metered)
+		turnTokens := metered + unmetered
+		e.charge(unmetered, 0)
 
 		switch action.Kind {
 		case ActionFinish:
