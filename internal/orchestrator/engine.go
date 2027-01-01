@@ -1769,16 +1769,8 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			// by code: only a pass that is actually running cancels - a
 			// kill of an idle/unknown id is refused and the planner
 			// re-decides (the stagnation guard bounds the loop).
-			if id := strings.TrimSpace(decision.KillIntentID); id != "" && e.killIntent(id) {
+			if e.plannerKill(ctx, view.Task.ID, decision.KillIntentID) {
 				e.stagnant = 0
-				_ = e.appendTrace(ctx, &core.Intent{ID: id, TaskID: view.Task.ID}, 0, "planner",
-					"kill_work", "", map[string]any{"intent_id": id})
-				e.fireOnEvent(&core.TaskEvent{
-					TaskID: view.Task.ID, Kind: "intent_killed",
-					Payload: map[string]any{"intent_id": id}, CreatedAt: time.Now().UTC(),
-				})
-				// The pass completes FAILED on its own unwind and wakes the
-				// planner; nothing more to do this wake.
 			} else {
 				e.noteStagnation(ctx)
 			}
@@ -1811,10 +1803,6 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			switch {
 			case dropped:
 				e.stagnant = 0
-				e.fireOnEvent(&core.TaskEvent{
-					TaskID: view.Task.ID, Kind: "intent_dropped",
-					Payload: map[string]any{"intent_id": id}, CreatedAt: time.Now().UTC(),
-				})
 			case refusal != "":
 				// Rare race (pending→claimed between Decide and Drop):
 				// trace it and let the planner re-decide on fresh state.

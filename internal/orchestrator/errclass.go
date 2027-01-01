@@ -115,9 +115,10 @@ var toolSignatures = []string{
 // exploiter worker's honest error completion ("exploiter error: ..."). A
 // loop-guard dead end carries its own verdict ("dead end: ...") - the
 // approach failed, not the toolchain, and stamping it would misread the
-// journal (a dead end is never environment-retryable).
+// journal (a dead end is never environment-retryable). A killed pass is the
+// planner's own decision, not the target's answer.
 func classifyFailure(state core.IntentState, summary string) ErrClass {
-	if strings.HasPrefix(summary, "dead end:") {
+	if strings.HasPrefix(summary, "dead end:") || strings.HasPrefix(summary, killError) {
 		return ""
 	}
 	if state != core.IntentFailed && !strings.HasPrefix(summary, "exploiter error:") {

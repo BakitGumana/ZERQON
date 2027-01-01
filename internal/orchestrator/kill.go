@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/BakitGumana/zerqon/internal/core"
 )
@@ -89,6 +90,22 @@ func (e *Engine) killIntent(intentID string) bool {
 	return true
 }
 
+// plannerKill carries out the planner's kill_work. The pass completes FAILED on
+// its own unwind and wakes the planner. False = no such pass is running.
+func (e *Engine) plannerKill(ctx context.Context, taskID, intentID string) bool {
+	id := strings.TrimSpace(intentID)
+	if id == "" || !e.killIntent(id) {
+		return false
+	}
+	_ = e.appendTrace(ctx, &core.Intent{ID: id, TaskID: taskID}, 0, "planner",
+		"kill_work", "", map[string]any{"intent_id": id})
+	e.fireOnEvent(&core.TaskEvent{
+		TaskID: taskID, Kind: "intent_killed",
+		Payload: map[string]any{"intent_id": id}, CreatedAt: time.Now().UTC(),
+	})
+	return true
+}
+
 // killError is the completion summary for a killed pass.
 const killError = "killed by kill_work: the planner retired this pass"
 
@@ -150,6 +167,10 @@ func (e *Engine) dropIntent(ctx context.Context, taskID, intentID string) (dropp
 		return false, ""
 	}
 	_ = e.deps.Graph.UpdateNodeStatus(ctx, taskID, intentID, "dropped")
+	e.fireOnEvent(&core.TaskEvent{
+		TaskID: taskID, Kind: "intent_dropped",
+		Payload: map[string]any{"intent_id": intentID}, CreatedAt: time.Now().UTC(),
+	})
 	return true, ""
 }
 

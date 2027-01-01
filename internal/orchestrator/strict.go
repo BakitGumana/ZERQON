@@ -597,6 +597,20 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			_ = e.appendTrace(ctx, &core.Intent{ID: id, TaskID: view.Task.ID}, 0, "planner",
 				"steer_work", "", map[string]any{"intent_id": id, "message": decision.SteerMessage})
 
+		case DecisionKillWork:
+			// Retire a running pass that is going nowhere. What it already
+			// observed is committed with its attempt.
+			if !e.plannerKill(ctx, view.Task.ID, decision.KillIntentID) {
+				reject("kill_work refused: intent " + shortID(decision.KillIntentID) + " is not running (it may have just finished) - decide again from the current state")
+			}
+
+		case DecisionDropIntent:
+			// Retract queued work. Its frontier cell stays open: dropped work
+			// is not covered work.
+			if dropped, why := e.dropIntent(ctx, view.Task.ID, strings.TrimSpace(decision.DropIntentID)); !dropped {
+				reject("drop_intent refused: " + orDefault(why, "intent "+shortID(decision.DropIntentID)+" is not queued - decide again from the current state"))
+			}
+
 		case DecisionNoop:
 			if decision.Retry {
 				if decision.Transient {
