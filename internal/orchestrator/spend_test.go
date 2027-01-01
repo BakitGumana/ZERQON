@@ -86,7 +86,19 @@ func runSpendCampaign(t *testing.T, target string, model *spendModel, budget int
 		if serr == nil && len(snap.Attempts) > 0 && snap.Attempts[0].State != knowledge.AttemptRunning {
 			eng.Stop()
 			<-ran
-			return eng, task, snap.Attempts[0]
+			// Run does not wait for a planner call still in flight, which
+			// charges the task under this lock a moment later.
+			var final core.Task
+			for settled := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+				billed := model.pass.Load() + model.plan.Load()
+				eng.mu.Lock()
+				final = *task
+				eng.mu.Unlock()
+				if final.TokensUsed == billed || time.Now().After(settled) {
+					break
+				}
+			}
+			return eng, &final, snap.Attempts[0]
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -155,8 +167,8 @@ func TestRunningPassStopsAtItsBudget(t *testing.T) {
 		calls  int64
 		valid  bool
 	}{
-		"its own budget":        {calls: 3},
-		"the campaign's budget": {budget: 300_000, calls: 2},
+		"its own budget":        {calls: 4}, // the last one is the closing turn
+		"the campaign's budget": {budget: 300_000, calls: 3},
 		"finishes when told":    {obeys: true, calls: 2, valid: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -183,4 +195,25 @@ func TestRunningPassStopsAtItsBudget(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Passes running side by side share what the campaign has left; a pass's own
+// budget stays its own.
+func TestPassesShareTheCampaignsHeadroom(t *testing.T) {
+	e := &Engine{task: &core.Task{BudgetTokens: 1000, TokensUsed: 300, WrapUpReserve: 100}, intentCancels: map[string]context.CancelFunc{"a": nil}}
+	left := e.passTokensLeft(&core.Intent{}, &passRun{})
+	own := e.passTokensLeft(&core.Intent{BudgetTokens: 150}, &passRun{})
+	check := func(when string, want, wantOwn int64) {
+		t.Helper()
+		if left() != want || own() != wantOwn {
+			t.Errorf("%s: left=%d own=%d, want %d and %d", when, left(), own(), want, wantOwn)
+		}
+	}
+	check("alone", 600, 150)
+	e.intentCancels["b"], e.intentCancels["c"] = nil, nil
+	check("three passes", 200, 150)
+	e.task.TokensUsed = 898 // 2 left for three: little, not spent
+	check("nearly spent", 1, 1)
+	e.task.TokensUsed = 900
+	check("spent", 0, 0)
 }

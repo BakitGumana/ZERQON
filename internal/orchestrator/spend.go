@@ -64,7 +64,9 @@ func (e *Engine) chargeModel(ctx context.Context, u llm.Usage) {
 }
 
 // passTokensLeft builds the live headroom of one pass: the tighter of its own
-// budget and what the task leaves its workers.
+// budget and its share of what the task leaves its workers. Passes running side
+// by side spend the same tokens: one that counted them all as its own was told
+// to finish too late, and cut off.
 func (e *Engine) passTokensLeft(in *core.Intent, s *passRun) func() int64 {
 	budget, before := in.BudgetTokens, in.TokensUsed
 	return func() int64 {
@@ -75,7 +77,11 @@ func (e *Engine) passTokensLeft(in *core.Intent, s *passRun) func() int64 {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		if t := e.task; t != nil && t.BudgetTokens > 0 {
-			left = min(left, t.BudgetTokens-t.TokensUsed-t.WrapUpReserve)
+			shared := t.BudgetTokens - t.TokensUsed - t.WrapUpReserve
+			if n := int64(len(e.intentCancels)); n > 1 && shared > 0 {
+				shared = max(shared/n, 1) // zero means spent, and it is not
+			}
+			left = min(left, shared)
 		}
 		return left
 	}
