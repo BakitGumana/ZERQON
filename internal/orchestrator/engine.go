@@ -22,6 +22,7 @@ import (
 
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/evidence"
 	"github.com/BakitGumana/zerqon/internal/graph"
 	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
@@ -251,6 +252,12 @@ type FindingBrief struct {
 	Asset    string
 	Status   string
 	Source   string // "evidence" (engine sink) or "scan" (relational ladder)
+}
+
+// proven reports a verdict the program granted on evidence: "verified" from
+// the evidence store, "vulnerable" from the scan engine.
+func (f FindingBrief) proven() bool {
+	return f.Status == string(evidence.VerdictVerified) || f.Status == string(core.VerdictVulnerable)
 }
 
 // severityRank orders findings for the case file: most severe first, so a

@@ -38,7 +38,7 @@ func init() {
 	f.StringVar(&o.window, "window", "", `v2: only start work inside this window, e.g. "Mon-Fri 22:00-04:00" (days optional)`)
 	f.StringVar(&o.windowTZ, "window-tz", "", "v2: IANA timezone of --window (default: local)")
 	f.StringVar(&o.stopAt, "stop-at", "", `v2: end the campaign after a duration ("4h") or at a local time ("2026-01-31 18:00")`)
-	f.StringVar(&o.stopSeverity, "stop-on-severity", "", "v2: end the campaign at the first finding of this severity or higher (critical|high|medium|low|info)")
+	f.StringVar(&o.stopSeverity, "stop-on-severity", "", "v2: end the campaign at the first proven finding of this severity or higher (critical|high|medium|low|info)")
 	f.StringVar(&o.importFile, "import", "", "v2: curl commands, an OpenAPI/Swagger document or a HAR capture; endpoints brief the planner, its session is used for requests")
 	f.BoolVar(&o.noMemory, "no-memory", false, "v2: do not read or update engagement memory for this target")
 }

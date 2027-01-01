@@ -693,7 +693,11 @@ func plannerFindingsFrom(evs []evidence.Finding, sfs []storage.Finding) []Findin
 			Asset: f.Asset, Status: string(f.Verdict), Source: "scan"})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		return severityRank(out[i].Severity) < severityRank(out[j].Severity)
+		if a, b := severityRank(out[i].Severity), severityRank(out[j].Severity); a != b {
+			return a < b
+		}
+		// Proven first, so the cap below never hides one behind suspicions.
+		return out[i].proven() && !out[j].proven()
 	})
 	if len(out) > 16 {
 		out = out[:16]

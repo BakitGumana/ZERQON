@@ -61,16 +61,19 @@ func TestStopOnSeverityTrigger(t *testing.T) {
 	e := &Engine{cfg: Config{TimeBox: &TimeBox{StopOnSeverity: core.SevCritical}}}
 	view := &PlanView{Findings: []FindingBrief{
 		{Title: "low noise", Severity: "low"},
-		{Title: "unauthenticated admin access", Severity: "critical"},
+		{Title: "maybe RCE", Severity: "critical", Status: "suspected"},
+		{Title: "unauthenticated admin access", Severity: "critical", Status: "verified"},
 	}}
 	if hit := e.stopOnSeverityHit(view); hit != "unauthenticated admin access" {
 		t.Fatalf("the first critical finding must trigger, got %q", hit)
 	}
 	// Below the floor: no trigger.
 	e2 := &Engine{cfg: Config{TimeBox: &TimeBox{StopOnSeverity: core.SevCritical}}}
-	view2 := &PlanView{Findings: []FindingBrief{{Title: "missing header", Severity: "low"}}}
+	view2 := &PlanView{Findings: []FindingBrief{
+		{Title: "missing header", Severity: "low", Status: "verified"},
+		{Title: "maybe RCE", Severity: "critical", Status: "suspected"}}}
 	if hit := e2.stopOnSeverityHit(view2); hit != "" {
-		t.Fatalf("a low finding must not trigger a critical stop: %q", hit)
+		t.Fatalf("a low or unproven finding must not trigger a critical stop: %q", hit)
 	}
 }
 

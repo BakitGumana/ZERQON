@@ -9,7 +9,7 @@ package orchestrator
 //     campaign WAITS (bounded park) instead of failing - the point is
 //     business-hours-only, not a refusal.
 //   - StopAt: a hard wall clock shorter than the task deadline.
-//   - StopOnSeverity: the first finding at or above the severity closes
+//   - StopOnSeverity: the first PROVEN finding at or above the severity closes
 //     the campaign honestly (reason model_finish recorded as
 //     stop_on_severity).
 //
@@ -36,8 +36,8 @@ type TimeBox struct {
 	// engine ends with reason budget (the honest "the box closed") when
 	// reached.
 	StopAt time.Time
-	// StopOnSeverity: "critical" or "high" - the first finding at or above
-	// this severity closes the campaign (stop_on_severity).
+	// StopOnSeverity: "critical" or "high" - the first proven finding at or
+	// above this severity closes the campaign (stop_on_severity).
 	StopOnSeverity core.Severity
 }
 
@@ -135,21 +135,22 @@ func (e *Engine) timeBoxNote() string {
 			tb.StopAt.Format("2006-01-02 15:04"))
 	}
 	if tb.StopOnSeverity != "" {
-		fmt.Fprintf(&b, "- stop on first finding at or above %s - report it and finish\n", tb.StopOnSeverity)
+		fmt.Fprintf(&b, "- stop on first proven finding at or above %s (a suspected one does not count) - report it and finish\n", tb.StopOnSeverity)
 	}
 	return b.String()
 }
 
-// stopOnSeverityHit (P12): the box's positive trigger - the first finding
-// at or above the configured severity closes the campaign. Returns the
-// finding title when it fires.
+// stopOnSeverityHit (P12): the box's positive trigger - the first proven
+// finding at or above the configured severity closes the campaign. A
+// suspected, filtered or inconclusive one does not: the run goes on and may
+// still prove it. Returns the finding title when it fires.
 func (e *Engine) stopOnSeverityHit(view *PlanView) string {
 	tb := e.cfg.TimeBox
 	if tb == nil || tb.StopOnSeverity == "" {
 		return ""
 	}
 	for _, f := range view.Findings {
-		if SeverityAtOrAbove(core.Severity(f.Severity), tb.StopOnSeverity) {
+		if f.proven() && SeverityAtOrAbove(core.Severity(f.Severity), tb.StopOnSeverity) {
 			return f.Title
 		}
 	}
