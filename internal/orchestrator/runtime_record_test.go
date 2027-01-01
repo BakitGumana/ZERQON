@@ -42,7 +42,12 @@ func checkRuntimeRecord(t *testing.T, g *graph.Service) {
 	t.Helper()
 	t.Setenv("ZERQON_WORKER_NET", "open")
 	t.Setenv("ZERQON_SKILLS_DISTILLED_DIR", t.TempDir())
+	hits := 0
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// The repeat is slower: a response time is not a new observation.
+		if hits++; hits > 1 {
+			time.Sleep(120 * time.Millisecond)
+		}
 		_, _ = w.Write([]byte("<html><title>home</title></html>"))
 	}))
 	defer site.Close()

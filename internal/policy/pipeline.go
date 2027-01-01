@@ -40,6 +40,8 @@ type ExecOutcome struct {
 	Status    int    // HTTP status when the tool made a request (0 otherwise)
 	TrafficID string // bound HTTP exchange, if the tool made one
 	Tokens    int64  // model tokens the tool itself consumed (e.g. summarizers)
+	// TimingBytes is how much of Output is measured durations.
+	TimingBytes int
 }
 
 // ApprovalRequest is a human-in-the-loop prompt.
@@ -272,7 +274,7 @@ func (p *Pipeline) Execute(ctx context.Context, req *Request) (*Result, error) {
 		"exit":       outcome.ExitCode,
 		"traffic_id": outcome.TrafficID,
 		"tokens":     outcome.Tokens,
-		"bytes":      len(outcome.Output),
+		"bytes":      len(outcome.Output) - outcome.TimingBytes,
 		"status":     outcome.Status,
 		"call":       summarizeCall(call),
 		"decided_by": decidedBy,

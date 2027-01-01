@@ -243,9 +243,10 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	}
 	decoded = append([]byte(notes+"\n\n"), decoded...)
 	return &Result{
-		Summary:   summary,
-		Output:    decoded,
-		TrafficID: rec.ID,
-		Status:    resp.StatusCode, // structured status: loop-owned diagnostics (session canary)
+		Summary:     summary,
+		Output:      decoded,
+		TrafficID:   rec.ID,
+		TimingBytes: timingBytes(notes),
+		Status:      resp.StatusCode, // structured status: loop-owned diagnostics (session canary)
 	}, nil
 }

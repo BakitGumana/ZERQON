@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 
 	"github.com/BakitGumana/zerqon/internal/browserfetch"
@@ -80,6 +81,21 @@ type Result struct {
 	TrafficID string
 	Status    int // HTTP status when the tool made a request (0 otherwise)
 	Tokens    int64
+	// TimingBytes is how much of Output is measured durations, which differ
+	// on every run. The recorded size leaves them out, so the same answer
+	// twice is the same size twice.
+	TimingBytes int
+}
+
+var timingRE = regexp.MustCompile(`\s*\d+ms\b|\bms=\d+`)
+
+// timingBytes counts the durations in text a tool rendered itself.
+func timingBytes(text string) int {
+	n := 0
+	for _, m := range timingRE.FindAllString(text, -1) {
+		n += len(m)
+	}
+	return n
 }
 
 // Entry is a registry slot: the tool plus how it executes.

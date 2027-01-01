@@ -112,6 +112,11 @@ func probeSend(ctx context.Context, env *Env, client *http.Client, name, method,
 	return m, nil
 }
 
+// probeResult is a probe tool's answer: its measurements as text.
+func probeResult(summary, out string) *Result {
+	return &Result{Summary: summary, Output: []byte(out), TimingBytes: timingBytes(out)}
+}
+
 // probeTable renders the measurement table + the honest deltas block.
 func probeTable(ms []probeMeasurement) string {
 	var b strings.Builder
@@ -244,10 +249,7 @@ func (t *batchProbeTool) Run(ctx context.Context, env *Env, raw json.RawMessage)
 		}
 		out = append(out, *m)
 	}
-	return &Result{
-		Summary: fmt.Sprintf("batch_probe: %d variants measured - compare the table, bind traffic ids as proof", len(out)),
-		Output:  []byte(probeTable(out)),
-	}, nil
+	return probeResult(fmt.Sprintf("batch_probe: %d variants measured - compare the table, bind traffic ids as proof", len(out)), probeTable(out)), nil
 }
 
 // ---- verify_timing ---------------------------------------------------------
@@ -323,10 +325,7 @@ func (t *verifyTimingTool) Run(ctx context.Context, env *Env, raw json.RawMessag
 		verdict = fmt.Sprintf("probe group somewhat slower (median %dms vs %dms) - inconsistent; network jitter is a live alternative explanation", pm, bm)
 	}
 	out := table.String() + fmt.Sprintf("\nMEDIANS: baseline=%dms probe=%dms | MAX: baseline=%dms probe=%dms\nMEASUREMENT: %s\n", bm, pm, bx, px, verdict)
-	return &Result{
-		Summary: fmt.Sprintf("verify_timing: %d rounds, baseline median %dms, probe median %dms - %s", rounds, bm, pm, verdict),
-		Output:  []byte(out),
-	}, nil
+	return probeResult(fmt.Sprintf("verify_timing: %d rounds, baseline median %dms, probe median %dms - %s", rounds, bm, pm, verdict), out), nil
 }
 
 // ---- verify_sqli -----------------------------------------------------------
@@ -439,10 +438,7 @@ func (t *verifySQLiTool) Run(ctx context.Context, env *Env, raw json.RawMessage)
 	}
 	measurement := fmt.Sprintf("MEASUREMENT: %d of %d payloads returned different responses than base - differential deltas only; bind the traffic ids and reason about the payload semantics before reporting", diffs, len(rows)-1)
 	out := probeTable(rows) + "\n" + table.String() + measurement + "\n"
-	return &Result{
-		Summary: fmt.Sprintf("verify_sqli: %d/%d payloads differed from base", diffs, len(rows)-1),
-		Output:  []byte(out),
-	}, nil
+	return probeResult(fmt.Sprintf("verify_sqli: %d/%d payloads differed from base", diffs, len(rows)-1), out), nil
 }
 
 // ---- auth_matrix -----------------------------------------------------------
@@ -527,10 +523,7 @@ func (t *authMatrixTool) Run(ctx context.Context, env *Env, raw json.RawMessage)
 	if spread {
 		measurement = "MEASUREMENT: contexts see DIFFERENT responses - map the delta against the identities' privileges; bind the traffic ids per context as proof"
 	}
-	return &Result{
-		Summary: fmt.Sprintf("auth_matrix: %d contexts, spread=%t", len(out), spread),
-		Output:  []byte(probeTable(out) + measurement + "\n"),
-	}, nil
+	return probeResult(fmt.Sprintf("auth_matrix: %d contexts, spread=%t", len(out), spread), probeTable(out)+measurement+"\n"), nil
 }
 
 // ---- probe_body_contract ---------------------------------------------------
@@ -614,8 +607,5 @@ func (t *probeBodyContractTool) Run(ctx context.Context, env *Env, raw json.RawM
 		fmt.Fprintf(&table, "%-16s (%s) -> %s\n", m.Name, v.Value, obs)
 	}
 	measurement := "MEASUREMENT: the field's type contract is above - a type that is accepted but behaves differently downstream is a lead worth probing, never a finding by itself"
-	return &Result{
-		Summary: fmt.Sprintf("probe_body_contract: %d values against field %q", len(out), a.Field),
-		Output:  []byte(probeTable(out) + "\n" + table.String() + measurement + "\n"),
-	}, nil
+	return probeResult(fmt.Sprintf("probe_body_contract: %d values against field %q", len(out), a.Field), probeTable(out)+"\n"+table.String()+measurement+"\n"), nil
 }

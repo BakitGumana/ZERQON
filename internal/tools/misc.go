@@ -62,9 +62,10 @@ func (w *WebFetch) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Res
 	}
 	text := spaceRE.ReplaceAllString(tagRE.ReplaceAllString(scriptStyleRE.ReplaceAllString(string(res.Output), " "), " "), " ")
 	return &Result{
-		Summary:   fmt.Sprintf("fetched %s (%d chars of text)", args.URL, len(strings.TrimSpace(text))),
-		Output:    []byte(strings.TrimSpace(text)),
-		TrafficID: res.TrafficID,
+		Summary:     fmt.Sprintf("fetched %s (%d chars of text)", args.URL, len(strings.TrimSpace(text))),
+		Output:      []byte(strings.TrimSpace(text)),
+		TrafficID:   res.TrafficID,
+		TimingBytes: res.TimingBytes,
 	}, nil
 }
 

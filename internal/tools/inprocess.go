@@ -41,11 +41,12 @@ func (r *InProcessRunner) Exec(ctx context.Context, req *policy.Request) (*polic
 		return nil, err
 	}
 	return &policy.ExecOutcome{
-		Output:    res.Output,
-		Summary:   res.Summary,
-		ExitCode:  0,
-		Status:    res.Status,
-		TrafficID: res.TrafficID,
-		Tokens:    res.Tokens,
+		Output:      res.Output,
+		Summary:     res.Summary,
+		ExitCode:    0,
+		Status:      res.Status,
+		TrafficID:   res.TrafficID,
+		Tokens:      res.Tokens,
+		TimingBytes: res.TimingBytes,
 	}, nil
 }
