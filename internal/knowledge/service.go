@@ -1417,40 +1417,66 @@ func AuthzMethod(technique string) bool {
 		strings.Contains(t, "auth matrix") || strings.Contains(t, "authmatrix")
 }
 
-// expireStaleHypothesesLocked (C5): open hypotheses that were never tested
-// inside the recent window are ABANDONED as stale, instead of permanently
-// occupying the pinned-evidence budget. Deterministic: a hypothesis is
-// stale when it has no testing attempt and the campaign has advanced at
-// least 12 attempts past its opening. Sweeps run inside mutate().
+// expireStaleHypothesesLocked (C5): an open hypothesis with no test activity
+// in the last staleHypothesisWindow COMPLETED attempts is ABANDONED as stale,
+// instead of permanently occupying the pinned-evidence budget. Sweeps run
+// inside mutate().
+//
+// The clock is COMPLETED attempts only, counted - never the global Seq.
+// st.next() bumps Seq on every entity/evidence/coverage/finding/attempt
+// change, so raw Seq would age a hypothesis after far fewer than the window of
+// real attempts (often 1-3) in a busy campaign. A RUNNING attempt must never
+// age anything: it may be testing the very hypothesis, and FinishAttempt
+// rewrites its Seq at finish, so mid-flight its Seq is only its start. A
+// hypothesis with a live attempt is therefore always kept, and abandoning is
+// deterministic (victims sorted by id).
 func (s *Service) expireStaleHypothesesLocked(st *State, now time.Time) {
-	maxSeq := int64(0)
+	clock := make([]int64, 0, len(st.Attempts)) // completed attempts: the ticks
+	running := map[string]bool{}                // hypotheses with a live attempt
+	lastActivity := map[string]int64{}          // hyp id -> newest attempt Seq, any state
 	for _, a := range st.Attempts {
-		if a.Seq > maxSeq {
-			maxSeq = a.Seq
+		if a.State == AttemptCompleted {
+			clock = append(clock, a.Seq)
+		}
+		if a.HypothesisID != "" {
+			if a.State == AttemptRunning {
+				running[a.HypothesisID] = true
+			}
+			if a.Seq > lastActivity[a.HypothesisID] {
+				lastActivity[a.HypothesisID] = a.Seq
+			}
 		}
 	}
-	if maxSeq <= staleHypothesisWindow {
-		return // too young to expire anything
+	if len(clock) < staleHypothesisWindow {
+		return // too few completed attempts for anything to be window-stale yet
 	}
-	testedSeq := map[string]int64{}
-	for _, a := range st.Attempts {
-		if a.HypothesisID != "" && a.Seq > testedSeq[a.HypothesisID] {
-			testedSeq[a.HypothesisID] = a.Seq
-		}
+	sort.Slice(clock, func(i, j int) bool { return clock[i] < clock[j] })
+	// completedAfter reports how many completed attempts finished strictly
+	// after Seq s.
+	completedAfter := func(s int64) int {
+		i := sort.Search(len(clock), func(i int) bool { return clock[i] > s })
+		return len(clock) - i
 	}
+	victims := make([]*Hypothesis, 0)
 	for _, h := range st.Hypotheses {
-		if h.Status != HypothesisOpen {
-			continue
+		if h.Status != HypothesisOpen || running[h.ID] {
+			continue // only open claims age, and never one under active test
 		}
-		if seq := testedSeq[h.ID]; seq > maxSeq-staleHypothesisWindow {
-			continue // tested recently: alive
+		// last test activity, or the opening if never touched
+		last := h.Seq
+		if la := lastActivity[h.ID]; la > last {
+			last = la
 		}
-		if h.Seq > maxSeq-staleHypothesisWindow {
-			continue // opened recently: still within its window
+		if completedAfter(last) >= staleHypothesisWindow {
+			victims = append(victims, h)
 		}
+	}
+	sort.Slice(victims, func(i, j int) bool { return victims[i].ID < victims[j].ID })
+	for _, h := range victims {
 		seq := st.next(now)
 		h.Status, h.Seq, h.UpdatedAt = HypothesisAbandoned, seq, now
-		st.change(seq, "hypothesis", h.ID, "hypothesis abandoned (stale: never tested within the recent window): "+h.Statement, now)
+		st.change(seq, "hypothesis", h.ID,
+			fmt.Sprintf("hypothesis abandoned (stale: no test activity in the last %d completed attempts): %s", staleHypothesisWindow, h.Statement), now)
 	}
 }
 

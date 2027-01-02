@@ -107,6 +107,114 @@ func TestStaleHypothesisExpires(t *testing.T) {
 	}
 }
 
+// TestStaleHypothesisCountsAttemptsNotSeq: the stale sweep counts ATTEMPTS,
+// not the global Seq (which st.next bumps on every graph write). A busy
+// campaign that churns the Seq hard but runs only 8 attempts - fewer than the
+// window of 12 - must not expire an untested hypothesis yet.
+func TestStaleHypothesisCountsAttemptsNotSeq(t *testing.T) {
+	ks := c5service(t)
+	ctx := context.Background()
+	h, err := ks.OpenHypothesis(ctx, "c5", HypothesisInput{Statement: "claim to test soon", Host: "t.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		for j := 0; j < 5; j++ { // churn the global Seq like a busy campaign
+			if _, err := ks.AddEntity(ctx, "c5", EntityInput{Kind: EntityAsset, Key: fmt.Sprintf("host-%d-%d.t.example", i, j), Name: "x", Producer: "t"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		att, err := ks.BeginAttempt(ctx, "c5", BeginAttemptInput{
+			Objective: fmt.Sprintf("[recon] sweep %d", i), Approach: fmt.Sprintf("pass %d", i),
+			Question: fmt.Sprintf("is surface %d mapped", i),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ks.FinishAttempt(ctx, "c5", FinishAttemptInput{AttemptID: att.ID, State: AttemptCompleted, Valid: false, Result: ResultInconclusive}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := ks.Snapshot(ctx, "c5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sh := range snap.Hypotheses {
+		if sh.ID == h.ID && sh.Status != HypothesisOpen {
+			t.Fatalf("hypothesis expired after only 8 attempts (status %s); the sweep must count attempts, not global Seq", sh.Status)
+		}
+	}
+}
+
+// TestStaleHypothesisKeptWhileAttemptRunning: a hypothesis under active test
+// (a running attempt references it) must NEVER be abandoned, even when many
+// other attempts complete past it - FinishAttempt rewrites the running
+// attempt's Seq only at finish, so a Seq-based sweep would reap it mid-test
+// and settleHypothesesLocked would then never move it to supported.
+func TestStaleHypothesisKeptWhileAttemptRunning(t *testing.T) {
+	ks := c5service(t)
+	ctx := context.Background()
+	h, err := ks.OpenHypothesis(ctx, "c5", HypothesisInput{Statement: "claim under active test", Host: "t.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Begin (never finish) the attempt that tests h: it stays running.
+	if _, err := ks.BeginAttempt(ctx, "c5", BeginAttemptInput{
+		Objective: "[exploit] prove the claim", Approach: "the live pass",
+		Question: "is the claim true", HypothesisID: h.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 15; i++ { // 15 unrelated attempts complete past it
+		att, err := ks.BeginAttempt(ctx, "c5", BeginAttemptInput{
+			Objective: fmt.Sprintf("[recon] sweep %d", i), Approach: fmt.Sprintf("pass %d", i),
+			Question: fmt.Sprintf("is surface %d mapped", i),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ks.FinishAttempt(ctx, "c5", FinishAttemptInput{AttemptID: att.ID, State: AttemptCompleted, Valid: false, Result: ResultInconclusive}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, _ := ks.Snapshot(ctx, "c5")
+	for _, sh := range snap.Hypotheses {
+		if sh.ID == h.ID && sh.Status != HypothesisOpen {
+			t.Fatalf("hypothesis abandoned (status %s) while an attempt on it was still running", sh.Status)
+		}
+	}
+}
+
+// TestStaleHypothesisInterruptedDoesNotTick: interrupted attempts are not the
+// clock - only COMPLETED ones age a hypothesis. A crash that interrupts many
+// attempts must not retroactively expire an untested claim.
+func TestStaleHypothesisInterruptedDoesNotTick(t *testing.T) {
+	ks := c5service(t)
+	ctx := context.Background()
+	h, err := ks.OpenHypothesis(ctx, "c5", HypothesisInput{Statement: "claim", Host: "t.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 15; i++ {
+		att, err := ks.BeginAttempt(ctx, "c5", BeginAttemptInput{
+			Objective: fmt.Sprintf("[recon] sweep %d", i), Approach: fmt.Sprintf("pass %d", i),
+			Question: fmt.Sprintf("is surface %d mapped", i),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ks.FinishAttempt(ctx, "c5", FinishAttemptInput{AttemptID: att.ID, State: AttemptInterrupted}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, _ := ks.Snapshot(ctx, "c5")
+	for _, sh := range snap.Hypotheses {
+		if sh.ID == h.ID && sh.Status != HypothesisOpen {
+			t.Fatalf("interrupted attempts advanced the stale clock (status %s)", sh.Status)
+		}
+	}
+}
+
 func TestWaiveReasonCannotBeCopied(t *testing.T) {
 	ks := c5service(t)
 	ctx := context.Background()
