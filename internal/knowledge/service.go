@@ -1097,7 +1097,7 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 func (s *Service) InterruptAttempt(ctx context.Context, campaignID, attemptID, reason string) (Attempt, error) {
 	return s.FinishAttempt(ctx, campaignID, FinishAttemptInput{
 		AttemptID: attemptID, State: AttemptInterrupted, Result: ResultInconclusive,
-		Failure: FailureUnknown, Valid: false, Summary: reason,
+		Failure: FailureInterrupted, Valid: false, Summary: reason,
 	})
 }
 

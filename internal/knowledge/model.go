@@ -113,6 +113,15 @@ const (
 	// host): a 429 from the model API is retryable at the provider layer
 	// and never a negative security result.
 	FailureProvider FailureClass = "provider"
+
+	// The pass ended before its test did. None of these blames the target
+	// or the infrastructure.
+	FailureInterrupted  FailureClass = "interrupted"   // campaign stopped, restarted or lost the lease
+	FailureBudget       FailureClass = "budget"        // out of tokens
+	FailureStepCap      FailureClass = "step_cap"      // out of steps or turns
+	FailureDeadEnd      FailureClass = "dead_end"      // the loop guard stopped a repeating pass
+	FailureKilled       FailureClass = "killed"        // the planner retired it
+	FailureInvalidCalls FailureClass = "invalid_calls" // the model could not form a valid tool call
 )
 
 type CoverageState string

@@ -1395,9 +1395,11 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 		lower := strings.ToLower(summary)
 		switch {
 		case in.Incomplete != "":
-			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledgeFailure(class)
-		case strings.Contains(lower, "max turns reached") || strings.Contains(lower, "intent budget exhausted"):
-			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledge.FailureUnknown
+			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, unfinishedFailure(class, in.Incomplete)
+		case strings.Contains(lower, "max turns reached"):
+			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledge.FailureStepCap
+		case strings.Contains(lower, "intent budget exhausted"):
+			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledge.FailureBudget
 		case class != "":
 			// The worker reported an error as an honest summary ("exploiter
 			// error: ...") although the intent technically completed. That
@@ -1412,9 +1414,14 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 	case core.IntentFailed:
 		input.Result, input.Valid = knowledge.ResultInconclusive, false
 		input.Failure = knowledgeFailure(class)
+		if strings.HasPrefix(summary, "dead end:") {
+			input.Failure = knowledge.FailureDeadEnd
+		} else if strings.HasPrefix(summary, killError) {
+			input.Failure = knowledge.FailureKilled
+		}
 	case core.IntentPending:
 		input.State, input.Result, input.Valid, input.Failure =
-			knowledge.AttemptInterrupted, knowledge.ResultInconclusive, false, knowledge.FailureUnknown
+			knowledge.AttemptInterrupted, knowledge.ResultInconclusive, false, knowledge.FailureInterrupted
 	default:
 		input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledge.FailureUnknown
 	}
@@ -1437,6 +1444,25 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 		SettledHypo: input.Valid && att.HypothesisID != "",
 		NewFindings: in.FoundNew > 0,
 	}
+}
+
+// unfinishedFailure names why a pass stopped before its test was done. A
+// classified error says more than the stop reason, so it wins.
+func unfinishedFailure(class ErrClass, stopped string) knowledge.FailureClass {
+	if class != "" {
+		return knowledgeFailure(class)
+	}
+	switch stopped {
+	case "budget":
+		return knowledge.FailureBudget
+	case "step_cap":
+		return knowledge.FailureStepCap
+	case "cancelled":
+		return knowledge.FailureInterrupted
+	case "refused":
+		return knowledge.FailureInvalidCalls
+	}
+	return knowledge.FailureUnknown
 }
 
 func knowledgeFailure(class ErrClass) knowledge.FailureClass {
