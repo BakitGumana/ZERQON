@@ -246,6 +246,7 @@ func TestStrictLoopCutsTheBatchToTheBudget(t *testing.T) {
 	var h *strictHarness
 	turn, correction, file := 0, "", ""
 	h = newStrictHarness(t, PlannerFunc(func(ctx context.Context, view *PlanView) (Decision, error) {
+		correction += view.Correction // delivered once, maybe on a turn that only waits
 		if p, c, _ := h.queue.Counts(ctx, view.Task.ID); p+c > 0 {
 			return Decision{Kind: DecisionWait, Wait: time.Minute}, nil
 		}
@@ -257,7 +258,6 @@ func TestStrictLoopCutsTheBatchToTheBudget(t *testing.T) {
 			}
 			return d, nil
 		}
-		correction += view.Correction
 		return Decision{Kind: DecisionFinish, Reason: core.ReasonBudget}, nil
 	}))
 	h.eng.cfg.TaskBudget, h.eng.cfg.WrapUpReserve = 200_000, 10_000
