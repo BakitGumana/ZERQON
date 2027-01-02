@@ -164,6 +164,13 @@ func New(opts Options) (*Pipeline, error) {
 	}, nil
 }
 
+// Boundary exposes the pipeline's shared untrusted boundary. The exploiter
+// passes and the LLM planner frame THEIR prompts' target-derived text with
+// the SAME boundary (one nonce space, one env switch) instead of minting
+// per-call copies - a fresh boundary per call would still honor the env, but
+// it loses the shared audit trail and invites drift.
+func (p *Pipeline) Boundary() *Boundary { return p.boundary }
+
 // SetTurbo flips the task's turbo switch at runtime.
 func (p *Pipeline) SetTurbo(on bool) {
 	if p.turbo == nil {
