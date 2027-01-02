@@ -193,14 +193,14 @@ export function layoutMap(items: MapNode[], links: MapLink[], target: string, ce
       if (big) named++;
       const p = plate(n.title, tier, n.boost);
       // a vulnerability also needs room for the light around it
-      const w = isFlaw(n) ? p.w + 46 : big ? p.w + 18 : 46;
-      const h = isFlaw(n) ? p.h + 44 : big ? p.h + 14 : 24;
+      const w = isFlaw(n) ? p.w + 54 : big ? p.w + 30 : 54;
+      const h = isFlaw(n) ? p.h + 50 : big ? p.h + 22 : 30;
       const from = spot.get(parent.get(id) ?? "") ?? { x: 0, y: 0 };
       const key = `${parent.get(id)}|${big}`;
       let i = step.get(key) ?? 1;
       let [x, y] = [0, 0];
       for (; ; i++) {
-        const r = 13 * Math.sqrt(i);
+        const r = 15 * Math.sqrt(i);
         x = from.x + r * Math.cos(i * GOLDEN) * 1.6;
         y = from.y + r * Math.sin(i * GOLDEN);
         if (!taken.hits({ x, y, w, h })) break;
@@ -342,7 +342,7 @@ function settle(reach: number[], limit = Infinity): { radius: number; spots: Spo
     for (const [i, r] of reach.entries()) {
       const free = (s: Spot) => {
         const v = toward(s);
-        return held.every((h) => Math.acos(Math.min(1, Math.max(-1, v[0] * h.v[0] + v[1] * h.v[1] + v[2] * h.v[2]))) * radius >= (r + h.r) * 0.92);
+        return held.every((h) => Math.acos(Math.min(1, Math.max(-1, v[0] * h.v[0] + v[1] * h.v[1] + v[2] * h.v[2]))) * radius >= (r + h.r) * 1.12);
       };
       const first = FIRST_SPOTS[i];
       const found = first && free(first) ? first : tries.find(free);
