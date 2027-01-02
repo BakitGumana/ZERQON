@@ -140,7 +140,7 @@ func gateRefusal(objective, intentHost, taskHost, citedRef string, gates []Cited
 		}
 		return fmt.Sprintf("route %s%s is GATED (fact %s: %s) - re-probing it is refused; "+
 			"cite gate_ref: %s only if you have a concrete plan around the gate",
-			orDash(cg.Gate.Host), cg.Gate.Path, shortID(cg.NodeID), truncateStr(cg.Gate.Reason, 80),
+			orDash(cg.Gate.Host), oneLine(cg.Gate.Path), shortID(cg.NodeID), truncateStr(cg.Gate.Reason, 80),
 			shortID(cg.NodeID))
 	}
 	return ""
@@ -166,7 +166,7 @@ func renderGatesBrief(nodes []core.ExplorationNode) string {
 	b.WriteString("GATED ROUTES (immutable route facts recorded by earlier passes - do not waste steps re-probing these unless you have a concrete plan around the gate):\n")
 	for _, cg := range gates {
 		fmt.Fprintf(&b, "  - %s%s | %s\n",
-			orDash(cg.Gate.Host), cg.Gate.Path, truncateStr(cg.Gate.Reason, 120))
+			orDash(cg.Gate.Host), oneLine(cg.Gate.Path), truncateStr(cg.Gate.Reason, 120))
 	}
 	return strings.TrimSuffix(b.String(), "\n")
 }
@@ -194,7 +194,7 @@ func renderOperatorHints(nodes []core.ExplorationNode) string {
 	var b strings.Builder
 	b.WriteString("OPERATOR HINTS (direct steering from the human running this campaign - honor them; they often carry the intended method or the trust boundary to attack):\n")
 	for _, h := range hints {
-		b.WriteString("  - " + truncateStr(h, 4000) + "\n")
+		b.WriteString("  - " + truncateNote(h, 4000) + "\n")
 	}
 	return strings.TrimSuffix(b.String(), "\n")
 }
@@ -210,7 +210,7 @@ func renderGates(nodes []core.ExplorationNode) string {
 	b.WriteString("GATES (immutable route facts - a worker recorded these; targeting the route again is REFUSED unless the intent cites gate_ref: <fact id>):\n")
 	for _, cg := range gates {
 		fmt.Fprintf(&b, "  - %s%s | %s | gate_ref: %s\n",
-			orDash(cg.Gate.Host), cg.Gate.Path, truncateStr(cg.Gate.Reason, 100), shortID(cg.NodeID))
+			orDash(cg.Gate.Host), oneLine(cg.Gate.Path), truncateStr(cg.Gate.Reason, 100), shortID(cg.NodeID))
 	}
 	return strings.TrimSuffix(b.String(), "\n")
 }
