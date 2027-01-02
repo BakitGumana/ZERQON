@@ -172,10 +172,12 @@ func TestExploiterWorkerAllowWrites(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		allow    bool
+		mutation bool
 		wantCall bool
 	}{
-		{"read-only default refuses bash", false, false},
-		{"allow writes runs bash", true, true},
+		{"read-only default refuses bash", false, true, false},
+		{"allow writes runs bash", true, true, true},
+		{"undeclared mutation refuses bash", true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model := &fatFakeModel{script: []llm.ChatReply{
@@ -193,7 +195,7 @@ func TestExploiterWorkerAllowWrites(t *testing.T) {
 			act, err := w.Act(context.Background(), &WorkContext{
 				Turn: 0,
 				Task: &core.Task{ID: "scan-writes", Target: "https://t.example"},
-				Intent: &core.Intent{TaskID: "scan-writes",
+				Intent: &core.Intent{TaskID: "scan-writes", Mutation: tc.mutation,
 					Objective: IntentObjective(IntentKindExploit, "prove impact")},
 			})
 			if err != nil {

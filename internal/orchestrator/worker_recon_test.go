@@ -21,22 +21,26 @@ import (
 	"github.com/BakitGumana/zerqon/internal/storage"
 )
 
-// TestReconPassNeverWrites pins the discipline: whatever the run allows, a
-// recon pass's write unlock is false - mapping must not change target state.
-func TestReconPassNeverWrites(t *testing.T) {
+// TestPassWritePosture pins the discipline: a recon pass never writes,
+// whatever the run allows, and any other pass writes only when the planner
+// declared the mutation (only those passes hold the host's lease).
+func TestPassWritePosture(t *testing.T) {
 	for _, tc := range []struct {
-		kind    string
-		allowed bool
-		want    bool
+		kind              string
+		allowed, mutation bool
+		want              bool
 	}{
-		{IntentKindRecon, true, false},
-		{IntentKindRecon, false, false},
-		{IntentKindExploit, true, true},
-		{IntentKindExploit, false, false},
-		{IntentKindAudit, true, true},
+		{IntentKindRecon, true, true, false},
+		{IntentKindRecon, false, true, false},
+		{IntentKindExploit, true, true, true},
+		{IntentKindExploit, true, false, false},
+		{IntentKindExploit, false, true, false},
+		{IntentKindAudit, true, true, true},
+		{IntentKindAudit, true, false, false},
 	} {
-		if got := passAllowWrites(tc.allowed, tc.kind); got != tc.want {
-			t.Fatalf("passAllowWrites(allowed=%v, kind=%s) = %v, want %v", tc.allowed, tc.kind, got, tc.want)
+		in := core.Intent{Objective: IntentObjective(tc.kind, "x"), Mutation: tc.mutation}
+		if got := passAllowWrites(tc.allowed, in); got != tc.want {
+			t.Fatalf("passAllowWrites(allowed=%v, kind=%s, mutation=%v) = %v, want %v", tc.allowed, tc.kind, tc.mutation, got, tc.want)
 		}
 	}
 }

@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
@@ -220,10 +221,8 @@ func truncateReconValue(v string, n int) string {
 
 // passAllowWrites decides a pass's write posture: recon never writes,
 // whatever the run allows - mapping must not be able to change target
-// state. Exploit/audit passes keep the operator's choice.
-func passAllowWrites(runAllows bool, kind string) bool {
-	if kind == IntentKindRecon {
-		return false
-	}
-	return runAllows
+// state. Other passes get the operator's choice only when the planner
+// declared the mutation, because only those hold the host's mutation lease.
+func passAllowWrites(runAllows bool, in core.Intent) bool {
+	return runAllows && in.Mutation && kindOf(in) != IntentKindRecon
 }

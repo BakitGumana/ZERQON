@@ -272,7 +272,8 @@ Rules:
 - Mutation safety: set "mutation": true for any intent whose worker may
   CHANGE target state (state-changing requests - POST/PUT/PATCH/DELETE -
   password/account changes, uploads, file patches, and state-changing
-  scanners) and set "host" to the hostname it acts on (the campaign target's
+  scanners) or needs bash or a custom script: without it those tools are
+  DECLINED, even in an exploit intent. Set "host" to the hostname it acts on (the campaign target's
   host when unsure). Only ONE mutating intent may run against a host at a
   time: the engine serializes them with per-host leases. Never queue a
   competing mutating intent for a host listed under MUTATION LEASES - do
