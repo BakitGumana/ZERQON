@@ -95,3 +95,42 @@ func TestProxyMutationSchema(t *testing.T) {
 		t.Fatalf("shape: %+v", a)
 	}
 }
+
+// A replay reports the redirect it got instead of the page behind it.
+func TestProxyStopsAtRedirect(t *testing.T) {
+	var followed bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/login" {
+			followed = true
+			return
+		}
+		http.Redirect(w, r, "/login", http.StatusFound)
+	}))
+	defer target.Close()
+
+	ts := traffic.NewMemoryStore()
+	rec := &traffic.Record{ID: "t-1", TaskID: "task-1", Method: http.MethodGet, URL: target.URL + "/admin"}
+	if err := ts.Put(context.Background(), rec, []byte("GET /admin HTTP/1.1\r\nHost: t.example\r\n\r\n"), []byte("HTTP/1.1 200 OK\r\n\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{}
+	res, err := (&Proxy{Client: client}).Run(context.Background(), &Env{TaskID: "task-1", Traffic: ts}, json.RawMessage(`{"traffic_id":"t-1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if followed {
+		t.Error("the redirect was followed")
+	}
+	if client.CheckRedirect != nil {
+		t.Error("the shared client was mutated")
+	}
+	if want := "-> 302 [Location: " + target.URL + "/login, not followed]"; !strings.Contains(res.Summary, want) {
+		t.Errorf("summary = %q, want %q", res.Summary, want)
+	}
+	if out := string(res.Output); !strings.Contains(out, "location=/login\n") || !strings.Contains(out, target.URL+"/admin -> "+target.URL+"/login") {
+		t.Errorf("output = %q", out)
+	}
+	if got, _, _, err := ts.Get(context.Background(), res.TrafficID); err != nil || got.Status != http.StatusFound {
+		t.Errorf("captured exchange = %+v, %v; want the 302", got, err)
+	}
+}

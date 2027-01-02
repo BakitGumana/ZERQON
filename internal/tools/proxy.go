@@ -179,8 +179,17 @@ func (p *Proxy) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	if client == nil {
 		client = &http.Client{Timeout: 60 * time.Second}
 	}
+	// Stop at the first 3xx: a replay answers "what does THIS request get",
+	// so the redirect is the result. Following it would capture the landing
+	// page as the replay's response, from a URL the target gate never saw.
+	redirect := ""
+	noFollow := *client // shallow copy: never mutate the shared client
+	noFollow.CheckRedirect = func(req *http.Request, _ []*http.Request) error {
+		redirect = req.URL.String()
+		return http.ErrUseLastResponse
+	}
 	start := time.Now().UTC()
-	resp, err := client.Do(out)
+	resp, err := noFollow.Do(out)
 	if err != nil {
 		return nil, fmt.Errorf("proxy: send: %w", err)
 	}
@@ -188,6 +197,17 @@ func (p *Proxy) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return nil, fmt.Errorf("proxy: read: %w", err)
+	}
+
+	// sumNote/outNote carry the redirect: the resolved hop in the summary,
+	// the raw Location beside it in the output (they differ when relative).
+	sumNote, outNote := "", ""
+	if loc := resp.Header.Get("Location"); loc != "" {
+		if redirect == "" {
+			redirect = loc // a Location the client would not have followed (201, 300)
+		}
+		sumNote = " [Location: " + redirect + ", not followed]"
+		outNote = fmt.Sprintf("location=%s\nredirect (not followed): %s -> %s\n", loc, outURL, redirect)
 	}
 
 	respCopy := *resp
@@ -204,14 +224,14 @@ func (p *Proxy) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	if err := store.Put(ctx, newRec, rawReqOut, rawRespOut); err != nil {
 		// capture failure is not a replay failure; say so and continue
 		return &Result{
-			Summary: fmt.Sprintf("replayed %s %s -> %d (capture failed: %v)", method, outURL, resp.StatusCode, err),
-			Output:  []byte(fmt.Sprintf("status=%d\n(captured exchange unavailable: %v)\n%s", resp.StatusCode, err, preview(respBody))),
+			Summary: fmt.Sprintf("replayed %s %s -> %d%s (capture failed: %v)", method, outURL, resp.StatusCode, sumNote, err),
+			Output:  []byte(fmt.Sprintf("status=%d\n(captured exchange unavailable: %v)\n%s%s", resp.StatusCode, err, outNote, preview(respBody))),
 		}, nil
 	}
-	summary := fmt.Sprintf("replayed %s %s -> %d (captured as %s)", method, outURL, resp.StatusCode, newRec.ID)
+	summary := fmt.Sprintf("replayed %s %s -> %d%s (captured as %s)", method, outURL, resp.StatusCode, sumNote, newRec.ID)
 	return &Result{
 		Summary:   summary,
-		Output:    []byte(fmt.Sprintf("status=%d traffic_id=%s\n%s", resp.StatusCode, newRec.ID, preview(respBody))),
+		Output:    []byte(fmt.Sprintf("status=%d traffic_id=%s\n%s%s", resp.StatusCode, newRec.ID, outNote, preview(respBody))),
 		TrafficID: newRec.ID,
 	}, nil
 }
