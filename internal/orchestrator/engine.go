@@ -221,6 +221,9 @@ type Decision struct {
 	// for it; the LLM planner's own consecutive-failure limit still ends a
 	// persistent model outage honestly.
 	Transient bool
+	// BudgetGuard marks a budget finish made by the planner's code, not by
+	// the model: nobody has concluded the campaign yet.
+	BudgetGuard bool
 	// Inspect carries a DecisionInspect request.
 	Inspect *InspectRequest
 	// Wait / WaitCondition carry a DecisionWait: wait until Condition is
@@ -375,6 +378,11 @@ type PlanView struct {
 	// WrapUp marks the round before budget exhaustion: the planner should
 	// stop exploring and finish honestly (prove what is proven, or finish).
 	WrapUp bool
+	// Conclude marks a turn paid from the wrap-up reserve after the budget
+	// ran out: only prove_goal and finish are accepted. ConcludeLast marks
+	// the last one the reserve covers.
+	Conclude     bool
+	ConcludeLast bool
 	// TimeBoxNote (P12) renders the campaign's operational envelope - the
 	// schedule, hard stop and severity trigger - so the model plans inside
 	// the box.

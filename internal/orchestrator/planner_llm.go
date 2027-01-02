@@ -470,8 +470,8 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 	if view == nil {
 		return Decision{}, errors.New("llm planner: nil view")
 	}
-	if view.TokensLeft < p.budgetFloor() {
-		return Decision{Kind: DecisionFinish, Reason: core.ReasonBudget}, nil
+	if !view.Conclude && view.TokensLeft < p.budgetFloor() {
+		return Decision{Kind: DecisionFinish, Reason: core.ReasonBudget, BudgetGuard: true}, nil
 	}
 
 	user := p.caseFile(view)
@@ -1579,7 +1579,17 @@ func caseFileSections(view *PlanView) []caseSection {
 				"Re-read the TASK GOAL above. Reply finish ONLY if your proved goals genuinely achieve it; " +
 				"otherwise plan the next goal toward it now - this is your last decision before the campaign closes.\n")
 		}
-		if view.WrapUp {
+		if view.Conclude {
+			b.WriteString("BUDGET SPENT: no more testing is possible; the campaign closes now. " +
+				"Only prove_goal and finish are accepted. ")
+			if view.ConcludeLast {
+				b.WriteString("This is your LAST turn: reply finish with a \"report\" that answers the TASK GOAL - " +
+					"what was proven and by which evidence, and what stays open and why.\n")
+			} else {
+				b.WriteString("If recorded evidence proves an open goal, prove_goal it (one per turn, very few turns are left). " +
+					"Otherwise reply finish with a \"report\" that answers the TASK GOAL: what was proven, what stays open and why.\n")
+			}
+		} else if view.WrapUp {
 			b.WriteString("BUDGET WRAP-UP: the token budget is nearly exhausted - this is your final stretch. " +
 				"Do NOT start new exploration. Consolidate: prove_goal what your workers actually proved, " +
 				"dispatch nothing new, and reply finish with an honest reason (what was proven, what remains open). " +

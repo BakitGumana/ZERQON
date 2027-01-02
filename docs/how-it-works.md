@@ -107,7 +107,7 @@ zerqon lab --split holdout --holdout-corpus /path/to/holdout --allow-holdout --r
 ### Governance (every tier)
 - Sandbox execution boundary: Docker (default) or Kubernetes backend, `ZERQON_SANDBOX=off` is a loud dev escape hatch.
 - Enforced egress: allowlist + never-list (loopback, RFC1918, link-local/metadata, CGNAT, docker subnets) + DNS pinning + SOCKS5 + tamper-proof audit, fail-closed when the boundary cannot start.
-- Interception rules (string/regex/argv), approvals with timeout, turbo, budgets with wrap-up reserve.
+- Interception rules (string/regex/argv), approvals with timeout, turbo, budgets with a wrap-up reserve: when the tokens run out, the planner gets up to four turns from it to prove goals and write the closing report, and can start no new work.
 - Opt-in target scope gate; live revoke/deny on a running campaign's egress.
 
 ### Console and reporting

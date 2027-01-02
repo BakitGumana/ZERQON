@@ -262,8 +262,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	}
 
 	wrapUp := false
-	stopDrained := false    // bounds the goal-blocked drain to one pass per streak
-	var newSerious []string // proven since the planner last decided
+	concluding, concludeTurns := false, 0 // the budget is spent; the reserve pays
+	stopDrained := false                  // bounds the goal-blocked drain to one pass per streak
+	var newSerious []string               // proven since the planner last decided
 	for {
 		if ctx.Err() != nil {
 			return
@@ -279,14 +280,19 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			e.finish(core.ReasonOperator, core.TaskDone)
 			return
 		}
-		if reason, done := e.budgetExhausted(); done {
+		if _, done := e.budgetExhausted(); done || concluding {
 			// Hard stop: drain in-flight attempts so nothing hangs claimed,
-			// then close honestly.
-			e.drainInFlight(ctx, task.ID)
-			e.finish(reason, core.TaskDone)
-			return
+			// then let the planner conclude on what the reserve still covers.
+			if !concluding {
+				e.drainInFlight(ctx, task.ID)
+				concluding = true
+			}
+			if ok, _ := e.canConclude(concludeTurns); !ok {
+				e.finish(core.ReasonBudget, core.TaskDone)
+				return
+			}
 		}
-		wrapUp = e.budgetWrapUp()
+		wrapUp = concluding || e.budgetWrapUp()
 		// Everything written before this turn's snapshot is already visible
 		// in the view. Clearing the wake here means a later Noop only sees
 		// wakes that arrived while the planner was thinking.
@@ -357,10 +363,13 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		// already accounted, so a productive sibling cannot be missed.
 		busy := e.strictWorkInFlight(ctx, task.ID)
 		e.accountOutcomes(view)
+		// Neither guard applies while concluding: that phase has its own bound,
+		// and the budget is why the campaign is closing.
+		//
 		// Infra breaker: consecutive environment/provider failures close the
 		// campaign as a failure, not as goal_blocked (which reads as a verdict
 		// on the target). Drain once first, like the goal guard.
-		if reason, status, cls, tripped := e.infraBreakerTripped(); tripped {
+		if reason, status, cls, tripped := e.infraBreakerTripped(); tripped && !concluding {
 			if busy && !stopDrained {
 				stopDrained = true
 				e.drainInFlight(ctx, task.ID)
@@ -373,7 +382,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			e.finish(reason, status)
 			return
 		}
-		if e.goalBlocked() {
+		if !concluding && e.goalBlocked() {
 			if busy && !stopDrained {
 				// A sibling dispatched in the same batch may still be
 				// collecting the evidence that would reset the streak. Drain
@@ -399,14 +408,33 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		view.InspectResult = inspectResult
 		view.NewSerious = newSerious
 		view.WrapUp = wrapUp
+		if concluding {
+			view.Conclude = true
+			_, view.ConcludeLast = e.canConclude(concludeTurns)
+			concludeTurns++
+		}
 		decision, err := e.deps.Planner.Decide(ctx, view)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
+			if concluding {
+				// The work is done and recorded; only the closing words are
+				// missing. That is not a failed campaign.
+				log.Printf("orchestrator: concluding turn failed: %v", err)
+				e.finish(core.ReasonBudget, core.TaskDone)
+				return
+			}
 			_ = e.deps.Graph.SetStatus(ctx, task.ID, core.TaskFailed, core.ReasonError)
 			e.finish(core.ReasonError, core.TaskFailed)
 			return
+		}
+		if decision.BudgetGuard && !concluding {
+			// The planner's code found too little left to plan with. No model
+			// was asked, so the campaign still has its conclusion to come.
+			e.drainInFlight(ctx, task.ID)
+			concluding = true
+			continue
 		}
 		e.charge(0, 1)
 		e.markPlannerSeq(view)
@@ -420,6 +448,22 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		correction = ""
 		refused = false
 		waited := false
+
+		if concluding {
+			switch {
+			case decision.Kind == DecisionFinish:
+				e.finishConcluded(ctx, view, decision)
+				return
+			case decision.Kind == DecisionNoop && decision.Retry:
+				if !decision.Transient {
+					reject(decision.Hint)
+				}
+				continue
+			case decision.Kind != DecisionProveGoal:
+				reject("the budget is spent: only prove_goal and finish are accepted now")
+				continue
+			}
+		}
 
 		switch decision.Kind {
 		case DecisionAddGoal:
@@ -791,7 +835,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		// planner again immediately - it may need to dispatch against the
 		// goal it just created, and the budget guards bound the loop.
 		// A wait the planner chose has already ended on such a wake.
-		if !waited && e.strictWorkInFlight(ctx, task.ID) {
+		if !waited && !concluding && e.strictWorkInFlight(ctx, task.ID) {
 			// Drain this turn's own wake first: dispatching wrote to the
 			// graph, and that write's wake is not a completion. Without the
 			// drain the planner would re-consult while the workers are
