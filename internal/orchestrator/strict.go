@@ -531,14 +531,6 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				reject("add_intents listed no intent")
 				break
 			}
-			// Concurrency width (strict): the planner sets how many of the pool
-			// may run this work at once. Sticky - it holds until the planner
-			// changes it, so a later batch that omits it keeps the current
-			// width; to widen back to the full pool the planner sets it to the
-			// pool size (the setter clamps). 0/unset leaves it unchanged.
-			if decision.MaxWorkers > 0 {
-				e.setWorkerCeiling(decision.MaxWorkers)
-			}
 			// Judge each member on its own: the valid ones run, and every
 			// refusal goes back to the planner, so nothing is dropped
 			// silently and one sloppy intent does not cost the others
@@ -580,6 +572,16 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			if len(valid) == 0 {
 				reject(strings.Join(refusals, " | "))
 				break
+			}
+			// Concurrency width (strict): the planner sets how many of the pool
+			// may run this work at once. Set only now that the batch actually
+			// dispatches work, so a fully-refused batch does not silently change
+			// the width. Sticky - it holds until the planner changes it, so a
+			// later batch that omits it keeps the current width; to widen back
+			// to the full pool the planner sets it to the pool size (the setter
+			// clamps). 0/unset leaves it unchanged.
+			if decision.MaxWorkers > 0 {
+				e.setWorkerCeiling(decision.MaxWorkers)
 			}
 			// Optional plan revision: the planner may create the goal this
 			// batch works toward in the same turn. The goal is a plan

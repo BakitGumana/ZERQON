@@ -1622,6 +1622,16 @@ func (p *LLMPlanner) caseFileSections(view *PlanView) []caseSection {
 				"and you are consulted again as each attempt completes. Batch only mutually independent directions; " +
 				"serial steps (each needing the previous result) go one per turn. Worker outputs and findings that arrived " +
 				"since your last turn are in the state below.\n")
+			// WORKER WIDTH: surface a narrowing the planner set earlier (sticky)
+			// so it is not forgotten. Shown only when below the full pool - its
+			// absence means the full pool, as the STRICT LOOP text implies - and
+			// not while concluding, when no new work is dispatched.
+			if !view.Conclude && !view.WrapUp && view.WorkerPoolSize > 0 &&
+				view.WorkerCeiling > 0 && view.WorkerCeiling < view.WorkerPoolSize {
+				fmt.Fprintf(b, "WORKER WIDTH: narrowed to at most %d of %d workers at once, by your earlier max_workers. "+
+					"It stays until you change it; set \"max_workers\": %d on add_intents for the full pool.\n",
+					view.WorkerCeiling, view.WorkerPoolSize, view.WorkerPoolSize)
+			}
 		}
 		// STALLED (Phase 5.2): the campaign is one noop away from its
 		// stagnation stop - the reassessment CORRECTION rides now, so the

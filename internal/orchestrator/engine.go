@@ -324,6 +324,14 @@ type PlanView struct {
 	// with goal_blocked.
 	GoalAttempts     int
 	GoalAttemptsLeft int
+	// WorkerCeiling is the current concurrency width (strict mode): at most
+	// this many of WorkerPoolSize worker loops run an intent at once. The
+	// planner sets it via Decision.MaxWorkers and it is STICKY, so the case
+	// file surfaces it whenever it is below the full pool - otherwise a width
+	// the planner set once and forgot would quietly throttle the rest of the
+	// campaign with nothing in the case file to explain why.
+	WorkerCeiling  int
+	WorkerPoolSize int
 	// FinalReview is set on the wake after the planner proved its last
 	// goal with nothing queued: the engine is offering the planner one
 	// last decision before its todolist-completion rule closes the
@@ -2916,6 +2924,10 @@ func (e *Engine) planView(ctx context.Context) (*PlanView, error) {
 	// stop, the case file carries the CORRECTION - the model's last
 	// waiting turn is an informed one.
 	view.Stalled = e.stagnant > 0 && e.cfg.StagnationLimit > 1 && e.stagnant >= e.cfg.StagnationLimit-1
+	// Worker width, so the planner can see a narrowing it set earlier and
+	// widen it again (unconditional - not gated on any cfg limit).
+	view.WorkerCeiling = e.workerPoolCeilingLocked()
+	view.WorkerPoolSize = e.cfg.Workers
 	e.mu.Unlock()
 	view.Checkpoints = e.checkpointView(ctx)
 	e.attachKnowledgeView(ctx, &task, view)

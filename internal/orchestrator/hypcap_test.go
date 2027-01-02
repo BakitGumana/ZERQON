@@ -390,3 +390,31 @@ func TestStrictWorkerCeilingCapsConcurrency(t *testing.T) {
 		})
 	}
 }
+
+// TestPlannerCaseFileWorkerWidth: a narrowed worker width is surfaced to the
+// planner in the task section - including on routed (compacted) turns, which
+// is exactly when the next batch is dispatched - and hidden at full pool and
+// while concluding.
+func TestPlannerCaseFileWorkerWidth(t *testing.T) {
+	base := func() *PlanView {
+		return &PlanView{Strict: true, TokensLeft: 500_000, WorkerPoolSize: 5, WorkerCeiling: 2}
+	}
+	full := plannerCaseFile(base())
+	if !strings.Contains(full, "WORKER WIDTH: narrowed to at most 2 of 5 workers") {
+		t.Fatalf("worker-width line missing from the full case file:\n%s", full)
+	}
+	routed, _ := plannerCaseFileBudgeted(base(), 200_000, true)
+	if !strings.Contains(routed, "WORKER WIDTH: narrowed to at most 2 of 5") {
+		t.Fatalf("worker-width line dropped from the routed case file (task section must keep it):\n%s", routed)
+	}
+	wide := base()
+	wide.WorkerCeiling = 5
+	if strings.Contains(plannerCaseFile(wide), "WORKER WIDTH") {
+		t.Fatal("worker-width line shown at full pool; it should appear only when narrowed")
+	}
+	conc := base()
+	conc.Conclude = true
+	if strings.Contains(plannerCaseFile(conc), "WORKER WIDTH") {
+		t.Fatal("worker-width line shown while concluding")
+	}
+}
