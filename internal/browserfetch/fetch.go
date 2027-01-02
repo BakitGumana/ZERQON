@@ -77,10 +77,15 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]s
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	// Capture Chrome's stdout/stderr so a failed launch on this one-shot path
+	// surfaces its cause too, not just the detail-free allocator error (the
+	// shared-session path captures it the same way).
+	var chromeOut chromeLog
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(f.execPath),
 		chromedp.Flag("disable-blink-features", "AutomationControlled"),
 		chromedp.WSURLReadTimeout(45*time.Second),
+		chromedp.CombinedOutput(&chromeOut),
 	)
 	if vuln.NeedsNoSandbox() {
 		opts = append(opts, chromedp.Flag("no-sandbox", true))
@@ -95,6 +100,9 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, headers map[string]s
 	uaStripped := false
 	status, finalURL, contentType, body, err := navigateAndSettle(runCtx, rawURL, headers, &uaStripped)
 	if err != nil {
+		if out := chromeOut.tail(); out != "" {
+			return nil, fmt.Errorf("%w; chrome output: %s", err, out)
+		}
 		return nil, err
 	}
 	cookies, err := allCookies(runCtx)
