@@ -56,6 +56,8 @@ type CampaignCheckpoint struct {
 	TokensUsed    int64  `json:"tokens_used"`
 	TurnsUsed     int    `json:"turns_used"`
 	WrapUpReserve int64  `json:"wrap_up_reserve"`
+	// WorkerCeiling is the worker width the planner chose; 0 = full pool.
+	WorkerCeiling int `json:"worker_ceiling,omitempty"`
 	// Record inventories for the resume summary.
 	GoalIDs    []string `json:"goal_ids,omitempty"`
 	AttemptIDs []string `json:"attempt_ids,omitempty"`
@@ -102,6 +104,11 @@ func hashCheckpoint(cp *CampaignCheckpoint) string {
 		fmt.Sprint(cp.TurnsUsed), fmt.Sprint(cp.WrapUpReserve),
 		ids(cp.GoalIDs), ids(cp.AttemptIDs),
 	)
+	// Hashed only when set, so manifests written before the field existed
+	// still verify.
+	if cp.WorkerCeiling != 0 {
+		writeField("worker_ceiling", fmt.Sprint(cp.WorkerCeiling))
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -211,6 +218,7 @@ func (e *Engine) checkpointCampaign(ctx context.Context, reason string) {
 	// copy): the terminal manifest must record the closing state.
 	e.mu.Lock()
 	liveStatus := string(e.status)
+	ceiling := e.workerCeiling
 	e.mu.Unlock()
 	pending, claimed, _ := e.deps.Queue.Counts(ctx, task.ID)
 	var open []string
@@ -236,6 +244,7 @@ func (e *Engine) checkpointCampaign(ctx context.Context, reason string) {
 		BudgetTokens: task.BudgetTokens, TokensUsed: task.TokensUsed,
 		TurnsUsed: task.TurnsUsed, WrapUpReserve: task.WrapUpReserve,
 		GoalIDs: goalIDs, AttemptIDs: attemptIDs,
+		WorkerCeiling: ceiling,
 	}
 	cp.Seal()
 	// Boundary dedupe: an unchanged fingerprint means nothing committed
@@ -245,7 +254,7 @@ func (e *Engine) checkpointCampaign(ctx context.Context, reason string) {
 	// status, so the terminal manifest is always written). Only a large
 	// spend counts as change, so a crash cannot hide one from the resume.
 	e.mu.Lock()
-	fingerprint := fmt.Sprintf("%d/%d/%d/%d/%s/%d", snap.Seq, pending, claimed, len(attemptIDs), liveStatus, task.TokensUsed/checkpointSpendStep)
+	fingerprint := fmt.Sprintf("%d/%d/%d/%d/%s/%d/%d", snap.Seq, pending, claimed, len(attemptIDs), liveStatus, task.TokensUsed/checkpointSpendStep, ceiling)
 	same := fingerprint == e.lastCheckpointFingerprint
 	e.lastCheckpointFingerprint = fingerprint
 	e.mu.Unlock()
@@ -301,6 +310,12 @@ func (e *Engine) validateResumeCheckpoint(ctx context.Context, task *core.Task, 
 		payload["fresh_budget"] = true
 	} else {
 		e.restoreSpend(cp, payload)
+		// The planner's worker width is a choice no canonical record holds. A
+		// continue starts wide: the width was chosen for the old objective.
+		if cp.WorkerCeiling > 0 {
+			e.setWorkerCeiling(cp.WorkerCeiling)
+			payload["worker_ceiling"] = cp.WorkerCeiling
+		}
 	}
 	if snap != nil && cp.KnowledgeSeq > snap.Seq {
 		// The manifest is AHEAD of the canonical record: a partial write
