@@ -72,7 +72,12 @@ type Server struct {
 
 	// v2Runs (roadmap v2-runtime stage 4): orchestrator campaigns, one per
 	// task, sharing the same AI semaphore.
-	v2Runs    map[string]*v2RunJob
+	v2Runs map[string]*v2RunJob
+	// runLocks is the memory/dev fallback for the cross-process run lock
+	// (runlock.go); on Postgres the fence is a session advisory lock and
+	// this map is unused.
+	runLockMu sync.Mutex
+	runLocks  map[string]bool
 	crawlJobs map[string]*crawlJob // phase 6a-2: AI crawl runs (scrape mode)
 
 	// labJob (Phase 5) is the evaluation-lab screen's in-flight run - one

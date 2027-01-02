@@ -61,6 +61,9 @@ type v2RunJob struct {
 	// to turbo in the trace); deny rules still always refuse.
 	TurboOn bool               `json:"turbo_on,omitempty"`
 	cancel  context.CancelFunc `json:"-"`
+	// releaseLock frees the cross-process run lock (runlock.go) when the run
+	// ends. Set once at start; idempotent.
+	releaseLock func() `json:"-"`
 	// Notes says which operator inputs are in force: the signed scope, the
 	// time box, the import, memory.
 	Notes []string `json:"notes,omitempty"`
@@ -362,6 +365,22 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 	}
 	jobs[taskID] = job
 	s.analysisMu.Unlock()
+	// Cross-process fence: one controller per task, held for the whole run.
+	// Acquired outside analysisMu (it may do database I/O). A failure to take
+	// it refuses the start rather than running a second controller against
+	// the same task (runlock.go).
+	release, ok, lerr := s.tryLockRun(ctx, taskID)
+	if lerr != nil || !ok {
+		s.analysisMu.Lock()
+		delete(jobs, taskID)
+		s.analysisMu.Unlock()
+		cancel()
+		if lerr != nil {
+			return nil, &analysisError{http.StatusInternalServerError, "run lock: " + lerr.Error()}
+		}
+		return nil, &analysisError{http.StatusConflict, "a v2 run is already active for this task in another process"}
+	}
+	job.releaseLock = sync.OnceFunc(release)
 	// Live model output (Phase 5): the campaign's context carries the
 	// stream hook, so every model call inside the run forwards its
 	// reasoning and answer text to this job's ring buffer as the model
@@ -596,7 +615,13 @@ func (s *Server) finishV2Run(job *v2RunJob, state, errMsg string, terminal ...co
 		job.State = state
 	}
 	taskID := job.TaskID
+	releaseLock := job.releaseLock
 	s.analysisMu.Unlock()
+	// Release the run lock at the single teardown point, so every exit path
+	// (done, error, cancel, panic) frees it. Idempotent.
+	if releaseLock != nil {
+		releaseLock()
+	}
 	// Close the scan row even on paths where the engine never reached its
 	// own terminal hook (setup error, panic, cancel while queued): an
 	// orphaned "running" row would be invisible to Export and reports.

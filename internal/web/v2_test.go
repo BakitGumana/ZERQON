@@ -319,3 +319,58 @@ func TestV2DeleteTaskCanBeRetried(t *testing.T) {
 		t.Fatalf("scan row left behind: %d, err=%v", len(scans), err)
 	}
 }
+
+// TestRunLockFencesAndReleases: the memory-path run lock fences a second
+// holder and frees on release.
+func TestRunLockFencesAndReleases(t *testing.T) {
+	srv := New(nil, "")
+	ctx := context.Background()
+	rel, ok, err := srv.tryLockRun(ctx, "task-x")
+	if err != nil || !ok {
+		t.Fatalf("first lock: ok=%v err=%v", ok, err)
+	}
+	if _, ok2, _ := srv.tryLockRun(ctx, "task-x"); ok2 {
+		t.Fatal("second holder got the lock while the first held it")
+	}
+	if _, okOther, _ := srv.tryLockRun(ctx, "task-y"); !okOther {
+		t.Fatal("a different task was blocked")
+	}
+	rel()
+	rel2, ok3, _ := srv.tryLockRun(ctx, "task-x")
+	if !ok3 {
+		t.Fatal("lock not reacquirable after release")
+	}
+	rel2()
+}
+
+// TestV2DeleteRefusedWhileRunLockHeld: a live controller (here simulated by
+// holding the run lock) blocks a delete; once it frees, the delete succeeds.
+func TestV2DeleteRefusedWhileRunLockHeld(t *testing.T) {
+	srv, gs, _, _ := newV2Server(t)
+	ctx := context.Background()
+	const id = "22222222-2222-2222-2222-222222222222"
+	if err := gs.CreateTask(ctx, &core.Task{ID: id, Target: "https://t.example", Goal: "o"}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := storage.OpenFile(filepath.Join(t.TempDir(), "z.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	srv.Store = st
+	if err := srv.Store.CreateScan(&core.ScanResult{ID: id, Target: "https://t.example", Mode: "v2", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+
+	rel, ok, err := srv.tryLockRun(ctx, id)
+	if err != nil || !ok {
+		t.Fatalf("hold lock: ok=%v err=%v", ok, err)
+	}
+	if res, _ := v2Request(t, srv, http.MethodDelete, "/api/v2/tasks/"+id, nil); res.StatusCode != http.StatusConflict {
+		t.Fatalf("delete while a run holds the lock = %d, want 409", res.StatusCode)
+	}
+	rel()
+	if res, _ := v2Request(t, srv, http.MethodDelete, "/api/v2/tasks/"+id, nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("delete after the lock freed = %d, want 200", res.StatusCode)
+	}
+}

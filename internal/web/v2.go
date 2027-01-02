@@ -190,6 +190,20 @@ func (s *Server) v2DeleteTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "a v2 run is active for this task - stop it before clearing")
 		return
 	}
+	// Cross-process fence: a run live in ANOTHER process holds this task's
+	// lock and is invisible to the in-process map above. Hold the lock across
+	// the deletes so a run cannot start between them. A lock error refuses
+	// the delete rather than tearing rows out from under a live worker.
+	rel, ok, lerr := s.tryLockRun(r.Context(), id)
+	if lerr != nil {
+		writeErr(w, http.StatusInternalServerError, "run lock: "+lerr.Error())
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusConflict, "a v2 run is active for this task - stop it before clearing")
+		return
+	}
+	defer rel()
 
 	if _, err := deps.Graph.Task(r.Context(), id); err != nil {
 		if errors.Is(err, graph.ErrNotFound) {
