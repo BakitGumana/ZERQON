@@ -393,7 +393,7 @@ func (s *Server) launchV2Run(ctx context.Context, taskID string, body v2RunStart
 					_ = st.RecordUsage(rctx, &storage.LLMUsageRow{ // ledger best-effort
 						TaskID: taskID, ProfileID: attempt.Profile.ID, Role: "v2",
 						Model:    attempt.Profile.Model,
-						TokensIn: attempt.PromptTokens, TokensOut: attempt.CompletionTokens,
+						TokensIn: attempt.PromptTokens, TokensOut: attempt.CompletionTokens, CacheRead: attempt.CacheRead,
 					})
 				}
 			}

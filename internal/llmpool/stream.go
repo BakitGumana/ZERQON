@@ -102,6 +102,7 @@ func openAIStreamComplete(ctx context.Context, client *http.Client, prof Profile
 		toolByID   = map[int]*ToolCall{}
 		prompt     int64
 		completion int64
+		cacheRead  int64
 	)
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -136,6 +137,9 @@ func openAIStreamComplete(ctx context.Context, client *http.Client, prof Profile
 			Usage *struct {
 				PromptTokens     int64 `json:"prompt_tokens"`
 				CompletionTokens int64 `json:"completion_tokens"`
+				Details          struct {
+					CachedTokens int64 `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
 			} `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
@@ -143,6 +147,7 @@ func openAIStreamComplete(ctx context.Context, client *http.Client, prof Profile
 		}
 		if chunk.Usage != nil {
 			prompt, completion = chunk.Usage.PromptTokens, chunk.Usage.CompletionTokens
+			cacheRead = chunk.Usage.Details.CachedTokens
 		}
 		if len(chunk.Choices) == 0 {
 			continue
@@ -185,6 +190,7 @@ func openAIStreamComplete(ctx context.Context, client *http.Client, prof Profile
 		Text:             content.String(),
 		PromptTokens:     prompt,
 		CompletionTokens: completion,
+		CacheRead:        cacheRead,
 		Profile:          prof.Name,
 		Model:            prof.Model,
 		FinishReason:     openAIFinishReason(finish, len(toolOrder) > 0),

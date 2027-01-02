@@ -105,8 +105,11 @@ type Response struct {
 	ToolCalls        []ToolCall
 	PromptTokens     int64
 	CompletionTokens int64
-	Profile          string
-	Model            string
+	// CacheRead is the prompt tokens served from the provider's cache. OpenAI
+	// counts them inside PromptTokens, Anthropic beside it.
+	CacheRead int64
+	Profile   string
+	Model     string
 	// FinishReason is the neutral stop reason ("stop" | "tool_calls" |
 	// "length"), mapped from each provider's own field. A "length" finish
 	// means the token budget cut the reply - callers that must deliver a
@@ -298,6 +301,7 @@ type Attempt struct {
 	// Token usage the provider reported for the reply; zero when OK is false.
 	PromptTokens     int64
 	CompletionTokens int64
+	CacheRead        int64
 }
 
 // New builds the chain, ordered active-first then by priority (stable for
@@ -522,7 +526,7 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 				p.setCapability(prof, capNative)
 			}
 			p.attempted(Attempt{Profile: prof, OK: true,
-				PromptTokens: resp.PromptTokens, CompletionTokens: resp.CompletionTokens})
+				PromptTokens: resp.PromptTokens, CompletionTokens: resp.CompletionTokens, CacheRead: resp.CacheRead})
 			return resp, nil
 		}
 		p.attempted(Attempt{Profile: prof, Err: err.Error()})
@@ -733,6 +737,7 @@ type anthropicResp struct {
 	Usage      struct {
 		InputTokens  int64 `json:"input_tokens"`
 		OutputTokens int64 `json:"output_tokens"`
+		CacheRead    int64 `json:"cache_read_input_tokens"`
 	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
@@ -910,7 +915,7 @@ func decodeAnthropic(prof Profile, body []byte) (*Response, error) {
 		return nil, fmt.Errorf("%s: empty completion", prof.Name)
 	}
 	return &Response{Text: text.String(), ToolCalls: calls, PromptTokens: r.Usage.InputTokens,
-		CompletionTokens: r.Usage.OutputTokens, Profile: prof.Name, Model: prof.Model,
+		CompletionTokens: r.Usage.OutputTokens, CacheRead: r.Usage.CacheRead, Profile: prof.Name, Model: prof.Model,
 		FinishReason: anthropicFinish(r.StopReason, len(calls) > 0)}, nil
 }
 
@@ -977,6 +982,9 @@ type openAIResp struct {
 	Usage struct {
 		PromptTokens     int64  `json:"prompt_tokens"`
 		CompletionTokens *int64 `json:"completion_tokens"`
+		Details          struct {
+			CachedTokens int64 `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
@@ -1127,7 +1135,7 @@ func decodeOpenAI(prof Profile, body []byte) (*Response, error) {
 		finish = llm.FinishToolCalls
 	}
 	return &Response{Text: text, ToolCalls: calls, PromptTokens: r.Usage.PromptTokens,
-		CompletionTokens: completion, Profile: prof.Name, Model: prof.Model,
+		CompletionTokens: completion, CacheRead: r.Usage.Details.CachedTokens, Profile: prof.Name, Model: prof.Model,
 		FinishReason: finish}, nil
 }
 
@@ -1163,6 +1171,9 @@ type responsesResp struct {
 	Usage struct {
 		InputTokens  int64 `json:"input_tokens"`
 		OutputTokens int64 `json:"output_tokens"`
+		Details      struct {
+			CachedTokens int64 `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
 	} `json:"usage"`
 	Status string `json:"status"`
 	// IncompleteDetails carries the reason a reply stopped early
@@ -1306,7 +1317,7 @@ func decodeOpenAIResponses(prof Profile, body []byte) (*Response, error) {
 		finish = llm.FinishToolCalls
 	}
 	return &Response{Text: text.String(), ToolCalls: calls, PromptTokens: r.Usage.InputTokens,
-		CompletionTokens: r.Usage.OutputTokens, Profile: prof.Name, Model: prof.Model,
+		CompletionTokens: r.Usage.OutputTokens, CacheRead: r.Usage.Details.CachedTokens, Profile: prof.Name, Model: prof.Model,
 		FinishReason: finish}, nil
 }
 
