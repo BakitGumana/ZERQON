@@ -13,6 +13,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -25,6 +27,7 @@ import (
 	"github.com/BakitGumana/zerqon/internal/evidence"
 	"github.com/BakitGumana/zerqon/internal/exploiter"
 	"github.com/BakitGumana/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/httpclient"
 	"github.com/BakitGumana/zerqon/internal/knowledge"
 	"github.com/BakitGumana/zerqon/internal/llm"
 	"github.com/BakitGumana/zerqon/internal/llmpool"
@@ -224,6 +227,11 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		Session:       rc.Session,
 		Reauth:        rc.Reauth,
 		SharedBrowser: rc.SharedBrowser,
+		// In-process request tools dial through an egress-guarded client:
+		// the target's own host may reach its private space, but a derived
+		// host (an SSRF bounce, a 302 to metadata) may not. nil target =>
+		// no client wired and tools keep their open default.
+		HTTPClient: guardedHTTPClient(rc.Target),
 	}
 	// campaignGraph lands after its construction below; the tools that read
 	// the campaign's own state (wait_for_lease) get it there.
@@ -781,6 +789,25 @@ func orDur(d, def time.Duration) time.Duration {
 		return def
 	}
 	return d
+}
+
+// guardedHTTPClient builds the in-process HTTP client for a campaign's tools.
+// Its transport dials through the egress guard (internal/httpclient): the
+// named target host may reach its own private space, but a derived host - an
+// injected "fetch http://169.254.169.254/", a 302 into RFC1918 - is refused
+// at dial time, on the first request and on every redirect hop. TLS
+// verification stays at Go's default. Returns nil when the target names no
+// host, so the tool falls back to its own (open) client rather than breaking.
+func guardedHTTPClient(target string) *http.Client {
+	u, err := url.Parse(strings.TrimSpace(target))
+	if err != nil || u.Hostname() == "" {
+		return nil
+	}
+	rt, err := httpclient.NewGuardedTransport(u.Hostname(), false)
+	if err != nil {
+		return nil
+	}
+	return &http.Client{Transport: rt, Timeout: 60 * time.Second}
 }
 
 func sanitizeTaskID(id string) string {

@@ -29,6 +29,33 @@ func hostOfURL(raw string) string {
 	return strings.ToLower(u.Hostname())
 }
 
+// originOf returns scheme://host (host keeps its port) lowercased, or "" when
+// the URL does not parse or names no host. Two URLs share an origin when
+// these strings match; a "" origin never matches a real one, so an
+// unparseable redirect target always trips the session-header strip.
+func originOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+// sessionHeaderKeys is the canonical set of headers that carry the run's
+// session: Cookie, Authorization, and any operator-supplied custom headers.
+// These are stripped when a request is redirected off its original origin.
+func sessionHeaderKeys(env *Env) map[string]bool {
+	keys := map[string]bool{"Cookie": true, "Authorization": true}
+	if env != nil && env.Session != nil {
+		for k := range env.Session.Headers {
+			if ck := http.CanonicalHeaderKey(strings.TrimSpace(k)); ck != "" {
+				keys[ck] = true
+			}
+		}
+	}
+	return keys
+}
+
 // HTTP is the request tool.
 type HTTP struct {
 	Client *http.Client // nil = a hardened default
@@ -89,9 +116,20 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 		}
 	}
 	client := h.Client
+	if env != nil && env.HTTPClient != nil {
+		client = env.HTTPClient // the run's egress-guarded client (dial guard)
+	}
 	if client == nil {
 		client = http.DefaultClient
 	}
+	// Session headers are bound to the origin of the requested URL. A
+	// redirect to a DIFFERENT origin - an SSRF bounce, or a target pointing
+	// the request at an attacker-controlled host - must not carry the run's
+	// Cookie, Bearer or operator-supplied custom auth headers. Go drops
+	// Cookie and Authorization cross-DOMAIN on its own, but not across a
+	// scheme/port change, and never custom headers, so strip them here.
+	initialOrigin := originOf(args.URL)
+	sessionKeys := sessionHeaderKeys(env)
 	// record redirect hops: a target that bounces /admin/settings.py to the
 	// homepage must SAY so - otherwise the model sees homepage content,
 	// cannot tell a soft-404 from a hit, and retries the same call forever
@@ -99,6 +137,11 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	follower := *client // shallow copy: never mutate the shared client
 	follower.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		hops = append(hops, req.URL.String())
+		if originOf(req.URL.String()) != initialOrigin {
+			for k := range sessionKeys {
+				req.Header.Del(k)
+			}
+		}
 		if len(via) >= 10 {
 			return fmt.Errorf("stopped after 10 redirects")
 		}

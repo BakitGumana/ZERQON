@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
 	"sort"
 
@@ -55,6 +56,14 @@ type Env struct {
 	// request comes back 401/403 mid-campaign (the captured login expired).
 	// nil = no live re-login; the request's result stands as-is.
 	Reauth *SessionReauther
+	// HTTPClient (optional) is the run's egress-guarded HTTP client: its
+	// transport refuses dials to metadata/loopback/private space for hosts
+	// the operator did not name, on the first request AND on every redirect
+	// hop. In-process request tools prefer it over their own default, so an
+	// injected "fetch http://169.254.169.254/" or a 302 to an internal host
+	// cannot reach the console host's network. nil = the tool's own default
+	// client (the open, unguarded posture - tests and non-campaign callers).
+	HTTPClient *http.Client
 	// Evidence (B1) lets the worker bind proof to its findings; Graph (B2)
 	// gives the worker trace memory over its peers. Both may be nil - the
 	// traffic tools report honestly when their store is absent.
