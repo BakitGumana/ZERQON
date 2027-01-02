@@ -147,13 +147,23 @@ func (v *Verifier) Verify(ctx context.Context, findingID string) (bool, error) {
 			_ = v.store.SetFindingVerdict(ctx, findingID, VerdictSuspected)
 		}
 	}
-	// Decoy hygiene (Phase 2.4): a suspicion label, never a demotion or a
-	// gate. When every cited PROOF exchange sits on a host whose traffic
-	// reads as an LLM honeypot, the finding carries the counterevidence
-	// note so no report reader closes a goal on it unwarned. A proof that
-	// stands on an unflagged host clears it.
+	// Decoy hygiene (Phase 2.4) hardened into an anti-honeypot gate
+	// (inventory #8a): a honeypot can serve the attack response AND a
+	// perfectly clean control - both written by the same model - so a
+	// textbook differential alone cannot close a goal when EVERY cited
+	// proof exchange sits on a host whose traffic reads as an LLM decoy.
+	// The upgrade is WITHHELD - never a downgrade of an existing verdict:
+	// when the finding was already verified before the host was flagged,
+	// the verdict stands (Verify only upgrades) and the note is recorded
+	// beside it. A fresh upgrade on a flagged host stays suspected until a
+	// proof stands on an unflagged host or the operator judges it. A proof
+	// that stands on an unflagged host clears the note.
 	if reason := v.decoyCheck(ctx, f.TaskID, rows); reason != "" {
 		_ = v.store.SetFindingEvidenceNote(ctx, findingID, "decoy", reason)
+		if verified && f.Verdict != VerdictVerified {
+			verified = false
+			_ = v.store.SetFindingVerdict(ctx, findingID, VerdictSuspected)
+		}
 	} else {
 		_ = v.store.SetFindingEvidenceNote(ctx, findingID, "decoy", "")
 	}

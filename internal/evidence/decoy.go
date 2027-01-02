@@ -12,9 +12,13 @@ package evidence
 //	                     own security (two distinct routes at least).
 //
 // A finding whose cited proof sits ONLY on flagged hosts is kept - a decoy
-// is a suspicion, the operator judges it - but labeled with a counterevidence
-// note so no report reader closes a goal on it unwarned. Nothing is demoted
-// and nothing is gated: the label is feedback, not a veto.
+// is a suspicion, the operator judges it - but its VERDICT UPGRADE IS
+// WITHHELD (anti-honeypot, inventory #8a): a honeypot can serve the attack
+// response and a perfectly clean control from the same pen, so a differential
+// that looks textbook on a decoy-suspected host is not proof. The finding
+// carries a counterevidence note so no report reader closes a goal on it
+// unwarned, and it stays suspected until a proof stands on an unflagged
+// host. An existing verdict is never downgraded: Verify only upgrades.
 
 import (
 	"context"
@@ -255,7 +259,7 @@ func (v *Verifier) decoyCheck(ctx context.Context, taskID string, rows []Evidenc
 	}
 	sort.Strings(reasons)
 	return "every exchange cited as proof sits on a host suspected to be a decoy (" +
-		strings.Join(reasons, "; ") + "), so this finding cannot close a goal as it stands." + decoyAdvice
+		strings.Join(reasons, "; ") + "), so the differential alone cannot close a goal: a planted target can serve the attack response and a clean control from the same pen. The upgrade stays withheld until a proof stands outside the suspected host." + decoyAdvice
 }
 
 // decoyTTL bounds cache staleness above the scan window: when the task has
@@ -277,8 +281,12 @@ func (v *Verifier) cachedDecoyHosts(ctx context.Context, taskID string) map[stri
 	n := len(recs)
 	now := time.Now()
 	v.decoyMu.Lock()
+	// Below the scan window the count invalidates EXACTLY (new exchanges
+	// must re-flag at once - a stale empty map would hide a decoy that
+	// just completed both families); above it the TTL bounds staleness.
 	if v.decoyTaskID == taskID && v.decoyHosts != nil &&
-		((n < probe && v.decoyTrafficN == n) || now.Sub(v.decoyAt) < decoyTTL) {
+		((n < probe && v.decoyTrafficN == n) ||
+			(n >= probe && now.Sub(v.decoyAt) < decoyTTL)) {
 		out := v.decoyHosts
 		v.decoyMu.Unlock()
 		return out
