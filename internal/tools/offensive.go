@@ -183,7 +183,7 @@ func Offensive() (*Registry, error) {
 	// make_tool (M2): the model's tool author - a bounded script registered
 	// task-scoped with a declared schema, executed write-gated through the
 	// same sandbox as every other command.
-	if err := r.Register(&MakeTool{}, false); err != nil {
+	if err := r.Register(&MakeTool{}, true); err != nil {
 		return nil, err
 	}
 	return r, nil
