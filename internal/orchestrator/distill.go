@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BakitGumana/zerqon/internal/cleantext"
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/evidence"
 	"github.com/BakitGumana/zerqon/internal/graph"
@@ -48,15 +49,15 @@ func distillCampaign(taskID string, rc RuntimeConfig, g *graph.Service, q Queue,
 				continue
 			}
 			if c, ok := capabilityOf(n.Body); ok && c.Status == "held" {
-				l.Capabilities = append(l.Capabilities,
-					fmt.Sprintf("%s can %s %s (evidence: %s)", c.Holder, c.Verb, c.Object, c.Evidence))
+				l.Capabilities = append(l.Capabilities, cleantext.OneLine(
+					fmt.Sprintf("%s can %s %s (evidence: %s)", c.Holder, c.Verb, c.Object, c.Evidence)))
 			}
 		}
 		// Gate constants ride too: the next campaign should know the
 		// routes that are gated without re-probing them.
 		for _, cg := range gatesOf(nodes, 8) {
-			l.DeadEnds = append(l.DeadEnds, fmt.Sprintf("%s%s is gated (%s) - cite the gate before probing",
-				orDash(cg.Gate.Host), cg.Gate.Path, cg.Gate.Reason))
+			l.DeadEnds = append(l.DeadEnds, cleantext.OneLine(fmt.Sprintf("%s%s is gated (%s) - cite the gate before probing",
+				orDash(cg.Gate.Host), cg.Gate.Path, cg.Gate.Reason)))
 		}
 	}
 
@@ -69,7 +70,11 @@ func distillCampaign(taskID string, rc RuntimeConfig, g *graph.Service, q Queue,
 				case fd.Verdict != evidence.VerdictVerified:
 					l.Unproven++
 				case len(l.Findings) < 8:
-					l.Findings = append(l.Findings, fmt.Sprintf("%s — %s [%s]", fd.Title, orDash(fd.URL), fd.Verdict))
+					// Target-text hygiene (inventory #9): the pack is read
+					// by the NEXT campaign as guidance text - a planted
+					// title must arrive as one visible line, not as
+					// multi-line or invisible-character prose.
+					l.Findings = append(l.Findings, cleantext.OneLine(fmt.Sprintf("%s — %s [%s]", fd.Title, orDash(fd.URL), fd.Verdict)))
 				}
 			}
 		}
@@ -81,9 +86,9 @@ func distillCampaign(taskID string, rc RuntimeConfig, g *graph.Service, q Queue,
 		if rec, err := rq.Recent(ctx, taskID, 24); err == nil {
 			for _, in := range rec {
 				if in.State == core.IntentFailed && strings.TrimSpace(in.Approach) != "" {
-					l.DeadEnds = append(l.DeadEnds,
+					l.DeadEnds = append(l.DeadEnds, cleantext.OneLine(
 						fmt.Sprintf("%s — approach: %s (%s)", truncateStr(objectiveText(in), 80),
-							truncateStr(in.Approach, 80), truncateStr(orDefault(in.ResultSummary, "failed"), 60)))
+							truncateStr(in.Approach, 80), truncateStr(orDefault(in.ResultSummary, "failed"), 60))))
 				}
 			}
 		}

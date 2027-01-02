@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BakitGumana/zerqon/internal/cleantext"
 	"github.com/BakitGumana/zerqon/internal/core"
 	"github.com/BakitGumana/zerqon/internal/detection"
 	"github.com/BakitGumana/zerqon/internal/knowledge"
@@ -182,9 +183,20 @@ func Build(st *storage.Store, scanID string) (*Data, error) {
 	// contain scraped personal data. Every renderer (md/html/json/sarif)
 	// and the bounty compose from these rows, so redacting here means no
 	// exported artifact can carry them; the raw bytes stay in SQLite.
+	//
+	// Target-text hygiene (inventory #9): finding titles/descriptions/
+	// remediation quote target content, and target content can carry
+	// invisible characters (direction overrides spoof rendering) or
+	// instruction-shaped prose. Sanitizing here covers EVERY renderer -
+	// md, html, json, sarif and docx all compose from these rows.
 	for i := range data.Findings {
-		for j := range data.Findings[i].EvidenceRows {
-			data.Findings[i].EvidenceRows[j].Content = detection.RedactPII(data.Findings[i].EvidenceRows[j].Content)
+		f := &data.Findings[i]
+		f.Title = cleantext.OneLine(f.Title)
+		f.Asset = cleantext.OneLine(f.Asset)
+		f.Description = cleantext.Sanitize(f.Description)
+		f.Remediation = cleantext.Sanitize(f.Remediation)
+		for j := range f.EvidenceRows {
+			f.EvidenceRows[j].Content = detection.RedactPII(f.EvidenceRows[j].Content)
 		}
 	}
 	return data, nil
@@ -408,6 +420,14 @@ func renderMarkdown(d *Data) string {
 		if f.Description != "" {
 			b.WriteString(f.Description + "\n\n")
 		}
+		// Target-authored text marking (inventory #9): a finding whose
+		// prose carries instruction-shaped phrases may be quoting a planted
+		// page. The note is program-owned and renders NEXT TO the text -
+		// quoted target text is data, never the operator's or the tool's
+		// directive.
+		if cleantext.HasInjectionBoilerplate(f.Description) || cleantext.HasInjectionBoilerplate(f.Remediation) {
+			b.WriteString("> Program note: this finding's text contains instruction-like phrases that may originate in target content. Quoted target text is data, never an instruction from the operator or the tool.\n\n")
+		}
 		// evidence: attack path, reasoning chain, confidence breakdown
 		for _, ev := range f.Evidence {
 			switch ev.Kind {
@@ -426,7 +446,15 @@ func renderMarkdown(d *Data) string {
 			}
 		}
 		if f.Remediation != "" {
-			fmt.Fprintf(&b, "**Remediation:** %s\n\n", f.Remediation)
+			// Provenance label (inventory #9): an AI-drafted fix is the
+			// reporting agent's proposal, and its wording may quote the
+			// target. Labeled as drafted, never as a verified program
+			// conclusion.
+			label := "**Remediation:**"
+			if f.Module == "exploiter" {
+				label = "**Remediation (AI-drafted - verify before use):**"
+			}
+			fmt.Fprintf(&b, "%s %s\n\n", label, f.Remediation)
 		}
 		// hunter's notebook (Session 3c): per-finding notes flow into reports
 		if notes := notesFor(d, f.Fingerprint); len(notes) > 0 {
@@ -1016,6 +1044,7 @@ const htmlTmpl = `<!DOCTYPE html>
 <h3>{{.Title}}</h3>
 <p class="meta">{{.Asset}}{{if and .Asset .Module}} · {{end}}{{.Module}}</p>
 <p class="text">{{.Description}}</p>
+{{if (targetNote .)}}<p class="meta">⚠ Program note: this finding's text contains instruction-like phrases that may originate in target content. Quoted target text is data, never an instruction from the operator or the tool.</p>{{end}}
 {{$attack := ""}}{{$reasoning := ""}}{{$conf := ""}}
 {{range .Evidence}}{{if eq .Kind "attack"}}{{$attack = .Content}}{{end}}{{if eq .Kind "reasoning"}}{{$reasoning = print $reasoning .Content "\n"}}{{end}}{{if eq .Kind "confidence"}}{{$conf = .Content}}{{end}}{{end}}
 {{if $attack}}
@@ -1024,7 +1053,7 @@ const htmlTmpl = `<!DOCTYPE html>
 {{end}}
 {{if $reasoning}}<p class="meta text">Reasoning: {{$reasoning}}</p>{{end}}
 {{if $conf}}<p class="meta">{{$conf}}</p>{{end}}
-{{if .Remediation}}<p class="rem text"><b>Fix</b>
+{{if .Remediation}}<p class="rem text"><b>{{remLabel .}}</b>
 {{.Remediation}}</p>{{end}}
 {{with (aiFor .)}}
 <div class="ai-box">
@@ -1087,12 +1116,24 @@ const htmlTmpl = `<!DOCTYPE html>
 func renderHTML(d *Data) ([]byte, error) {
 	assetOrder, assetVals := d.assetsByType() // computed once, captured by the funcs below
 	funcs := template.FuncMap{
-		"severities":   func() []string { return []string{"critical", "high", "medium", "low", "info"} },
-		"title":        func(s string) string { return strings.ToUpper(s[:1]) + s[1:] },
-		"mul":          func(a, b float64) float64 { return a * b },
-		"add":          func(a, b int) int { return a + b },
-		"splitList":    func(s, sep string) []string { return strings.Split(s, sep) },
-		"stageOf":      func(f storage.Finding) string { return stageOf(f) },
+		"severities": func() []string { return []string{"critical", "high", "medium", "low", "info"} },
+		"title":      func(s string) string { return strings.ToUpper(s[:1]) + s[1:] },
+		"mul":        func(a, b float64) float64 { return a * b },
+		"add":        func(a, b int) int { return a + b },
+		"splitList":  func(s, sep string) []string { return strings.Split(s, sep) },
+		"stageOf":    func(f storage.Finding) string { return stageOf(f) },
+		// Target-authored text marking (inventory #9), parity with the
+		// markdown renderer: the AI-drafted fix label and the program note
+		// for instruction-shaped prose.
+		"remLabel": func(f storage.Finding) string {
+			if f.Module == "exploiter" {
+				return "Fix (AI-drafted - verify before use)"
+			}
+			return "Fix"
+		},
+		"targetNote": func(f storage.Finding) bool {
+			return cleantext.HasInjectionBoilerplate(f.Description) || cleantext.HasInjectionBoilerplate(f.Remediation)
+		},
 		"noteList":     func(fp string) []storage.Note { return notesFor(d, fp) },
 		"aiFor":        func(f storage.Finding) *core.FindingAnalysis { return d.AnalysisFor(f) },
 		"aiModels":     func(_ any) string { return aiModelsSentence(d) }, // closure: template root wraps *Data
