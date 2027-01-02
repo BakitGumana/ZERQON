@@ -1806,6 +1806,9 @@ func (c *ChatAgent) fillCall(call *policy.Call, args json.RawMessage) error {
 				if err != nil {
 					return fmt.Errorf("%s: %w", call.Tool, err)
 				}
+				if err := tools.ValidateArgv(argv); err != nil {
+					return fmt.Errorf("%s: %w", call.Tool, err)
+				}
 				call.Command = argv
 				call.InProcess = false
 				if sc, ok := entry.Tool.(interface{ ScriptBody() string }); ok {
@@ -1835,6 +1838,9 @@ func (c *ChatAgent) fillCall(call *policy.Call, args json.RawMessage) error {
 	if len(a.Command) > 0 && string(a.Command) != "null" {
 		var argv []string
 		if err := json.Unmarshal(a.Command, &argv); err == nil {
+			if err := tools.ValidateArgv(argv); err != nil {
+				return err
+			}
 			call.Command = argv
 		} else {
 			var s string
@@ -1843,6 +1849,11 @@ func (c *ChatAgent) fillCall(call *policy.Call, args json.RawMessage) error {
 			}
 			// Weak models often send a shell string instead of the argv
 			// array; wrap it so the sandbox still gates the command.
+			// The string itself is checked: wrapped, an argv array sent as
+			// text would reach the shell as a command named "[sh,".
+			if err := tools.ValidateArgv([]string{s}); err != nil {
+				return err
+			}
 			call.Command = []string{"sh", "-c", s}
 		}
 	}

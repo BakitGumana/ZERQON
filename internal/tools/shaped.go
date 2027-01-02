@@ -129,3 +129,24 @@ func ClipShaped(out []byte) []byte {
 	clip := out[:ShapedMaxBytes]
 	return append(clip, []byte(fmt.Sprintf("\n... truncated at %d bytes (the tool returned more)", ShapedMaxBytes))...)
 }
+
+// ValidateArgv rejects the malformed command arrays models send: no elements,
+// a blank element, or the whole array packed into the first element as text.
+// Each would otherwise surface as a confusing exec failure in the sandbox.
+func ValidateArgv(argv []string) error {
+	const want = `command must be an argv array like ["sh","-c","..."]`
+	if len(argv) == 0 {
+		return fmt.Errorf("%s: it is empty", want)
+	}
+	for i, a := range argv {
+		if strings.TrimSpace(a) == "" {
+			return fmt.Errorf("%s: element %d is blank (if the program needs a blank argument, quote it inside one sh -c string)", want, i)
+		}
+	}
+	// "[" and "[ -f x ]" are the shell's test command, not an array.
+	first := strings.TrimSpace(argv[0])
+	if rest, ok := strings.CutPrefix(first, "["); ok && rest != "" && !strings.HasPrefix(first, "[ -") && !strings.HasPrefix(first, "[[") {
+		return fmt.Errorf("%s: the array was sent as text inside a string, send a real JSON array", want)
+	}
+	return nil
+}
