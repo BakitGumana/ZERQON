@@ -58,7 +58,7 @@ func (b *Browser) Describe() json.RawMessage {
     "url":      {"type": "string", "description": "navigate/screenshot/storage: the URL to open (storage dumps the origin it belongs to)"},
     "selector": {"type": "string", "description": "click/fill: CSS selector"},
     "text":     {"type": "string", "description": "fill: the text to type"},
-    "js":       {"type": "string", "description": "eval: JavaScript expression"}
+    "js":       {"type": "string", "description": "eval: JavaScript expression. Runs once and returns at once: a promise is NOT awaited. To read something async, have one eval store its result on window, then read it with one later eval. Do not poll with repeated evals: if the value is still missing on the second read, take another approach"}
   },
   "required": ["action"]
 }`)
