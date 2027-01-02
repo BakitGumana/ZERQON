@@ -23,30 +23,23 @@ import (
 	"time"
 )
 
-// intelClient is the shared hardened client for the tier: a timeout, no
-// cookie jar (stateless recon), and redirects followed so spec probes
-// survive a trailing-slash bounce.
-func intelClient() *http.Client {
-	return &http.Client{Timeout: 20 * time.Second}
+// intelClient is the tier's client for one URL: no cookie jar (stateless
+// recon), redirects followed so spec probes survive a trailing-slash bounce.
+func intelClient(env *Env, rawURL string) *http.Client {
+	return requestClient(env, nil, 20*time.Second, rawURL, nil)
 }
 
 // intelFetch issues one GET with the run's session fill-in (never
 // overriding explicit headers - the same rule http.go applies) and reads
 // at most maxBytes.
-func intelFetch(ctx context.Context, env *Env, client *http.Client, rawURL string, maxBytes int64) ([]byte, int, error) {
+func intelFetch(ctx context.Context, env *Env, rawURL string, maxBytes int64) ([]byte, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, 0, err
 	}
 	req.Header.Set("User-Agent", "zerqon-intel/1.0")
-	if env != nil && !env.Session.Empty() {
-		sess := map[string]string{}
-		env.Session.Apply(sess)
-		for k, v := range sess {
-			req.Header.Set(k, v)
-		}
-	}
-	resp, err := client.Do(req)
+	env.fillSession(req, nil)
+	resp, err := intelClient(env, rawURL).Do(req)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -92,8 +85,6 @@ func (APISpec) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	if err != nil {
 		return nil, fmt.Errorf("api_spec: %w", err)
 	}
-	client := intelClient()
-
 	// Same-origin only: every candidate path hangs off the gated origin.
 	candidates := []string{"/openapi.json", "/swagger.json", "/api-docs", "/openapi.json/", "/v3/api-docs", "/swagger/doc.json"}
 	type spec struct {
@@ -106,7 +97,7 @@ func (APISpec) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	for _, path := range candidates {
 		u := *base
 		u.Path = strings.TrimRight(u.Path, "/") + path
-		body, status, err := intelFetch(ctx, env, client, u.String(), 2<<20)
+		body, status, err := intelFetch(ctx, env, u.String(), 2<<20)
 		if err != nil || status != 200 {
 			continue
 		}
@@ -135,14 +126,8 @@ func (APISpec) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gqlURL, strings.NewReader(string(q)))
 	if err == nil {
 		req.Header.Set("Content-Type", "application/json")
-		if env != nil && !env.Session.Empty() {
-			sess := map[string]string{}
-			env.Session.Apply(sess)
-			for k, v := range sess {
-				req.Header.Set(k, v)
-			}
-		}
-		if resp, rerr := client.Do(req); rerr == nil {
+		env.fillSession(req, nil)
+		if resp, rerr := intelClient(env, gqlURL).Do(req); rerr == nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 			_ = resp.Body.Close()
 			var gr struct {
@@ -206,12 +191,11 @@ func (JSHarvest) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Resul
 	if err != nil {
 		return nil, fmt.Errorf("js_harvest: %w", err)
 	}
-	client := intelClient()
 
 	// The fetch list: the page itself first; if it is HTML, its
 	// same-origin script srcs join (cap 15 - breadth, not a mirror).
 	targets := []string{base.String()}
-	body, status, err := intelFetch(ctx, env, client, base.String(), 2<<20)
+	body, status, err := intelFetch(ctx, env, base.String(), 2<<20)
 	if err != nil {
 		return nil, fmt.Errorf("js_harvest: %w", err)
 	}
@@ -238,7 +222,7 @@ func (JSHarvest) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Resul
 	seenSecret := map[string]bool{}
 	var endpoints, secrets []map[string]string
 	for _, target := range targets {
-		tbody, tstatus, terr := intelFetch(ctx, env, client, target, 2<<20)
+		tbody, tstatus, terr := intelFetch(ctx, env, target, 2<<20)
 		if terr != nil || tstatus != 200 {
 			continue
 		}
@@ -305,23 +289,14 @@ func (s SecHeaders) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Re
 	if _, err := sameOriginOf(a.URL); err != nil {
 		return nil, fmt.Errorf("sec_headers: %w", err)
 	}
-	client := s.Client
-	if client == nil {
-		client = intelClient()
-	}
+	client := requestClient(env, s.Client, 20*time.Second, strings.TrimSpace(a.URL), nil)
 	// A bare GET; the audit reads headers, the body is discarded.
 	resp, err := func() (*http.Response, error) {
 		req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(a.URL), nil)
 		if rerr != nil {
 			return nil, rerr
 		}
-		if env != nil && !env.Session.Empty() {
-			sess := map[string]string{}
-			env.Session.Apply(sess)
-			for k, v := range sess {
-				req.Header.Set(k, v)
-			}
-		}
+		env.fillSession(req, nil)
 		return client.Do(req)
 	}()
 	if err != nil {
@@ -414,7 +389,7 @@ func (CRTSh) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, e
 	}
 	// crt.sh rate-limits; 30s and one retry-free pass - a timeout is an
 	// honest empty result, not a fake one.
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := requestClient(env, nil, 30*time.Second, "https://crt.sh/", nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"https://crt.sh/?q=%25."+url.PathEscape(domain)+"&output=json", nil)
 	if err != nil {
@@ -485,7 +460,6 @@ func (CloudBuckets) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Re
 	if len(a.Names) > 10 {
 		return nil, fmt.Errorf("cloud_buckets: 10-name cap")
 	}
-	client := intelClient()
 	type verdict struct {
 		Bucket   string `json:"bucket"`
 		Provider string `json:"provider"`
@@ -512,7 +486,7 @@ func (CloudBuckets) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Re
 			if err != nil {
 				continue
 			}
-			resp, err := client.Do(req)
+			resp, err := intelClient(env, p.probeURL).Do(req)
 			if err != nil {
 				continue // unreachable provider: no verdict, no invention
 			}

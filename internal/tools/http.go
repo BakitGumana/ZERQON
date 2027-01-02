@@ -115,45 +115,17 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 			}
 		}
 	}
-	client := h.Client
-	if env != nil && env.HTTPClient != nil {
-		client = env.HTTPClient // the run's egress-guarded client (dial guard)
-	}
-	if client == nil {
-		client = http.DefaultClient
-	}
-	// Session headers are bound to the origin of the requested URL. A
-	// redirect to a DIFFERENT origin - an SSRF bounce, or a target pointing
-	// the request at an attacker-controlled host - must not carry the run's
-	// Cookie, Bearer or operator-supplied custom auth headers. Go drops
-	// Cookie and Authorization cross-DOMAIN on its own, but not across a
-	// scheme/port change, and never custom headers, so strip them here.
-	initialOrigin := originOf(args.URL)
-	sessionKeys := sessionHeaderKeys(env)
 	// record redirect hops: a target that bounces /admin/settings.py to the
 	// homepage must SAY so - otherwise the model sees homepage content,
 	// cannot tell a soft-404 from a hit, and retries the same call forever
 	var hops []string
-	follower := *client // shallow copy: never mutate the shared client
-	follower.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		hops = append(hops, req.URL.String())
-		if originOf(req.URL.String()) != initialOrigin {
-			for k := range sessionKeys {
-				req.Header.Del(k)
-			}
-		}
-		if len(via) >= 10 {
-			return fmt.Errorf("stopped after 10 redirects")
-		}
-		return nil
-	}
-	client = &follower
+	client := requestClient(env, h.Client, 60*time.Second, args.URL, func(hop string) { hops = append(hops, hop) })
 
 	// authSent reports whether this request carried the run's session (so a
 	// 401/403 means OUR login was rejected, not that the endpoint is simply
 	// protected). cookieOverride, when set, replaces the session's Cookie with
 	// a freshly re-minted one on the retry.
-	authSent := env != nil && !env.Session.Empty()
+	authSent := env != nil && !env.Session.Empty() && env.sessionAllowed(args.URL)
 	attempt := func(cookieOverride string) (*http.Response, []byte, []byte, error) {
 		hops = hops[:0]
 		var rbody io.Reader
@@ -167,28 +139,10 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 		for k, v := range args.Headers {
 			req.Header.Set(k, v)
 		}
-		// Session fill-in (never overrides explicit headers above): the run's
-		// authenticated view rides every request unless the model set its own.
-		if authSent {
-			sess := map[string]string{}
-			env.Session.Apply(sess)
-			for k, v := range sess {
-				if !hasHeader(args.Headers, k) {
-					req.Header.Set(k, v)
-				}
-			}
-		}
-		// A live-refreshed cookie (from the reauther) wins over the initial
-		// session's, so after a mid-campaign re-login every request carries the
-		// current session - unless the model set Cookie itself.
-		if !hasHeader(args.Headers, "Cookie") {
-			live := cookieOverride
-			if live == "" && env != nil {
-				live = env.Reauth.Cookie()
-			}
-			if live != "" {
-				req.Header.Set("Cookie", live)
-			}
+		// Session fill-in (never overrides explicit headers above).
+		env.fillSession(req, args.Headers)
+		if cookieOverride != "" && !hasHeader(args.Headers, "Cookie") {
+			req.Header.Set("Cookie", cookieOverride)
 		}
 		// Dump the request in wire format BEFORE client.Do runs: the
 		// transport consumes (and closes) req.Body, and DumpRequestOut drains
@@ -280,6 +234,9 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 	elapsedMS := time.Since(start).Milliseconds()
 	summary := fmt.Sprintf("%s %s -> %d (%d bytes, %dms)", args.Method, args.URL, resp.StatusCode, len(decoded), elapsedMS)
 	notes := fmt.Sprintf("[timing: total %dms]", elapsedMS)
+	if held := env.sessionWithheld(args.URL); held != "" {
+		notes += "\n" + held
+	}
 	if truncated {
 		lengthNote := "server Content-Length unknown"
 		if resp.ContentLength >= 0 {

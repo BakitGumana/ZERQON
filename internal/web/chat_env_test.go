@@ -7,6 +7,7 @@ package web
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/BakitGumana/zerqon/internal/storage"
@@ -17,7 +18,7 @@ import (
 func TestChatEnvWiring(t *testing.T) {
 	s := New(nil, "")
 	deps := &V2Deps{}
-	env := chatEnv(s, deps, &storage.ChatSession{ID: "sess 1/2"}, nil)
+	env, _ := chatEnv(s, deps, &storage.ChatSession{ID: "sess 1/2"}, nil)
 	// TaskID stays EMPTY (invariant 0007): the traffic index's task_id is
 	// a tasks-table uuid, chat traffic records as NULL - a synthetic
 	// "chat-<id>" broke the uuid cast and killed every http capture.
@@ -51,12 +52,12 @@ func TestChatEnvSessionCreds(t *testing.T) {
 	// the store.
 	s := New(nil, "")
 	creds := &tools.SessionCreds{CookieA: "session=abc123", Bearer: "tok"}
-	env := chatEnv(s, &V2Deps{}, &storage.ChatSession{ID: "s1"}, creds)
+	env, _ := chatEnv(s, &V2Deps{}, &storage.ChatSession{ID: "s1"}, creds)
 	if env.Session != creds || env.Session.CookieA != "session=abc123" {
 		t.Fatalf("session creds not wired: %+v", env.Session)
 	}
 	// nil creds stay nil (an unauthenticated turn is the honest default).
-	env = chatEnv(s, &V2Deps{}, &storage.ChatSession{ID: "s1"}, nil)
+	env, _ = chatEnv(s, &V2Deps{}, &storage.ChatSession{ID: "s1"}, nil)
 	if env.Session != nil {
 		t.Fatalf("nil creds fabricated: %+v", env.Session)
 	}
@@ -74,7 +75,7 @@ func TestChatEnvRewritesEnabledOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	env := chatEnv(nil, deps, &storage.ChatSession{ID: "s1"}, nil)
+	env, _ := chatEnv(nil, deps, &storage.ChatSession{ID: "s1"}, nil)
 	if env.Rewrites == nil {
 		t.Fatal("rewrites closure not wired")
 	}
@@ -84,5 +85,21 @@ func TestChatEnvRewritesEnabledOnly(t *testing.T) {
 	}
 	if len(rules) != 1 || rules[0].Name != "on" {
 		t.Fatalf("enabled filter broken: %+v", rules)
+	}
+}
+
+// Chat has no fixed target, so its session stays usable on any host, but the
+// guard must still be there.
+func TestChatEnvIsGuarded(t *testing.T) {
+	env, err := chatEnv(nil, &V2Deps{}, &storage.ChatSession{ID: "s1"}, nil)
+	if err != nil || env.HTTPClient == nil || env.SessionHosts != nil {
+		t.Fatalf("chat network posture: %v client=%v hosts=%v", err, env.HTTPClient, env.SessionHosts)
+	}
+	resp, err := env.HTTPClient.Get("http://169.254.169.254/")
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "denied") {
+		t.Fatalf("metadata must be refused by the guard, got %v", err)
 	}
 }

@@ -97,7 +97,7 @@ func (b *Browser) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Resu
 	// Capture the run's session before ctx plumbing: cookies are injected
 	// into the fresh tab via CDP (the session never touches argv).
 	var session *SessionCreds
-	if env != nil {
+	if env.sessionAllowed(a.URL) { // the cookie goes to the run's own hosts only
 		session = env.Session
 	}
 	execPath := b.ExecPath
@@ -358,7 +358,7 @@ func (b *Browser) runShared(ctx context.Context, env *Env, a browserArgs) (*Resu
 	}
 
 	// Session cookies still apply on the shared tab (authed runs).
-	if env.Session != nil && !env.Session.Empty() && a.URL != "" {
+	if !env.Session.Empty() && a.URL != "" && env.sessionAllowed(a.URL) {
 		u, _ := url.Parse(a.URL)
 		for _, pair := range ParseCookieHeader(env.Session.CookieA) {
 			p := pair

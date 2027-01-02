@@ -114,6 +114,10 @@ func AllowlistForTarget(target string) []string {
 	return []string{host, "*." + host}
 }
 
+// OperatorDeny returns the operator's deny rules (ZERQON_EGRESS_DENY). They
+// apply to the sandbox proxy and to the in-process tools alike.
+func OperatorDeny() []string { return splitEntries(os.Getenv("ZERQON_EGRESS_DENY")) }
+
 // Start brings up the task's boundary: internal network + proxy sidecar.
 // It is idempotent per task - a second Start returns the live Task.
 func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) (*Task, error) {
@@ -182,7 +186,7 @@ func (m *Manager) Start(ctx context.Context, taskID string, allowlist []string) 
 	// Deny rules from the panel's environment seed the task's tracked
 	// deny list; runtime additions append to it (the sidecar is recreated
 	// with the full list on every change).
-	deny := splitEntries(os.Getenv("ZERQON_EGRESS_DENY"))
+	deny := OperatorDeny()
 
 	if err := m.launchProxy(ctx, runner, network, proxy, taskID, auditMount, allowlist, deny, never, audit); err != nil {
 		_ = audit.Close()

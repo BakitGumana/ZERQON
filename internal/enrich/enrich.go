@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/BakitGumana/zerqon/internal/graph"
+	"github.com/BakitGumana/zerqon/internal/httpclient"
 )
 
 // Resolver is the DNS seam (tests fake it; production wraps
@@ -69,9 +70,17 @@ type Prober interface {
 // lives in the first bytes; a hostile body must not pin the campaign).
 type defaultProber struct{ client *http.Client }
 
+// newDefaultProber names no host to its dial guard: a recon pass found these
+// hosts, the operator did not write them down, so neither they nor anything
+// they redirect to may reach private space.
 func newDefaultProber() *defaultProber {
+	var rt http.RoundTripper = refuseAll{}
+	if t, err := httpclient.NewTaskTransport(httpclient.TaskGuard{}); err == nil {
+		rt = t
+	}
 	return &defaultProber{client: &http.Client{
-		Timeout: 10 * time.Second,
+		Transport: rt,
+		Timeout:   10 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
 				return errors.New("enrich: too many redirects")
@@ -79,6 +88,13 @@ func newDefaultProber() *defaultProber {
 			return nil
 		},
 	}}
+}
+
+// refuseAll stands in when no guarded transport could be built.
+type refuseAll struct{}
+
+func (refuseAll) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("enrich: no guarded transport, refusing to probe")
 }
 
 func (p *defaultProber) Probe(ctx context.Context, url string) (*ProbeResult, error) {

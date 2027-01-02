@@ -410,13 +410,17 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 	// tools re-frame their parsed output with the SAME nonce sequence the
 	// pipeline frames use.
 	framer := policy.NewBoundary()
+	env, err := chatEnv(s, deps, session, creds)
+	if err != nil {
+		return "", err
+	}
 	pipe, err := policy.New(policy.Options{
 		// chat has no fixed target: the empty host gate allows every host,
 		// the operator's scope rules and approvals stay in charge. TaskID
 		// stays empty too: chat traffic is recorded with a NULL task (0007),
 		// never attributed to a task that does not exist.
 		Sandbox:   chatRunner,
-		InProcess: &tools.InProcessRunner{Reg: reg, Env: chatEnv(s, deps, session, creds)},
+		InProcess: &tools.InProcessRunner{Reg: reg, Env: env},
 		// The asklist makes state-changing tools (sqlmap, dalfox, heavy
 		// tier) wait for the operator's approval card. The code-owned hard
 		// denylist is retired (operator decision): nothing is refused
@@ -490,12 +494,15 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 // traffic tools read the empty id as "all exchanges", which is the chat
 // tier's documented posture (no fixed target, the operator is the
 // boundary).
-func chatEnv(s *Server, deps *V2Deps, session *storage.ChatSession, creds *tools.SessionCreds) *tools.Env {
+func chatEnv(s *Server, deps *V2Deps, session *storage.ChatSession, creds *tools.SessionCreds) (*tools.Env, error) {
 	env := &tools.Env{
 		TaskDir:  taskDirFor("chat-" + session.ID),
 		Traffic:  deps.Traffic,
 		Operator: deps.Approvals,
 		Session:  creds, // memory-only (C8): this turn's authenticated view
+	}
+	if err := env.BindNetwork(tools.NetPolicy{NoTarget: true}); err != nil {
+		return nil, err
 	}
 	if s != nil {
 		env.SharedBrowser = s.exposeSharedBrowser()
@@ -518,7 +525,7 @@ func chatEnv(s *Server, deps *V2Deps, session *storage.ChatSession, creds *tools
 			return enabled, nil
 		}
 	}
-	return env
+	return env, nil
 }
 
 // chatCorpus returns the session's fact corpus, creating it on first use:

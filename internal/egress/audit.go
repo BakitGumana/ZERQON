@@ -6,6 +6,7 @@ package egress
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -71,4 +72,35 @@ func (a *Audit) Close() error {
 		return nil
 	}
 	return a.f.Close()
+}
+
+// HostAuditPath is where refusals made on the console host are logged: beside
+// the sandbox proxy's file, never in it. The proxy appends from inside a
+// container, and two writers across that mount could tear each other's lines.
+func HostAuditPath(proxyAudit string) string {
+	if proxyAudit == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(proxyAudit), "host.jsonl")
+}
+
+// HostDenyLog returns a callback that records refused host-side dials next to
+// proxyAudit. Nil when there is no audit file to sit beside.
+func HostDenyLog(proxyAudit string) func(host, port string, err error) {
+	path := HostAuditPath(proxyAudit)
+	if path == "" {
+		return nil
+	}
+	var mu sync.Mutex
+	return func(host, port string, derr error) {
+		mu.Lock()
+		defer mu.Unlock()
+		a, err := OpenAudit(path) // opened per refusal: they are rare, and no handle outlives the run
+		if err != nil {
+			log.Printf("egress: log refused dial to %s: %v", host, err)
+			return
+		}
+		defer func() { _ = a.Close() }()
+		a.Log(AuditEntry{Kind: "deny", Host: host, Port: port, Detail: derr.Error()})
+	}
 }

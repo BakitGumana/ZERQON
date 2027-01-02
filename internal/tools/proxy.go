@@ -136,8 +136,11 @@ func (p *Proxy) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	}
 	// Base headers from the capture (skip hop-by-hop), then the model's
 	// explicit header mutations win.
+	// The captured login belongs to the origin it was captured on.
+	captured := sessionHeaderKeys(env)
+	moved := originOf(outURL) != originOf(rec.URL)
 	for k, vs := range req.Header {
-		if isHopByHop(k) {
+		if isHopByHop(k) || (moved && captured[http.CanonicalHeaderKey(k)]) {
 			continue
 		}
 		for _, v := range vs {
@@ -153,15 +156,7 @@ func (p *Proxy) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	// Session fill-in on the replayed request: the run's authenticated
 	// view rides replays unless the model set explicit headers (A/B role
 	// diffing works by setting Cookie explicitly).
-	if env != nil && !env.Session.Empty() {
-		sess := map[string]string{}
-		env.Session.Apply(sess)
-		for k, v := range sess {
-			if !headerHasKey(a.Headers, k) {
-				out.Header.Set(k, v)
-			}
-		}
-	}
+	env.fillSession(out, a.Headers)
 	if a.Headers == nil || !headerHasKey(a.Headers, "Host") {
 		// keep the original Host semantics: the URL decides the host
 		out.Host = ""
@@ -175,21 +170,17 @@ func (p *Proxy) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 		return nil, fmt.Errorf("proxy: dump request: %w", err)
 	}
 
-	client := p.Client
-	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
-	}
+	client := requestClient(env, p.Client, 60*time.Second, outURL, nil)
 	// Stop at the first 3xx: a replay answers "what does THIS request get",
 	// so the redirect is the result. Following it would capture the landing
 	// page as the replay's response, from a URL the target gate never saw.
 	redirect := ""
-	noFollow := *client // shallow copy: never mutate the shared client
-	noFollow.CheckRedirect = func(req *http.Request, _ []*http.Request) error {
+	client.CheckRedirect = func(req *http.Request, _ []*http.Request) error {
 		redirect = req.URL.String()
 		return http.ErrUseLastResponse
 	}
 	start := time.Now().UTC()
-	resp, err := noFollow.Do(out)
+	resp, err := client.Do(out)
 	if err != nil {
 		return nil, fmt.Errorf("proxy: send: %w", err)
 	}
@@ -202,12 +193,15 @@ func (p *Proxy) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	// sumNote/outNote carry the redirect: the resolved hop in the summary,
 	// the raw Location beside it in the output (they differ when relative).
 	sumNote, outNote := "", ""
+	if held := env.sessionWithheld(outURL); held != "" {
+		outNote = held + "\n"
+	}
 	if loc := resp.Header.Get("Location"); loc != "" {
 		if redirect == "" {
 			redirect = loc // a Location the client would not have followed (201, 300)
 		}
 		sumNote = " [Location: " + redirect + ", not followed]"
-		outNote = fmt.Sprintf("location=%s\nredirect (not followed): %s -> %s\n", loc, outURL, redirect)
+		outNote += fmt.Sprintf("location=%s\nredirect (not followed): %s -> %s\n", loc, outURL, redirect)
 	}
 
 	respCopy := *resp

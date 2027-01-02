@@ -36,6 +36,9 @@ type Guard struct {
 
 	mu      sync.Mutex
 	targets map[string]bool // lowercase hostnames the operator explicitly named
+	entries []string        // named ranges and wildcards ("10.0.0.0/24", "*.corp.example")
+	any     bool            // every host counts as named (see NameAll)
+	deny    []string        // operator deny rules: these beat everything above
 }
 
 // NewGuard builds a Guard. Every explicitly named target host is registered
@@ -64,6 +67,57 @@ func (g *Guard) TargetHost(host string) {
 	g.mu.Unlock()
 }
 
+// TargetEntry registers one operator-written scope entry: a hostname or IP, a
+// CIDR, or a "*.suffix" wildcard.
+func (g *Guard) TargetEntry(entry string) {
+	if g == nil {
+		return
+	}
+	entry = strings.ToLower(strings.TrimSpace(entry))
+	if !strings.Contains(entry, "/") && !strings.HasPrefix(entry, "*.") {
+		g.TargetHost(strings.Trim(entry, "[]"))
+		return
+	}
+	g.mu.Lock()
+	g.entries = append(g.entries, entry)
+	g.mu.Unlock()
+}
+
+// Deny adds operator deny rules (host, "*.suffix", IP or CIDR). A deny rule
+// wins over a named target, and a range also covers names resolving into it.
+func (g *Guard) Deny(entries []string) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.deny = append(g.deny, entries...)
+	g.mu.Unlock()
+}
+
+// CheckDeny returns an error when an operator deny rule covers host.
+func (g *Guard) CheckDeny(host string) error {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if HostMatches(g.deny, host) {
+		return fmt.Errorf("egress: %s - denied: operator deny rule", host)
+	}
+	return nil
+}
+
+// NameAll treats every host as operator-named, for a session with no fixed
+// target. Private space opens up; metadata and link-local stay denied.
+func (g *Guard) NameAll() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.any = true
+	g.mu.Unlock()
+}
+
 // IsTarget reports whether the host was explicitly named by the operator.
 func (g *Guard) IsTarget(host string) bool {
 	if g == nil {
@@ -72,7 +126,41 @@ func (g *Guard) IsTarget(host string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.targets[host]
+	return g.any || g.targets[host] || HostMatches(g.entries, host)
+}
+
+// HostMatches reports whether host is covered by any entry: an exact name or
+// IP, a "*.suffix" wildcard (which covers the suffix itself), or a CIDR that
+// contains an IP-literal host. A hostname never matches a CIDR by what it
+// resolves to: DNS is the other side's claim, not the operator's.
+func HostMatches(entries []string, host string) bool {
+	host = strings.Trim(strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), ".")), "[]")
+	if host == "" {
+		return false
+	}
+	ip := net.ParseIP(host)
+	for _, entry := range entries {
+		entry = strings.Trim(strings.ToLower(strings.TrimSpace(entry)), "[]")
+		if entry == "" {
+			continue
+		}
+		if _, ipnet, err := net.ParseCIDR(entry); err == nil {
+			if ip != nil && ipnet.Contains(ip) {
+				return true
+			}
+			continue
+		}
+		if suffix, ok := strings.CutPrefix(entry, "*."); ok {
+			if suffix != "" && (host == suffix || strings.HasSuffix(host, "."+suffix)) {
+				return true
+			}
+			continue
+		}
+		if entry == host || (ip != nil && ip.Equal(net.ParseIP(entry))) {
+			return true
+		}
+	}
+	return false
 }
 
 // AdoptIfUnnamed registers host as the effective target ONLY when the
@@ -105,6 +193,12 @@ func (g *Guard) CheckIP(host string, ip net.IP) error {
 	}
 	if ip == nil {
 		return fmt.Errorf("egress: %s: no address to dial", host)
+	}
+	if err := g.CheckDeny(host); err != nil {
+		return err
+	}
+	if err := g.CheckDeny(ip.String()); err != nil {
+		return fmt.Errorf("%w (resolved from %s)", err, host)
 	}
 	if g.IsTarget(host) && isPrivateIntent(ip) {
 		return nil // the operator named this host: private space is the point

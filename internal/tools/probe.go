@@ -40,6 +40,7 @@ type probeMeasurement struct {
 	ContentType string `json:"content_type,omitempty"`
 	URL         string `json:"url,omitempty"` // shown when a batch covers several
 	TrafficID   string `json:"traffic_id,omitempty"`
+	Note        string `json:"note,omitempty"`
 	Error       string `json:"error,omitempty"`
 }
 
@@ -61,22 +62,12 @@ func probeSend(ctx context.Context, env *Env, client *http.Client, name, method,
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	if env != nil && !env.Session.Empty() {
-		sess := map[string]string{}
-		env.Session.Apply(sess)
-		for k, v := range sess {
-			if !hasHeader(headers, k) {
-				req.Header.Set(k, v)
-			}
-		}
-	}
-	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
-	}
+	env.fillSession(req, headers)
+	client = requestClient(env, client, 60*time.Second, url, nil)
 	start := time.Now()
 	resp, err := client.Do(req)
 	elapsed := time.Since(start)
-	m := &probeMeasurement{Name: name, MS: elapsed.Milliseconds()}
+	m := &probeMeasurement{Name: name, MS: elapsed.Milliseconds(), Note: env.sessionWithheld(url)}
 	if err != nil {
 		m.Error = err.Error()
 		return m, nil // a refused/timed-out request is a measurement, not a tool failure

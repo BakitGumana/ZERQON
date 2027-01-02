@@ -13,6 +13,7 @@ package httpclient
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -174,6 +175,68 @@ func NewGuardedTransport(targetHost string, insecure bool) (*http.Transport, err
 	}
 	if insecure {
 		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit operator opt-in
+	}
+	return t, nil
+}
+
+// TaskGuard configures the dial guard of a run's in-process client.
+type TaskGuard struct {
+	// Named are the hosts, CIDRs and wildcards the operator wrote down. Only
+	// these may resolve into private space. Empty names nothing.
+	Named []string
+	// AnyHost treats every host as named (a chat has no fixed target).
+	AnyHost bool
+	// OnDeny (optional) hears about every refused dial.
+	OnDeny func(host, port string, err error)
+}
+
+// NewTaskTransport builds the transport for a run's in-process tools. Unlike
+// NewGuardedTransport it never adopts the first dialed host: here the model
+// picks the hosts, so an unnamed run must not turn its first pick into a
+// target. The operator's deny rules are read here, so no caller can forget them.
+func NewTaskTransport(tg TaskGuard) (*http.Transport, error) {
+	g, err := egress.NewGuard()
+	if err != nil {
+		return nil, fmt.Errorf("httpclient: egress guard: %w", err)
+	}
+	for _, entry := range tg.Named {
+		g.TargetEntry(entry)
+	}
+	if tg.AnyHost {
+		g.NameAll()
+	}
+	g.Deny(egress.OperatorDeny())
+	d := &net.Dialer{Timeout: 15 * time.Second}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		addrs, err := guardedAddrs(ctx, g, addr)
+		if err != nil {
+			var lookup *net.OpError
+			if tg.OnDeny != nil && !errors.As(err, &lookup) { // a failed lookup is not a denial
+				host, port, _ := net.SplitHostPort(addr)
+				tg.OnDeny(host, port, err)
+			}
+			return nil, err
+		}
+		return raceDial(ctx, addrs, func(ctx context.Context, a string) (net.Conn, error) {
+			return d.DialContext(ctx, network, a)
+		})
+	}
+	t.Proxy = func(req *http.Request) (*url.URL, error) {
+		u, perr := http.ProxyFromEnvironment(req)
+		if u != nil {
+			// Behind a proxy only the proxy is dialed, so check by name here.
+			if derr := g.CheckDeny(req.URL.Hostname()); derr != nil {
+				return nil, derr
+			}
+			if ip := net.ParseIP(req.URL.Hostname()); ip != nil {
+				if derr := g.CheckIP(req.URL.Hostname(), ip); derr != nil {
+					return nil, derr
+				}
+			}
+			g.TargetHost(u.Hostname())
+		}
+		return u, perr
 	}
 	return t, nil
 }
