@@ -840,6 +840,19 @@ type Engine struct {
 	// envRetries counts retries per base objective (kind + objective).
 	envRetries map[string]int
 
+	// ---- strict infra-failure breaker ----
+	// infraStreak counts consecutive environment/provider failures in the
+	// strict loop (the legacy loop uses envStreak + handleEnvFailure). Reset
+	// by any productive or non-infra completion.
+	infraStreak int
+	// infraEpoch tags infra-failure batches so one outage that fells a whole
+	// batch counts once: a worker copies it at dispatch, accounting bumps it
+	// when it counts a failure.
+	infraEpoch int
+	// lastInfraClass is the class that last advanced infraStreak, so the
+	// breaker closes with the right reason (environment vs provider).
+	lastInfraClass ErrClass
+
 	// ---- out-of-band poll ledger (Phase 2.1) ----
 	// oobCanaries maps each registered canary to the intent whose pass
 	// generated it; oobSeen is the per-canary watermark of hits already
@@ -882,6 +895,13 @@ type Engine struct {
 type completedOutcome struct {
 	kind  string
 	state core.IntentState
+	// class is the attempt's failure classification. Set on the strict
+	// append; left empty on the legacy append, which keeps the class-blind
+	// accounting the legacy loop has always used.
+	class ErrClass
+	// epoch tags the infra-failure batch this outcome belongs to, so one
+	// outage that fells a whole batch is counted once against the breaker.
+	epoch int
 	// progress (Phase 3A) is the measured productivity of the attempt -
 	// what it committed to the canonical graph. Measured=false on the
 	// legacy path, which has no knowledge write to measure; those fall
@@ -2252,9 +2272,38 @@ func (e *Engine) handleEnvFailure(ctx context.Context, in *core.Intent, summary 
 // findings source wired the engine cannot tell progress from churn, so -
 // like every other guard here - it fails open: no accounting, no stop.
 func (e *Engine) goalAttemptsExhausted(view *PlanView) bool {
+	e.accountOutcomes(view)
+	return e.goalBlocked()
+}
+
+// goalBlocked reports whether the unproductive-attempt streak has reached the
+// limit. A pure read: accountOutcomes owns the ledger, so the strict loop can
+// account once, then test this and the infra breaker separately.
+func (e *Engine) goalBlocked() bool {
 	if e.cfg.GoalAttempts <= 0 {
 		return false
 	}
+	e.mu.Lock()
+	attempts := e.attempts
+	e.mu.Unlock()
+	if attempts < e.cfg.GoalAttempts {
+		return false
+	}
+	log.Printf("orchestrator: goal blocked after %d unproductive goal-directed passes (no learning)", attempts)
+	return true
+}
+
+// accountOutcomes consumes the worker loop's completed outcomes and updates
+// the unproductive-attempt streak and the strict infra-failure breaker. It
+// runs on every planner turn, even when GoalAttempts is 0, so the breaker is
+// never blind.
+//
+// Class-aware: an environment/provider failure is the execution
+// layer's fault, not a verdict on the target. It is NEUTRAL for the goal
+// streak and instead feeds the infra breaker - once per dispatch epoch, so
+// one outage that fells a whole batch is not counted several times. The
+// legacy append leaves class empty, so this path is inert there.
+func (e *Engine) accountOutcomes(view *PlanView) {
 	e.mu.Lock()
 	outs := e.lastOutcomes
 	e.lastOutcomes = nil
@@ -2277,34 +2326,50 @@ func (e *Engine) goalAttemptsExhausted(view *PlanView) bool {
 			productive = now > e.lastFindingsN
 			e.lastFindingsN = now
 		}
+		infra := infraFailure(knowledgeFailure(out.class))
 		e.mu.Lock()
 		switch {
+		case productive:
+			// Progress resets both ledgers, even if the model later died:
+			// the pass still committed something the campaign did not know.
+			e.attempts = 0
+			e.infraStreak = 0
+		case infra:
+			// Not the target's verdict. Neutral for the goal streak; count it
+			// against the infra breaker only once per dispatch epoch.
+			if out.epoch == e.infraEpoch {
+				e.infraStreak++
+				e.infraEpoch++
+				e.lastInfraClass = out.class
+			}
 		case out.kind == IntentKindExploit || out.kind == IntentKindAudit:
-			// Goal-directed passes count: an unproductive one burns the
-			// budget without learning; productivity resets the streak.
-			if productive {
-				e.attempts = 0
-			} else {
-				e.attempts++
-			}
+			// An unproductive goal-directed pass burns budget without
+			// learning; a non-infra completion also breaks an infra run.
+			e.attempts++
+			e.infraStreak = 0
 		default:
-			// Recon never increments, but a productive mapping pass ends
-			// the streak - it learned ground.
-			if productive {
-				e.attempts = 0
-			}
+			// Recon/untyped unproductive: neutral for the goal streak, but
+			// still a non-infra completion, so it clears the infra streak.
+			e.infraStreak = 0
 		}
 		e.mu.Unlock()
 	}
+}
 
+// infraBreakerTripped reports whether consecutive environment/provider
+// failures have reached EnvFailLimit in the strict loop, with the terminal
+// reason and status to close on. Environment closes TaskFailed/environment;
+// provider closes TaskFailed/error - the model layer failed, not the target.
+func (e *Engine) infraBreakerTripped() (core.TerminalReason, core.TaskStatus, ErrClass, bool) {
 	e.mu.Lock()
-	attempts := e.attempts
-	e.mu.Unlock()
-	if attempts < e.cfg.GoalAttempts {
-		return false
+	defer e.mu.Unlock()
+	if e.cfg.EnvFailLimit <= 0 || e.infraStreak < e.cfg.EnvFailLimit {
+		return "", "", "", false
 	}
-	log.Printf("orchestrator: goal blocked after %d unproductive goal-directed passes (no learning)", attempts)
-	return true
+	if e.lastInfraClass == ErrClassProvider {
+		return core.ReasonError, core.TaskFailed, ErrClassProvider, true
+	}
+	return core.ReasonEnvironment, core.TaskFailed, ErrClassEnvironment, true
 }
 
 // noteGoalProof records that the planner proved a goal: proof is the

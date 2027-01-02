@@ -46,6 +46,14 @@ func (p attemptProgress) productive() bool {
 	return p.NewFindings || p.Evidence > 0 || p.Valid || p.SettledHypo
 }
 
+// infraFailure reports whether a failure class is an execution-layer fault
+// (environment or provider) rather than a verdict on the target. Such a
+// failure is neutral for the goal_blocked streak and feeds the infra breaker
+// instead. Shared by the live accounting and the resume rebuild.
+func infraFailure(c knowledge.FailureClass) bool {
+	return c == knowledge.FailureEnvironment || c == knowledge.FailureProvider
+}
+
 // attemptLearned derives productivity from one canonical attempt record -
 // the resume/rebuild path and the yield read model use this. An attempt
 // that committed findings or NEW evidence, or completed validly, learned.
@@ -89,6 +97,9 @@ func rebuildUnproductiveStreak(snap *knowledge.Snapshot) int {
 		case IntentKindExploit, IntentKindAudit:
 			if attemptLearned(a) {
 				return streak
+			}
+			if infraFailure(a.Failure) {
+				continue // execution-layer fault: neutral, not "no learning"
 			}
 			streak++
 		default:
@@ -204,6 +215,9 @@ func buildGoalYield(snap *knowledge.Snapshot, goals []core.Goal) []GoalYield {
 		for _, a := range mine {
 			if attemptLearned(a) {
 				break
+			}
+			if infraFailure(a.Failure) {
+				continue // execution-layer fault: neutral for the goal streak
 			}
 			row.Streak++
 		}

@@ -352,11 +352,28 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		// the token floor. Checked BEFORE Decide so a planner that never
 		// says finish cannot queue past it. A stop guard only: it never
 		// selects the next move.
-		// Read in-flight BEFORE goalAttemptsExhausted consumes the outcome
+		// Read in-flight BEFORE accountOutcomes consumes the outcome
 		// ledger: busy == false then guarantees every completed pass is
 		// already accounted, so a productive sibling cannot be missed.
 		busy := e.strictWorkInFlight(ctx, task.ID)
-		if e.goalAttemptsExhausted(view) {
+		e.accountOutcomes(view)
+		// Infra breaker: consecutive environment/provider failures close the
+		// campaign as a failure, not as goal_blocked (which reads as a verdict
+		// on the target). Drain once first, like the goal guard.
+		if reason, status, cls, tripped := e.infraBreakerTripped(); tripped {
+			if busy && !stopDrained {
+				stopDrained = true
+				e.drainInFlight(ctx, task.ID)
+				continue
+			}
+			e.planTrace(ctx, "plan", map[string]any{
+				"action": "finish", "reason": "infrastructure failures",
+				"class": string(cls), "streak": e.cfg.EnvFailLimit,
+			})
+			e.finish(reason, status)
+			return
+		}
+		if e.goalBlocked() {
 			if busy && !stopDrained {
 				// A sibling dispatched in the same batch may still be
 				// collecting the evidence that would reset the streak. Drain
@@ -899,6 +916,9 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 			e.attemptByIntent = map[string]string{}
 		}
 		e.attemptByIntent[in.ID] = katt.ID
+		// Tag this pass with the current infra epoch, so a whole batch felled
+		// by one outage counts once against the breaker.
+		outcomeEpoch := e.infraEpoch
 		e.mu.Unlock()
 		state, summary := e.runIntent(ctx, owner, in)
 		if ctx.Err() != nil {
@@ -946,6 +966,7 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 			e.mu.Lock()
 			e.lastOutcomes = append(e.lastOutcomes, completedOutcome{
 				kind: kindOf(*in), state: state, progress: progress,
+				class: class, epoch: outcomeEpoch,
 			})
 			e.mu.Unlock()
 			// Phase 4: the attempt's queue + knowledge writes are committed -
