@@ -290,3 +290,59 @@ func TestAuthzCellNeedsAuthMatrixToConfirm(t *testing.T) {
 	}
 	t.Fatal("no authz coverage cell recorded")
 }
+
+// TestAbandonedHypothesisReopensOnRetest: proposing a retired claim again
+// reopens the same record, keeps it open for a fresh stale window, and lets a
+// later result settle it.
+func TestAbandonedHypothesisReopensOnRetest(t *testing.T) {
+	ks := c5service(t)
+	ctx := context.Background()
+	h, err := ks.OpenHypothesis(ctx, "c5", HypothesisInput{Statement: "retired claim", Host: "t.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := func(name, hyp string, valid bool, result TestResult) {
+		t.Helper()
+		att, err := ks.BeginAttempt(ctx, "c5", BeginAttemptInput{
+			Objective: name, Approach: name, Question: name, HypothesisID: hyp,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ks.FinishAttempt(ctx, "c5", FinishAttemptInput{AttemptID: att.ID, State: AttemptCompleted, Valid: valid, Result: result}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := func() HypothesisStatus {
+		t.Helper()
+		snap, err := ks.Snapshot(ctx, "c5")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Hypotheses) != 1 {
+			t.Fatalf("want one hypothesis record, got %d", len(snap.Hypotheses))
+		}
+		return snap.Hypotheses[0].Status
+	}
+	for i := 0; i < 13; i++ {
+		attempt(fmt.Sprintf("sweep %d", i), "", false, ResultInconclusive)
+	}
+	if got := status(); got != HypothesisAbandoned {
+		t.Fatalf("setup: status = %s, want abandoned", got)
+	}
+	again, err := ks.OpenHypothesis(ctx, "c5", HypothesisInput{Statement: " Retired claim ", KillsIf: "no difference"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != h.ID || again.Status != HypothesisOpen || again.KillsIf != "no difference" {
+		t.Fatalf("reopened record = %+v, want %s open with the new kill condition", again, h.ID)
+	}
+	attempt("one more sweep", "", false, ResultInconclusive)
+	if got := status(); got != HypothesisOpen {
+		t.Fatalf("status = %s after one sweep, want a fresh stale window", got)
+	}
+	attempt("test the claim", h.ID, true, ResultNoSignal)
+	if got := status(); got != HypothesisRefuted {
+		t.Fatalf("status = %s after a valid negative, want refuted", got)
+	}
+}

@@ -434,6 +434,17 @@ func (s *Service) OpenHypothesis(ctx context.Context, campaignID string, in Hypo
 		// Same statement in the same campaign is the same claim.
 		for _, h := range st.Hypotheses {
 			if strings.EqualFold(strings.TrimSpace(h.Statement), strings.TrimSpace(in.Statement)) {
+				// Proposing a retired claim again brings it back: left
+				// abandoned, no later result could ever settle it. The fresh
+				// Seq restarts its stale window.
+				if h.Status == HypothesisAbandoned {
+					seq := st.next(now)
+					h.Status, h.Seq, h.UpdatedAt = HypothesisOpen, seq, now
+					if k := strings.TrimSpace(in.KillsIf); k != "" {
+						h.KillsIf = k
+					}
+					st.change(seq, "hypothesis", h.ID, "hypothesis reopened: "+h.Statement, now)
+				}
 				out = *h
 				return nil
 			}
