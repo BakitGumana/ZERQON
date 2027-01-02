@@ -21,11 +21,14 @@ import (
 // Record is one captured HTTP exchange. The index row is small; the raw
 // request/response live in blobs (files in production, memory in tests).
 type Record struct {
-	ID         string    `json:"id"`
-	TaskID     string    `json:"task_id,omitempty"`
-	IntentID   string    `json:"intent_id,omitempty"`
-	Method     string    `json:"method"`
-	URL        string    `json:"url"`
+	ID       string `json:"id"`
+	TaskID   string `json:"task_id,omitempty"`
+	IntentID string `json:"intent_id,omitempty"`
+	Method   string `json:"method"`
+	URL      string `json:"url"`
+	// FinalURL is where redirects led, when that is not URL: the response is
+	// that page's. Empty = URL itself answered.
+	FinalURL   string    `json:"final_url,omitempty"`
 	Status     int       `json:"status"`
 	ReqBlob    string    `json:"req_blob,omitempty"`
 	RespBlob   string    `json:"resp_blob,omitempty"`

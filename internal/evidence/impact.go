@@ -48,6 +48,7 @@ type impactExchange struct {
 	status  int
 	header  http.Header
 	body    []byte
+	strayed error // redirects fetched the body from another host
 
 	// request-side facts for the access judge
 	reqBody   []byte

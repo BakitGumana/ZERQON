@@ -158,3 +158,15 @@ func keepsSession(from string, to *url.URL) bool {
 	return strings.HasPrefix(origin, "http://") && strings.EqualFold(to.Scheme, "https") &&
 		strings.EqualFold(to.Hostname(), hostOfURL(from))
 }
+
+// landedAt is the URL that really served resp, or "" when no redirect moved
+// the request away from rawURL.
+func landedAt(resp *http.Response, rawURL string) string {
+	if resp.Request == nil || resp.Request.Response == nil { // Response = the redirect that led here
+		return ""
+	}
+	if final := resp.Request.URL.String(); final != rawURL {
+		return final
+	}
+	return ""
+}

@@ -72,6 +72,7 @@ func (s *Server) v2TrafficBody(w http.ResponseWriter, r *http.Request) {
 		"task_id":        rec.TaskID,
 		"method":         rec.Method,
 		"url":            rec.URL,
+		"final_url":      rec.FinalURL,
 		"status":         rec.Status,
 		"duration_ms":    rec.DurationMS,
 		"request":        string(truncate(rawReq, bodyCap)),

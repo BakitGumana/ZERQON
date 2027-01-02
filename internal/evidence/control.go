@@ -42,7 +42,7 @@ func loadExchange(ctx context.Context, store traffic.Store, id string) (impactEx
 	}
 	ex := impactExchange{
 		id: rec.ID, method: rec.Method, url: rec.URL,
-		status: resp.StatusCode, header: resp.Header, body: body,
+		status: resp.StatusCode, header: resp.Header, body: body, strayed: strayed(rec),
 	}
 	if req, perr := traffic.ParseRequest(rawReq); perr == nil {
 		ex.reqHeader = req.Header
@@ -57,6 +57,20 @@ func loadExchange(ctx context.Context, store traffic.Store, id string) (impactEx
 	return ex, nil
 }
 
+// strayed returns an error when redirects took the request to another host: the
+// body is then that host's, whatever URL was asked for.
+func strayed(rec *traffic.Record) error {
+	if rec == nil || rec.FinalURL == "" {
+		return nil
+	}
+	asked, aerr := url.Parse(rec.URL)
+	final, ferr := url.Parse(rec.FinalURL)
+	if aerr == nil && ferr == nil && strings.EqualFold(asked.Hostname(), final.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("evidence: a redirect led to %s, so the response is not from the host that was asked; request the page where it really lives, or replay with proxy to capture the redirect itself", rec.FinalURL)
+}
+
 // ControlProblem says why a control exchange does not back an attack exchange's
 // quote, in words the reporter can act on. Empty = the control is comparable
 // and its response lacks the quote.
@@ -68,6 +82,9 @@ func ControlProblem(ctx context.Context, store traffic.Store, attackID, controlI
 	control, err := loadExchange(ctx, store, controlID)
 	if err != nil {
 		return "", err
+	}
+	if control.strayed != nil {
+		return control.strayed.Error(), nil
 	}
 	if why := quoteProblem(quote); why != "" {
 		return why, nil

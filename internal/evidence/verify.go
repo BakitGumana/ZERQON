@@ -55,13 +55,17 @@ func (v *Verifier) Store() Store { return v.store }
 func (v *Verifier) SetRelogin(r ReloginFunc) { v.relogin = r }
 
 // QuotePresent reports whether quote survives verbatim in the DECODED
-// response body of the bound traffic record.
+// response body of the bound traffic record. A body that redirects fetched
+// from another host is an error: it is not this exchange's to quote.
 func QuotePresent(ctx context.Context, trafficStore traffic.Store, trafficID, quote string) (bool, error) {
 	if strings.TrimSpace(quote) == "" {
 		return false, fmt.Errorf("evidence: empty quote")
 	}
-	_, _, rawResp, err := trafficStore.Get(ctx, trafficID)
+	rec, _, rawResp, err := trafficStore.Get(ctx, trafficID)
 	if err != nil {
+		return false, err
+	}
+	if err := strayed(rec); err != nil {
 		return false, err
 	}
 	body, _, err := traffic.ResponseBody(rawResp) // gzip/deflate decoded first

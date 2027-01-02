@@ -109,7 +109,7 @@ func probeSendAs(ctx context.Context, env *Env, client *http.Client, name, metho
 		if rawResp, rerr := traffic.DumpResponseBytes(&respCopy); rerr == nil {
 			rec := &traffic.Record{
 				TaskID: env.TaskID, IntentID: env.IntentID,
-				Method: method, URL: url, Status: resp.StatusCode,
+				Method: method, URL: url, FinalURL: landedAt(resp, url), Status: resp.StatusCode,
 				StartedAt: start, DurationMS: elapsed.Milliseconds(),
 			}
 			if env.Traffic != nil {

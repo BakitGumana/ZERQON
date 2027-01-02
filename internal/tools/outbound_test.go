@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/BakitGumana/zerqon/internal/egress"
+	"github.com/BakitGumana/zerqon/internal/evidence"
 	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
@@ -203,6 +204,54 @@ func TestSessionSurvivesHTTPSUpgradeOnly(t *testing.T) {
 		req, _ := http.NewRequest("GET", c.to, nil)
 		if got := keepsSession(c.from, req.URL); got != c.keep {
 			t.Errorf("%s -> %s: keep = %v, want %v", c.from, c.to, got, c.keep)
+		}
+	}
+}
+
+// The capture records where a redirect led, and a body fetched from another
+// host is no proof about the host that was asked.
+func TestRedirectedBodyIsNotTheTargetsProof(t *testing.T) {
+	other := newRecorder(t) // serves "<html>ok</html>"
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/away":
+			http.Redirect(w, r, asLocalhost(other.URL)+"/landed", http.StatusFound)
+		case "/home":
+			http.Redirect(w, r, "/inside", http.StatusFound)
+		default:
+			_, _ = w.Write([]byte("<html>ok</html>"))
+		}
+	}))
+	defer target.Close()
+	ts := traffic.NewMemoryStore()
+	env := &Env{Traffic: ts}
+	for path, want := range map[string]struct {
+		final string
+		proof bool
+	}{
+		"/plain": {"", true},
+		"/home":  {target.URL + "/inside", true},
+		"/away":  {asLocalhost(other.URL) + "/landed", false},
+	} {
+		raw, _ := json.Marshal(map[string]any{"method": "GET", "url": target.URL + path})
+		res, err := (&HTTP{}).Run(context.Background(), env, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, _, _, err := ts.Get(context.Background(), res.TrafficID)
+		if err != nil || rec.FinalURL != want.final {
+			t.Errorf("%s: final URL %q, want %q (%v)", path, rec.FinalURL, want.final, err)
+		}
+		ok, err := evidence.QuotePresent(context.Background(), ts, res.TrafficID, "<html>ok")
+		if ok != want.proof || (err == nil) != want.proof {
+			t.Errorf("%s: quote accepted = %v (%v), want %v", path, ok, err, want.proof)
+		}
+		m, err := probeSend(context.Background(), env, nil, "p", "GET", target.URL+path, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec, _, _, _ := ts.Get(context.Background(), m.TrafficID); rec == nil || rec.FinalURL != want.final {
+			t.Errorf("%s: a probe did not record the landing page: %+v", path, rec)
 		}
 	}
 }

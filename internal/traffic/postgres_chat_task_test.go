@@ -20,6 +20,9 @@ import (
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+
+	dbschema "github.com/BakitGumana/zerqon/db"
+	"github.com/BakitGumana/zerqon/internal/storage/migrate"
 )
 
 func TestPostgresChatTasklessTraffic(t *testing.T) {
@@ -34,6 +37,9 @@ func TestPostgresChatTasklessTraffic(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	if err := db.PingContext(context.Background()); err != nil {
 		t.Fatalf("postgres ping: %v", err)
+	}
+	if err := migrate.Apply(context.Background(), db, dbschema.Migrations, "migrations"); err != nil {
+		t.Fatalf("migrations: %v", err)
 	}
 	store := NewPostgresStore(db, NewBlobStore(t.TempDir()))
 	ctx := context.Background()
