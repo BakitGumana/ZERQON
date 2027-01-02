@@ -272,6 +272,9 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		if !e.waitIfPaused(ctx) {
 			return
 		}
+		// Read before anything this turn looks at: news after this point may
+		// not be in the view, so the turn must not end in a sleep.
+		seen := e.newsCount()
 		if e.currentStatus() == core.TaskDraining {
 			// Operator drain: let in-flight attempts finish (they may be
 			// collecting the very evidence the campaign reports), then
@@ -362,7 +365,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		// ledger: busy == false then guarantees every completed pass is
 		// already accounted, so a productive sibling cannot be missed.
 		busy := e.strictWorkInFlight(ctx, task.ID)
-		e.accountOutcomes(view)
+		e.accountOutcomes()
 		// Neither guard applies while concluding: that phase has its own bound,
 		// and the budget is why the campaign is closing.
 		//
@@ -733,7 +736,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// turn; OOB has no special path.
 			timer := time.NewTimer(decision.Wait)
 			waitInterrupted := false
-			if e.takeWake() {
+			if e.takeWake() || e.newsCount() != seen {
 				waitInterrupted = true
 			}
 			if !waitInterrupted {
@@ -802,7 +805,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// Legacy noop in strict mode: wait for the next wake. The model
 			// is told to use wait with a deadline; a custom planner may still
 			// use noop to sleep until an asynchronous input arrives.
-			if e.takeWake() {
+			if e.takeWake() || e.newsCount() != seen {
 				continue
 			}
 			select {
@@ -841,8 +844,8 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 			// drain the planner would re-consult while the workers are
 			// still picking the batch up.
 			e.takeWake()
-			if e.seriousWaiting() {
-				continue // proven while the planner was deciding
+			if e.newsCount() != seen || e.seriousWaiting() {
+				continue // it landed while the planner was deciding
 			}
 			heartbeat := time.NewTimer(strictHeartbeat)
 			select {

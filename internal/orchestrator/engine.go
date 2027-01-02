@@ -758,8 +758,12 @@ type Engine struct {
 	// behind it is committed.
 	completing int
 	heldWake   bool
-	running    bool
-	stagnant   int
+	// news counts what the planner must answer on its next turn: committed
+	// passes and operator input. A wake alone does not say whether it is that
+	// or the planner's own write. Guarded by mu.
+	news     int
+	running  bool
+	stagnant int
 
 	gate *discoveryGate
 	// drainReason carries the planner's finish reason through a drain: a
@@ -901,8 +905,11 @@ type Engine struct {
 // completedOutcome is the worker loop's report of one finished intent, read
 // by the planner loop's goal-attempt accounting.
 type completedOutcome struct {
-	kind  string
-	state core.IntentState
+	// findings is the campaign total when the pass ended (legacy loop only,
+	// where progress is not measured).
+	findings int
+	kind     string
+	state    core.IntentState
 	// class is the attempt's failure classification. Set on the strict
 	// append; left empty on the legacy append, which keeps the class-blind
 	// accounting the legacy loop has always used.
@@ -1102,6 +1109,7 @@ func (e *Engine) endCompletion() {
 	if e.completing == 0 && e.heldWake {
 		e.heldWake = false
 		e.pendingWake = true
+		e.news++
 		deliver = true
 	}
 	e.mu.Unlock()
@@ -1111,6 +1119,20 @@ func (e *Engine) endCompletion() {
 		default:
 		}
 	}
+}
+
+// wakeWithNews wakes the planner for something it must not sleep through.
+func (e *Engine) wakeWithNews() {
+	e.mu.Lock()
+	e.news++
+	e.mu.Unlock()
+	e.wakePlanner()
+}
+
+func (e *Engine) newsCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.news
 }
 
 // strictWorkInFlight reports whether the queue still holds work or a worker
@@ -1315,7 +1337,7 @@ func (e *Engine) Drain() {
 	taskID := e.task.ID
 	e.mu.Unlock()
 	_ = e.deps.Graph.SetStatus(context.Background(), taskID, core.TaskDraining, "")
-	e.wakePlanner()
+	e.wakeWithNews()
 }
 
 // Hint injects an operator hint into the RUNNING campaign: it lands in the
@@ -1333,7 +1355,7 @@ func (e *Engine) Hint(ctx context.Context, text string) error {
 	if _, err := e.deps.Graph.RecordHint(ctx, e.task.ID, "Operator hint", text, "operator"); err != nil {
 		return err
 	}
-	e.wakePlanner()
+	e.wakeWithNews()
 	return nil
 }
 
@@ -1354,7 +1376,7 @@ func (e *Engine) EditGoal(ctx context.Context, goal string) error {
 	e.mu.Lock()
 	e.task.Goal = goal
 	e.mu.Unlock()
-	e.wakePlanner()
+	e.wakeWithNews()
 	return nil
 }
 
@@ -1641,7 +1663,7 @@ func (e *Engine) plannerLoop(ctx context.Context) {
 			e.finish(core.ReasonModelFinish, core.TaskDone)
 			return
 		}
-		if e.goalAttemptsExhausted(view) {
+		if e.goalAttemptsExhausted() {
 			e.planTrace(ctx, "plan", map[string]any{
 				"action": "finish", "reason": "goal blocked",
 				"attempts": e.attempts, "limit": e.cfg.GoalAttempts,
@@ -2152,6 +2174,12 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		if class != "" {
 			summary = stampClass(class, summary)
 		}
+		// Count before Complete: from then on the next pass may run, and its
+		// findings are not this one's.
+		findings := 0
+		if e.deps.FindingsForPlanner != nil {
+			findings = len(e.deps.FindingsForPlanner(ctx, e.task.ID))
+		}
 		if err := e.deps.Queue.Complete(ctx, in.ID, owner, state, summary); err != nil {
 			if errors.Is(err, ErrLeaseLost) {
 				// Our lease was reaped and (possibly) re-claimed: the intent
@@ -2184,7 +2212,7 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		// completion). Legacy loop: no knowledge write to measure - the
 		// findings-brief fallback carries productivity.
 		e.mu.Lock()
-		e.lastOutcomes = append(e.lastOutcomes, completedOutcome{kind: kindOf(*in), state: state})
+		e.lastOutcomes = append(e.lastOutcomes, completedOutcome{kind: kindOf(*in), state: state, findings: findings})
 		e.mu.Unlock()
 		// Environment failures retry (bounded) and count toward the campaign
 		// circuit breaker; every other completion resets the streak. Both
@@ -2279,8 +2307,8 @@ func (e *Engine) handleEnvFailure(ctx context.Context, in *core.Intent, summary 
 // (the legacy loop) fall back to the findings-brief rule, and with no
 // findings source wired the engine cannot tell progress from churn, so -
 // like every other guard here - it fails open: no accounting, no stop.
-func (e *Engine) goalAttemptsExhausted(view *PlanView) bool {
-	e.accountOutcomes(view)
+func (e *Engine) goalAttemptsExhausted() bool {
+	e.accountOutcomes()
 	return e.goalBlocked()
 }
 
@@ -2311,7 +2339,7 @@ func (e *Engine) goalBlocked() bool {
 // streak and instead feeds the infra breaker - once per dispatch epoch, so
 // one outage that fells a whole batch is not counted several times. The
 // legacy append leaves class empty, so this path is inert there.
-func (e *Engine) accountOutcomes(view *PlanView) {
+func (e *Engine) accountOutcomes() {
 	e.mu.Lock()
 	outs := e.lastOutcomes
 	e.lastOutcomes = nil
@@ -2330,9 +2358,8 @@ func (e *Engine) accountOutcomes(view *PlanView) {
 			if e.deps.FindingsForPlanner == nil {
 				continue
 			}
-			now := len(view.Findings)
-			productive = now > e.lastFindingsN
-			e.lastFindingsN = now
+			productive = out.findings > e.lastFindingsN
+			e.lastFindingsN = max(e.lastFindingsN, out.findings)
 		}
 		infra := infraFailure(knowledgeFailure(out.class))
 		e.mu.Lock()

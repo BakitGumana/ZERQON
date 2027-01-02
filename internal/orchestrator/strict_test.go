@@ -1141,7 +1141,7 @@ func TestPlannerWaitEndsWithTheFirstResult(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var h *strictHarness
-	waiting, asked := make(chan struct{}), make(chan struct{})
+	waiting, asked, second := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	turn := 0
 	h = newStrictHarness(t, PlannerFunc(func(_ context.Context, view *PlanView) (Decision, error) {
 		switch turn++; {
@@ -1152,13 +1152,14 @@ func TestPlannerWaitEndsWithTheFirstResult(t *testing.T) {
 			close(asked)
 			return Decision{Kind: DecisionFinish, Reason: core.ReasonBudget}, nil
 		case turn == 2:
+			close(second)
 			time.AfterFunc(100*time.Millisecond, func() { close(waiting) })
 		}
 		return Decision{Kind: DecisionWait, Wait: time.Minute}, nil
 	}))
 	h.onStart = func(objective string) {
 		if objective == "fast" {
-			h.eng.wakePlanner()
+			wakeUntil(h.eng, second)
 			<-waiting
 			return
 		}
