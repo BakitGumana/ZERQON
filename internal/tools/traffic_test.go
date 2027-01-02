@@ -358,3 +358,87 @@ func TestRedactTraceText(t *testing.T) {
 		t.Errorf("plain text was rewritten: %q", out)
 	}
 }
+
+// TestBindFindingTrafficCreditsProofWhenVerified: OnProven fires with the
+// finding id exactly when a bind completes the differential, and not when the
+// bind leaves the finding unverified. This is what lets a late proof credit
+// the running pass instead of leaving its coverage question pending.
+func TestBindFindingTrafficCreditsProofWhenVerified(t *testing.T) {
+	ctx := context.Background()
+	evStore := evidence.NewMemoryStore()
+	st := traffic.NewMemoryStore()
+	putExchange(t, st, "ctl-ok", "GET", "https://t.example/s?q=benign", 200, nil,
+		wireResponse(200, "text/html", "a perfectly normal results page"))
+	putExchange(t, st, "ctl-dirty", "GET", "https://t.example/static", 200, nil,
+		wireResponse(200, "text/html", "error: MARKER_XYZ everywhere"))
+
+	fID, _, err := evStore.AddFinding(ctx, &evidence.Finding{
+		TaskID: "task-c", Title: "Reflected XSS in search", Severity: evidence.SevHigh,
+		URL: "https://t.example/s", Fingerprint: "fp-credit",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attack := &traffic.Record{TaskID: "task-c", Method: "GET", URL: "https://t.example/s?q=x", Status: 200}
+	if err := st.Put(ctx, attack, []byte("GET /s?q=x HTTP/1.1\r\nHost: t.example\r\n\r\n"),
+		wireResponse(200, "text/html", "error: MARKER_XYZ")); err != nil {
+		t.Fatal(err)
+	}
+	v := evidence.NewVerifier(evStore, st, nil)
+
+	var proven []string
+	env := &Env{TaskID: "task-c", Traffic: st, Evidence: v,
+		OnProven: func(_ context.Context, id string) { proven = append(proven, id) }}
+
+	// Bind the attack first: no control yet, so the finding is not verified
+	// and the pass must NOT be credited.
+	if _, err := (BindFindingTraffic{}).Run(ctx, env, json.RawMessage(
+		`{"finding_id":"`+fID+`","traffic_id":"`+attack.ID+`","quote":"MARKER_XYZ"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if len(proven) != 0 {
+		t.Fatalf("credited before the control completed the proof: %v", proven)
+	}
+
+	// Clean control completes the differential -> verified -> credited once.
+	if _, err := (BindFindingTraffic{}).Run(ctx, env, json.RawMessage(
+		`{"finding_id":"`+fID+`","traffic_id":"ctl-ok","quote":"MARKER_XYZ","control":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := evStore.GetFinding(ctx, fID); got.Verdict != evidence.VerdictVerified {
+		t.Fatalf("attack + clean control = %s, want verified", got.Verdict)
+	}
+	if len(proven) != 1 || proven[0] != fID {
+		t.Fatalf("OnProven = %v, want one call for %s", proven, fID)
+	}
+
+	// A separate finding whose only control is dirty (static reflection)
+	// never verifies, so its pass is never credited.
+	dID, _, err := evStore.AddFinding(ctx, &evidence.Finding{
+		TaskID: "task-c", Title: "Not really reflected", Severity: evidence.SevHigh,
+		URL: "https://t.example/d", Fingerprint: "fp-dirty",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	atk2 := &traffic.Record{TaskID: "task-c", Method: "GET", URL: "https://t.example/d?q=x", Status: 200}
+	if err := st.Put(ctx, atk2, []byte("GET /d?q=x HTTP/1.1\r\nHost: t.example\r\n\r\n"),
+		wireResponse(200, "text/html", "error: MARKER_XYZ")); err != nil {
+		t.Fatal(err)
+	}
+	proven = nil
+	if _, err := (BindFindingTraffic{}).Run(ctx, env, json.RawMessage(
+		`{"finding_id":"`+dID+`","traffic_id":"`+atk2.ID+`","quote":"MARKER_XYZ"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (BindFindingTraffic{}).Run(ctx, env, json.RawMessage(
+		`{"finding_id":"`+dID+`","traffic_id":"ctl-dirty","quote":"MARKER_XYZ","control":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := evStore.GetFinding(ctx, dID); got.Verdict == evidence.VerdictVerified {
+		t.Fatal("finding verified against a dirty control")
+	}
+	if len(proven) != 0 {
+		t.Fatalf("credited a finding that never verified: %v", proven)
+	}
+}

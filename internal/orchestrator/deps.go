@@ -352,6 +352,24 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		env.Findings = evidenceFindingSink{
 			v: env.Evidence, taskID: taskID,
 		}
+		// Late proof credits the running pass: when bind_finding_traffic
+		// completes a finding's differential, note the verdict on the pass
+		// context so its coverage question confirms in this pass instead of
+		// waiting for a later one to re-report. A tool call with no pass in
+		// its context (chat) is a safe no-op.
+		ev := env.Evidence
+		env.OnProven = func(ctx context.Context, findingID string) {
+			pass := passRunFrom(ctx)
+			if pass == nil {
+				return
+			}
+			f, err := ev.Store().GetFinding(ctx, findingID)
+			if err != nil || f == nil {
+				return
+			}
+			pass.noteVerdict(core.ProvenFinding{ID: f.ID, Title: f.Title, URL: f.URL}, true)
+			eng.noteProven(f.ID, f.Title, string(f.Severity))
+		}
 	}
 
 	// Governance (A1): rules, approvals, budget gate and the decision trace

@@ -77,6 +77,13 @@ type Env struct {
 	// findings through the same program-owned sink as agent reports. Nil =
 	// ingest records facts/assets only.
 	Findings FindingSubmitter
+	// OnProven (optional) is called with a finding's id the moment a bound
+	// exchange flips it to verified - the differential held (attack quote
+	// present, clean control). The engine credits the proof to the running
+	// pass, so a control bound after the finding was reported still confirms
+	// the pass's coverage question instead of leaving it pending for a later
+	// re-report. nil = no crediting (chat, tests).
+	OnProven func(ctx context.Context, findingID string)
 	// SharedBrowser (C) routes the browser tool through the console's
 	// shared browser: one tab the agent and the operator arbitrate by
 	// lease. Nil = the tool launches per-call headless tabs (the classic

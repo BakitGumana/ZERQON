@@ -546,14 +546,25 @@ func (t BindFindingTraffic) Run(ctx context.Context, env *Env, raw json.RawMessa
 	// not the new row's quote.
 	present, perr := evidence.QuotePresent(ctx, env.Traffic, a.TrafficID, a.Quote)
 	rowID := ""
+	verified := false
 	if a.Control {
-		id, _, berr := env.Evidence.BindControl(ctx, a.FindingID, a.TrafficID, a.Quote, a.Note)
+		id, ok, berr := env.Evidence.BindControl(ctx, a.FindingID, a.TrafficID, a.Quote, a.Note)
 		if berr != nil {
 			return nil, berr
 		}
-		rowID = id
-	} else if _, _, berr := env.Evidence.Bind(ctx, a.FindingID, a.TrafficID, a.Quote, evidence.POEResponseBodyQuote, a.Note); berr != nil {
-		return nil, berr
+		rowID, verified = id, ok
+	} else {
+		_, ok, berr := env.Evidence.Bind(ctx, a.FindingID, a.TrafficID, a.Quote, evidence.POEResponseBodyQuote, a.Note)
+		if berr != nil {
+			return nil, berr
+		}
+		verified = ok
+	}
+	// A bind that completes the differential flips the finding to verified.
+	// Tell the engine, so the pass that bound it late is credited with the
+	// proof (its coverage question confirms now, not on a later re-report).
+	if verified && env.OnProven != nil {
+		env.OnProven(ctx, a.FindingID)
 	}
 	summary := "bound, quote verified verbatim in the bound response"
 	if a.Control {
