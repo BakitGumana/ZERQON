@@ -169,6 +169,14 @@ type Decision struct {
 	GoalID  string
 	Hint    string
 	Reason  core.TerminalReason
+	// MaxWorkers (strict mode, add_intents) is the concurrency ceiling the
+	// planner sets for the work it is dispatching: run at most this many of
+	// the worker pool on an intent at once (clamped to the pool size; 0 or
+	// unset leaves the full pool). A throughput/steering knob the planner
+	// adjusts as it shifts focus - narrow for delicate or budget-sensitive
+	// work, wide to sweep independent surfaces - NOT a per-intent count, since
+	// one intent is always run by exactly one worker (the queue lease).
+	MaxWorkers int
 	// GoalReport (finish) is the planner's closing answer to the TASK GOAL:
 	// the highest tier/level reached or the tier stopped at and why, plus
 	// each unreached goal/tier and its blocker. Persisted as a task event so
@@ -791,6 +799,18 @@ type Engine struct {
 	// not one slot: N worker loops complete concurrently and a single slot
 	// dropped all but the newest outcome.
 	lastOutcomes []completedOutcome
+	// ---- worker concurrency ceiling (planner-set, strict mode) ----
+	// workerCeiling bounds how many of the cfg.Workers strict worker loops may
+	// run an intent at once. The planner sets it per batch via
+	// Decision.MaxWorkers ("run this work at most N-wide"); 0 means the full
+	// pool. It is a throughput/steering knob, NOT a safety gate - scope,
+	// budget, approvals and per-host mutation leases are all still enforced
+	// after a worker claims. Exact in-process because exactly one controller
+	// owns a task (see releaseDeadLeases): every worker loop shares these
+	// fields under e.mu, so the gate and the in-flight count are one decision.
+	workerCeiling   int
+	workersInFlight int
+	slotWait        chan struct{} // closed to wake slot-waiters when a slot frees or the ceiling rises
 	// completeWakes counts consecutive wakes where the todolist was
 	// complete and the queue empty. The FIRST such wake belongs to the
 	// planner (a FINAL REVIEW: its todolist is proved, but the TASK GOAL
@@ -1118,6 +1138,90 @@ func (e *Engine) endCompletion() {
 		case e.wake <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// workerPoolCeiling returns the effective concurrency ceiling, clamped to the
+// real pool size. 0 (unset) and any out-of-range value mean the full pool.
+// Caller holds e.mu.
+func (e *Engine) workerPoolCeilingLocked() int {
+	n := e.workerCeiling
+	if n <= 0 || n > e.cfg.Workers {
+		return e.cfg.Workers
+	}
+	return n
+}
+
+// tryTakeRunSlot takes a run slot if the pool is below its ceiling, without
+// blocking. The check-and-take is atomic under e.mu, so the ceiling is exact
+// for the single controller that owns the task. A worker takes a slot only
+// once it HOLDS an intent to run (see the caller): taking one before the claim
+// would let a worker idle-waiting in Claim hold a slot, and a later, lower
+// ceiling could not reclaim it, so more than the ceiling would run when work
+// finally arrived.
+func (e *Engine) tryTakeRunSlot() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.workersInFlight < e.workerPoolCeilingLocked() {
+		e.workersInFlight++
+		return true
+	}
+	return false
+}
+
+// parkForSlot blocks until a run slot frees or the ceiling rises (a released
+// slot or setWorkerCeiling closes slotWait), the heartbeat fires, or the
+// context ends. The caller holds no intent and no slot while parked, so a full
+// pool never strands a claim or a lease.
+func (e *Engine) parkForSlot(ctx context.Context) {
+	e.mu.Lock()
+	if e.slotWait == nil {
+		e.slotWait = make(chan struct{})
+	}
+	wait := e.slotWait
+	e.mu.Unlock()
+	select {
+	case <-ctx.Done():
+	case <-wait:
+	case <-time.After(250 * time.Millisecond):
+	}
+}
+
+// releaseWorkerSlot gives back a slot taken by tryTakeRunSlot and wakes any
+// parked worker. Idempotent-safe against an empty count.
+func (e *Engine) releaseWorkerSlot() {
+	e.mu.Lock()
+	if e.workersInFlight > 0 {
+		e.workersInFlight--
+	}
+	e.wakeSlotWaitersLocked()
+	e.mu.Unlock()
+}
+
+// setWorkerCeiling records the planner's chosen width. Raising it frees parked
+// workers at once; lowering it only takes effect as running intents finish.
+// A non-positive value restores the full pool.
+func (e *Engine) setWorkerCeiling(n int) {
+	e.mu.Lock()
+	if n < 0 {
+		n = 0
+	}
+	if n != e.workerCeiling {
+		raised := e.workerPoolCeilingLocked()
+		e.workerCeiling = n
+		if e.workerPoolCeilingLocked() > raised {
+			e.wakeSlotWaitersLocked()
+		}
+	}
+	e.mu.Unlock()
+}
+
+// wakeSlotWaitersLocked releases every parked worker to re-test the gate.
+// Caller holds e.mu.
+func (e *Engine) wakeSlotWaitersLocked() {
+	if e.slotWait != nil {
+		close(e.slotWait)
+		e.slotWait = nil
 	}
 }
 

@@ -531,6 +531,14 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 				reject("add_intents listed no intent")
 				break
 			}
+			// Concurrency width (strict): the planner sets how many of the pool
+			// may run this work at once. Sticky - it holds until the planner
+			// changes it, so a later batch that omits it keeps the current
+			// width; to widen back to the full pool the planner sets it to the
+			// pool size (the setter clamps). 0/unset leaves it unchanged.
+			if decision.MaxWorkers > 0 {
+				e.setWorkerCeiling(decision.MaxWorkers)
+			}
 			// Judge each member on its own: the valid ones run, and every
 			// refusal goes back to the planner, so nothing is dropped
 			// silently and one sloppy intent does not cost the others
@@ -943,9 +951,24 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 			e.forgetKill(in.ID) // a kill that raced the handback must not kill the re-claim
 			continue
 		}
+		// Concurrency ceiling: take a run slot only now that an intent is in
+		// hand, never while idle-waiting for one in Claim - otherwise parked
+		// workers would hold the pool's slots and a later, lower ceiling could
+		// not take them back, letting the whole pool run when work arrived.
+		// If the pool is already at its width, hand the intent back (another
+		// worker may take it) and park until a slot frees. Released on EVERY
+		// path below. Not a safety gate - scope, budget, approvals and mutation
+		// leases are all still enforced after this point.
+		if !e.tryTakeRunSlot() {
+			_ = e.deps.Queue.Release(ctx, in.ID, owner)
+			e.forgetKill(in.ID)
+			e.parkForSlot(ctx)
+			continue
+		}
 		if in.Mutation && !e.acquireMutationLease(ctx, in, owner) {
 			_ = e.deps.Queue.Release(ctx, in.ID, owner)
 			e.forgetKill(in.ID)
+			e.releaseWorkerSlot()
 			continue
 		}
 		e.mu.Lock()
@@ -953,10 +976,58 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 		e.mu.Unlock()
 		katt, kerr := e.beginKnowledgeAttempt(ctx, ks, e.task, targetAssetID, in)
 		if kerr != nil {
-			// Chassis state could not be recorded: do not run target work
-			// whose result cannot be attributed. Fail honestly.
+			if ctx.Err() != nil {
+				// Shutdown raced the begin: the failure is the stop, not this
+				// intent. Release the queue item so resume re-claims it and let
+				// Run close the campaign with its real terminal reason. Do not
+				// mark the intent failed or call finish(ReasonError), which
+				// would overwrite that reason.
+				_ = e.deps.Queue.Release(context.Background(), in.ID, owner)
+				e.releaseMutationLease(context.Background(), in, owner)
+				e.releaseWorkerSlot()
+				return
+			}
+			// No target work runs on this path (runIntent is below), so
+			// nothing executes whose result could not be attributed. The
+			// intent is completed as failed and the mutation lease released
+			// either way - earlier code acquired it before this point.
 			_ = e.deps.Queue.Complete(ctx, in.ID, owner, core.IntentFailed, "chassis: "+kerr.Error())
+			e.releaseMutationLease(ctx, in, owner)
+			e.forgetKill(in.ID)
+			if errors.Is(kerr, knowledge.ErrCellOutOfScope) {
+				// The planner aimed this intent at a coverage cell that was
+				// waived out of scope. That is a planning error for THIS
+				// intent, not a broken chassis: fail the one intent, record
+				// it on its graph node, and wake the planner to choose a
+				// different surface. The failed intent and its reason reach
+				// the planner's JOURNAL. One refused intent must never fail
+				// the whole run.
+				_ = e.deps.Graph.UpdateNodeStatus(ctx, taskID, in.ID, string(core.IntentFailed))
+				_ = e.appendTrace(ctx, in, 0, owner, "attempt_refused", "", map[string]any{"intent_id": in.ID, "reason": kerr.Error()})
+				// Count the refusal as an unproductive goal-directed pass (it
+				// committed nothing: Measured, not productive). A planner that
+				// only ever re-aims at waived cells then trips the goal_blocked
+				// guard and ends honestly, instead of spinning until the token
+				// budget is gone. It is a planning error, not an infra fault
+				// (empty class), so it feeds the goal streak, not the breaker.
+				// Appended before the wake so the planner's accountOutcomes sees
+				// it on the turn this wake schedules.
+				e.mu.Lock()
+				e.lastOutcomes = append(e.lastOutcomes, completedOutcome{
+					kind: kindOf(*in), state: core.IntentFailed,
+					progress: attemptProgress{Measured: true}, epoch: e.infraEpoch,
+				})
+				e.mu.Unlock()
+				log.Printf("orchestrator: %s begin attempt refused (out of scope): %v", owner, kerr)
+				e.releaseWorkerSlot()
+				e.wakePlanner()
+				continue
+			}
+			// A genuine storage/infrastructure failure (or shutdown): the
+			// attempt cannot be recorded at all. Fail honestly rather than
+			// run blind.
 			log.Printf("orchestrator: %s begin attempt: %v", owner, kerr)
+			e.releaseWorkerSlot()
 			e.finish(core.ReasonError, core.TaskFailed)
 			return
 		}
@@ -977,6 +1048,8 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 			if state == core.IntentPending {
 				_ = e.deps.Queue.Release(context.Background(), in.ID, owner)
 			}
+			e.releaseMutationLease(context.Background(), in, owner)
+			e.releaseWorkerSlot()
 			return
 		}
 		class := classifyFailure(state, summary)
@@ -1027,6 +1100,7 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 		// committed result (queue state, knowledge attempt, findings).
 		e.wakePlanner()
 		e.endCompletion()
+		e.releaseWorkerSlot()
 	}
 }
 

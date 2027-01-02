@@ -158,6 +158,10 @@ type plannerDecision struct {
 	Goal    *plannerGoal    `json:"goal"`     // add_goals
 	GoalRef flexString      `json:"goal_ref"` // prove_goal: index or title
 	Reason  string          `json:"reason"`
+	// MaxWorkers (add_intents, strict loop) is the concurrency width the
+	// planner wants for this work: run at most this many of the worker pool at
+	// once. Sticky and clamped to the pool size; omitted leaves it unchanged.
+	MaxWorkers int `json:"max_workers"`
 	// Report (finish only): the closing statement answering the TASK GOAL -
 	// what was achieved, or the highest tier/level reached or the tier
 	// stopped at and why, plus every unreached goal/tier with its blocker.
@@ -269,6 +273,14 @@ Rules:
   the queue: higher runs first - use it when one step clearly matters
   more. Intents whose goal's dependencies are unfinished wait in the queue;
   that is correct, queue the chain.
+  "max_workers" (optional, 1-5) sets how WIDE this work runs: at most that many
+  of the worker pool execute an intent at once. Narrow it (e.g. 1-2) for
+  delicate, stateful or budget-sensitive work, or when you want each result
+  before committing more spend; widen it (up to 5) to sweep many independent
+  surfaces fast. It is STICKY - it holds until you change it, so a later batch
+  that omits it keeps the current width; set it back to 5 to use the full pool.
+  Per-host mutation leases already serialise mutations on one host regardless,
+  so max_workers mostly widens read-only or cross-host work.
   RECON IS PLANNED: each recon intent is its own discovery mission with a
   specific objective ("enumerate the api subdomain surface", "map the auth
   endpoints of the main app", "probe the discovered hosts' headers and
@@ -985,7 +997,7 @@ func (p *LLMPlanner) Decide(ctx context.Context, view *PlanView) (decision Decis
 		if len(batch) == 0 {
 			return p.reject("the model listed no usable intents: " + intentsSnippet(d.Intents))
 		}
-		return Decision{Kind: DecisionAddIntent, Intents: batch, Intent: batch[0], Goal: rideGoal, Refused: refused}, nil
+		return Decision{Kind: DecisionAddIntent, Intents: batch, Intent: batch[0], Goal: rideGoal, Refused: refused, MaxWorkers: d.MaxWorkers}, nil
 
 	default:
 		return p.reject(fmt.Sprintf("unknown action %q", d.Action))
@@ -2152,7 +2164,7 @@ func (p *LLMPlanner) caseFileSections(view *PlanView) []caseSection {
 			`{"action":"add_goals|prove_goal|add_intents|finish|wait|inspect|noop|kill_work|drop_intent|steer_work",` +
 			`"goal_ref":"<todolist number or exact goal title - TOP LEVEL, prove_goal only>",` +
 			`"goal":{"title":"...","body":"...","after":["..."]},` +
-			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_kills_if":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","evidence_expectation":"http_exchange|tool_output|differential|oob_callback|observation","stop_condition":"...","changed_because":"...","premise_refs":["..."]}],` +
+			`"intents":[{"kind":"recon|exploit|audit","objective":"...","approach":"...","goal":"...","priority":0,"mutation":false,"host":"...","hypothesis":"...","hypothesis_kills_if":"...","hypothesis_ref":"...","gate_ref":"...","surface":"...","question":"...","technique":"...","payload_family":"...","auth_context":"...","expected":"...","evidence_expectation":"http_exchange|tool_output|differential|oob_callback|observation","stop_condition":"...","changed_because":"...","premise_refs":["..."]}],"max_workers":0,` +
 			`"intent_id":"...","message":"...","accept":false,"waive":[{"cell":"...","reason":"..."}],` +
 			`"condition":"...","wait_seconds":0,"inspect_entity":"...","inspect_attempt":"...","inspect_hypothesis":"...","inspect_finding":"...","inspect_evidence":"...","inspect_target":"...","since_seq":0,` +
 			`"reason":"...","report":"<finish only: answer the TASK GOAL and account for every open goal>"}`)
