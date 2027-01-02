@@ -253,8 +253,12 @@ type CoverageCell struct {
 	TotalAttempts int           `json:"total_attempts"`
 	EvidenceIDs   []string      `json:"evidence_ids,omitempty"`
 	LastReason    string        `json:"last_reason,omitempty"`
-	Seq           int64         `json:"seq"`
-	UpdatedAt     time.Time     `json:"updated_at"`
+	// ConfirmedBy is the evidence-store finding that proved this cell, and
+	// ConfirmedAttempt the attempt that brought it.
+	ConfirmedBy      string    `json:"confirmed_by,omitempty"`
+	ConfirmedAttempt string    `json:"confirmed_attempt,omitempty"`
+	Seq              int64     `json:"seq"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 type Attempt struct {

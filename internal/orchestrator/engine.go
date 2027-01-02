@@ -2670,6 +2670,7 @@ func (e *Engine) reportFinding(ctx context.Context, in *core.Intent, owner strin
 	e.reportedFindings[id] = true
 	e.mu.Unlock()
 	passRunFrom(ctx).noteFinding(fresh)
+	passRunFrom(ctx).noteVerdict(core.ProvenFinding{ID: id, Title: w.Finding.Title, URL: w.Finding.URL}, verified)
 	_ = e.appendTrace(ctx, in, step, owner, "finding_reported", "", map[string]any{
 		"finding_id": id,
 		"verified":   verified,

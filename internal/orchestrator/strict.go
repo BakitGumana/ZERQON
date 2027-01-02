@@ -1389,6 +1389,9 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 		AttemptID: att.ID, CostTokens: in.TokensUsed, Turns: in.TurnsUsed,
 		Summary: summary, Evidence: evidence, State: knowledge.AttemptCompleted,
 	}
+	for _, p := range in.Proven {
+		input.Proven = append(input.Proven, knowledge.ProvenFinding(p))
+	}
 	switch state {
 	case core.IntentDone:
 		// A budget/turn-truncated pass did not complete a valid test.

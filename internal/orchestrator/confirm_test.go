@@ -9,6 +9,13 @@ import (
 	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
+// proofSink accepts or refuses the proof of every report.
+type proofSink struct{ verified bool }
+
+func (s proofSink) Report(context.Context, *core.Intent, *FindingReport) (string, bool, error) {
+	return "find-1", s.verified, nil
+}
+
 // runOnePass runs a campaign of one pass and returns what it recorded.
 func runOnePass(t *testing.T, id string, in *core.Intent, sink FindingSink, act WorkerFunc) *knowledge.Snapshot {
 	t.Helper()
@@ -40,6 +47,33 @@ func runOnePass(t *testing.T, id string, in *core.Intent, sink FindingSink, act 
 	return snap
 }
 
+func TestVerifiedFindingConfirmsItsCell(t *testing.T) {
+	for name, tc := range map[string]struct {
+		title    string
+		verified bool
+		want     knowledge.CoverageState
+	}{
+		"verified":      {"SQL injection in q", true, knowledge.CoverageConfirmed},
+		"only reported": {"SQL injection in q", false, knowledge.CoverageSignal},
+		"other issue":   {"CORS reflects any origin", true, knowledge.CoverageSignal},
+	} {
+		t.Run(name, func(t *testing.T) {
+			snap := runOnePass(t, "confirm-cell", &core.Intent{Approach: "union", MaxTurns: 5,
+				Objective: IntentObjective(IntentKindExploit, "test q"), Question: "Is q vulnerable to SQL injection?"},
+				proofSink{tc.verified}, func(_ context.Context, w *WorkContext) (Action, error) {
+					if w.Turn == 0 {
+						return Action{Kind: ActionWrite, Write: &Write{Kind: WriteFinding,
+							Finding: &FindingReport{Title: tc.title, URL: "https://a.test/search"}}}, nil
+					}
+					return Action{Kind: ActionFinish, Summary: "done"}, nil
+				})
+			if got := snap.Coverage[0].State; got != tc.want {
+				t.Fatalf("cell = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUnfinishedPassSaysWhy(t *testing.T) {
 	for name, tc := range map[string]struct {
 		act  Action
@@ -60,5 +94,27 @@ func TestUnfinishedPassSaysWhy(t *testing.T) {
 				t.Fatalf("failure = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLaterVerdictWithdrawsProof(t *testing.T) {
+	s := &passRun{}
+	a, b := core.ProvenFinding{ID: "a"}, core.ProvenFinding{ID: "b"}
+	s.noteVerdict(a, true)
+	s.noteVerdict(b, true)
+	s.noteVerdict(a, false)
+	if len(s.proven) != 1 || s.proven[0] != b {
+		t.Fatalf("proven = %v, want only b", s.proven)
+	}
+}
+
+func TestProvenCellIsNotADivergence(t *testing.T) {
+	cell := knowledge.CoverageCell{ID: "c", Question: "q", State: knowledge.CoverageConfirmed, EvidenceIDs: []string{"e"}}
+	if renderCoverageDivergence(&knowledge.Snapshot{Coverage: []knowledge.CoverageCell{cell}}) == "" {
+		t.Fatal("a confirmation without proof must be flagged")
+	}
+	cell.ConfirmedBy = "f"
+	if got := renderCoverageDivergence(&knowledge.Snapshot{Coverage: []knowledge.CoverageCell{cell}}); got != "" {
+		t.Fatalf("a proven cell was flagged: %s", got)
 	}
 }

@@ -317,7 +317,7 @@ func renderCoverageDivergence(snap *knowledge.Snapshot) string {
 		// Covered only through proposed (unproven) findings: a proposed
 		// grade is a claim, not a proof - the cell reads as covered on
 		// unproven ground.
-		provenBacking := false
+		provenBacking := c.ConfirmedBy != ""
 		for _, eid := range c.EvidenceIDs {
 			for _, f := range snap.Findings {
 				linked := false

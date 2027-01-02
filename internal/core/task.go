@@ -81,6 +81,9 @@ const (
 	IntentDead    IntentState = "dead"
 )
 
+// ProvenFinding is a finding whose proof the program accepted.
+type ProvenFinding struct{ ID, Title, URL string }
+
 // Intent is the only thing a worker may execute. The planner creates it.
 type Intent struct {
 	ID        string
@@ -163,6 +166,9 @@ type Intent struct {
 	// Found counts the findings this pass reported, FoundNew those the
 	// campaign did not know yet. In-memory only, like Incomplete.
 	Found, FoundNew int
+	// Proven lists the findings of this pass whose proof the program
+	// accepted. In-memory only, like Incomplete.
+	Proven []ProvenFinding
 	// Blocked is a read-model hint: the todolist gate currently refuses
 	// this intent. It is never persisted.
 	Blocked       bool

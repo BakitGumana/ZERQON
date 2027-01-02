@@ -9,7 +9,9 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/BakitGumana/zerqon/internal/core"
@@ -24,6 +26,9 @@ type passRun struct {
 	fresh    atomic.Int64 // findings the campaign did not know yet
 	metered  atomic.Int64 // charged by chargeModel
 	settled  int64        // part of metered already on the intent (runIntent's goroutine only)
+
+	mu     sync.Mutex
+	proven []core.ProvenFinding
 }
 
 type passRunKey struct{}
@@ -42,6 +47,20 @@ func (s *passRun) noteFinding(fresh bool) {
 	s.found.Add(1)
 	if fresh {
 		s.fresh.Add(1)
+	}
+}
+
+// noteVerdict records the verifier's current word on a finding this pass
+// reported. A later report can withdraw an earlier proof.
+func (s *passRun) noteVerdict(f core.ProvenFinding, proven bool) {
+	if s == nil || f.ID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.proven = slices.DeleteFunc(s.proven, func(p core.ProvenFinding) bool { return p.ID == f.ID })
+	if proven {
+		s.proven = append(s.proven, f)
 	}
 }
 
@@ -189,6 +208,9 @@ func (e *Engine) passRoom(busy int, followUp bool) int {
 // it: killed, cancelled or failed passes still cost their tokens.
 func (e *Engine) settlePass(ctx context.Context, owner string, in *core.Intent, s *passRun) {
 	in.Found, in.FoundNew = int(s.found.Load()), int(s.fresh.Load())
+	s.mu.Lock()
+	in.Proven = slices.Clone(s.proven)
+	s.mu.Unlock()
 	n := s.take()
 	if n <= 0 {
 		return

@@ -140,6 +140,9 @@ type FinishAttemptInput struct {
 	Turns            int
 	Evidence         []EvidenceInput
 	ProposedFindings []FindingProposal
+	// Proven lists the findings this attempt reported that the evidence
+	// verifier accepted. One that answers the cell's question confirms it.
+	Proven []ProvenFinding
 }
 
 type WaiveInput struct {
@@ -1027,7 +1030,7 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 				AuthContext: a.AuthContext}
 			st.Coverage[cid] = c
 		}
-		authzCap := false
+		authzCap, kept := false, false
 		if c.State != CoverageOutOfScope {
 			switch {
 			case !valid:
@@ -1053,12 +1056,25 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 				// authorization test, and self-declared coverage stays
 				// negotiable unless the method matches the claim. The cap
 				// reason is applied after the summary assignment below.
-				authzCap = confirmed && AuthzQuestion(a.Question) && !AuthzMethod(a.Technique)
+				provenBy, class := "", ""
+				for _, p := range in.Proven {
+					if class = p.answers(a.Question); p.ID != "" && class != "" {
+						confirmed, provenBy = true, p.ID
+						break
+					}
+				}
+				// "Is /.env readable without authentication?" mentions auth
+				// but its proof is the file, not an authorization test.
+				authzCap = confirmed && AuthzQuestion(a.Question) && !AuthzMethod(a.Technique) &&
+					(provenBy == "" || class == classAccessControl)
 				if authzCap {
 					confirmed = false
 				}
 				if confirmed {
 					c.State = CoverageConfirmed
+					if provenBy != "" {
+						c.ConfirmedBy, c.ConfirmedAttempt = provenBy, a.ID
+					}
 				} else {
 					c.State = CoverageSignal
 				}
@@ -1067,10 +1083,20 @@ func (s *Service) FinishAttempt(ctx context.Context, campaignID string, in Finis
 			}
 			c.LastAttemptID = a.ID
 			c.LastReason = a.Summary
+			// Proof outlives a retry that proved nothing: only a valid
+			// negative test takes a confirmation back.
+			switch {
+			case c.State == CoverageNoSignal:
+				c.ConfirmedBy, c.ConfirmedAttempt = "", ""
+			case c.ConfirmedBy != "" && c.State != CoverageConfirmed:
+				kept = true
+				c.State, c.LastAttemptID = CoverageConfirmed, c.ConfirmedAttempt
+				c.LastReason = "confirmed earlier; the latest attempt did not change that"
+			}
 			if c.LastReason == "" && a.Failure != "" {
 				c.LastReason = string(a.Failure)
 			}
-			if authzCap {
+			if authzCap && !kept {
 				c.LastReason = strings.TrimSpace(c.LastReason +
 					" — authz cell needs an auth_matrix attempt to confirm")
 			}
