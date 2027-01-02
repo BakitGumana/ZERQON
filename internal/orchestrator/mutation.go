@@ -64,10 +64,19 @@ func (e *Engine) mutationHost(in *core.Intent) string {
 	return hostOfTarget(target)
 }
 
+// mutationLeaseGiveUp is how long a worker retries a failing lease store
+// before it hands the intent back.
+const mutationLeaseGiveUp = time.Minute
+
 // acquireMutationLease claims the host lease for a just-claimed mutating
-// intent. Store errors fail open (matching the todolist claim gate's
-// transient-failure posture); a live lease held elsewhere returns false and
-// the caller returns the intent to the queue.
+// intent. False means the pass must not run: another live lease holds the
+// host, or the lease could not be recorded. The caller then returns the
+// intent to the queue.
+//
+// A store error never lets the pass through: without a recorded lease the
+// next worker would see the host as free. The worker keeps its claim and
+// retries instead, because an acquire whose reply was lost may have been
+// recorded, and only this owner can take that lease again.
 func (e *Engine) acquireMutationLease(ctx context.Context, in *core.Intent, owner string) bool {
 	if in == nil || !in.Mutation {
 		return true
@@ -76,17 +85,60 @@ func (e *Engine) acquireMutationLease(ctx context.Context, in *core.Intent, owne
 	if host == "" {
 		return true // no host to serialize on
 	}
-	now := time.Now().UTC()
-	ok, err := e.deps.Graph.AcquireMutationLease(ctx, &core.MutationLease{
-		TaskID: in.TaskID, Host: host, IntentID: in.ID, Owner: owner,
-		Acquired: now, Expires: now.Add(e.cfg.Lease),
-	})
-	if err != nil {
-		log.Printf("orchestrator: acquire mutation lease task=%s host=%s intent=%s: %v",
-			in.TaskID, host, in.ID, err)
-		return true
+	lease := e.cfg.Lease
+	if lease <= 0 {
+		lease = 2 * time.Minute // the queue's default claim
 	}
-	return ok
+	start := time.Now()
+	for failures := 0; ; failures++ {
+		now := time.Now().UTC()
+		ok, err := e.deps.Graph.AcquireMutationLease(ctx, &core.MutationLease{
+			TaskID: in.TaskID, Host: host, IntentID: in.ID, Owner: owner,
+			Acquired: now, Expires: now.Add(lease),
+		})
+		if err == nil {
+			if ok && failures > 0 {
+				log.Printf("orchestrator: mutation lease store recovered task=%s host=%s intent=%s after %s",
+					in.TaskID, host, in.ID, time.Since(start).Round(time.Millisecond))
+				if e.campaignHeld() {
+					e.releaseMutationLease(ctx, in, owner)
+					return false
+				}
+			}
+			return ok
+		}
+		if failures == 0 {
+			log.Printf("orchestrator: acquire mutation lease task=%s host=%s intent=%s, retrying: %v",
+				in.TaskID, host, in.ID, err)
+			(&campaignWarnings{graph: e.deps.Graph, taskID: in.TaskID}).warn(
+				"the mutation lease for " + host + " could not be recorded; state-changing work on this host waits until it can")
+		}
+		waited := time.Since(start)
+		if ctx.Err() != nil || e.campaignHeld() || waited >= min(mutationLeaseGiveUp, lease/4) {
+			// Past half the claim the pass could outlive it, so stop either way.
+			if e.handBackMutation(ctx, in, host, owner) || ctx.Err() != nil || waited >= lease/2 {
+				return false
+			}
+		}
+		timer := time.NewTimer(250 * time.Millisecond << min(failures, 4)) // at most 4s
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+}
+
+// handBackMutation returns an intent that never got its lease to the queue.
+// The lease goes first: one left behind under this owner would lock the next
+// worker out of the intent. False means the worker still holds the claim.
+func (e *Engine) handBackMutation(ctx context.Context, in *core.Intent, host, owner string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := e.deps.Graph.ReleaseMutationLease(ctx, in.TaskID, host, in.ID, owner); err != nil {
+		return false
+	}
+	return e.deps.Queue.Release(ctx, in.ID, owner) == nil
 }
 
 // renewMutationLease extends a live mutation lease on the same clock as the

@@ -521,7 +521,8 @@ func (s *Service) MutationLeases(ctx context.Context, taskID string) ([]core.Mut
 }
 
 // MutationLeaseHeldByOther reports whether another live lease holds host for
-// the task. Store errors fail open (same posture as the todolist claim gate).
+// the task. Store errors report false: this is only the claim gate's hint, and
+// AcquireMutationLease decides whether a mutating pass may run.
 func (s *Service) MutationLeaseHeldByOther(ctx context.Context, taskID, host, intentID string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" {
