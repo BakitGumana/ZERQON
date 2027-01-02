@@ -42,23 +42,49 @@ ARG NAABU_VERSION=v2.3.3
 RUN apk add --no-cache gcc musl-dev libpcap-dev
 RUN CGO_ENABLED=1 go install -trimpath github.com/projectdiscovery/naabu/v2/cmd/naabu@${NAABU_VERSION}
 
+# ---- go-based tools from source ----------------------------------------------
+# Same failure as naabu: some prebuilt releases (katana, gau, waybackurls,
+# dalfox) are glibc-linked, so they install cleanly and then fail to exec on
+# alpine/musl. Building every Go tool here removes the libc question. Only
+# katana needs cgo (tree-sitter).
+# Go 1.25, not 1.27: nuclei v3.3.9 pins a bytedance/sonic that links against
+# an encoding/json internal 1.27 no longer has; dnsx and dalfox need >= 1.25.
+FROM golang:1.25-alpine AS gotoolsrc
+RUN apk add --no-cache gcc musl-dev
+ARG NUCLEI_VERSION=v3.3.9
+RUN CGO_ENABLED=0 go install -trimpath github.com/projectdiscovery/nuclei/v3/cmd/nuclei@${NUCLEI_VERSION}
+ARG SUBFINDER_VERSION=v2.6.7
+RUN CGO_ENABLED=0 go install -trimpath github.com/projectdiscovery/subfinder/v2/cmd/subfinder@${SUBFINDER_VERSION}
+ARG HTTPX_VERSION=v1.6.9
+RUN CGO_ENABLED=0 go install -trimpath github.com/projectdiscovery/httpx/cmd/httpx@${HTTPX_VERSION}
+ARG DNSX_VERSION=v1.3.1
+RUN CGO_ENABLED=0 go install -trimpath github.com/projectdiscovery/dnsx/cmd/dnsx@${DNSX_VERSION}
+ARG FFUF_VERSION=v2.1.0
+RUN CGO_ENABLED=0 go install -trimpath github.com/ffuf/ffuf/v2@${FFUF_VERSION}
+ARG GAU_VERSION=v2.2.4
+RUN CGO_ENABLED=0 go install -trimpath github.com/lc/gau/v2/cmd/gau@${GAU_VERSION}
+ARG WAYBACKURLS_VERSION=v0.1.0
+RUN CGO_ENABLED=0 go install -trimpath github.com/tomnomnom/waybackurls@${WAYBACKURLS_VERSION}
+ARG DALFOX_VERSION=v2.13.1
+RUN CGO_ENABLED=0 go install -trimpath github.com/hahwul/dalfox/v2@${DALFOX_VERSION}
+ARG KATANA_VERSION=v1.1.2
+RUN CGO_ENABLED=1 go install -trimpath github.com/projectdiscovery/katana/cmd/katana@${KATANA_VERSION}
+
 FROM alpine:3.21
 
 # ---- pinned versions --------------------------------------------------------
-ARG NUCLEI_VERSION=v3.3.9
-ARG SUBFINDER_VERSION=v2.6.7
-ARG HTTPX_VERSION=v1.6.9
-ARG KATANA_VERSION=v1.1.2
-ARG NAABU_VERSION=v2.3.3
-ARG FFUF_VERSION=v2.1.0
-ARG DNSX_VERSION=v1.3.1
-ARG GAU_VERSION=v2.2.4
-ARG WAYBACKURLS_VERSION=v0.1.0
-ARG DALFOX_VERSION=v2.13.1
 ARG JWTTOOL_COMMIT=3bc7407cf2222d6a821dcc19c776e5a1b1cb9a9b
 ARG SECLISTS_COMMIT=00edb7d42c7fd2e8b0cbe314feb22c672a304e36
 
+# coreutils and friends: testssl.sh needs GNU dd/sed/grep behaviour that
+# busybox does not provide.
 RUN apk add --no-cache \
+      coreutils \
+      procps \
+      gawk \
+      grep \
+      sed \
+      socat \
       ca-certificates \
       curl \
       nmap \
@@ -79,23 +105,17 @@ RUN mkdir -p /opt/bin && ln -sf /usr/bin/nikto.pl /opt/bin/nikto
 
 COPY --from=nmapshim /out/nmap /usr/local/bin/nmap
 COPY --from=naabusrc /go/bin/naabu /opt/bin/naabu
-
-# ---- go-based tools: prebuilt release tarballs (amd64) ----------------------
-# projectdiscovery ships linux_amd64.zip per release; ffuf ships a tarball.
-RUN set -eux; \
-    mkdir -p /opt/bin /tmp/dl; \
-    dl() { curl -fsSL "$1" -o /tmp/dl/dl.bin; }; \
-    dl "https://github.com/projectdiscovery/nuclei/releases/download/${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION#v}_linux_amd64.zip" && unzip -o /tmp/dl/dl.bin -d /opt/bin nuclei; \
-    dl "https://github.com/projectdiscovery/subfinder/releases/download/${SUBFINDER_VERSION}/subfinder_${SUBFINDER_VERSION#v}_linux_amd64.zip" && unzip -o /tmp/dl/dl.bin -d /opt/bin subfinder; \
-    dl "https://github.com/projectdiscovery/httpx/releases/download/${HTTPX_VERSION}/httpx_${HTTPX_VERSION#v}_linux_amd64.zip" && unzip -o /tmp/dl/dl.bin -d /opt/bin httpx; \
-    dl "https://github.com/projectdiscovery/katana/releases/download/${KATANA_VERSION}/katana_${KATANA_VERSION#v}_linux_amd64.zip" && unzip -o /tmp/dl/dl.bin -d /opt/bin katana; \
-    dl "https://github.com/projectdiscovery/dnsx/releases/download/${DNSX_VERSION}/dnsx_${DNSX_VERSION#v}_linux_amd64.zip" && unzip -o /tmp/dl/dl.bin -d /opt/bin dnsx; \
-    dl "https://github.com/lc/gau/releases/download/${GAU_VERSION}/gau_${GAU_VERSION#v}_linux_amd64.tar.gz" && tar -xzf /tmp/dl/dl.bin -C /opt/bin gau; \
-    dl "https://github.com/tomnomnom/waybackurls/releases/download/${WAYBACKURLS_VERSION}/waybackurls-linux-amd64-${WAYBACKURLS_VERSION#v}.tgz" && tar -xzf /tmp/dl/dl.bin -C /opt/bin waybackurls; \
-    dl "https://github.com/ffuf/ffuf/releases/download/${FFUF_VERSION}/ffuf_${FFUF_VERSION#v}_linux_amd64.tar.gz" && tar -xzf /tmp/dl/dl.bin -C /opt/bin ffuf; \
-    dl "https://github.com/hahwul/dalfox/releases/download/${DALFOX_VERSION}/dalfox-linux-amd64.tar.gz" && tar -xzf /tmp/dl/dl.bin -C /opt/bin && mv /opt/bin/dalfox-linux-amd64 /opt/bin/dalfox; \
-    chmod 0755 /opt/bin/*; \
-    rm -rf /tmp/dl
+COPY --from=gotoolsrc \
+     /go/bin/nuclei \
+     /go/bin/subfinder \
+     /go/bin/httpx \
+     /go/bin/dnsx \
+     /go/bin/ffuf \
+     /go/bin/gau \
+     /go/bin/waybackurls \
+     /go/bin/dalfox \
+     /go/bin/katana \
+     /opt/bin/
 
 # sqlmap: pip into a venv (PEP 668 keeps system python clean).
 RUN python3 -m venv /opt/sqlmap-venv \
@@ -195,16 +215,24 @@ ENV PATH="/opt/bin:${PATH}" \
 USER 65534:65534
 WORKDIR /task
 
-# Smoke check: every binary the tool registry names must exist and run
-# (semgrep/wafw00f/testssl/cewl optional - see the install notes above).
+# Smoke check: EXECUTE every required binary - `command -v` passes for a
+# binary whose loader is missing. Any failure here fails the build. nikto
+# and the optional tools are only checked for presence.
 RUN set -eux; \
-    for b in nmap nuclei subfinder httpx katana naabu ffuf sqlmap dnsx gau waybackurls nikto dalfox; do \
-      command -v "$b" >/dev/null; \
-    done; \
-    for b in whatweb arjun searchsploit jwt_tool wpscan wafw00f testssl.sh cewl; do \
+    nmap --version | grep -q Nmap; \
+    nuclei -version; \
+    subfinder -version; \
+    httpx -version; \
+    katana -version; \
+    naabu -version; \
+    dnsx -version; \
+    ffuf -V; \
+    gau --version; \
+    printf '' | waybackurls; \
+    dalfox version; \
+    sqlmap --version; \
+    command -v nikto >/dev/null; \
+    for b in whatweb arjun searchsploit jwt_tool wpscan semgrep wafw00f testssl.sh cewl; do \
       command -v "$b" >/dev/null || echo "WARNING: optional tool $b not installed (its tool fails honestly)"; \
     done; \
-    nmap --version | grep -q Nmap; \
-    nuclei -version >/dev/null 2>&1 || true; \
-    naabu -version >/dev/null; \
-    echo "zerqon-worker: all tool binaries present"
+    echo "zerqon-worker: all required tools execute"

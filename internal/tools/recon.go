@@ -627,12 +627,37 @@ func (t WaybackTool) BuildCommand(args json.RawMessage) ([]string, error) {
 	if err := ValidateArg("domain", a.Domain); err != nil {
 		return nil, err
 	}
-	// Both sources, stderr silenced by the wrapper (the domain is already
-	// metacharacter-validated); a missing binary or empty source is fine -
-	// the other one still yields.
-	script := fmt.Sprintf("gau %s 2>/dev/null; waybackurls %s 2>/dev/null; true", a.Domain, a.Domain)
-	return []string{"sh", "-c", script}, nil
+	return []string{"sh", "-c", fmt.Sprintf(waybackScript, a.Domain, a.Domain)}, nil
 }
+
+// waybackScript streams both sources and then accounts for them: one source
+// failing is a note beside the other's URLs, but no URLs plus any error is a
+// failed call, never an empty history. gau exits 0 on errors and only logs
+// them with --verbose, so its log counts, minus the routine lines; waybackurls
+// can hide one entirely, so a silent empty run says what it does not prove.
+// gau ignores HTTP_PROXY, the worker's only route out, so it gets the flag.
+// awk flushes each line so that a timeout keeps what already arrived. The %s
+// pair is the domain, already metacharacter-validated.
+const waybackScript = `d=$(mktemp -d) || exit 1
+{ gau --verbose ${HTTP_PROXY:+--proxy "$HTTP_PROXY"} %s 2>"$d/gau.log"; echo $? >"$d/gau.rc"
+  waybackurls %s 2>"$d/waybackurls.err"; echo $? >"$d/waybackurls.rc"
+} | awk '{print; fflush(); n++} END {exit n ? 0 : 3}'
+empty=$?
+grep -Ev 'level=info|error reading config' "$d/gau.log" >"$d/gau.err"
+failed=0
+for t in gau waybackurls; do
+  rc=$(cat "$d/$t.rc")
+  if [ "$rc" != 0 ] || { [ $empty != 0 ] && [ -s "$d/$t.err" ]; }; then
+    failed=1
+    echo "[$t failed (exit $rc): $(tail -n 3 "$d/$t.err" | tr '\n' ' ')]" >&2
+  fi
+done
+rm -rf "$d"
+[ $empty = 0 ] && exit 0
+[ $failed = 1 ] && exit 1
+echo "[no archived URLs returned. An unreachable archive can look the same, so do not record this as proof that none exist]" >&2
+exit 0`
+
 func (WaybackTool) ParseOutput(out []byte) ([]byte, error) {
 	return ClipShaped(CapLines(out, 500)), nil
 }

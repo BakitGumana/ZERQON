@@ -157,7 +157,7 @@ func TestWaybackBuildAndParse(t *testing.T) {
 		t.Fatalf("argv shape: %v", argv)
 	}
 	script := argv[2]
-	if !strings.Contains(script, "gau example.com") || !strings.Contains(script, "waybackurls example.com") {
+	if !strings.Contains(script, "gau --verbose") || !strings.Contains(script, " example.com 2>\"$d/gau.log\"") || !strings.Contains(script, "waybackurls example.com") {
 		t.Fatalf("both sources required: %s", script)
 	}
 	if _, err := (WaybackTool{}).BuildCommand([]byte(`{"domain":"a` + "`id`" + `"}`)); err == nil {
