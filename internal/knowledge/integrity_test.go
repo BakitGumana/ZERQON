@@ -1,13 +1,14 @@
 package knowledge
 
 // C5 integrity tests: hypotheses carry their refutation criterion at
-// creation, the open-backlog is capped per host, stale hypotheses expire
-// instead of squatting the pinned-evidence budget, waiver reasons cannot
-// be copied across cells, and an authz coverage cell confirms only
-// through an auth-matrix attempt.
+// creation, the open-backlog has no per-host cap (the planner decides how
+// much to open), stale hypotheses expire instead of squatting the
+// pinned-evidence budget, waiver reasons cannot be copied across cells, and
+// an authz coverage cell confirms only through an auth-matrix attempt.
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -43,29 +44,33 @@ func TestOpenHypothesisCarriesKillsIf(t *testing.T) {
 	}
 }
 
-func TestOpenHypothesisBacklogCappedPerHost(t *testing.T) {
+func TestOpenHypothesisHasNoPerHostCap(t *testing.T) {
 	ks := c5service(t)
 	ctx := context.Background()
-	// Four open hypotheses on one host: the cap.
-	for i := 0; i < 4; i++ {
+	// Many open claims on one host are allowed: the planner decides how many a
+	// surface warrants, and the worker team runs them in parallel. A per-host
+	// cap used to refuse the Nth open here, which failed the claiming worker's
+	// whole campaign. The stale sweep, not a refusal, bounds an idle backlog.
+	for i := 0; i < 12; i++ {
 		if _, err := ks.OpenHypothesis(ctx, "c5", HypothesisInput{
-			Statement: "claim " + string(rune('a'+i)) + " on the app",
+			Statement: fmt.Sprintf("claim %d on the app", i),
 			Host:      "app.example.test",
 		}); err != nil {
-			t.Fatal(err)
+			t.Fatalf("open hypothesis %d refused, but there is no cap: %v", i, err)
 		}
 	}
-	_, err := ks.OpenHypothesis(ctx, "c5", HypothesisInput{
-		Statement: "claim e on the app", Host: "app.example.test",
-	})
-	if err == nil || !strings.Contains(err.Error(), "already carries 4 open hypotheses") {
-		t.Fatalf("fifth open hypothesis on one host must be refused: %v", err)
+	snap, err := ks.Snapshot(ctx, "c5")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// A different host is uncapped.
-	if _, err := ks.OpenHypothesis(ctx, "c5", HypothesisInput{
-		Statement: "claim on the api", Host: "api.example.test",
-	}); err != nil {
-		t.Fatalf("another host must not hit the cap: %v", err)
+	open := 0
+	for _, h := range snap.Hypotheses {
+		if h.Status == HypothesisOpen {
+			open++
+		}
+	}
+	if open != 12 {
+		t.Fatalf("open hypotheses on one host = %d, want 12 (no cap)", open)
 	}
 }
 

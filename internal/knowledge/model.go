@@ -503,6 +503,12 @@ var (
 	ErrScope    = errors.New("knowledge: cross-company access refused")
 )
 
+// ErrCellOutOfScope marks a BeginAttempt refused because the intent's coverage
+// cell was waived out of scope. It wraps ErrConflict so existing conflict
+// checks still match; a caller that can retry a different surface (the strict
+// worker loop) keys on it to fail one intent instead of the whole campaign.
+var ErrCellOutOfScope = fmt.Errorf("%w: coverage cell out of scope", ErrConflict)
+
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }

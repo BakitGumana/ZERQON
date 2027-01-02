@@ -426,9 +426,8 @@ func (s *Service) OpenHypothesis(ctx context.Context, campaignID string, in Hypo
 	if in.Producer == "" {
 		in.Producer = "planner"
 	}
-	// C5: normalize the declaring surface once so the per-host cap and the
-	// stored host compare case- and whitespace-insensitively for every
-	// caller, not only the strict chassis.
+	// Normalize the declaring surface once so the stored host is consistent
+	// case- and whitespace-wise for every caller, not only the strict chassis.
 	in.Host = strings.ToLower(strings.TrimSpace(in.Host))
 	var out Hypothesis
 	_, err := s.mutate(ctx, campaignID, func(st *State, now time.Time) error {
@@ -440,24 +439,12 @@ func (s *Service) OpenHypothesis(ctx context.Context, campaignID string, in Hypo
 			}
 		}
 		seq := st.next(now)
-		// C5: cap the open-hypothesis backlog per declaring surface - an
-		// unfalsifiable backlog occupies the pinned-evidence budget and
-		// never gets tested. Same-host open count above the cap refuses
-		// NEW claims (settling existing ones frees the slot).
-		if in.Host != "" {
-			open := 0
-			for _, h := range st.Hypotheses {
-				if h.Status != HypothesisOpen {
-					continue
-				}
-				if hypothesisHost(st, h) == in.Host {
-					open++
-				}
-			}
-			if open >= maxOpenHypothesesPerHost {
-				return invalid("host %s already carries %d open hypotheses - settle or abandon one before opening another", in.Host, open)
-			}
-		}
+		// No per-host cap on open hypotheses: the planner decides how many
+		// claims a surface warrants, and the worker team runs as many in
+		// parallel as it is sized for. An untested backlog is bounded by the
+		// stale sweep (expireStaleHypothesesLocked), not by refusing new
+		// claims - a refusal at open time used to fail the claiming worker's
+		// whole campaign.
 		h := &Hypothesis{ID: newID("hyp"), CampaignID: campaignID, Statement: in.Statement,
 			Status: HypothesisOpen, Producer: in.Producer, Rationale: in.Rationale,
 			KillsIf: in.KillsIf, Host: strings.ToLower(strings.TrimSpace(in.Host)),
@@ -893,7 +880,7 @@ func (s *Service) BeginAttempt(ctx context.Context, campaignID string, in BeginA
 		cid := coverageID(subj, a.Question, a.Technique, a.AuthContext)
 		c := st.Coverage[cid]
 		if c != nil && c.State == CoverageOutOfScope {
-			return fmt.Errorf("%w: coverage cell is out of scope: %s", ErrConflict, c.Question)
+			return fmt.Errorf("%w: %s", ErrCellOutOfScope, c.Question)
 		}
 		if c == nil {
 			c = &CoverageCell{ID: cid, CampaignID: campaignID, SubjectID: subj,
@@ -1411,11 +1398,6 @@ var _ = errors.Is
 
 // --- C5 integrity helpers ---------------------------------------------------
 
-// maxOpenHypothesesPerHost caps the open-hypothesis backlog per declaring
-// surface: an unfalsifiable backlog occupies the pinned-evidence budget and
-// never gets tested.
-const maxOpenHypothesesPerHost = 4
-
 // authzQuestion reports whether a coverage question is authorization-class.
 func AuthzQuestion(q string) bool {
 	q = strings.ToLower(q)
@@ -1433,20 +1415,6 @@ func AuthzMethod(technique string) bool {
 	t := strings.ToLower(strings.TrimSpace(technique))
 	return strings.Contains(t, "auth_matrix") || strings.Contains(t, "auth-matrix") ||
 		strings.Contains(t, "auth matrix") || strings.Contains(t, "authmatrix")
-}
-
-// hypothesisHost reports a hypothesis's declaring surface: its own host
-// when recorded, else the host of its testing attempts.
-func hypothesisHost(st *State, h *Hypothesis) string {
-	if h.Host != "" {
-		return h.Host
-	}
-	for _, a := range st.Attempts {
-		if a.HypothesisID == h.ID && a.Host != "" {
-			return strings.ToLower(a.Host)
-		}
-	}
-	return ""
 }
 
 // expireStaleHypothesesLocked (C5): open hypotheses that were never tested
