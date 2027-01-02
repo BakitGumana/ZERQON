@@ -88,7 +88,8 @@ type CampaignLearnings struct {
 	Tags []string
 
 	Capabilities []string // "holder can verb object (evidence)" - preconditions held
-	Findings     []string // "title — url [verdict, proof class]" - what worked
+	Findings     []string // "title — url [verdict]" - proven findings only
+	Unproven     int      // findings left out because nothing proved them
 	DeadEnds     []string // approaches that failed - what NOT to re-run
 }
 
@@ -155,6 +156,9 @@ func RenderDistilled(l CampaignLearnings) (name, markdown string) {
 		}
 		b.WriteString("\n")
 	}
+	if l.Unproven > 0 {
+		fmt.Fprintf(&b, "%d more finding(s) were suspected but never proven. They are left out here; look for them fresh.\n\n", l.Unproven)
+	}
 	if len(l.DeadEnds) > 0 {
 		b.WriteString("## Dead ends (do not re-run these approaches)\n\n")
 		for i, d := range l.DeadEnds {
@@ -166,7 +170,7 @@ func RenderDistilled(l CampaignLearnings) (name, markdown string) {
 		}
 		b.WriteString("\n")
 	}
-	if len(l.Capabilities) == 0 && len(l.Findings) == 0 && len(l.DeadEnds) == 0 {
+	if len(l.Capabilities) == 0 && len(l.Findings) == 0 && l.Unproven == 0 && len(l.DeadEnds) == 0 {
 		b.WriteString("Nothing durable was learned: no proven powers, no findings, no dead ends worth recording.\n")
 	}
 	md := b.String()

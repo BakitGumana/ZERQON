@@ -60,24 +60,16 @@ func distillCampaign(taskID string, rc RuntimeConfig, g *graph.Service, q Queue,
 		}
 	}
 
-	// Findings with their proof classes (the evidence classes the pack
-	// promises): verified rows first, then suspected.
+	// Findings: proven ones only. The next campaign reads the pack as earned
+	// knowledge, so an unproven claim would come back there as a fact.
 	if rc.EvidenceStore != nil {
-		if finds, err := rc.EvidenceStore.ListFindings(ctx, taskID, 24); err == nil {
-			verified, suspected := 0, 0
+		if finds, err := rc.EvidenceStore.ListFindings(ctx, taskID, 200); err == nil {
 			for _, fd := range finds {
-				line := fmt.Sprintf("%s — %s [%s]", fd.Title, orDash(fd.URL), fd.Verdict)
 				switch {
-				case fd.Verdict == evidence.VerdictVerified:
-					if verified < 8 {
-						l.Findings = append(l.Findings, line)
-						verified++
-					}
-				default:
-					if suspected < 8 {
-						l.Findings = append(l.Findings, line)
-						suspected++
-					}
+				case fd.Verdict != evidence.VerdictVerified:
+					l.Unproven++
+				case len(l.Findings) < 8:
+					l.Findings = append(l.Findings, fmt.Sprintf("%s — %s [%s]", fd.Title, orDash(fd.URL), fd.Verdict))
 				}
 			}
 		}

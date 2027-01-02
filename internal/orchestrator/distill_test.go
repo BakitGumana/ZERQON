@@ -45,6 +45,13 @@ func TestDistillCampaignWritesPack(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, _, err := evStore.AddFinding(ctx, &evidence.Finding{
+		TaskID: taskID, Title: "Unproven hunch", Severity: evidence.SevHigh,
+		Verdict: evidence.VerdictSuspected, URL: "https://app.example/x", Fingerprint: "fp2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	rc := RuntimeConfig{Target: "https://app.example", EvidenceStore: evStore}
 	distillCampaign(taskID, rc, gs, NewMemoryQueue(), NewFrontier())
 
@@ -68,9 +75,13 @@ func TestDistillCampaignWritesPack(t *testing.T) {
 		"anon can read https://app.example/orders",
 		"Admin token disclosed", "[verified]",
 		"app.example/admin is gated",
+		"1 more finding(s) were suspected but never proven",
 	} {
 		if !strings.Contains(sk.Body, want) {
 			t.Errorf("pack missing %q:\n%s", want, sk.Body)
 		}
+	}
+	if strings.Contains(sk.Body, "Unproven hunch") {
+		t.Errorf("an unproven finding was carried over as knowledge:\n%s", sk.Body)
 	}
 }
