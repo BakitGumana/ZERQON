@@ -98,8 +98,12 @@ func migrateLegacyDB(newDir, newName string) {
 // OpenFile opens a specific database file (used by tests). Foreign keys
 // are ENFORCED (audit P3): every scan/finding/asset/notes reference is a
 // real constraint from here on.
+//
+// Transactions take the write lock when they begin. A deferred one that reads
+// before it writes cannot wait for the lock: SQLite fails it at once, ignoring
+// busy_timeout, and the write is lost.
 func OpenFile(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	db, err := sql.Open("sqlite", path+"?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("storage: open: %w", err)
 	}
