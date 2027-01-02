@@ -829,6 +829,9 @@ type Engine struct {
 	lastFindingsN int
 	// attempts counts consecutive unproductive goal-directed passes.
 	attempts int
+	// drainWait overrides strictDrainWait when > 0. Tests only; production
+	// leaves it 0 and uses the strictDrainWait constant.
+	drainWait time.Duration
 
 	// ---- environment-failure ledger ----
 	// envStreak counts consecutive environment-class intent failures

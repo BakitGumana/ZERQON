@@ -262,6 +262,7 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 	}
 
 	wrapUp := false
+	stopDrained := false    // bounds the goal-blocked drain to one pass per streak
 	var newSerious []string // proven since the planner last decided
 	for {
 		if ctx.Err() != nil {
@@ -351,13 +352,27 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 		// the token floor. Checked BEFORE Decide so a planner that never
 		// says finish cannot queue past it. A stop guard only: it never
 		// selects the next move.
+		// Read in-flight BEFORE goalAttemptsExhausted consumes the outcome
+		// ledger: busy == false then guarantees every completed pass is
+		// already accounted, so a productive sibling cannot be missed.
+		busy := e.strictWorkInFlight(ctx, task.ID)
 		if e.goalAttemptsExhausted(view) {
+			if busy && !stopDrained {
+				// A sibling dispatched in the same batch may still be
+				// collecting the evidence that would reset the streak. Drain
+				// once and re-judge on what actually committed, rather than
+				// cancelling live passes by finishing here.
+				stopDrained = true
+				e.drainInFlight(ctx, task.ID)
+				continue
+			}
 			e.planTrace(ctx, "plan", map[string]any{
 				"action": "finish", "reason": "goal blocked (no learning)",
 			})
 			e.finish(core.ReasonGoalBlocked, core.TaskDone)
 			return
 		}
+		stopDrained = false
 		if err != nil {
 			e.finish(core.ReasonError, core.TaskFailed)
 			return
@@ -786,7 +801,11 @@ func (e *Engine) strictPlannerLoop(ctx context.Context) {
 // deadline passed - the caller proceeds. A wedged attempt cannot hold a
 // terminal path open forever.
 func (e *Engine) drainInFlight(ctx context.Context, taskID string) {
-	deadline := time.Now().Add(strictDrainWait)
+	wait := strictDrainWait
+	if e.drainWait > 0 {
+		wait = e.drainWait
+	}
+	deadline := time.Now().Add(wait)
 	for {
 		if !e.strictWorkInFlight(ctx, taskID) {
 			return
@@ -796,7 +815,13 @@ func (e *Engine) drainInFlight(ctx context.Context, taskID string) {
 			log.Printf("orchestrator: strict drained with work in flight (pending=%d claimed=%d)", pending, claimed)
 			return
 		}
-		heartbeat := time.NewTimer(strictHeartbeat)
+		// Cap each wait at the time left: a short drainWait (tests) is then
+		// honored promptly, and the 90s heartbeat never overshoots the deadline.
+		hb := strictHeartbeat
+		if left := time.Until(deadline); left < hb {
+			hb = left
+		}
+		heartbeat := time.NewTimer(hb)
 		select {
 		case <-ctx.Done():
 			heartbeat.Stop()
