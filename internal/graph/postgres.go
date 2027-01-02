@@ -171,8 +171,10 @@ func (p *PostgresStore) SetTaskStatus(ctx context.Context, id string, status cor
 
 // DeleteTask removes the task row; every engine table scoped to it declares
 // ON DELETE CASCADE (goals, intents, nodes, traces, hypotheses, coverage,
-// events, findings, traffic, evidence), so one DELETE clears the run.
-// engine.assets is company-shared and survives, by design.
+// events, findings, traffic, evidence, and - via a generated UUID key, see
+// migration 0021 - knowledge_campaigns and campaign_checkpoints), so one
+// DELETE clears the run. engine.assets is company-shared and survives, by
+// design.
 func (p *PostgresStore) DeleteTask(ctx context.Context, id string) error {
 	res, err := p.db.ExecContext(ctx, `DELETE FROM engine.tasks WHERE id = $1`, id)
 	if err != nil {
