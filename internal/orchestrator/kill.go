@@ -53,7 +53,7 @@ func (e *Engine) KillIntent(intentID string) bool {
 	if e == nil || intentID == "" {
 		return false
 	}
-	return e.killIntent(intentID)
+	return e.killIntent(context.Background(), intentID)
 }
 
 // wasKilled reports whether this intent's pass was killed mid-flight. The
@@ -70,31 +70,81 @@ func (e *Engine) wasKilled(intentID string) bool {
 
 // killIntent marks the intent killed and cancels its pass. A second kill
 // of an already-killed intent is a no-op.
-func (e *Engine) killIntent(intentID string) bool {
+//
+// A pass does not register its cancelable context the instant it is claimed:
+// the worker loop claims the intent, then (for a mutating intent) acquires
+// the host lease, and only then does runIntent call registerIntentPass. The
+// lease's own notify - or any other wake - can put the planner in front of a
+// CLAIMED intent whose cancel func does not exist yet. A kill that lands in
+// that window must not be lost (a one-shot caller never retries, and the
+// operator would get a false 404), so when no cancel func is registered but
+// the intent is genuinely claimed, mark it killed: runIntent checks wasKilled
+// the moment it registers and fails the pass before it runs a turn. An id
+// that is not claimed is idle or unknown - refuse, as before.
+func (e *Engine) killIntent(ctx context.Context, intentID string) bool {
 	e.mu.Lock()
 	if e.killed[intentID] {
 		e.mu.Unlock()
 		return false
 	}
-	cancel, ok := e.intentCancels[intentID]
-	if !ok {
+	if cancel, ok := e.intentCancels[intentID]; ok {
+		e.mark(intentID)
 		e.mu.Unlock()
+		cancel()
+		return true
+	}
+	e.mu.Unlock()
+
+	// No registered pass. Read the queue OUTSIDE e.mu.
+	if !e.intentClaimed(ctx, intentID) {
 		return false
 	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.killed[intentID] {
+		return false
+	}
+	e.mark(intentID)
+	// The pass may have registered while we read the queue; cancel it too.
+	if cancel, ok := e.intentCancels[intentID]; ok {
+		cancel()
+	}
+	return true
+}
+
+// mark records the kill under e.mu (caller holds the lock).
+func (e *Engine) mark(intentID string) {
 	if e.killed == nil {
 		e.killed = map[string]bool{}
 	}
 	e.killed[intentID] = true
-	e.mu.Unlock()
-	cancel()
-	return true
+}
+
+// intentClaimed reports whether the intent is currently CLAIMED by a worker.
+// The queue's read model carries every live intent with its state.
+func (e *Engine) intentClaimed(ctx context.Context, intentID string) bool {
+	if e.deps.Queue == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, guardQueryTimeout)
+	defer cancel()
+	intents, err := e.deps.Queue.Pending(ctx, e.taskID())
+	if err != nil {
+		return false
+	}
+	for i := range intents {
+		if intents[i].ID == intentID {
+			return intents[i].State == core.IntentClaimed
+		}
+	}
+	return false
 }
 
 // plannerKill carries out the planner's kill_work. The pass completes FAILED on
 // its own unwind and wakes the planner. False = no such pass is running.
 func (e *Engine) plannerKill(ctx context.Context, taskID, intentID string) bool {
 	id := strings.TrimSpace(intentID)
-	if id == "" || !e.killIntent(id) {
+	if id == "" || !e.killIntent(ctx, id) {
 		return false
 	}
 	_ = e.appendTrace(ctx, &core.Intent{ID: id, TaskID: taskID}, 0, "planner",

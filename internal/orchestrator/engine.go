@@ -2155,6 +2155,7 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 			// never be resurrected; the loop then parks in waitIfPaused
 			// until Resume.
 			_ = e.deps.Queue.Release(ctx, in.ID, owner)
+			e.forgetKill(in.ID) // a kill that raced the handback must not kill the re-claim
 			continue
 		}
 		// A mutating intent acquires its host's mutation lease before it
@@ -2163,6 +2164,7 @@ func (e *Engine) workerLoop(ctx context.Context, owner string) {
 		// once the lease is released or expires.
 		if in.Mutation && !e.acquireMutationLease(ctx, in, owner) {
 			_ = e.deps.Queue.Release(ctx, in.ID, owner)
+			e.forgetKill(in.ID)
 			continue
 		}
 		state, summary := e.runIntent(ctx, owner, in)

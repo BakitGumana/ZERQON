@@ -176,3 +176,78 @@ func TestKilledPassReleasesMutationLease(t *testing.T) {
 	}
 	_ = time.Second
 }
+
+// killRaceQueue fires a kill in the exact window the fix closes: the intent
+// is CLAIMED (real Claim has returned) but the pass has not yet called
+// registerIntentPass, so no cancel func exists. A kill there must still take
+// effect, or a one-shot planner (and these test planners are one-shot) leaves
+// the pass wedged until the deadline.
+type killRaceQueue struct {
+	Queue
+	eng    *Engine
+	armed  atomic.Bool
+	killOK atomic.Bool
+}
+
+func (q *killRaceQueue) Claim(ctx context.Context, taskID, owner string, lease time.Duration) (*core.Intent, error) {
+	in, err := q.Queue.Claim(ctx, taskID, owner, lease)
+	if err != nil || in == nil || !q.armed.CompareAndSwap(true, false) {
+		return in, err
+	}
+	// in is CLAIMED now and the worker has not left Claim, so the pass is
+	// unregistered. Kill it right here, through the same judged path the
+	// planner uses.
+	q.killOK.Store(q.eng.KillIntent(in.ID))
+	return in, err
+}
+
+// TestKillInClaimWindowIsNotLost: a kill that lands after Claim but before
+// the pass registers must fail the pass, not be refused. Before the fix the
+// kill returned false and the wedged pass blocked until the test deadline.
+func TestKillInClaimWindowIsNotLost(t *testing.T) {
+	planner := PlannerFunc(func(_ context.Context, view *PlanView) (Decision, error) {
+		if len(view.Intents) == 0 {
+			return Decision{Kind: DecisionAddIntent, Intent: &core.Intent{Objective: "wedged"}}, nil
+		}
+		if view.Pending+view.Claimed > 0 {
+			return Decision{Kind: DecisionNoop}, nil
+		}
+		return Decision{Kind: DecisionFinish, Reason: core.ReasonGoalProved}, nil
+	})
+	worker := WorkerFunc(func(ctx context.Context, _ *WorkContext) (Action, error) {
+		<-ctx.Done() // only the kill's cancel/marker ends this pass
+		return Action{}, ctx.Err()
+	})
+	env := newTestEnv(t, Config{StagnationLimit: 50}, planner, worker)
+	q := &killRaceQueue{Queue: env.queue, eng: env.engine}
+	q.armed.Store(true)
+	env.engine.deps.Queue = q
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go func() { _ = env.engine.Run(ctx, env.task) }()
+	select {
+	case <-env.engine.done:
+	case <-ctx.Done():
+		t.Fatal("engine did not finish: the kill in the claim window was lost")
+	}
+	if !q.killOK.Load() {
+		t.Fatal("kill in the claim window returned false (refused)")
+	}
+	intents, err := q.Pending(context.Background(), env.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dead *core.Intent
+	for i := range intents {
+		if intents[i].Objective == "wedged" {
+			dead = &intents[i]
+		}
+	}
+	if dead == nil || dead.State != core.IntentFailed {
+		t.Fatalf("wedged intent not failed: %+v", dead)
+	}
+	if !strings.Contains(dead.ResultSummary, "killed by kill_work") {
+		t.Fatalf("kill summary missing: %q", dead.ResultSummary)
+	}
+}

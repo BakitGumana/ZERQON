@@ -940,10 +940,12 @@ func (e *Engine) strictWorkerLoop(ctx context.Context, owner string) {
 		}
 		if e.campaignHeld() {
 			_ = e.deps.Queue.Release(ctx, in.ID, owner)
+			e.forgetKill(in.ID) // a kill that raced the handback must not kill the re-claim
 			continue
 		}
 		if in.Mutation && !e.acquireMutationLease(ctx, in, owner) {
 			_ = e.deps.Queue.Release(ctx, in.ID, owner)
+			e.forgetKill(in.ID)
 			continue
 		}
 		e.mu.Lock()
