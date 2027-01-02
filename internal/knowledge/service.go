@@ -181,6 +181,14 @@ func (s *Service) mutate(ctx context.Context, campaignID string, fn func(*State,
 		result = st
 		return b, nil
 	})
+	// Surface the persistence outcome: WithCampaign sets result inside its
+	// callback, but the store still writes AFTER the callback returns, and
+	// that write can fail (a foreign-key rejection for a deleted campaign, a
+	// serialization error). Returning result without checking err would
+	// report a write that never landed.
+	if err != nil {
+		return nil, err
+	}
 	if result != nil {
 		return result.Clone(), nil
 	}
