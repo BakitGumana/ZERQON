@@ -477,7 +477,7 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 			// replies get a correction and the model retries its own
 			// decision; a model that keeps failing ends the campaign
 			// honestly instead of running a secret deterministic one.
-			planner = &LLMPlanner{Model: model}
+			planner = &LLMPlanner{Model: model, Boundary: pipe.Boundary()}
 		default:
 			// AI-only campaigns (the operator's requirement): there is no
 			// deterministic planner mode and no fallback behind the LLM. A
@@ -522,8 +522,16 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 			}
 			return rec.URL
 		},
-		Model:       model,
-		Exec:        &exploiter.PipelineExecutor{Pipe: pipe},
+		Model: model,
+		Exec:  &exploiter.PipelineExecutor{Pipe: pipe},
+		// The passes frame their briefings' target-derived grounding and
+		// clip tool results through the pipeline's own boundary: one nonce
+		// space, one env switch (invariant 9 across the whole campaign).
+		Boundary: pipe.Boundary(),
+		// The discovered-credential ledger (inventory #8b) is one per
+		// campaign: a credential any pass harvested stays gated for every
+		// later pass and child until the operator approves.
+		Credentials: exploiter.NewCredentialWatch(rc.Session),
 		Registry:    reg,
 		Store:       rc.Store,
 		Target:      rc.Target,

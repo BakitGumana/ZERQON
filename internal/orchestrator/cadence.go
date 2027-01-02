@@ -41,16 +41,19 @@ func routedContinuation(view *PlanView) bool {
 }
 
 // compactSectionAllowlist is what a routed continuation keeps: the frame,
-// the plan, the queue state, the frontier and the yield streaks. Everything
-// else (graph, evidence, capabilities, recovery, journal...) returns when
-// the depth does.
+// the plan, the queue state, the frontier and the yield streaks - and the
+// injection canary, which is MANDATORY in every shape the case file takes
+// (a decision made without the tripwire armed is a decision the quarantine
+// cannot vouch for). Everything else (graph, evidence, capabilities,
+// recovery, journal...) returns when the depth does.
 var compactSectionAllowlist = map[string]bool{
-	"task":          true,
-	"todolist":      true,
-	"intents":       true,
-	"top-uncovered": true,
-	"goal-yield":    true,
-	"reply":         true,
+	"task":             true,
+	"todolist":         true,
+	"injection-canary": true,
+	"intents":          true,
+	"top-uncovered":    true,
+	"goal-yield":       true,
+	"reply":            true,
 }
 
 // filterCompactSections keeps the continuation allowlist and prepends the

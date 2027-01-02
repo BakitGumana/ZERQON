@@ -85,7 +85,7 @@ func TestRoutedContinuationQuietDelta(t *testing.T) {
 
 func TestCompactCaseFileKeepsFrameDropsHeavy(t *testing.T) {
 	view := cadenceView()
-	sections := caseFileSections(view)
+	sections := (&LLMPlanner{}).caseFileSections(view)
 	full := plannerCaseFile(view)
 	compact, _ := plannerCaseFileBudgeted(view, defaultCaseBudget, true)
 
