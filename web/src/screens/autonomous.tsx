@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useErrorToast } from "../components/toast";
 import { confirmDelete } from "../components/confirm";
-import { Help, Tabs } from "../components/frame";
+import { Help, SidePanel, Tabs } from "../components/frame";
 import { useKept } from "../hooks/useKept";
 import { api, authedURL, type Category, type CoverageLedger, type DumpPrefill, type DumpPrefillEntity, type EgressView, type FrontierLedger, type SavedSessionSummary, type TaskRelation, type Template } from "../api";
 import { EngagementFields, engagementBody, noEngagement } from "../components/engagement";
@@ -22,6 +23,130 @@ function activeWorkspaceID(): string {
 // FILLED from what the campaign's reconn scrape discovered (origin, app id,
 // platform grammar, proven collection routes) - the operator edits facts
 // instead of retyping them, and nothing here knows a specific target.
+
+// GoalField is a labelled goal editor with an "Expand" button that opens the
+// same text in a large side panel. The inline control and the panel share
+// value + onChange, so closing the panel keeps whatever was typed (the value
+// lives in kept, in-memory state - it survives a screen change but not a page
+// reload). When `submit` is given (the continue/steer goals) Enter submits
+// inline and Ctrl/Cmd+Enter submits from the panel; the new-task goal has no
+// submit and the panel only closes. The inline control is a <textarea>, never
+// an <input>: an input silently drops newlines, which would lose line breaks
+// written in the panel the first time someone typed inline afterwards.
+function GoalField({ label, ariaWhat, hint, sub, value, onChange, placeholder, rows = 4, submit }: {
+  label: string;
+  ariaWhat: string; // names the Expand button, e.g. "Expand new-task goal"
+  hint?: ReactNode;
+  sub?: ReactNode; // under the panel title, e.g. the target
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  rows?: number;
+  submit?: { label: string; run: () => void };
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const bigRef = useRef<HTMLTextAreaElement>(null);
+
+  // Focus the panel editor once SidePanel has recorded the Expand button as
+  // its focus-return target. A parent effect runs after the child's, so this
+  // fires after SidePanel's; using autoFocus would run earlier and make the
+  // panel record itself as the return target, then fail to restore focus.
+  useEffect(() => {
+    if (!open) return;
+    const el = bigRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [open]);
+
+  const inlineKey = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter submits, Shift+Enter is a newline. These actions start or redirect
+    // a live run, so a bare Enter must not fire while composing (IME).
+    if (submit && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      submit.run();
+    }
+  };
+  const panelKey = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    // SidePanel ignores Esc while a textarea has focus, so close it here.
+    if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      return;
+    }
+    // In the large editor Enter is always a newline; Ctrl/Cmd+Enter submits.
+    if (submit && e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      setOpen(false);
+      submit.run();
+    }
+  };
+
+  return (
+    <div className="set-card-label">
+      <div className="goal-head">
+        <label htmlFor={id}>{label}{hint && <> {hint}</>}</label>
+        <button
+          type="button"
+          className="b sm goal-expand"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-label={ariaWhat}
+          title="Expand the editor"
+          onClick={() => setOpen(true)}
+        >
+          ⤢ Expand
+        </button>
+      </div>
+      <textarea
+        id={id}
+        rows={rows}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={inlineKey}
+        style={{ resize: "vertical", minHeight: rows > 2 ? 96 : 52, lineHeight: 1.45 }}
+      />
+      {open && createPortal(
+        <SidePanel title="Goal" sub={sub} onClose={() => setOpen(false)}>
+          <div className="goal-editor">
+            <textarea
+              ref={bigRef}
+              className="goal-big"
+              aria-label={label}
+              placeholder={placeholder}
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              onKeyDown={panelKey}
+            />
+            <div className="goal-editor-foot">
+              <span className="muted small">
+                {value.trim().length} chars{submit ? " · Ctrl+Enter to apply" : ""}
+              </span>
+              <div className="goal-editor-actions">
+                {submit && (
+                  <button
+                    className="b main sm"
+                    disabled={!value.trim()}
+                    onClick={() => { setOpen(false); submit.run(); }}
+                  >
+                    {submit.label}
+                  </button>
+                )}
+                <button className="b sm" onClick={() => setOpen(false)}>
+                  {submit ? "Close" : "Done"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </SidePanel>,
+        document.body,
+      )}
+    </div>
+  );
+}
 
 // dumpHost derives a neutral download name from the target origin, so the
 // file on disk names the TARGET, not a remembered one.
@@ -949,16 +1074,14 @@ export function AutonomousScreen() {
               onKeyDown={(e) => { if (e.key === "Enter") void create(); }}
             />
           </label>
-          <label className="set-card-label">
-            <span>Goal <span className="muted">(optional — the planner's contract; write it fully, it renders in every case file)</span></span>
-            <textarea
-              rows={4}
-              placeholder={"e.g. gain admin access to the orders API — prove it by reading another tenant's orders and reach the admin panel"}
-              value={goal}
-              onChange={(e) => setGoal(e.target.value)}
-              style={{ resize: "vertical", minHeight: 96, lineHeight: 1.45 }}
-            />
-          </label>
+          <GoalField
+            label="Goal"
+            ariaWhat="Expand new-task goal"
+            hint={<span className="muted">(optional — the planner's contract; write it fully, it renders in every case file)</span>}
+            placeholder={"e.g. gain admin access to the orders API — prove it by reading another tenant's orders and reach the admin panel"}
+            value={goal}
+            onChange={setGoal}
+          />
         </div>
         <div className="form-2" style={{ alignItems: "end", marginTop: 8 }}>
           <label className="set-card-label">
@@ -1263,16 +1386,17 @@ export function AutonomousScreen() {
           {!runActive && <EngagementFields value={engagement} onChange={setEngagement} />}
           {!runActive && (run.terminal || run.finished_at || run.state === "cancelled" || run.state === "error" || run.state === "done") && (
             <div style={{ marginTop: 10, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-              <label className="set-card-label">
-                Continue with a new goal{" "}
-                <span className="muted">(keeps this run's findings as context; fresh token budget)</span>
-                <input
-                  value={continueGoal}
-                  onChange={(e) => setContinueGoal(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") void continueRun(selected); }}
-                  placeholder="e.g. use the leaked admin token to read another tenant's orders"
-                />
-              </label>
+              <GoalField
+                label="Continue with a new goal"
+                ariaWhat="Expand the continue goal"
+                hint={<span className="muted">(keeps this run's findings as context; fresh token budget)</span>}
+                sub={<>Target: <span className="mono">{run.target}</span></>}
+                rows={2}
+                placeholder="e.g. use the leaked admin token to read another tenant's orders"
+                value={continueGoal}
+                onChange={setContinueGoal}
+                submit={{ label: "Continue with new goal", run: () => void continueRun(selected) }}
+              />
               <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "end", flexWrap: "wrap" }}>
                 <label className="set-card-label" style={{ maxWidth: 220 }}>
                   <span>Token budget <span className="muted">(0 = default 2M)</span></span>
@@ -1316,15 +1440,16 @@ export function AutonomousScreen() {
                     placeholder="e.g. the login is test:test123 - try the admin panel first"
                   />
                 </label>
-                <label className="set-card-label">
-                  Edit the goal mid-run
-                  <input
-                    value={steerGoal}
-                    onChange={(e) => setSteerGoal(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") void editGoal(selected); }}
-                    placeholder="new goal for the planner's next decision"
-                  />
-                </label>
+                <GoalField
+                  label="Edit the goal mid-run"
+                  ariaWhat="Expand the mid-run goal"
+                  sub={<>Target: <span className="mono">{run.target}</span></>}
+                  rows={2}
+                  placeholder="new goal for the planner's next decision"
+                  value={steerGoal}
+                  onChange={setSteerGoal}
+                  submit={{ label: "Apply goal", run: () => void editGoal(selected) }}
+                />
               </div>
               <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
                 <button className="b sm" disabled={!steerHint.trim()} onClick={() => void sendHint(selected)}>
