@@ -61,7 +61,7 @@ func (t *MakeTool) Describe() json.RawMessage {
     "name":        {"type": "string", "pattern": "^mk_[a-z0-9_]{1,40}$", "description": "tool name, mk_ prefixed"},
     "description": {"type": "string", "description": "what the tool does and when to use it (1-200 chars)"},
     "parameters":  {"type": "object", "description": "JSON Schema for the tool's arguments (bounded)"},
-    "script":      {"type": "string", "description": "bash script body; args arrive as KEY=VALUE argv entries; runs from /task"}
+    "script":      {"type": "string", "description": "bash script body, run from /task. Arguments arrive as key=value argv entries, not flags: read them with  for kv in \"$@\"; do declare \"$kv\"; done  and then quote every use, e.g. \"$url\""}
   },
   "required": ["name", "description", "parameters", "script"]
 }`)
