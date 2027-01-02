@@ -147,6 +147,17 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 				req.Header.Set("Cookie", live)
 			}
 		}
+		// Dump the request in wire format BEFORE client.Do runs: the
+		// transport consumes (and closes) req.Body, and DumpRequestOut drains
+		// req.Body directly rather than through GetBody, so a dump taken after
+		// the call serialises an empty body against a non-zero ContentLength
+		// and fails ("ContentLength=N with Body length 0") on every request
+		// that carries one. DumpRequestOut buffers and restores req.Body, so
+		// the call below still sends the intended body.
+		raw, derr2 := traffic.DumpRequestBytes(req)
+		if derr2 != nil {
+			return nil, nil, nil, derr2
+		}
 		resp, derr := client.Do(req)
 		if derr != nil {
 			return nil, nil, nil, fmt.Errorf("http: %w", derr)
@@ -155,10 +166,6 @@ func (h *HTTP) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result,
 		_ = resp.Body.Close()
 		if rerr2 != nil {
 			return nil, nil, nil, fmt.Errorf("http: read: %w", rerr2)
-		}
-		raw, derr2 := traffic.DumpRequestBytes(req)
-		if derr2 != nil {
-			return nil, nil, nil, derr2
 		}
 		return resp, rb, raw, nil
 	}
