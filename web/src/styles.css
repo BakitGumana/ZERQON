@@ -78,7 +78,11 @@
   --gm-frame: #ffffff;
   --gm-done: #5b9dff;
   --gm-open: #5d6270;
-  --gm-hit: #ff4d5e;
+  --gm-critical: #ff3b52;
+  --gm-high: #ff8126;
+  --gm-medium: #ffd23e;
+  --gm-low: #35dcb4;
+  --gm-info: #b59bff;
   --gm-faint: #8d93a3;
   --gm-text: #dbe6ff;
   --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
@@ -2992,8 +2996,16 @@ a.b { text-decoration: none; }
 .gm-key .done { background: var(--gm-core); box-shadow: 0 0 8px 2px var(--gm-done); }
 .gm-key .open { background: var(--gm-open); border-color: var(--gm-open); }
 .gm-key .out { border: 1.5px dashed var(--gm-faint); }
-.gm-key .hit { background: var(--gm-core); border-color: var(--gm-hit); box-shadow: 0 0 9px 3px var(--gm-hit); }
-.gm-key .maybe { border-color: var(--gm-hit); }
+.gm-key .hit { background: var(--gm-core); border-color: var(--sev); box-shadow: 0 0 9px 3px var(--sev); }
+.gm-key .maybe { border-color: var(--gm-text); }
+.gm-sevs { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; font-size: 12px; font-weight: 600; }
+.gm-step.gm-sevs { padding: 0; gap: 6px; background: none; }
+.gm-sevs b, .gm-sevs button { color: var(--sev); }
+.gm-sevs button { min-height: 28px; padding: 2px 9px; border: 1px solid color-mix(in srgb, var(--sev) 45%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--sev) 10%, var(--gm-bg)); font: inherit; cursor: pointer; }
+.gm-sevs button:hover { border-color: var(--sev); }
+.gm-sevs button[aria-pressed="true"] { background: var(--sev); color: var(--gm-bg); }
+.gm-sevs button.off { opacity: 0.55; }
+.gm-sevs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .gm-filter { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .gm-filter .chip { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .gm-filter .chip.off { opacity: 0.5; text-decoration: line-through; }

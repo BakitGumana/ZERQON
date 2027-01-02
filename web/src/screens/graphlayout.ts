@@ -6,8 +6,15 @@
 
 // What happened to a node, which decides how it is drawn:
 // done = covered, live = under way, open = not reached yet, out = dropped or
-// out of scope, hit = confirmed vulnerability, maybe = suspected one.
+// out of scope, hit = confirmed vulnerability, maybe = one not confirmed yet.
 export type Tone = "done" | "live" | "open" | "out" | "hit" | "maybe";
+
+// Worst first. A vulnerability takes its colour from this and from nothing
+// else, so it stands out even where the work around it has not started.
+export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+export const isFlaw = (n: MapNode | null | undefined) => n?.tone === "hit" || n?.tone === "maybe";
+export const rankOf = (n: MapNode | null | undefined) => SEVERITIES.indexOf(n?.sev ?? "info");
 
 export type MapNode = {
   id: string;
@@ -15,8 +22,8 @@ export type MapNode = {
   tone: Tone;
   hub?: boolean; // always heads its own cluster
   find?: string; // more text a search should match
+  sev?: Severity; // of the vulnerability, or the worst one found here
   boost?: number; // star size, 1 = normal: how severe a vulnerability is
-  glow?: boolean;
   probe?: boolean; // something a worker runs
   working?: boolean; // ... and is running right now
   log?: Array<[number, Tone]>; // when it appeared and changed, oldest first
@@ -32,7 +39,7 @@ export type Placed = { id: string; node: MapNode | null; title: string; tier: 0 
 export type MapLayout = {
   nodes: Placed[];
   // tree lines join a node to the one it hangs from; the rest are extra relations
-  lines: Array<{ from: number; to: number; tree: boolean; hit: boolean }>;
+  lines: Array<{ from: number; to: number; tree: boolean; hit: boolean; sev?: Severity }>;
   radius: number; // of the universe; x runs right, y down, z towards the viewer
 };
 
@@ -50,7 +57,7 @@ const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 const LABELLED_PER_CLUSTER = 14; // further leaves get room for a mark, not a name
 const LOOSE_PER_GROUP = 24; // nodes straight under the target share small groups
 const MIN_RADIUS = 360;
-const FLATTEN = 0.8; // wider than high, like a galaxy and like the screen
+const FLATTEN = 0.58; // wider than high, like a galaxy and like the screen
 // Where the first clusters go, so a small map shows itself without turning it.
 const FIRST_SPOTS: Spot[] = [[-52, 30], [50, -24], [-46, -34], [48, 36], [0, 58], [4, -58], [150, 10], [-140, -8]]
   .map(([lon, lat]) => ({ lon: (lon * Math.PI) / 180, lat: (lat * Math.PI) / 180 }));
@@ -182,11 +189,12 @@ export function layoutMap(items: MapNode[], links: MapLink[], target: string, ce
       const n = byId.get(id);
       if (!n) continue;
       const tier = leads(id) ? 2 : 3;
-      const big = tier === 2 || n.tone === "hit" || named < LABELLED_PER_CLUSTER;
+      const big = tier === 2 || isFlaw(n) || named < LABELLED_PER_CLUSTER;
       if (big) named++;
       const p = plate(n.title, tier, n.boost);
-      const w = big ? p.w + 18 : 46;
-      const h = big ? p.h + 14 : 24;
+      // a vulnerability also needs room for the light around it
+      const w = isFlaw(n) ? p.w + 46 : big ? p.w + 18 : 46;
+      const h = isFlaw(n) ? p.h + 44 : big ? p.h + 14 : 24;
       const from = spot.get(parent.get(id) ?? "") ?? { x: 0, y: 0 };
       const key = `${parent.get(id)}|${big}`;
       let i = step.get(key) ?? 1;
@@ -207,12 +215,24 @@ export function layoutMap(items: MapNode[], links: MapLink[], target: string, ce
   const loose = clusters.get(center) ?? [];
   for (let i = 0; i < loose.length; i += LOOSE_PER_GROUP) groups.push(arrange(null, loose.slice(i, i + LOOSE_PER_GROUP)));
 
-  const { radius, spots } = settle(groups.map((g) => g.reach));
+  // Everything is scaled to fit the screen, so a system only gets more room by
+  // taking empty sky: spread them all as far as that goes without a larger
+  // universe.
+  const tight = settle(groups.map((g) => g.reach));
+  let { radius, spots } = tight;
+  let spread = 1;
+  for (const more of [3, 2.5, 2.1, 1.8, 1.55, 1.35, 1.2, 1.1]) {
+    const wide = settle(groups.map((g) => g.reach * more), tight.radius * 1.01);
+    if (!wide) continue;
+    ({ radius, spots } = wide);
+    spread = more;
+    break;
+  }
   groups.forEach((g, i) => {
     for (const f of g.flat) {
       // systems lie at different distances, and a system has depth of its own
-      const far = 0.74 + 0.34 * ((i * 0.618) % 1) + (f.tier === 1 ? 0 : (scatter(f.id) - 0.5) * Math.min(0.4, (g.reach / radius) * 0.9));
-      const [x, y, z] = bend(spots[i], f.x, f.y, radius).map((v) => v * far);
+      const far = 0.86 + 0.2 * ((i * 0.618) % 1) + (f.tier === 1 ? 0 : (scatter(f.id) - 0.5) * Math.min(0.3, (g.reach / radius) * 0.9));
+      const [x, y, z] = bend(spots[i], f.x * spread, f.y * spread, radius).map((v) => v * far);
       put({ id: f.id, node: f.node, title: f.node.title, tier: f.tier, x, y: y * FLATTEN, z, up: 0, group: i + 1 });
     }
   });
@@ -238,14 +258,15 @@ export function layoutMap(items: MapNode[], links: MapLink[], target: string, ce
   return { nodes, lines: markPaths(nodes, lines), radius: edge };
 }
 
-// The way from the target to every vulnerability is the line that matters.
+// The way from the target to every vulnerability is the line that matters. A
+// stretch shared by several takes the colour of the worst.
 function markPaths(nodes: Placed[], lines: MapLayout["lines"]): MapLayout["lines"] {
-  const on = new Set<number>();
-  nodes.forEach((n, start) => {
-    if (n.gone || n.node?.tone !== "hit") return;
-    for (let i = start; i > 0 && !on.has(i); i = nodes[i].up) on.add(i);
-  });
-  return lines.map((l) => ({ ...l, hit: l.tree && on.has(l.to) }));
+  const on = new Map<number, Severity>();
+  const hits = nodes.flatMap((n, i) => (!n.gone && n.node?.tone === "hit" ? [i] : [])).sort((a, b) => rankOf(nodes[a].node) - rankOf(nodes[b].node));
+  for (const start of hits) {
+    for (let i = start; i > 0 && !on.has(i); i = nodes[i].up) on.set(i, nodes[start].node?.sev ?? "info");
+  }
+  return lines.map((l) => ({ ...l, hit: l.tree && on.has(l.to), sev: on.get(l.to) }));
 }
 
 // Node indexes from the target out to one node, both included.
@@ -298,16 +319,24 @@ function lattice(n: number): Spot[] {
   return Array.from({ length: n }, (_, i) => ({ lon: (i * GOLDEN) % (2 * Math.PI), lat: Math.asin(0.85 * (1 - (2 * i + 1) / n)) }));
 }
 
-// Finds a spot for every group and the smallest universe that holds them apart.
-function settle(reach: number[]): { radius: number; spots: Spot[] } {
+// Finds a spot for every group and the smallest universe that holds them apart,
+// or nothing if that would be larger than allowed.
+function settle(reach: number[]): { radius: number; spots: Spot[] };
+function settle(reach: number[], limit: number): { radius: number; spots: Spot[] } | null;
+function settle(reach: number[], limit = Infinity): { radius: number; spots: Spot[] } | null {
   const most = reach.reduce((a, b) => Math.max(a, b), 0);
   const area = reach.reduce((sum, r) => sum + r * r, 0);
-  let radius = Math.max(MIN_RADIUS, most / 1.1, Math.sqrt(area / 4 / 0.7));
+  let radius = Math.max(MIN_RADIUS, most / 1.7, Math.sqrt(area / 4 / 0.7));
   if (reach.length > 80) { // too many to fit one by one: an even spread does
-    return { radius: Math.max(radius, most * Math.sqrt(reach.length) * 0.62), spots: lattice(reach.length) };
+    radius = Math.max(radius, most * Math.sqrt(reach.length) * 0.62);
+    return radius <= limit ? { radius, spots: lattice(reach.length) } : null;
   }
   const grid = lattice(240);
-  for (; ; radius *= 1.1) {
+  const order = grid.map((_, j) => grid[(j * 89) % grid.length]);
+  // spots right in front of or behind the sun go last
+  const clear = (s: Spot) => Math.abs(Math.sin(s.lon)) * Math.cos(s.lat) > 0.45 || Math.abs(s.lat) > 0.8;
+  const tries = [...order.filter(clear), ...order.filter((s) => !clear(s))];
+  for (; radius <= limit; radius *= 1.1) {
     const spots: Spot[] = [];
     const held: Array<{ v: Vec; r: number }> = [];
     for (const [i, r] of reach.entries()) {
@@ -316,14 +345,14 @@ function settle(reach: number[]): { radius: number; spots: Spot[] } {
         return held.every((h) => Math.acos(Math.min(1, Math.max(-1, v[0] * h.v[0] + v[1] * h.v[1] + v[2] * h.v[2]))) * radius >= (r + h.r) * 0.92);
       };
       const first = FIRST_SPOTS[i];
-      const s = first && free(first) ? first : grid.find((_, j) => free(grid[(j * 89 + i) % grid.length]));
-      if (!s) break;
-      const found = s === first ? s : grid[(grid.indexOf(s) * 89 + i) % grid.length];
+      const found = first && free(first) ? first : tries.find(free);
+      if (!found) break;
       spots.push(found);
       held.push({ v: toward(found), r });
     }
     if (spots.length === reach.length) return { radius, spots };
   }
+  return null;
 }
 
 // Hiding a kind must not cut its children loose: they move up to the nearest

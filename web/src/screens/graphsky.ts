@@ -4,6 +4,8 @@
 // nothing, so it stays much dimmer than anything that was found. Each picture
 // is drawn once and then only stretched, which keeps a busy map fast.
 
+import type { Severity } from "./graphlayout";
+
 const TAU = Math.PI * 2;
 const pictures = new Map<string, HTMLCanvasElement>();
 
@@ -139,6 +141,57 @@ const galaxy = (seed: number, slant: number) => picture(`galaxy${seed}`, 900, 90
     if (p.u > 0.35) puff(p.x, p.y, 9 + next() * 12, next() < 0.3 ? "#ff8ea6" : "#8fc4ff", 0.7);
   }
 });
+
+// What surrounds a vulnerability. Each severity moves in its own way and has its
+// own shape, so they can be told apart without colour and without motion too:
+// (room: 1 = all it wants, less where many crowd together)
+// critical erupts and sends out double shock waves, high has a broken ring
+// turning around it, medium one slow ripple, low a single spark, info nothing.
+export function paintAura(ctx: CanvasRenderingContext2D, sev: Severity, color: string, at: { x: number; y: number; r: number }, alpha: number, time: number, seed: number, still: boolean, room: number) {
+  const { x, y, r } = at;
+  const circle = (radius: number, width: number, a: number, from = 0, to = TAU) => {
+    ctx.globalAlpha = Math.max(0, alpha * a);
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, from, to);
+    ctx.stroke();
+  };
+  ctx.strokeStyle = color;
+  ctx.globalCompositeOperation = "lighter";
+  if (sev === "critical") {
+    // tongues of fire licking out, each at its own pace
+    ctx.lineCap = "round";
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * TAU + seed + time * 0.25;
+      const long = r * (2.3 + (still ? 0.6 : 0.9 * Math.sin(time * (2.1 + (i % 4) * 0.6) + i * 1.9)));
+      const lean = a + (still ? 0.35 : 0.5 * Math.sin(time * 1.3 + i));
+      ctx.globalAlpha = alpha * 0.6;
+      ctx.lineWidth = Math.max(1.2, r * 0.3);
+      ctx.beginPath();
+      ctx.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+      ctx.quadraticCurveTo(x + Math.cos(a) * r * 1.9, y + Math.sin(a) * r * 1.9, x + Math.cos(lean) * long, y + Math.sin(lean) * long);
+      ctx.stroke();
+    }
+    ctx.lineCap = "butt";
+    for (const lag of [0, 0.16]) {
+      const u = still ? 0.45 + lag : (time * 0.55 + seed * 0.3 + 1 - lag) % 1;
+      circle(r * (1.6 + u * 7 * room), 2.4 * (1 - u) + 0.4, (1 - u) * 0.85);
+    }
+  } else if (sev === "high") {
+    const turn = time * 1.1 + seed;
+    for (let i = 0; i < 3; i++) circle(r * 3, Math.max(1.4, r * 0.24), 0.85, turn + (i / 3) * TAU, turn + (i / 3) * TAU + 1.25);
+    if (!still) { const u = (time * 0.4 + seed * 0.3) % 1; circle(r * (3 + u * 3 * room), 1.2, (1 - u) * 0.5); }
+  } else if (sev === "medium") {
+    const u = still ? 0.4 : (time * 0.28 + seed * 0.3) % 1;
+    circle(r * (1.5 + u * 3.6 * room), 1.4, (1 - u) * 0.7);
+  } else if (sev === "low") {
+    const a = time * 0.9 + seed;
+    circle(r * 2.5, 0.8, 0.3);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(glowOf(color), x + Math.cos(a) * r * 2.5 - 5, y + Math.sin(a) * r * 2.5 - 5, 10, 10);
+  }
+  ctx.globalCompositeOperation = "source-over";
+}
 
 // Where the sky's lights are, as directions from the sun. Half of the stars
 // gather in a band, as the Milky Way does.

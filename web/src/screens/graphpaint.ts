@@ -1,5 +1,5 @@
-import { Boxes, routeTo, shorten, TIERS, type MapLayout, type Placed, type Tone } from "./graphlayout";
-import { coreOf, glowOf, paintSky, spikesOf, streaksOf } from "./graphsky";
+import { Boxes, isFlaw, rankOf, routeTo, shorten, TIERS, type MapLayout, type Placed, type Severity, type Tone } from "./graphlayout";
+import { coreOf, glowOf, paintAura, paintSky, spikesOf, streaksOf } from "./graphsky";
 
 // Paints the map as a universe: the target is the sun, every goal or host a
 // star system around it, and everything found is a star. Light means
@@ -21,6 +21,7 @@ export type Scene = {
   selected: string | null;
   hover: string | null;
   lit: Set<string> | null; // everything else steps back
+  only: boolean; // one severity is picked, so the rest steps back much further
   route: Set<string>; // the attack path being followed
   pulses: Map<string, number>; // node id -> when something happened to it
   now: number;
@@ -33,7 +34,7 @@ export const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").
 
 export const PULSE_MS = 1600;
 const EYE = 2.9; // distance of the eye in universe radii: how strong the depth is
-const FLAT = 0.78; // how much of its width the universe is high, seen from the side
+const FLAT = 0.6; // how much of its width the universe is high, seen from the side
 const MAX_SPARKS = 90; // lights running along lines at once
 const ALL_NAMED = 70; // up to this many stars in view, every one keeps its name
 const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -44,32 +45,33 @@ export const labelFont = (px: number, weight = 600) => `${weight} ${px}px ${FONT
 // bottom belongs to the buttons.
 export const scaleOf = (size: { w: number; h: number }, radius: number, view: View) => {
   const high = Math.hypot(FLAT * Math.cos(view.pitch), Math.sin(view.pitch));
-  return (Math.max(80, Math.min(size.w - 48, (size.h - 96) / high)) / 2 / (radius * 1.14)) * view.zoom;
+  return (Math.max(80, Math.min(size.w - 48, (size.h - 96) / high)) / 2 / (radius * 1.08)) * view.zoom;
 };
 
-export type Palette = Record<"bg" | "core" | "frame" | "done" | "open" | "hit" | "faint" | "text", string>;
+export type Palette = Record<"bg" | "core" | "frame" | "done" | "open" | "faint" | "text" | Severity, string>;
 // The colours must be six-digit hex: the glows add their own transparency.
 export function paletteOf(css: CSSStyleDeclaration): Palette {
   const v = (name: string) => css.getPropertyValue(name).trim();
   return {
     bg: v("--gm-bg"), core: v("--gm-core"), frame: v("--gm-frame"), done: v("--gm-done"),
-    open: v("--gm-open"), hit: v("--gm-hit"), faint: v("--gm-faint"), text: v("--gm-text"),
+    open: v("--gm-open"), faint: v("--gm-faint"), text: v("--gm-text"),
+    critical: v("--gm-critical"), high: v("--gm-high"), medium: v("--gm-medium"), low: v("--gm-low"), info: v("--gm-info"),
   };
 }
 
 // One star, used on the map and in the key of a saved image. flare is how long
 // its spikes are, in steps of a few radii.
 const SUN = "#ff9a52"; // the sun is warm, so no finding is mistaken for it
-export function drawStar(ctx: CanvasRenderingContext2D, color: Palette, tone: Tone | "sun", x: number, y: number, r: number, alpha: number, flare = 0) {
-  const hue = tone === "sun" ? SUN : tone === "hit" || tone === "maybe" ? color.hit : tone === "done" || tone === "live" ? color.done : tone === "out" ? color.faint : color.open;
-  const reach = { sun: 8, hit: 7, done: 5, live: 4.6, maybe: 3.4, open: 2.6, out: 0 }[tone];
+export function drawStar(ctx: CanvasRenderingContext2D, color: Palette, tone: Tone | "sun", x: number, y: number, r: number, alpha: number, flare = 0, sev: Severity = "info") {
+  const hue = tone === "sun" ? SUN : tone === "hit" || tone === "maybe" ? color[sev] : tone === "done" || tone === "live" ? color.done : tone === "out" ? color.faint : color.open;
+  const reach = { sun: 8, hit: 7, done: 5, live: 4.6, maybe: 5.5, open: 2.6, out: 0 }[tone];
   const stretch = (img: HTMLCanvasElement, g: number, a: number) => {
     ctx.globalAlpha = Math.min(1, alpha * a);
     ctx.drawImage(img, x - g, y - g, g * 2, g * 2);
   };
   ctx.globalCompositeOperation = "lighter";
-  if (reach > 0 && (tone !== "open" || r >= 2.6)) stretch(glowOf(hue), r * reach, { sun: 0.8, hit: 0.9, done: 0.8, live: 0.6, maybe: 0.5, open: 0.3, out: 0 }[tone]);
-  if (flare > 0) stretch(spikesOf(hue, tone === "sun"), r * 9 * flare, 0.95);
+  if (reach > 0 && (tone !== "open" || r >= 2.6)) stretch(glowOf(hue), r * reach, { sun: 0.8, hit: 0.9, done: 0.8, live: 0.6, maybe: 0.85, open: 0.3, out: 0 }[tone]);
+  if (flare > 0) stretch(spikesOf(hue, tone === "sun" || (tone === "hit" && sev === "critical")), r * 9 * flare, 0.95);
   ctx.globalCompositeOperation = "source-over";
   if (tone === "live" || tone === "maybe" || tone === "out") { // not settled: a ring, not a light
     ctx.globalAlpha = alpha;
@@ -78,7 +80,7 @@ export function drawStar(ctx: CanvasRenderingContext2D, color: Palette, tone: To
     ctx.fillStyle = color.bg;
     ctx.fill();
     ctx.strokeStyle = hue;
-    ctx.lineWidth = Math.max(1, r * 0.34);
+    ctx.lineWidth = Math.max(tone === "maybe" ? 1.8 : 1, r * (tone === "maybe" ? 0.44 : 0.34));
     ctx.setLineDash(tone === "out" ? [2, 2] : []);
     ctx.stroke();
     ctx.setLineDash([]);
@@ -186,8 +188,8 @@ export function paint(canvas: HTMLCanvasElement, css: CSSStyleDeclaration, dpr: 
       const mine = followed || (focused && (a.id === selected || b.id === selected));
       const tone = b.node?.tone;
       const reached = tone === "done" || tone === "live";
-      const depth = fade((p.t + q.t) / 2) * (focused && !mine ? 0.3 : 1);
-      ctx.strokeStyle = hits || tone === "maybe" ? color.hit : mine ? color.frame : reached ? color.done : color.faint;
+      const depth = fade((p.t + q.t) / 2) * (focused && !mine && !near.has(b.id) ? (scene.only ? 0.12 : 0.3) : 1);
+      ctx.strokeStyle = hits && l.sev ? color[l.sev] : tone === "maybe" ? color[b.node?.sev ?? "info"] : mine ? color.frame : reached ? color.done : color.faint;
       ctx.setLineDash(l.tree ? [] : [2, 5]);
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
@@ -215,7 +217,7 @@ export function paint(canvas: HTMLCanvasElement, css: CSSStyleDeclaration, dpr: 
       const [p, q] = [pts[l.from], pts[l.to]];
       const g = l.hit ? 9 : 6;
       ctx.globalAlpha = Math.sin(Math.PI * u) * fade((p.t + q.t) / 2) * (dim(layout.nodes[l.to].id) ? 0.3 : 0.95);
-      ctx.drawImage(glowOf(l.hit ? color.hit : color.done), p.x + (q.x - p.x) * u - g, p.y + (q.y - p.y) * u - g, g * 2, g * 2);
+      ctx.drawImage(glowOf(l.hit && l.sev ? color[l.sev] : color.done), p.x + (q.x - p.x) * u - g, p.y + (q.y - p.y) * u - g, g * 2, g * 2);
     });
     ctx.globalCompositeOperation = "source-over";
   }
@@ -243,14 +245,20 @@ export function paint(canvas: HTMLCanvasElement, css: CSSStyleDeclaration, dpr: 
   const grow = Math.min(2.6, Math.max(0.68, 1.2 * Math.sqrt(scale)));
   const radiusOf = (i: number) => {
     const n = layout.nodes[i];
-    const bright = n.node?.tone === "hit" ? 1.7 : n.node?.tone === "maybe" ? 1.3 : 1;
+    const bright = n.tier === 0 ? 1 : n.node?.tone === "hit" ? 1.7 : n.node?.tone === "maybe" ? 1.6 : 1;
     return Math.max(layout.nodes.length > 250 ? 0 : 2.6, TIERS[n.tier].star * grow * pts[i].s * bright * (n.tier === 0 ? 1 : n.node?.boost ?? 1));
   };
   const shown = layout.nodes.map((p, i) => ({ p, i, ...pts[i], r: radiusOf(i) }))
     .filter((n) => !n.p.gone && n.x > -200 && n.y > -80 && n.x < size.w + 200 && n.y < size.h + 80)
     .sort((a, b) => Number(b.p.tier === 0) - Number(a.p.tier === 0) || a.t - b.t);
-  const flareOf = ({ tier, node }: Placed) =>
-    tier === 0 ? 2 : node?.tone === "hit" ? (node.glow ? 1.45 : 1.1) : node?.tone !== "done" ? 0 : layout.nodes.length > 1000 && tier === 3 && view.zoom < 2 ? 0 : 0.8; // too small to see there, and slow
+  const SPIKES: Record<Severity, number> = { critical: 1.6, high: 1.25, medium: 0.9, low: 0.7, info: 0.4 };
+  const flareOf = ({ tier, node }: Placed) => {
+    if (tier === 0) return 1.5;
+    if (isFlaw(node)) return SPIKES[node?.sev ?? "info"] * (node?.tone === "hit" ? 1 : 0.55);
+    return node?.tone !== "done" || (layout.nodes.length > 1000 && tier === 3 && view.zoom < 2) ? 0 : 0.8; // too small to see there, and slow
+  };
+  // with many vulnerabilities in view their rings and spikes draw in
+  const room = Math.min(1, Math.max(0.35, Math.sqrt((24 * view.zoom ** 2) / Math.max(1, layout.nodes.filter((n) => isFlaw(n.node)).length))));
   const spots: Spot[] = [];
   for (const n of shown) {
     const tone = n.p.node?.tone ?? "open";
@@ -264,21 +272,17 @@ export function paint(canvas: HTMLCanvasElement, css: CSSStyleDeclaration, dpr: 
       ctx.drawImage(streaksOf(SUN), -g, -g, g * 2, g * 2);
       ctx.restore();
     }
-    if (tone === "hit" && !scene.still) { // a vulnerability keeps calling
-      const u = (time * 0.4 + n.i * 0.29) % 1;
-      ctx.globalAlpha = (1 - u) * 0.5 * (dim(n.p.id) ? 0.4 : 1);
-      ctx.strokeStyle = color.hit;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, n.r * (1.4 + u * 4.5), 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    const alpha = (dim(n.p.id) ? 0.5 : 1) * fade(n.t);
-    drawStar(ctx, color, n.p.tier === 0 ? "sun" : tone, n.x, n.y, n.r * (1 + (tone === "open" || tone === "out" ? 0 : 0.13) * sway(n.i, 1.6)), alpha,
-      flareOf(n.p) * (1 + 0.12 * sway(n.i + 5, 1.3)));
+    const alpha = (dim(n.p.id) ? (scene.only ? 0.16 : 0.5) : 1) * fade(n.t);
+    const sev = n.p.node?.sev ?? "info";
+    const hue = isFlaw(n.p.node) ? color[sev] : tone === "open" || tone === "out" ? color.faint : color.done;
+    // a severe one beats like a heart
+    const beat = scene.still || !isFlaw(n.p.node) || sev !== "critical" ? 1 : 1 + 0.16 * Math.max(0, Math.sin(time * 3.4 + n.i)) ** 3;
+    if (isFlaw(n.p.node) && n.p.tier > 0) paintAura(ctx, sev, hue, n, alpha * (tone === "hit" ? 1 : 0.7), time, n.i, scene.still, room);
+    drawStar(ctx, color, n.p.tier === 0 ? "sun" : tone, n.x, n.y, n.r * beat * (1 + (tone === "open" || tone === "out" ? 0 : 0.13) * sway(n.i, 1.6)), alpha,
+      flareOf(n.p) * (isFlaw(n.p.node) ? room : 1) * (1 + 0.12 * sway(n.i + 5, 1.3)), sev);
     if (n.p.tier === 1) { // the head of a system carries an orbit
       ctx.globalAlpha = alpha * 0.55;
-      ctx.strokeStyle = tone === "open" || tone === "out" ? color.faint : tone === "hit" || tone === "maybe" ? color.hit : color.done;
+      ctx.strokeStyle = hue;
       ctx.lineWidth = 1;
       ctx.beginPath();
       const [wideR, highR] = [n.r * 2.9, n.r * Math.max(0.5, 2.9 * Math.abs(Math.sin(view.pitch + 0.3)))];
@@ -307,46 +311,49 @@ export function paint(canvas: HTMLCanvasElement, css: CSSStyleDeclaration, dpr: 
   const all = inView <= ALL_NAMED;
   const crowded = inView > 250; // then untouched leaves stay nameless
   const weight = (p: Placed) =>
-    p.id === selected ? 0 : p.id === hover ? 1 : p.tier === 0 ? 2 : route.has(p.id) ? 2.5 : p.node?.tone === "hit" ? 3
-      : near.has(p.id) ? 4 : p.tier === 1 ? 5 : p.node?.tone === "live" ? 6 : 5 + p.tier;
+    p.id === selected ? 0 : p.id === hover ? 1 : p.tier === 0 ? 2 : route.has(p.id) ? 2.5 : isFlaw(p.node) ? 3 + rankOf(p.node) * 0.15
+      : p.tier === 1 ? 3.25 : near.has(p.id) ? 4 : p.node?.tone === "live" ? 6 : 5 + p.tier;
   const order = shown
     .map((n) => {
       const first = weight(n.p);
       const kept = sides.has(n.p.id);
-      const behind = !all && first > 3 && n.t < (kept ? -0.2 : 0);
-      return { ...n, kept, rank: first + (behind ? 10 : 0) - (kept && first > 3 ? 0.5 : 0) };
+      const behind = !all && first > 3.7 && n.t < (kept ? -0.2 : 0);
+      return { ...n, kept, rank: first + (behind ? 10 : 0) - (kept && first > 3.7 ? 0.5 : 0) };
     })
     .sort((a, b) => a.rank - b.rank || a.i - b.i);
   const was = new Map(sides);
   sides.clear();
   const used = new Boxes();
   // no name may cover the sun or a vulnerability
-  for (const n of shown) if (n.p.tier === 0 || n.p.node?.tone === "hit") used.add({ x: n.x, y: n.y, w: n.r * 2, h: n.r * 2 });
+  for (const n of shown) if (n.p.tier === 0 || isFlaw(n.p.node)) used.add({ x: n.x, y: n.y, w: n.r * 2, h: n.r * 2 });
   const k = Math.min(1.25, Math.max(0.9, scale));
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
   let tries = 0;
   for (const n of order) {
+    if (scene.only && dim(n.p.id) && n.p.tier > 1) continue; // only the picked severity keeps its names
     const t = TIERS[n.p.tier];
     const forced = n.rank <= 1;
     // measuring text is slow, so stop once the view is surely full
     const plain = crowded && n.p.tier === 3 && n.p.node?.tone === "open" && !near.has(n.p.id);
-    const far = n.t < (n.kept ? -0.3 : -0.15) && n.p.tier > 1 && n.p.node?.tone !== "hit";
+    const far = n.t < (n.kept ? -0.3 : -0.15) && n.p.tier > 1 && !isFlaw(n.p.node);
     if (!forced && !all && (plain || far || tries > 700)) continue;
     tries++;
     const text = shorten(n.p.title, forced ? 60 : t.chars);
     const px = Math.max(11, t.font * k * (1 + n.t * 0.14) * Math.min(1.15, n.p.node?.boost ?? 1));
-    ctx.font = labelFont(px, n.p.tier < 2 || n.p.node?.tone === "hit" ? 650 : 500);
+    ctx.font = labelFont(px, n.p.tier < 2 || isFlaw(n.p.node) ? 650 : 500);
     const w = ctx.measureText(text).width + 10;
     const h = px * 1.3;
     const gap = n.r + (n.p.tier === 1 ? n.r * 0.9 : 3) + px * 0.75;
     const aside = n.r * (n.p.tier === 1 ? 2.9 : 1) + 3 + w / 2;
     // below, above, right, left, then further below and above
     const places = [[0, gap], [0, -gap], [aside, 0], [-aside, 0], [0, gap + h], [0, -gap - h], [0, gap + h * 2], [0, -gap - h * 2]];
-    const boxAt = (side: number) => ({ x: n.x + places[side][0], y: n.y + places[side][1], w, h });
+    // a name stays inside the picture as long as its star does
+    const hold = (v: number, star: number, span: number, room: number) => (star < 0 || star > room || span > room ? v : Math.min(room - span / 2, Math.max(span / 2, v)));
+    const boxAt = (side: number) => ({ x: hold(n.x + places[side][0], n.x, w, size.w), y: hold(n.y + places[side][1], n.y, h, size.h), w, h });
     const last = was.get(n.p.id) ?? 0;
-    const choices = all || forced || n.p.node?.tone === "hit" ? [...(last < 4 ? [last] : []), ...places.keys()] : [0]; // from further out it comes back when it can
+    const choices = all || forced || isFlaw(n.p.node) ? [...(last < 4 ? [last] : []), ...places.keys()] : [0]; // from further out it comes back when it can
     const free = choices.find((side) => !used.hits(boxAt(side)));
     if (free === undefined && !forced && !all) continue;
     const side = free ?? last;
@@ -358,7 +365,7 @@ export function paint(canvas: HTMLCanvasElement, css: CSSStyleDeclaration, dpr: 
     ctx.strokeStyle = color.bg; // keeps lines and glow from running through the letters
     ctx.lineWidth = 4;
     ctx.strokeText(text, box.x, box.y);
-    ctx.fillStyle = n.p.tier === 0 ? color.core : tone === "hit" || tone === "maybe" ? color.hit : tone === "open" || tone === "out" ? color.faint : color.text;
+    ctx.fillStyle = n.p.tier === 0 ? color.core : isFlaw(n.p.node) ? color[n.p.node?.sev ?? "info"] : tone === "open" || tone === "out" ? color.faint : color.text;
     ctx.fillText(text, box.x, box.y);
     spots.push({ id: n.p.id, ...box });
   }

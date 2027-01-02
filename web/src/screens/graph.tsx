@@ -1,9 +1,10 @@
+import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Help } from "../components/frame";
 import { useErrorToast } from "../components/toast";
 import { useKept } from "../hooks/useKept";
 import { api, type CorpusReport, type CoverageRow, type GraphAsset, type GraphGoal, type GraphNode, type GraphTrace, type SurfaceGraph, type SurfaceNode, type V2TaskLite } from "../api";
-import { atTime, hideNodes, layoutMap, routeTo, type MapLink, type MapNode, type Tone } from "./graphlayout";
+import { atTime, hideNodes, isFlaw, layoutMap, rankOf, routeTo, SEVERITIES, type MapLink, type MapNode, type Severity, type Tone } from "./graphlayout";
 import { GraphMap } from "./graphmap";
 import { calm } from "./graphpaint";
 import { Evidence, FindBox, HintBox, ReplayBar, type RepeaterSeed } from "./graphpanel";
@@ -30,8 +31,8 @@ const EDGE_LABELS: Record<string, [string, string]> = { // read from the source,
 };
 
 const KEY: Record<ViewMode, Array<[Tone, string]>> = {
-  exploration: [["done", "done"], ["live", "under way"], ["open", "not reached"], ["out", "dropped or failed"], ["hit", "confirmed vulnerability"], ["maybe", "suspected"]],
-  coverage: [["done", "tested"], ["open", "untested"], ["out", "out of scope"], ["hit", "confirmed vulnerability"], ["maybe", "suspected"]],
+  exploration: [["done", "done"], ["live", "under way"], ["open", "not reached"], ["out", "dropped or failed"]],
+  coverage: [["done", "tested"], ["open", "untested"], ["out", "out of scope"]],
 };
 
 const COVERAGE_TONE: Record<CoverageRow["state"], Tone> = { tested: "done", untested: "open", out_of_scope: "out" };
@@ -46,13 +47,23 @@ function nodeTone(kind: string, status: string | undefined): Tone {
   return "open";
 }
 
+// The autonomous engine calls a proven finding "verified", the older scanner
+// "vulnerable". Whatever else a finding is called, it is still a finding: only
+// one the operator closed steps back.
 function findingTone(f: SurfaceNode): Tone {
-  return f.verdict === "vulnerable" ? "hit" : f.verdict === "suspected" ? "maybe" : "open";
+  if (f.status === "false_positive" || f.status === "ignored" || f.status === "fixed") return "out";
+  return f.verdict === "verified" || f.verdict === "vulnerable" || f.status === "confirmed" ? "hit" : "maybe";
 }
 
-// Severity decides the size of a vulnerability's plate.
-const BOOST: Record<string, number> = { critical: 1.4, high: 1.2, medium: 1, low: 0.9, info: 0.85 };
-const boostOf = (f: SurfaceNode) => BOOST[(f.severity ?? "").toLowerCase()] ?? 1;
+// Severity decides the colour and the size of a vulnerability's star.
+const BOOST: Record<Severity, number> = { critical: 1.4, high: 1.2, medium: 1, low: 0.9, info: 0.85 };
+const sevOf = (f: SurfaceNode): Severity => SEVERITIES.find((s) => s === f.severity?.toLowerCase()) ?? "info";
+const looks = (sev: Severity) => ({ sev, boost: BOOST[sev] });
+const tint = (sev: Severity) => ({ "--sev": `var(--gm-${sev})` }) as React.CSSProperties;
+const findingStar = (f: SurfaceNode): MapNode => {
+  const tone = findingTone(f);
+  return { id: f.id, title: f.label, tone, ...looks(sevOf(f)), find: f.refs?.url, log: [[ms(f.created_at), tone]] };
+};
 
 const ms = (t?: string) => { const v = Date.parse(t ?? ""); return Number.isNaN(v) ? 0 : v; };
 
@@ -101,6 +112,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
   const { findings } = extra;
   const running = extra.status === "running" || extra.status === "draining";
   const [query, setQuery] = useState("");
+  const [onlySev, setOnlySev] = useState<Severity | null>(null); // show just this severity
   const [dive, setDive] = useState<string | null>(null); // only this node and what hangs from it
   const [replaying, setReplaying] = useState(false);
   const [time, setTime] = useState<number | null>(null); // the moment shown, null = now
@@ -226,22 +238,20 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
       for (const e of edges) links.push({ src: e.src, dst: e.dst, kind: e.edge });
       for (const g of goals) for (const d of g.depends_on ?? []) links.push({ src: d, dst: g.id, kind: "depends_on" });
       for (const f of findings) {
-        const tone = findingTone(f);
-        add("finding", { id: f.id, title: f.label, tone, boost: boostOf(f), glow: boostOf(f) > 1, find: f.refs?.url, log: [[ms(f.created_at), tone]] });
+        add("finding", findingStar(f));
         if (f.refs?.intent_id) links.push({ src: f.refs.intent_id, dst: f.id, kind: "yields" });
       }
       return { items, links, kinds, target, center: root };
     }
-    // an asset shows the worst thing found on it
-    const worst = new Map<string, { tone: Tone; boost: number; at: number }>();
+    // An asset shows the worst thing found on it, tested or not.
+    const worst = new Map<string, { tone: Tone; sev: Severity; at: number }>();
     for (const f of findings) {
       const id = f.refs?.asset_id;
-      const tone = findingTone(f);
-      if (!id || tone === "open") continue;
+      const [tone, sev] = [findingTone(f), sevOf(f)];
+      if (!id || tone === "out") continue;
       const had = worst.get(id);
-      const sure = tone === "hit";
-      if (had && ((had.tone === "hit") !== sure ? had.tone === "hit" : had.boost >= boostOf(f))) continue;
-      worst.set(id, { tone, boost: boostOf(f), at: ms(f.created_at) });
+      const by = had ? SEVERITIES.indexOf(sev) - SEVERITIES.indexOf(had.sev) : -1;
+      if (by < 0 || (by === 0 && tone === "hit" && had?.tone !== "hit")) worst.set(id, { tone, sev, at: ms(f.created_at) });
     }
     const since = ms(task?.created_at); // older assets were known when the task began
     const ids = new Set(coverage.map((r) => r.asset.id));
@@ -256,11 +266,19 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
         const at = Math.max(start, bad.at);
         log.splice(0, log.length, ...log.filter(([t]) => t < at), [at, bad.tone]);
       }
-      add(r.asset.kind, { id: r.asset.id, title: assetTitle(r.asset), find: r.asset.value, tone: bad?.tone ?? own, boost: bad?.boost, glow: (bad?.boost ?? 1) > 1, log });
+      add(r.asset.kind, { id: r.asset.id, title: assetTitle(r.asset), find: r.asset.value, tone: bad?.tone ?? own, ...(bad && looks(bad.sev)), log });
       if (r.asset.parent_id) links.push({ src: r.asset.parent_id, dst: r.asset.id, kind: "parent" });
     }
     // One domain is the target itself; several get a cluster each around it.
     const only = roots.length === 1 ? roots[0].asset : null;
+    // A finding on the target itself, or on nothing the map shows, would be
+    // lost in the sun, so it gets a star of its own.
+    for (const f of findings) {
+      const on = f.refs?.asset_id;
+      if (findingTone(f) === "out" || (on && ids.has(on) && on !== only?.id)) continue;
+      add("finding", findingStar(f));
+      if (only) links.push({ src: only.id, dst: f.id, kind: "yields" });
+    }
     return { items, links, kinds, target: only ? assetTitle(only) : target, center: only?.id };
   }, [mode, nodes, goals, edges, coverage, findings, extra, running, tasks, taskId, loaded, viewKey]);
 
@@ -324,15 +342,20 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
       .catch(() => { /* the node's own detail still stands */ });
   };
 
-  const leave = () => { select(null); setDive(null); setTime(null); setReplaying(false); setPulses(new Map()); };
+  const leave = () => { select(null); setDive(null); setTime(null); setReplaying(false); setOnlySev(null); setPulses(new Map()); };
 
   const here = layout.nodes.filter((n) => !n.gone);
   // Search, and the round trip along the vulnerabilities, worst first.
   const words = query.trim().toLowerCase();
   const matches = words ? here.filter((n) => `${n.title} ${n.node?.title ?? ""} ${n.node?.find ?? ""}`.toLowerCase().includes(words)).map((n) => n.id) : [];
-  const flaws = here.filter((n) => n.tier > 0 && (n.node?.tone === "hit" || n.node?.tone === "maybe"))
-    .sort((a, b) => Number(b.node?.tone === "hit") - Number(a.node?.tone === "hit") || (b.node?.boost ?? 1) - (a.node?.boost ?? 1))
-    .map((n) => n.id);
+  const flawed = here.filter((n) => n.tier > 0 && isFlaw(n.node))
+    .sort((a, b) => rankOf(a.node) - rankOf(b.node) || Number(b.node?.tone === "hit") - Number(a.node?.tone === "hit"));
+  const perSev = SEVERITIES.map((sev) => ({ sev, count: flawed.filter((n) => (n.node?.sev ?? "info") === sev).length })).filter((x) => x.count > 0);
+  const shownSev = onlySev && perSev.some((x) => x.sev === onlySev) ? onlySev : null; // none left: show everything again
+  const flaws = flawed.filter((n) => !shownSev || (n.node?.sev ?? "info") === shownSev).map((n) => n.id);
+  // the key only lists the severities this map has
+  const key: Array<[Tone, string, Severity?]> = [...KEY[mode], ...perSev.map(({ sev }): [Tone, string, Severity] => ["hit", sev, sev]),
+    ...(flawed.some((n) => n.node?.tone === "maybe") ? [["maybe", "hollow = not confirmed"] as [Tone, string]] : [])];
   const step = (list: string[], by: 1 | -1) => {
     if (list.length === 0) return;
     const at = selected ? list.indexOf(selected) : -1;
@@ -342,6 +365,10 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
   const way = flawAt >= 0 && selected ? routeTo(layout, selected).map((i) => layout.nodes[i]) : [];
   const route = new Set(way.map((n) => n.id));
   const focus = new Set<string>(words ? matches : []);
+  if (!words && shownSev) { // the picked vulnerabilities and the way to each
+    const at = new Map(layout.nodes.map((n, i) => [n.id, i]));
+    for (const id of flaws) for (let i = at.get(id) ?? -1; i >= 0 && !focus.has(layout.nodes[i].id); i = layout.nodes[i].up) focus.add(layout.nodes[i].id);
+  }
   if (selected && here.some((n) => n.id === selected)) {
     focus.add(selected);
     for (const id of route) focus.add(id);
@@ -375,7 +402,6 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
         ],
       };
     }
-    if (mode === "coverage") return null;
     const f = findings.find((n) => n.id === selected);
     if (f) {
       const rows: Array<[string, string]> = [["kind", "vulnerability"], ["severity", f.severity || "-"], ["verdict", f.verdict || "-"], ["status", f.status || "-"]];
@@ -383,6 +409,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
       if (f.detail) rows.push(["detail", f.detail]);
       return { title: f.label, rows };
     }
+    if (mode === "coverage") return null;
     const goal = goals.find((g) => g.id === selected);
     const node = nodes.find((n) => n.id === selected);
     if (!goal && !node) return null;
@@ -404,7 +431,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
   }) : [];
 
   // Evidence belongs to findings; an asset shows what was found on it.
-  const shownFindings = selected ? findings.filter((f) => (mode === "coverage" ? f.refs?.asset_id === selected : f.id === selected)) : [];
+  const shownFindings = selected ? findings.filter((f) => f.id === selected || (mode === "coverage" && f.refs?.asset_id === selected)) : [];
   const assetURL = mode === "coverage" && shownFindings.length === 0
     ? coverage.find((r) => r.asset.id === selected && r.state !== "out_of_scope" && /^https?:/i.test(r.asset.value))?.asset.value : undefined;
   const about = (() => {
@@ -417,13 +444,18 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
 
   const card = (id: string) => {
     const n = layout.nodes.find((x) => x.id === id);
-    const f = findings.find((x) => x.id === id);
     const kind = graph.kinds.get(id);
-    const tone = KEY[mode].find(([t]) => t === n?.node?.tone)?.[1];
+    const flaw = isFlaw(n?.node) && n?.node?.sev;
+    // what was found on an asset, worst first
+    const on = mode === "coverage" ? findings.filter((f) => f.refs?.asset_id === id && findingTone(f) !== "out").sort((a, b) => SEVERITIES.indexOf(sevOf(a)) - SEVERITIES.indexOf(sevOf(b))) : [];
+    const tone = flaw ? (n?.node?.tone === "hit" ? "confirmed" : "not confirmed yet") : KEY[mode].find(([t]) => t === n?.node?.tone)?.[1];
     return (
       <>
         <b>{n?.node?.find && mode === "coverage" ? n.node.find : n?.title}</b>
-        <span className="muted">{[n?.tier === 0 && !dive ? "target" : kind && kindName(kind), n?.tier !== 0 && tone, f?.severity].filter(Boolean).join(" · ")}</span>
+        {flaw && <span className="gm-sevs" style={tint(flaw)}><b>{flaw} · {tone}</b></span>}
+        {on.slice(0, 4).map((f) => <span key={f.id} className="gm-sevs" style={tint(sevOf(f))}><b>{f.label}</b></span>)}
+        {on.length > 4 && <span className="muted">and {on.length - 4} more</span>}
+        <span className="muted">{[n?.tier === 0 && !dive ? "target" : kind && kindName(kind), n?.tier !== 0 && !flaw && tone].filter(Boolean).join(" · ")}</span>
       </>
     );
   };
@@ -454,8 +486,8 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
       <h2>{mode === "exploration" ? "Exploration map" : "Coverage map"}</h2>
       <Help about="this view">
           {mode === "exploration"
-            ? "What the engine actually explored for this task. The target is the sun; drag to fly around it. Each goal is a star system holding the intents, facts and vulnerabilities that came out of it. A system glows brighter as more of its work is done, a comet runs to what a worker is on right now, and a red line leads to each confirmed vulnerability, which burns brighter the more severe it is. Point at a star for its name; double-click to open its system."
-            : "Every asset the company graph knows, drawn by what this task did to it. Drag to fly around; double-click a host to open its system. A system glows brighter as more of it is tested. Assets start out as untested."}
+            ? "What the engine actually explored for this task. The target is the sun; drag to fly around it. Each goal is a star system holding the intents, facts and vulnerabilities that came out of it. A system glows brighter as more of its work is done, a comet runs to what a worker is on right now, and a line in the colour of its severity leads to each confirmed vulnerability. A hollow ring is one that is not confirmed yet. Point at a star for its name; double-click to open its system."
+            : "Every asset the company graph knows, drawn by what this task did to it. Drag to fly around; double-click a host to open its system. A system glows brighter as more of it is tested. Assets start out as untested. Anything with a vulnerability on it takes the colour of the worst one, tested or not."}
         </Help>
     </header>
   );
@@ -635,7 +667,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
 
       <div className={`panel gm-host${full ? " full" : ""}`}>
         <GraphMap key={`${viewKey}|${inside ? dive : ""}`} layout={layout} selected={selected} onSelect={select} onOpen={openNode}
-          legend={KEY[mode]} lit={lit} route={litRoute} pulses={pulses} spin={spin} card={card}
+          legend={key} lit={lit} only={shownSev !== null} route={litRoute} pulses={pulses} spin={spin} card={card}
           caption={`${graph.target || "Task"} · ${mode} map${inside ? ` · ${inside.nodes[0].title}` : ""} · ${new Date(time ?? Date.now()).toLocaleString()}`}
           tools={<>
             <button type="button" className={`b sm${replaying ? " active" : ""}`} aria-pressed={replaying} title="Watch how the run unfolded"
@@ -654,6 +686,14 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
                 <button type="button" className="b sm" aria-label="Next vulnerability" onClick={() => step(flaws, 1)}>›</button>
               </div>
             )}
+            {perSev.length > 0 && (
+              <div className="gm-step gm-sevs" role="group" aria-label="Show one severity">
+                {perSev.map(({ sev, count }) => (
+                  <button key={sev} type="button" className={shownSev && shownSev !== sev ? "off" : ""} style={tint(sev)} aria-pressed={shownSev === sev}
+                    title={shownSev === sev ? "Show every severity" : `Show only ${sev}`} onClick={() => { select(null); setOnlySev(shownSev === sev ? null : sev); }}>{count} {sev}</button>
+                ))}
+              </div>
+            )}
             {inside && (
               <div className="gm-step">
                 <button type="button" className="b sm" onClick={() => setDive(null)}>← Whole universe</button>
@@ -665,7 +705,7 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepe
         {replaying && <ReplayBar times={times} time={time} onTime={setTime} onClose={() => { setReplaying(false); setTime(null); }} />}
         {tasks.length > 0 && (
           <ul className="gm-key" aria-label="Key">
-            {KEY[mode].map(([tone, name]) => <li key={tone}><i className={tone} aria-hidden="true" />{name}</li>)}
+            {key.map(([tone, name, sev]) => <li key={name}><i className={tone} style={sev && tint(sev)} aria-hidden="true" />{name}</li>)}
           </ul>
         )}
         {tasks.length === 0 && (

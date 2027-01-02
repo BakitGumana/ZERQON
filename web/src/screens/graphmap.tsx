@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { shorten, type MapLayout, type Tone } from "./graphlayout";
+import { shorten, type MapLayout, type Severity, type Tone } from "./graphlayout";
 import { calm, drawStar, labelFont, paint, paletteOf, PULSE_MS, scaleOf, type Spot, type View } from "./graphpaint";
 
 // The map on the page: turning, zooming and picking. graphpaint.ts draws it.
@@ -15,16 +15,17 @@ export function GraphMap(props: {
   onSelect: (id: string | null) => void;
   onOpen: (id: string) => void; // double-click or Enter: show only this part
   lit: Set<string> | null;
+  only: boolean;
   route: Set<string>;
   pulses: Map<string, number>;
   spin: boolean;
   card: (id: string) => ReactNode; // what the hover card says
   caption: string; // written on a saved image, with the key
-  legend: Array<[Tone, string]>;
+  legend: Array<[Tone, string, Severity?]>;
   label: string;
   tools: ReactNode;
 }) {
-  const { layout, selected, onSelect, label, lit, route, pulses, spin: idleSpin } = props;
+  const { layout, selected, onSelect, label, lit, only, route, pulses, spin: idleSpin } = props;
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -135,11 +136,11 @@ export function GraphMap(props: {
     if (!canvas.current || size.w === 0) return;
     const el = canvas.current;
     const frame = requestAnimationFrame(() => {
-      const scene = { layout, view, size, selected, hover, lit, route, pulses, now: clock, still: calm(), sides: sides.current };
+      const scene = { layout, view, size, selected, hover, lit, only, route, pulses, now: clock, still: calm(), sides: sides.current };
       spots.current = paint(el, getComputedStyle(el), window.devicePixelRatio || 1, scene);
     });
     return () => cancelAnimationFrame(frame);
-  }, [layout, size, selected, hover, view, lit, route, pulses, clock]);
+  }, [layout, size, selected, hover, view, lit, only, route, pulses, clock]);
 
   // React's wheel listener is passive, so the page would scroll along.
   useEffect(() => {
@@ -162,7 +163,7 @@ export function GraphMap(props: {
     if (!el) return;
     const css = getComputedStyle(el);
     const sheet = document.createElement("canvas");
-    paint(sheet, css, 2, { layout, view, size, selected, hover: null, lit, route, pulses: new Map(), now: clock, still: true, sides: new Map(sides.current) });
+    paint(sheet, css, 2, { layout, view, size, selected, hover: null, lit, only, route, pulses: new Map(), now: clock, still: true, sides: new Map(sides.current) });
     const ctx = sheet.getContext("2d");
     if (!ctx) return;
     const color = paletteOf(css);
@@ -173,8 +174,8 @@ export function GraphMap(props: {
     ctx.fillStyle = color.bg;
     ctx.fillRect(0, size.h - 60, size.w, 60);
     let x = 22;
-    for (const [tone, name] of props.legend) {
-      drawStar(ctx, color, tone, x, size.h - 44, 4, 1);
+    for (const [tone, name, sev] of props.legend) {
+      drawStar(ctx, color, tone, x, size.h - 44, 4, 1, 0, sev);
       ctx.globalAlpha = 1;
       ctx.fillStyle = color.faint;
       ctx.fillText(name, x + 14, size.h - 39.5);
