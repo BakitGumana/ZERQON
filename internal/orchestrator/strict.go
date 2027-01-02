@@ -1374,6 +1374,16 @@ func (e *Engine) beginKnowledgeAttempt(ctx context.Context, ks *knowledge.Servic
 	})
 }
 
+// passShowedSignal reports whether a completed pass produced a positive
+// security result. A reported finding (Found) is the usual signal; a proof the
+// verifier accepted (Proven) counts too, even with no new report - a pass that
+// only bound the control that completed an earlier finding's differential
+// proved something, and must not be recorded as a clean negative (which would
+// wrongly flip its coverage cell to tested_no_signal).
+func passShowedSignal(in *core.Intent) bool {
+	return in.Found > 0 || len(in.Proven) > 0
+}
+
 // finishKnowledgeAttempt commits the attempt's terminal state plus the
 // tool/work traces it actually produced. The worker's natural-language
 // summary is stored as the attempt summary, never as evidence. The return
@@ -1415,7 +1425,7 @@ func (e *Engine) finishKnowledgeAttempt(ctx context.Context, ks *knowledge.Servi
 			input.Result, input.Valid, input.Failure = knowledge.ResultInconclusive, false, knowledgeFailure(class)
 		default:
 			input.Result, input.Valid = knowledge.ResultNoSignal, true
-			if in.Found > 0 {
+			if passShowedSignal(in) {
 				input.Result = knowledge.ResultSignal
 			}
 		}

@@ -118,3 +118,24 @@ func TestProvenCellIsNotADivergence(t *testing.T) {
 		t.Fatalf("a proven cell was flagged: %s", got)
 	}
 }
+
+// TestPassShowedSignal: a pass that proved a finding is signal even with no
+// new report (the late-bind case), but an empty pass is not.
+func TestPassShowedSignal(t *testing.T) {
+	cases := map[string]struct {
+		in   core.Intent
+		want bool
+	}{
+		"reported":          {core.Intent{Found: 1}, true},
+		"proved only":       {core.Intent{Proven: []core.ProvenFinding{{ID: "f1"}}}, true},
+		"reported + proved": {core.Intent{Found: 2, Proven: []core.ProvenFinding{{ID: "f1"}}}, true},
+		"empty":             {core.Intent{}, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := passShowedSignal(&tc.in); got != tc.want {
+				t.Fatalf("passShowedSignal = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
