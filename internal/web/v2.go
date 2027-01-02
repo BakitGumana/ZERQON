@@ -191,7 +191,7 @@ func (s *Server) v2DeleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := deps.Graph.DeleteTask(r.Context(), id); err != nil {
+	if _, err := deps.Graph.Task(r.Context(), id); err != nil {
 		if errors.Is(err, graph.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, "no such task")
 			return
@@ -200,12 +200,17 @@ func (s *Server) v2DeleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The relational side (scan row, findings, evidence, assets, scraper
-	// items) shares the id; a queued task has none, so a miss is fine.
+	// items) shares the id; a queued task has none, so a miss is fine. It goes
+	// first: the task row is what a retry finds, so it is the last to go.
 	if s.Store != nil {
 		if err := s.Store.DeleteScan(id); err != nil {
-			writeErr(w, http.StatusInternalServerError, "engine task cleared, scan row: "+err.Error())
+			writeErr(w, http.StatusInternalServerError, "nothing cleared, try again: "+err.Error())
 			return
 		}
+	}
+	if err := deps.Graph.DeleteTask(r.Context(), id); err != nil && !errors.Is(err, graph.ErrNotFound) {
+		writeErr(w, http.StatusInternalServerError, "findings cleared, task row left, try again: "+err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }

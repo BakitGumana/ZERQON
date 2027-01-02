@@ -282,3 +282,40 @@ func TestV2TaskDeleteOverAPI(t *testing.T) {
 		t.Fatalf("delete unknown = %d, want 404", res.StatusCode)
 	}
 }
+
+// A failed delete leaves the task in place, so deleting again finishes the job.
+func TestV2DeleteTaskCanBeRetried(t *testing.T) {
+	srv, gs, _, _ := newV2Server(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "z.db")
+	open := func() *storage.Store {
+		st, err := storage.OpenFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		return st
+	}
+	const id = "11111111-1111-1111-1111-111111111111"
+	if err := gs.CreateTask(ctx, &core.Task{ID: id, Target: "https://t.example", Goal: "o"}); err != nil {
+		t.Fatal(err)
+	}
+	srv.Store = open()
+	if err := srv.Store.CreateScan(&core.ScanResult{ID: id, Target: "https://t.example", Mode: "v2", Status: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = srv.Store.Close() // the database goes away
+	if res, _ := v2Request(t, srv, http.MethodDelete, "/api/v2/tasks/"+id, nil); res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("delete with the store down = %d, want 500", res.StatusCode)
+	}
+	srv.Store = open()
+	if res, _ := v2Request(t, srv, http.MethodDelete, "/api/v2/tasks/"+id, nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("second delete = %d, want 200", res.StatusCode)
+	}
+	if _, err := gs.Task(ctx, id); !errors.Is(err, graph.ErrNotFound) {
+		t.Fatalf("task still there: %v", err)
+	}
+	if scans, err := srv.Store.ListScans(10); err != nil || len(scans) != 0 {
+		t.Fatalf("scan row left behind: %d, err=%v", len(scans), err)
+	}
+}
