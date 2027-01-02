@@ -68,7 +68,6 @@ Environment variables the binary reads. PostgreSQL is the default store; the con
 | `ZERQON_WORKER_MEMORY` / `ZERQON_WORKER_CPUS` | Worker limits (defaults `2g`/`2`; clamped to 512m–32g and 0–64). |
 | `ZERQON_EGRESS_ENFORCE` | `open` allows a loud downgrade when the egress sidecar cannot start (default: fail closed). |
 | `ZERQON_EGRESS_DENY` | Deny rules for every task's egress (host, `*.suffix`, IP, CIDR). |
-| `ZERQON_EGRESS_SCOPE_CIDRS` | Operator scope CIDRs that open private ranges for lab targets. |
 | `ZERQON_RUNNER_TOKEN` | Bearer token for the engine-runner service split. |
 
 ### Secrets, archives and misc
