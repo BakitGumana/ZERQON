@@ -10,8 +10,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
+	"github.com/BakitGumana/zerqon/internal/egress"
 	"github.com/BakitGumana/zerqon/internal/sandbox"
 	"github.com/google/uuid"
 )
@@ -61,7 +64,12 @@ func (s *Server) v2TaskEgress(w http.ResponseWriter, r *http.Request) {
 	}
 	path := filepath.Join("data", "sandbox", "audit", taskID, "egress.jsonl")
 	v.AuditPath = path
-	f, err := os.Open(path) //nolint:gosec // path is built from the validated uuid
+	// Two writers: the sandbox proxy, and the in-process tools' dial guard.
+	entries, err := readEgressAudit(path)
+	hostEntries, hostErr := readEgressAudit(egress.HostAuditPath(path))
+	if os.IsNotExist(err) && hostErr == nil {
+		err = nil
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			v.Entries = append(v.Entries, egressEntry{
@@ -73,26 +81,23 @@ func (s *Server) v2TaskEgress(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	defer func() { _ = f.Close() }()
 	v.AuditRead = true
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var e egressEntry
-		if json.Unmarshal([]byte(line), &e) != nil {
-			continue
-		}
+	v.Entries = append(v.Entries, entries...)
+	if len(hostEntries) > 0 {
+		v.Entries = append(v.Entries, hostEntries...)
+		sort.SliceStable(v.Entries, func(i, j int) bool {
+			a, _ := time.Parse(time.RFC3339Nano, v.Entries[i].TS)
+			b, _ := time.Parse(time.RFC3339Nano, v.Entries[j].TS)
+			return a.Before(b)
+		})
+	}
+	for _, e := range v.Entries {
 		switch e.Kind {
 		case "deny":
 			v.Denied++
 		case "allow":
 			v.Allowed++
 		}
-		v.Entries = append(v.Entries, e)
 	}
 	// Newest last in the file; the console wants newest first - tail 50.
 	if len(v.Entries) > 50 {
@@ -102,4 +107,27 @@ func (s *Server) v2TaskEgress(w http.ResponseWriter, r *http.Request) {
 		v.Entries[i], v.Entries[j] = v.Entries[j], v.Entries[i]
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// readEgressAudit parses one audit file, skipping lines it cannot read.
+func readEgressAudit(path string) ([]egressEntry, error) {
+	f, err := os.Open(path) //nolint:gosec // path is built from the validated uuid
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var out []egressEntry
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var e egressEntry
+		if json.Unmarshal([]byte(line), &e) == nil {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
