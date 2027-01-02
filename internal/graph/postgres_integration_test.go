@@ -72,6 +72,12 @@ func TestPostgresGraphRoundTrip(t *testing.T) {
 	if err := svc.SetStatus(ctx, task.ID, core.TaskRunning, ""); err != nil {
 		t.Fatal(err)
 	}
+	if err := svc.UpdateSpend(ctx, task.ID, 1234, 5, 8000); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = svc.Task(ctx, task.ID); err != nil || got.TokensUsed != 1234 || got.TurnsUsed != 5 || got.BudgetTokens != 8000 {
+		t.Fatalf("spend round trip = %+v, %v", got, err)
+	}
 
 	// goals
 	goal := &core.Goal{ID: NewID(), TaskID: task.ID, Title: "map the surface", Priority: 3}

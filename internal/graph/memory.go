@@ -96,6 +96,17 @@ func (m *MemoryStore) SetTaskGoal(ctx context.Context, id string, goal string) e
 	return nil
 }
 
+func (m *MemoryStore) UpdateTaskSpend(ctx context.Context, id string, tokensUsed int64, turnsUsed int, budgetTokens int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tasks[id]
+	if !ok {
+		return ErrNotFound
+	}
+	t.TokensUsed, t.TurnsUsed, t.BudgetTokens = tokensUsed, turnsUsed, budgetTokens
+	return nil
+}
+
 func (m *MemoryStore) SetTaskStatus(ctx context.Context, id string, status core.TaskStatus, reason core.TerminalReason) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

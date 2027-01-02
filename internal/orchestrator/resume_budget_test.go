@@ -50,6 +50,7 @@ func TestResumeContinuesTheBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			gs := eng.deps.Graph
 			task := &core.Task{ID: "t", Target: "https://t.example", Goal: "g", Mode: "safe"}
 			if err := eng.Run(context.Background(), task); err != nil {
 				t.Fatal(err)
@@ -66,6 +67,15 @@ func TestResumeContinuesTheBudget(t *testing.T) {
 			}
 			if task.TurnsUsed != wantTurns {
 				t.Errorf("turns = %d, want %d", task.TurnsUsed, wantTurns)
+			}
+			// The stored row carries the final spend, not its value at creation.
+			row, err := gs.Task(context.Background(), "t")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.TokensUsed != tc.wantUsed || row.TurnsUsed != wantTurns || row.BudgetTokens != tc.want {
+				t.Errorf("stored spend = %d tokens, %d turns of %d, want %d, %d of %d",
+					row.TokensUsed, row.TurnsUsed, row.BudgetTokens, tc.wantUsed, wantTurns, tc.want)
 			}
 		})
 	}

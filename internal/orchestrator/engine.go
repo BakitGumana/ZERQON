@@ -2903,13 +2903,19 @@ func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
 		e.mu.Lock()
 		e.status = status
 		e.terminal = reason
-		taskID := ""
+		taskID, turns := "", 0
 		if e.task != nil {
-			taskID = e.task.ID
+			taskID, turns = e.task.ID, e.task.TurnsUsed
 		}
 		cancel := e.cancel
 		e.mu.Unlock()
 		if taskID != "" {
+			// Spend first: a reader that sees the terminal status also sees
+			// what the run cost.
+			used, budget := e.Spend()
+			if err := e.deps.Graph.UpdateSpend(context.Background(), taskID, used, turns, budget); err != nil {
+				log.Printf("orchestrator: record spend for %s: %v", shortID(taskID), err)
+			}
 			_ = e.deps.Graph.SetStatus(context.Background(), taskID, status, reason)
 			// Phase 4: the terminal transition is the last safe boundary -
 			// the final manifest records the campaign's closing state.
@@ -2918,7 +2924,6 @@ func (e *Engine) finish(reason core.TerminalReason, status core.TaskStatus) {
 			// goal proved, budget floor, goal blocked, environment breaker.
 			// The spend rides along so a budget_exhausted close reads as
 			// what it is: the campaign's own cap, with the numbers.
-			used, budget := e.Spend()
 			e.fireOnEvent(&core.TaskEvent{
 				TaskID: taskID,
 				Kind:   "task_finished",

@@ -45,6 +45,9 @@ type Store interface {
 	// SetTaskGoal rewrites the task's goal (mid-run steering: the operator
 	// sharpens or repoints a live campaign).
 	SetTaskGoal(ctx context.Context, id string, goal string) error
+	// UpdateTaskSpend records what the task has used and the budget it ran
+	// under. Absolute values, not increments.
+	UpdateTaskSpend(ctx context.Context, id string, tokensUsed int64, turnsUsed int, budgetTokens int64) error
 	DeleteTask(ctx context.Context, id string) error
 
 	AddGoal(ctx context.Context, goal *core.Goal) error
@@ -169,6 +172,12 @@ func (s *Service) SetStatus(ctx context.Context, taskID string, status core.Task
 	})
 	s.notify(taskID)
 	return nil
+}
+
+// UpdateSpend records the task's spend. It is bookkeeping, so unlike the
+// other writes it does not wake the planner.
+func (s *Service) UpdateSpend(ctx context.Context, taskID string, tokensUsed int64, turnsUsed int, budgetTokens int64) error {
+	return s.store.UpdateTaskSpend(ctx, taskID, tokensUsed, turnsUsed, budgetTokens)
 }
 
 // SetGoal rewrites the task's goal (mid-run steering): the operator sharpens

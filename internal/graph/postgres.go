@@ -134,6 +134,22 @@ func (p *PostgresStore) SetTaskGoal(ctx context.Context, id string, goal string)
 	return nil
 }
 
+// UpdateTaskSpend writes the running totals. CreateTask cannot carry them: its
+// upsert leaves the spend columns of an existing row alone, and the engine's
+// counters only move after that call.
+func (p *PostgresStore) UpdateTaskSpend(ctx context.Context, id string, tokensUsed int64, turnsUsed int, budgetTokens int64) error {
+	res, err := p.db.ExecContext(ctx,
+		`UPDATE engine.tasks SET tokens_used = $2, turns_used = $3, budget_tokens = $4 WHERE id = $1`,
+		id, tokensUsed, turnsUsed, budgetTokens)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (p *PostgresStore) SetTaskStatus(ctx context.Context, id string, status core.TaskStatus, reason core.TerminalReason) error {
 	var startedSet, finishedSet string
 	switch status {
