@@ -494,6 +494,9 @@ func BuildRuntime(ctx context.Context, rc RuntimeConfig) (*Engine, *core.Task, e
 		QuotePresent: func(ctx context.Context, trafficID, quote string) (bool, error) {
 			return evidence.QuotePresent(ctx, trafficStore, trafficID, quote)
 		},
+		ControlProblem: func(ctx context.Context, attackID, controlID, quote string) (string, error) {
+			return evidence.ControlProblem(ctx, trafficStore, attackID, controlID, quote)
+		},
 		TrafficURL: func(ctx context.Context, trafficID string) string {
 			rec, _, _, err := trafficStore.Get(ctx, trafficID)
 			if err != nil || rec == nil {

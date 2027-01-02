@@ -76,14 +76,14 @@ func QuotePresent(ctx context.Context, trafficStore traffic.Store, trafficID, qu
 //
 //   - at least one ATTACK row whose decoded response body carries the quote
 //     verbatim, AND
-//   - at least one CONTROL row (a benign exchange, same route) whose decoded
-//     body does NOT carry the quote.
+//   - at least one CONTROL row that is comparable with that attack (see
+//     incomparable) and whose decoded body does NOT carry the attack's quote.
 //
 // A single matched request proves nothing: a static page, a cached error or
 // a global footer echoes every marker, and a write-enabled campaign must not
-// act on that. Every supplied control row must be clean - one control that
-// also carries the quote marks the quote as unreliable on that route and the
-// finding stays suspected. Without any control row the quote match is still
+// act on that. Every comparable control must be clean - one that also carries
+// the quote marks it as unreliable on that route and the finding stays
+// suspected. A control that is not comparable counts neither way. Without any control row the quote match is still
 // recorded per-row, but the finding never upgrades (policy applies to new
 // reports; existing verified findings are never downgraded - Verify only
 // upgrades).
@@ -96,48 +96,35 @@ func (v *Verifier) Verify(ctx context.Context, findingID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	attackMatched := false
-	controlClean := false
+	// Attack rows first: a control is judged against the attacks it backs.
+	var attacks []Evidence
 	for _, ev := range rows {
 		if ev.Control {
-			// Negative control: the quote must NOT survive in its response.
-			switch {
-			case ev.TrafficID == "" || strings.TrimSpace(ev.Quote) == "":
-				_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyUnverified, "control row without bound traffic or quote")
-			default:
-				ok, err := QuotePresent(ctx, v.traffic, ev.TrafficID, ev.Quote)
-				switch {
-				case err != nil:
-					_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyFailed, "control: "+err.Error())
-				case ok:
-					// The marker shows up on the benign route too: the
-					// quote is not a reliable anomaly signal.
-					_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyFailed,
-						"control response also contains the quote (static reflection): quote is not a reliable marker")
-				default:
-					_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyVerified, "negative control clean: quote absent from the benign response")
-					controlClean = true
-				}
-			}
 			continue
 		}
-		switch {
-		case ev.TrafficID == "" || strings.TrimSpace(ev.Quote) == "":
+		if ev.TrafficID == "" || strings.TrimSpace(ev.Quote) == "" {
 			_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyUnverified, "no bound traffic or quote")
+			continue
+		}
+		switch ok, err := QuotePresent(ctx, v.traffic, ev.TrafficID, ev.Quote); {
+		case err != nil:
+			_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyFailed, err.Error())
+		case !ok:
+			_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyFailed, "quote not present in decoded response")
 		default:
-			ok, err := QuotePresent(ctx, v.traffic, ev.TrafficID, ev.Quote)
-			switch {
-			case err != nil:
-				_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyFailed, err.Error())
-			case ok:
-				_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyVerified, "")
-				attackMatched = true
-			default:
-				_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyFailed, "quote not present in decoded response")
-			}
+			_ = v.store.SetEvidenceStatus(ctx, ev.ID, VerifyVerified, "")
+			attacks = append(attacks, ev)
 		}
 	}
-	verified := attackMatched && controlClean
+	clean, echoed := map[string]bool{}, map[string]bool{} // by attack row
+	for _, ev := range rows {
+		if !ev.Control {
+			continue
+		}
+		status, note := v.judgeControl(ctx, ev, attacks, clean, echoed)
+		_ = v.store.SetEvidenceStatus(ctx, ev.ID, status, note)
+	}
+	verified := slices.ContainsFunc(attacks, func(a Evidence) bool { return clean[a.ID] && !echoed[a.ID] })
 	// Impact oracle (Phase 2.3): judge the claimed CLASS against the cited
 	// exchanges before the upgrade stands. Refuse (every cited proof
 	// contradicts the claim) withdraws the upgrade - the finding records
@@ -171,6 +158,45 @@ func (v *Verifier) Verify(ctx context.Context, findingID string) (bool, error) {
 	}
 	_ = f // verdict otherwise untouched: agents' claims never self-upgrade
 	return verified, nil
+}
+
+// judgeControl checks one control row against every matched attack row, marking
+// each attack it backs as clean and each one it echoes. It returns the row's
+// own status and note.
+func (v *Verifier) judgeControl(ctx context.Context, ev Evidence, attacks []Evidence, clean, echoed map[string]bool) (VerifyStatus, string) {
+	if ev.TrafficID == "" || strings.TrimSpace(ev.Quote) == "" {
+		return VerifyUnverified, "control row without bound traffic or quote"
+	}
+	if len(attacks) == 0 { // nothing to compare with yet: judge the row alone
+		switch ok, err := QuotePresent(ctx, v.traffic, ev.TrafficID, ev.Quote); {
+		case err != nil:
+			return VerifyFailed, "control: " + err.Error()
+		case ok:
+			return VerifyFailed, controlEchoes
+		}
+		return VerifyUnverified, "quote absent from the control; no matching attack exchange is bound yet"
+	}
+	backs, echoes, problem := false, false, ""
+	for _, a := range attacks {
+		why, err := ControlProblem(ctx, v.traffic, a.TrafficID, ev.TrafficID, a.Quote)
+		switch {
+		case err != nil:
+			problem = "control: " + err.Error()
+		case why == "":
+			clean[a.ID], backs = true, true
+		case why == controlEchoes:
+			echoed[a.ID], echoes = true, true
+		default:
+			problem = "not a usable control: " + why
+		}
+	}
+	switch {
+	case echoes:
+		return VerifyFailed, controlEchoes
+	case backs:
+		return VerifyVerified, "negative control clean: quote absent from the benign response"
+	}
+	return VerifyFailed, problem
 }
 
 // Bind attaches one proof to a finding and verifies it immediately. It

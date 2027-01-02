@@ -24,14 +24,11 @@ package evidence
 import (
 	"bytes"
 	"context"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/BakitGumana/zerqon/internal/traffic"
 )
 
 // impactVerdict is the oracle's answer: refuse (the cited exchanges
@@ -53,9 +50,11 @@ type impactExchange struct {
 	body    []byte
 
 	// request-side facts for the access judge
-	reqBody []byte
-	authz   string
-	cookie  string
+	reqBody   []byte
+	reqHeader http.Header // nil = the request could not be read
+	reqHost   string
+	authz     string
+	cookie    string
 }
 
 // impactNotePrefix labels the oracle's counterevidence block in the
@@ -88,27 +87,11 @@ func (v *Verifier) checkImpact(ctx context.Context, title string, rows []Evidenc
 		if r.TrafficID == "" {
 			continue
 		}
-		rec, rawReq, rawResp, err := v.traffic.Get(ctx, r.TrafficID)
+		ex, err := loadExchange(ctx, v.traffic, r.TrafficID)
 		if err != nil {
 			return impactVerdict{}, false // unreadable: contradicts nothing
 		}
-		body, resp, err := traffic.ResponseBody(rawResp)
-		if err != nil || resp == nil || resp.StatusCode == 0 {
-			return impactVerdict{}, false
-		}
-		ex := impactExchange{
-			control: r.Control, id: rec.ID, method: rec.Method, url: rec.URL,
-			status: resp.StatusCode, header: resp.Header, body: body,
-		}
-		if req, perr := traffic.ParseRequest(rawReq); perr == nil {
-			ex.authz = req.Header.Get("Authorization")
-			ex.cookie = req.Header.Get("Cookie")
-			if req.Body != nil {
-				b, _ := io.ReadAll(req.Body)
-				_ = req.Body.Close()
-				ex.reqBody = b
-			}
-		}
+		ex.control = r.Control
 		cited = append(cited, ex)
 	}
 	if len(cited) == 0 {

@@ -545,10 +545,13 @@ func (t BindFindingTraffic) Run(ctx context.Context, env *Env, raw json.RawMessa
 	// return reflects the finding's overall verification (the differential),
 	// not the new row's quote.
 	present, perr := evidence.QuotePresent(ctx, env.Traffic, a.TrafficID, a.Quote)
+	rowID := ""
 	if a.Control {
-		if _, _, berr := env.Evidence.BindControl(ctx, a.FindingID, a.TrafficID, a.Quote, a.Note); berr != nil {
+		id, _, berr := env.Evidence.BindControl(ctx, a.FindingID, a.TrafficID, a.Quote, a.Note)
+		if berr != nil {
 			return nil, berr
 		}
+		rowID = id
 	} else if _, _, berr := env.Evidence.Bind(ctx, a.FindingID, a.TrafficID, a.Quote, evidence.POEResponseBodyQuote, a.Note); berr != nil {
 		return nil, berr
 	}
@@ -558,6 +561,13 @@ func (t BindFindingTraffic) Run(ctx context.Context, env *Env, raw json.RawMessa
 		summary = "control bound, quote absent from the benign response (clean control)"
 		if perr == nil && present {
 			summary = "control bound, but the quote ALSO appears in the benign response (static reflection - the finding cannot verify against this control)"
+		} else if rows, lerr := env.Evidence.Store().ListEvidence(ctx, a.FindingID); lerr == nil {
+			// Absent is not enough: the control must also be comparable.
+			for _, r := range rows {
+				if r.ID == rowID && r.VerifyStatus == evidence.VerifyFailed {
+					summary = "control bound, but the finding cannot verify against it: " + r.Note
+				}
+			}
 		}
 	} else if perr != nil || !present {
 		summary = "bound, quote NOT found in the bound response (stored unverified)"

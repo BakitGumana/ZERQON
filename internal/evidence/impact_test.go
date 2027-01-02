@@ -40,7 +40,7 @@ func (f *impactFixture) put(method, url string, status int, headers map[string]s
 	f.t.Helper()
 	rec := &traffic.Record{TaskID: "task-im", Method: method, URL: url, Status: status}
 	req := fmt.Sprintf("%s %s HTTP/1.1\r\nHost: %s\r\n", method, url, hostOf(url))
-	if len(body) > 0 {
+	if method != "GET" && len(body) > 0 {
 		req += fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body)
 	} else {
 		req += "\r\n"
