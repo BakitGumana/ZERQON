@@ -471,7 +471,14 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 					capNow = prof.MaxTokens
 				}
 				bigReq.MaxTokens = capNow * 4
-				resp, err = complete(ctx, p.client, prof, &bigReq)
+				// complete() resolves the cap with the profile's MaxTokens
+				// winning over the request's, so raising only bigReq would be
+				// discarded and the retry would re-send the same cap that just
+				// failed. Raise the cap on a profile copy too, so the bigger
+				// budget actually reaches the wire.
+				bigProf := prof
+				bigProf.MaxTokens = bigReq.MaxTokens
+				resp, err = complete(ctx, p.client, bigProf, &bigReq)
 				if err == nil {
 					break
 				}
