@@ -2432,7 +2432,17 @@ func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
 		}
 		if len(snap.Hypotheses) > 0 {
 			b.WriteString("GRAPH HYPOTHESES (derived status; invalid tests never refute):\n")
-			for _, h := range snap.Hypotheses {
+			shown := hypothesesForPrompt(snap.Hypotheses)
+			if len(shown) < len(snap.Hypotheses) {
+				open := 0
+				for _, h := range snap.Hypotheses {
+					if h.Status == knowledge.HypothesisOpen {
+						open++
+					}
+				}
+				fmt.Fprintf(b, "  (showing %d of %d, newest open claims first; %d open in all)\n", len(shown), len(snap.Hypotheses), open)
+			}
+			for _, h := range shown {
 				line := fmt.Sprintf("  - [%s] %s", h.Status, truncateStr(h.Statement, 120))
 				if len(h.Supporting) > 0 {
 					line += " | support=" + strings.Join(shortIDs(h.Supporting), ",")
@@ -2506,6 +2516,32 @@ func renderKnowledgeCaseFile(b *strings.Builder, view *PlanView) {
 			b.WriteString(line + "\n")
 		}
 	}
+}
+
+// hypothesesForPrompt picks the claims the case file lists: an unbounded list
+// could get the whole knowledge section dropped by the prompt budget. Open
+// claims come first, but a few places stay with settled ones so the planner
+// still sees what was proven or refuted. Newest first, abandoned last.
+func hypothesesForPrompt(all []knowledge.Hypothesis) []knowledge.Hypothesis {
+	const limit, settledRoom = 16, 4
+	var open, settled []knowledge.Hypothesis
+	for _, h := range all {
+		if h.Status == knowledge.HypothesisOpen {
+			open = append(open, h)
+		} else {
+			settled = append(settled, h)
+		}
+	}
+	sort.Slice(open, func(i, j int) bool { return open[i].Seq > open[j].Seq })
+	sort.Slice(settled, func(i, j int) bool {
+		a, b := settled[i].Status == knowledge.HypothesisAbandoned, settled[j].Status == knowledge.HypothesisAbandoned
+		if a != b {
+			return b
+		}
+		return settled[i].Seq > settled[j].Seq
+	})
+	open = open[:min(len(open), limit-min(settledRoom, len(settled)))]
+	return append(open, settled[:min(len(settled), limit-len(open))]...)
 }
 
 func shortIDs(ids []string) []string {
