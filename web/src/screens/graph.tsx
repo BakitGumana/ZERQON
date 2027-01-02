@@ -2,323 +2,89 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Help } from "../components/frame";
 import { useErrorToast } from "../components/toast";
 import { useKept } from "../hooks/useKept";
-import { api, type CorpusReport, type CoverageRow, type GraphAsset, type GraphGoal, type GraphNode, type GraphTrace, type V2TaskLite } from "../api";
+import { api, type CorpusReport, type CoverageRow, type GraphAsset, type GraphGoal, type GraphNode, type GraphTrace, type SurfaceGraph, type SurfaceNode, type V2TaskLite } from "../api";
+import { atTime, hideNodes, layoutMap, routeTo, type MapLink, type MapNode, type Tone } from "./graphlayout";
+import { GraphMap } from "./graphmap";
+import { calm } from "./graphpaint";
+import { Evidence, FindBox, HintBox, ReplayBar, type RepeaterSeed } from "./graphpanel";
 
-// Graph views (gap-closure G3): the v2 engine's exploration graph and the
-// per-task coverage ledger on one dependency-free canvas. Layout is a
-// deterministic hierarchical tree (children stacked or wrapped into leaf
-// columns) with orthogonal, arrowheaded connectors, so every node has a
-// visible line to its parent, large fan-outs fit the panel, and unchanged
-// 2.5s polls never move anything.
+// The exploration graph and the per-task coverage ledger, drawn as one map:
+// the target in the middle and a cluster per goal (or per host) around it.
+// graphlayout.ts places the nodes, graphmap.tsx paints them; this screen turns
+// the engine's rows into nodes and explains the one that is selected.
 
 type ViewMode = "exploration" | "coverage";
 
-type SimNode = {
-  id: string;
-  title: string;
-  kind: string; // node kind (exploration) or coverage state (coverage view)
-  pinned?: boolean;
-  createdBy?: string;
+const KIND_NAMES: Record<string, string> = {
+  finding: "vulnerability", root_domain: "domain", ip: "IP address", out_of_scope: "out of scope",
+};
+const kindName = (k: string) => KIND_NAMES[k] ?? k.replace(/_/g, " ");
+
+const EDGE_LABELS: Record<string, [string, string]> = { // read from the source, from the destination
+  spawns: ["started", "started by"],
+  yields: ["found", "found by"],
+  derived_from: ["led to", "derived from"],
+  depends_on: ["needed by", "depends on"],
+  proves: ["proves", "proved by"],
+  parent: ["contains", "part of"],
 };
 
-type EdgeSpec = { src: string; dst: string; kind: string };
-type PlacedNode = SimNode & { x: number; y: number; labelMax: number };
-type RoutedEdge = { kind: string; srcIdx: number; dstIdx: number; points: Array<[number, number]> };
-type GraphLayout = { nodes: PlacedNode[]; edges: RoutedEdge[]; height: number };
-
-const KIND_COLORS: Record<string, { css: string; fallback: string }> = {
-  goal: { css: "var(--g-goal)", fallback: "#6cb6ff" },
-  intent: { css: "var(--g-intent)", fallback: "#e5a455" },
-  fact: { css: "var(--g-fact)", fallback: "#4ead83" },
-  finding: { css: "var(--g-finding)", fallback: "#e47474" },
-  hint: { css: "var(--g-hint)", fallback: "#c39be0" },
-  tested: { css: "var(--g-tested)", fallback: "#4ead83" },
-  untested: { css: "var(--g-untested)", fallback: "#e5a455" },
-  out_of_scope: { css: "var(--g-out)", fallback: "#9aa3ad" },
+const KEY: Record<ViewMode, Array<[Tone, string]>> = {
+  exploration: [["done", "done"], ["live", "under way"], ["open", "not reached"], ["out", "dropped or failed"], ["hit", "confirmed vulnerability"], ["maybe", "suspected"]],
+  coverage: [["done", "tested"], ["open", "untested"], ["out", "out of scope"], ["hit", "confirmed vulnerability"], ["maybe", "suspected"]],
 };
 
-const EDGE_COLORS: Record<string, { css: string; fallback: string }> = {
-  spawns: { css: "var(--edge-spawns)", fallback: "#8b949e" },
-  yields: { css: "var(--edge-yields)", fallback: "#d29922" },
-  derived_from: { css: "var(--edge-found-on)", fallback: "#4c9aff" },
-  depends_on: { css: "var(--edge-found-on)", fallback: "#4c9aff" },
-  proves: { css: "var(--edge-evidenced-by)", fallback: "#3fb950" },
-  parent: { css: "var(--edge-spawns)", fallback: "#8b949e" },
-};
+const COVERAGE_TONE: Record<CoverageRow["state"], Tone> = { tested: "done", untested: "open", out_of_scope: "out" };
 
-const EDGE_LABELS: Record<string, string> = {
-  spawns: "spawns",
-  yields: "yields",
-  derived_from: "derived from",
-  depends_on: "depends on",
-  proves: "proves",
-  parent: "parent asset",
-};
-
-const NODE_RADIUS: Record<string, number> = {
-  goal: 9,
-  intent: 7,
-  fact: 6,
-  finding: 8,
-  hint: 5,
-  tested: 7,
-  untested: 6,
-  out_of_scope: 5,
-};
-
-const EXPLORATION_ORDER = ["goal", "intent", "finding", "hint", "fact"];
-const COVERAGE_ORDER = ["tested", "untested", "out_of_scope"];
-const CELL_W = 152;
-const ROW_H = 34;
-const PAD_X = 72;
-const PAD_Y = 26;
-const BLOCK_GAP = 12;
-const ROOT_GAP = 24;
-
-function colorFor(kind: string): string {
-  return KIND_COLORS[kind]?.css ?? "var(--g-out)";
-}
-
-// Canvas 2D does not resolve CSS var() strings. Read the computed custom
-// property from the live theme so every node kind/state gets its own color.
-function resolvedColor(canvas: HTMLCanvasElement, kind: string): string {
-  const spec = KIND_COLORS[kind];
-  if (!spec) return getComputedStyle(canvas).getPropertyValue("--muted").trim() || "#888";
-  const token = spec.css.replace(/^var\(|\)$/g, "");
-  return getComputedStyle(canvas).getPropertyValue(token).trim() || spec.fallback;
-}
-
-function resolvedEdgeColor(canvas: HTMLCanvasElement, kind: string): string {
-  const spec = EDGE_COLORS[kind] ?? EDGE_COLORS.parent;
-  const token = spec.css.replace(/^var\(|\)$/g, "");
-  return getComputedStyle(canvas).getPropertyValue(token).trim() || spec.fallback;
-}
-
-function edgeColorFor(kind: string): string {
-  return (EDGE_COLORS[kind] ?? EDGE_COLORS.parent).css;
-}
-
-// strokeRoutedEdge draws an orthogonal edge polyline plus a filled arrowhead
-// whose tip sits on the destination circle's rim.
-function strokeRoutedEdge(
-  ctx: CanvasRenderingContext2D,
-  points: Array<[number, number]>,
-  color: string,
-  lineWidth: number,
-  alpha: number,
-  dstRadius: number,
-) {
-  if (points.length < 2) return;
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = lineWidth;
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(points[0][0], points[0][1]);
-  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
-  ctx.stroke();
-  const [px, py] = points[points.length - 2];
-  const [cx, cy] = points[points.length - 1];
-  let dx = cx - px;
-  let dy = cy - py;
-  const len = Math.hypot(dx, dy) || 1;
-  dx /= len;
-  dy /= len;
-  const tipX = cx - dx * (dstRadius + 2);
-  const tipY = cy - dy * (dstRadius + 2);
-  const baseX = tipX - dx * 7;
-  const baseY = tipY - dy * 7;
-  const nx = -dy;
-  const ny = dx;
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(tipX, tipY);
-  ctx.lineTo(baseX + nx * 3.4, baseY + ny * 3.4);
-  ctx.lineTo(baseX - nx * 3.4, baseY - ny * 3.4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-function fitLabel(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
-  if (maxWidth <= 0 || ctx.measureText(text).width <= maxWidth) return text;
-  let lo = 0;
-  let hi = text.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (ctx.measureText(text.slice(0, mid) + "…").width <= maxWidth) lo = mid;
-    else hi = mid - 1;
+function nodeTone(kind: string, status: string | undefined): Tone {
+  if (kind === "intent") {
+    if (status === "done") return "done";
+    if (status === "claimed") return "live";
+    return status === "failed" || status === "dead" || status === "dropped" ? "out" : "open";
   }
-  return text.slice(0, Math.max(1, lo)).trimEnd() + "…";
+  if (kind === "fact") return status === "superseded" ? "out" : "done";
+  return "open";
 }
 
-// layoutGraph builds a left-to-right tree:
-// - each node sits in a column by depth (PAD_X + depth * CELL_W);
-// - non-leaf children stack vertically in the next column;
-// - leaf children (the common wide fan-out: facts, endpoints) wrap into as
-//   many gutter-fed columns as fit the canvas width, filled column-major;
-// - connectors are orthogonal: elbows for non-leaf children, a shared rail
-//   plus per-column spines with a stub for every leaf, each ending in an
-//   arrowhead. Nothing can be clipped horizontally or overlap its labels.
-function layoutGraph(items: SimNode[], links: EdgeSpec[], width: number): GraphLayout {
-  const w = Math.max(300, width);
-  if (items.length === 0) return { nodes: [], edges: [], height: 240 };
-
-  const index = new Map(items.map((n, i) => [n.id, i]));
-  const outgoing: Array<Array<{ to: number; kind: string }>> = items.map(() => []);
-  const incoming = items.map(() => 0);
-  const validLinks: Array<{ a: number; b: number; kind: string }> = [];
-  const seenLink = new Set<string>();
-  for (const l of links) {
-    const a = index.get(l.src);
-    const b = index.get(l.dst);
-    if (a === undefined || b === undefined || a === b) continue;
-    const key = `${a}>${b}:${l.kind}`;
-    if (seenLink.has(key)) continue;
-    seenLink.add(key);
-    outgoing[a].push({ to: b, kind: l.kind });
-    incoming[b]++;
-    validLinks.push({ a, b, kind: l.kind });
-  }
-
-  // Spanning forest: nodes without an incoming edge are roots; any residual
-  // cycle starts a root at the first unvisited node. Extra edges are drawn
-  // afterwards as direct links, not part of the layout tree.
-  const children: Array<Array<{ to: number; kind: string }>> = items.map(() => []);
-  const visited = new Set<number>();
-  const walk = (start: number) => {
-    if (visited.has(start)) return;
-    const queue: number[] = [start];
-    visited.add(start);
-    for (let qi = 0; qi < queue.length; qi++) {
-      const cur = queue[qi];
-      for (const e of outgoing[cur]) {
-        if (visited.has(e.to)) continue;
-        visited.add(e.to);
-        children[cur].push(e);
-        queue.push(e.to);
-      }
-    }
-  };
-  const roots: number[] = [];
-  items.forEach((_, i) => {
-    if (incoming[i] === 0) {
-      roots.push(i);
-      walk(i);
-    }
-  });
-  items.forEach((_, i) => {
-    if (!visited.has(i)) {
-      roots.push(i);
-      walk(i);
-    }
-  });
-  children.forEach((list) => list.sort((a, b) => a.to - b.to));
-
-  const placed: Array<PlacedNode | null> = items.map(() => null);
-  const routed: RoutedEdge[] = [];
-  const usedTree = new Set<string>();
-
-  const layoutNode = (idx: number, depth: number, top: number): { height: number; y: number } => {
-    const item = items[idx];
-    const x = PAD_X + depth * CELL_W;
-    const kids = children[idx];
-    const nonLeaf = kids.filter((k) => children[k.to].length > 0);
-    const leaves = kids.filter((k) => children[k.to].length === 0);
-    let cursor = top;
-
-    const placedNonLeaf: Array<{ to: number; kind: string; y: number }> = [];
-    for (const c of nonLeaf) {
-      const r = layoutNode(c.to, depth + 1, cursor);
-      placedNonLeaf.push({ to: c.to, kind: c.kind, y: r.y });
-      usedTree.add(`${idx}>${c.to}`);
-      cursor += r.height + BLOCK_GAP;
-    }
-
-    const leafCells: Array<{ to: number; kind: string; x: number; y: number }> = [];
-    let leafGridTop = cursor;
-    if (leaves.length > 0) {
-      const firstX = x + CELL_W;
-      const maxCenter = Math.max(firstX, w - PAD_X);
-      const cols = Math.max(1, Math.min(6, Math.floor((maxCenter - firstX) / CELL_W) + 1));
-      const rows = Math.ceil(leaves.length / cols);
-      leafGridTop = cursor + 12;
-      leaves.forEach((c, i) => {
-        // Column-major fill: every column is one contiguous vertical spine.
-        const col = Math.floor(i / rows);
-        const row = i % rows;
-        const cx = firstX + col * CELL_W;
-        const cy = leafGridTop + row * ROW_H + ROW_H / 2;
-        placed[c.to] = { ...items[c.to], x: cx, y: cy, labelMax: CELL_W - 32 };
-        leafCells.push({ to: c.to, kind: c.kind, x: cx, y: cy });
-        usedTree.add(`${idx}>${c.to}`);
-      });
-      cursor = leafGridTop + rows * ROW_H;
-    } else if (nonLeaf.length === 0) {
-      cursor = top + ROW_H;
-    } else {
-      cursor -= BLOCK_GAP; // drop the trailing gap after the last non-leaf child
-    }
-
-    const height = Math.max(ROW_H, cursor - top);
-    const py = top + height / 2;
-    placed[idx] = { ...item, x, y: py, labelMax: CELL_W - 32 };
-
-    // Non-leaf child: elbow through the column gutter.
-    const midX = x + CELL_W / 2;
-    for (const c of placedNonLeaf) {
-      routed.push({
-        kind: c.kind,
-        srcIdx: idx,
-        dstIdx: c.to,
-        points: [[x, py], [midX, py], [midX, c.y], [x + CELL_W, c.y]],
-      });
-    }
-    // Leaf fan: parent -> riser -> rail above the grid -> per-column spine
-    // -> short stub into every leaf, so all lines stay clear of labels.
-    if (leafCells.length > 0) {
-      const railY = leafGridTop - 10;
-      const busX = x + 40;
-      for (const c of leafCells) {
-        const spineX = c.x - CELL_W / 2 + 10;
-        routed.push({
-          kind: c.kind,
-          srcIdx: idx,
-          dstIdx: c.to,
-          points: [[x, py], [busX, py], [busX, railY], [spineX, railY], [spineX, c.y], [c.x, c.y]],
-        });
-      }
-    }
-    return { height, y: py };
-  };
-
-  let cursor = PAD_Y;
-  for (const r of roots) {
-    if (placed[r]) continue;
-    const res = layoutNode(r, 0, cursor);
-    cursor += res.height + ROOT_GAP;
-  }
-  const height = Math.max(240, cursor - ROOT_GAP + PAD_Y);
-
-  // Extra (non-tree) edges are drawn as direct links, not part of the layout.
-  for (const l of validLinks) {
-    if (usedTree.has(`${l.a}>${l.b}`)) continue;
-    const a = placed[l.a];
-    const b = placed[l.b];
-    if (!a || !b) continue;
-    routed.push({ kind: l.kind, srcIdx: l.a, dstIdx: l.b, points: [[a.x, a.y], [b.x, b.y]] });
-  }
-
-  return {
-    nodes: placed.filter((p): p is PlacedNode => Boolean(p)),
-    edges: routed,
-    height,
-  };
+function findingTone(f: SurfaceNode): Tone {
+  return f.verdict === "vulnerable" ? "hit" : f.verdict === "suspected" ? "maybe" : "open";
 }
 
-export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
+// Severity decides the size of a vulnerability's plate.
+const BOOST: Record<string, number> = { critical: 1.4, high: 1.2, medium: 1, low: 0.9, info: 0.85 };
+const boostOf = (f: SurfaceNode) => BOOST[(f.severity ?? "").toLowerCase()] ?? 1;
+
+const ms = (t?: string) => { const v = Date.parse(t ?? ""); return Number.isNaN(v) ? 0 : v; };
+
+// What the Surface route adds: findings with their proof, and when workers
+// really started and finished each intent.
+type Extra = { findings: SurfaceNode[]; proofs: Record<string, SurfaceNode[]>; ran: Record<string, { from: number; to: number }>; status: string };
+const NO_EXTRA: Extra = { findings: [], proofs: {}, ran: {}, status: "" };
+
+function extraOf(s: SurfaceGraph): Extra {
+  const byId = new Map(s.nodes.map((n) => [n.id, n]));
+  const proofs: Extra["proofs"] = {};
+  for (const e of s.edges ?? []) {
+    const proof = e.kind === "evidenced_by" ? byId.get(e.to) : undefined;
+    if (proof) (proofs[e.from] ??= []).push(proof);
+  }
+  const ran: Extra["ran"] = {};
+  for (const n of s.nodes) if (n.kind === "intent" && n.started_at) ran[n.id] = { from: ms(n.started_at), to: ms(n.finished_at) };
+  return { findings: s.nodes.filter((n) => n.kind === "finding"), proofs, ran, status: s.task?.status ?? "" };
+}
+
+const bareHost = (target: string) => target.replace(/^[a-z]+:\/\//i, "").replace(/\/+$/, "");
+
+// An endpoint hangs from its host already, so its path is the part worth reading.
+function assetTitle(a: GraphAsset): string {
+  if (a.kind !== "endpoint") return bareHost(a.value);
+  const path = a.value.replace(/^[a-z]+:\/\/[^/]+/i, "");
+  return path && path !== "/" ? path : bareHost(a.value);
+}
+
+type Detail = { title: string; rows: Array<[string, string]> };
+
+export function GraphScreen(props: { onOpenAutonomous?: () => void; onSendToRepeater?: (seed: RepeaterSeed) => void }) {
   const [tasks, setTasks] = useState<V2TaskLite[]>([]);
   const [picked, setPicked] = useKept("graph.taskId", "");
   // The kept pick may name a task deleted since; never request one the
@@ -331,7 +97,15 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
   const [anchors, setAnchors] = useState<Record<string, string[]>>({});
   const [coverage, setCoverage] = useState<CoverageRow[]>([]);
   const [counts, setCounts] = useState<{ tested: number; untested: number; out_of_scope: number } | null>(null);
-  const [selected, setSelected] = useState<{ id: string; kind: string; title: string; detail: Array<[string, string]> } | null>(null);
+  const [extra, setExtra] = useState<Extra>(NO_EXTRA);
+  const { findings } = extra;
+  const running = extra.status === "running" || extra.status === "draining";
+  const [query, setQuery] = useState("");
+  const [dive, setDive] = useState<string | null>(null); // only this node and what hangs from it
+  const [replaying, setReplaying] = useState(false);
+  const [time, setTime] = useState<number | null>(null); // the moment shown, null = now
+  const [spin, setSpin] = useKept("graph.spin", !calm());
+  const [selected, setSelected] = useState<string | null>(null);
   const [traces, setTraces] = useState<GraphTrace[]>([]);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
@@ -342,37 +116,42 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
   const [corpusOpen, setCorpusOpen] = useKept("graph.corpusOpen", false);
   const [corpusBusy, setCorpusBusy] = useState(false);
   const [corpusReport, setCorpusReport] = useState<CorpusReport | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const [canvasW, setCanvasW] = useState(880);
-  const [themeTick, setThemeTick] = useState(0);
   const sigRef = useRef("");
 
+  const viewKey = `${taskId}|${mode}`;
+  const viewRef = useRef(viewKey);
+  viewRef.current = viewKey;
+  const [loaded, setLoaded] = useState(""); // the view the data on screen belongs to
   const refresh = useCallback(async () => {
     if (!taskId) return;
+    const key = `${taskId}|${mode}`;
+    // The exploration graph does not store findings; they come from Surface.
+    // The map is still worth drawing without them.
+    const found = api.taskSurface(taskId).then(extraOf).catch(() => null);
     try {
-      if (mode === "exploration") {
-        const g = await api.graphExploration(taskId);
-        const sig = JSON.stringify([taskId, "exploration", g.goals ?? [], g.nodes ?? [], g.edges ?? [], g.anchors ?? {}]);
-        if (sig !== sigRef.current) {
-          sigRef.current = sig;
+      const g = mode === "exploration" ? await api.graphExploration(taskId) : null;
+      const c = mode === "coverage" ? await api.graphCoverage(taskId) : null;
+      const f = await found;
+      if (viewRef.current !== key) return; // the operator moved on meanwhile
+      const sig = JSON.stringify([key, g, c, f]);
+      if (sig !== sigRef.current) {
+        sigRef.current = sig;
+        if (g) {
           setNodes(g.nodes ?? []);
           setGoals(g.goals ?? []);
           setEdges(g.edges ?? []);
           setAnchors(g.anchors ?? {});
         }
-      } else {
-        const c = await api.graphCoverage(taskId);
-        const sig = JSON.stringify([taskId, "coverage", c.rows ?? [], c.counts ?? null]);
-        if (sig !== sigRef.current) {
-          sigRef.current = sig;
+        if (c) {
           setCoverage(c.rows ?? []);
           setCounts(c.counts ?? null);
         }
+        setExtra(f ?? NO_EXTRA);
+        setLoaded(key);
       }
       setError("");
     } catch (e) {
-      setError(String(e));
+      if (viewRef.current === key) setError(String(e));
     }
   }, [taskId, mode]);
 
@@ -392,251 +171,291 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
     return () => clearInterval(t);
   }, [refresh]);
 
-  // Track the panel width so the grid can adapt to the available space.
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const update = () => {
-      const w = Math.round(el.clientWidth);
-      if (w > 0) setCanvasW((cur) => (Math.abs(cur - w) > 1 ? w : cur));
+  // Rows -> nodes and links. Exploration links are the stored edges plus the
+  // goals' dependency chain; coverage links are the assets' parents.
+  const graph = useMemo(() => {
+    const items: MapNode[] = [];
+    const kinds = new Map<string, string>();
+    const links: MapLink[] = [];
+    const add = (kind: string, n: MapNode) => {
+      if (!n.id || kinds.has(n.id)) return;
+      kinds.set(n.id, kind);
+      items.push(n);
     };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    window.addEventListener("resize", update);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", update);
-    };
-  }, []);
-
-  // Repaint when the theme toggles: colors are resolved from live CSS vars.
-  useEffect(() => {
-    const mo = new MutationObserver(() => setThemeTick((t) => t + 1));
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => mo.disconnect();
-  }, []);
-
-  // Build stable, ordered node/link lists from the data and filters.
-  // Exploration links come from stored edges, the stored goal dependency
-  // chain (goals.depends_on + the root "Task started" node) and a fallback
-  // root link for legacy orphan tool facts. Coverage links are the stored
-  // parent_id chain of the asset graph.
-  const graphData = useMemo(() => {
-    const linkSet = new Map<string, EdgeSpec>();
-    const addLink = (visible: Set<string>, src: string, dst: string, kind: string) => {
-      if (!src || !dst || src === dst || !visible.has(src) || !visible.has(dst)) return;
-      const key = `${src}|${dst}`;
-      if (linkSet.has(key)) return; // first (most specific) relation wins
-      linkSet.set(key, { src, dst, kind });
-    };
+    const task = tasks.find((t) => t.id === taskId);
+    const target = bareHost(task?.target ?? "");
+    if (loaded !== viewKey) return { items, links, kinds, target, center: undefined };
     if (mode === "exploration") {
-      const items: SimNode[] = [];
-      const seen = new Set<string>();
-      const add = (id: string, title: string, kind: string, opts?: { pinned?: boolean; createdBy?: string }) => {
-        if (!id || seen.has(id) || hidden[kind]) return;
-        seen.add(id);
-        items.push({ id, title, kind, pinned: opts?.pinned, createdBy: opts?.createdBy });
+      const root = nodes.find((n) => n.kind === "goal" && n.created_by === "engine")?.id;
+      const busy = new Set(edges.filter((e) => e.edge === "spawns").map((e) => e.src));
+      const status = new Map(goals.map((g) => [g.id, g.status as string]));
+      const goalTone = (id: string, own?: string): Tone => {
+        const st = status.get(id) ?? own;
+        return st === "proved" ? "done" : st === "abandoned" ? "out" : busy.has(id) ? "live" : "open";
       };
-      goals.forEach((g) => add(g.id, g.title, "goal", { pinned: true, createdBy: "planner" }));
-      nodes.forEach((n) => add(n.id, n.title, n.kind, { pinned: n.kind === "goal", createdBy: n.created_by }));
-      const rank = (kind: string) => {
-        const i = EXPLORATION_ORDER.indexOf(kind);
-        return i < 0 ? EXPLORATION_ORDER.length : i;
+      // When each goal first had work. When it was proved is not recorded, so a
+      // replay shows it under way until the present.
+      const born = new Map(nodes.map((n) => [n.id, ms(n.created_at)]));
+      const begun = new Map<string, number>();
+      for (const e of edges) {
+        const at = born.get(e.dst);
+        if (e.edge === "spawns" && at !== undefined) begun.set(e.src, Math.min(at, begun.get(e.src) ?? Infinity));
+      }
+      const goalLog = (id: string, at: number): MapNode["log"] => {
+        const from = begun.get(id);
+        return from === undefined ? [[at, "open"]] : [[at, "open"], [Math.max(at, from), "live"]];
       };
-      items.sort((a, b) => rank(a.kind) - rank(b.kind));
-      const visible = new Set(items.map((n) => n.id));
-      for (const e of edges) addLink(visible, e.src, e.dst, e.edge);
-      const rootId = nodes.find((n) => n.kind === "goal" && n.created_by === "engine" && visible.has(n.id))?.id;
-      const goalIds = new Set(goals.map((g) => g.id).filter((id) => visible.has(id)));
-      for (const g of goals) {
-        if (!visible.has(g.id)) continue;
-        const deps = (g.depends_on ?? []).filter((id) => goalIds.has(id));
-        if (deps.length > 0) {
-          for (const dep of deps) addLink(visible, dep, g.id, "depends_on");
-        } else if (rootId && rootId !== g.id) {
-          addLink(visible, rootId, g.id, "spawns");
+      const nodeLog = (n: GraphNode, tone: Tone): MapNode["log"] => {
+        const at = ms(n.created_at);
+        const ran = extra.ran[n.id];
+        if (n.kind !== "intent" || !ran) return [[at, tone]];
+        const log: Array<[number, Tone]> = [[at, "open"], [Math.max(at, ran.from), "live"]];
+        if (tone !== "live") log.push([Math.max(at, ran.from, ran.to), tone]);
+        return log;
+      };
+      for (const g of goals) add("goal", { id: g.id, title: g.title, tone: goalTone(g.id), hub: true, log: goalLog(g.id, ms(g.created_at)) });
+      for (const n of nodes) {
+        if (n.kind === "goal") {
+          add("goal", { id: n.id, title: n.title, tone: goalTone(n.id, n.status), hub: n.id !== root, log: n.id === root ? undefined : goalLog(n.id, ms(n.created_at)) });
+          continue;
         }
+        const tone = nodeTone(n.kind, n.status);
+        const probe = n.kind === "intent";
+        add(n.kind, { id: n.id, title: n.title, tone, find: n.body, probe, working: probe && running && tone === "live", log: nodeLog(n, tone) });
       }
-      // Legacy orphan tool facts / hints / findings attach to the task root
-      // so no visible node floats without a connection.
-      if (rootId) {
-        const connected = new Set<string>();
-        for (const l of edges) {
-          if (visible.has(l.src) && visible.has(l.dst)) {
-            connected.add(l.src);
-            connected.add(l.dst);
-          }
-        }
-        for (const g of goals) {
-          if (visible.has(g.id)) {
-            connected.add(g.id);
-            for (const d of g.depends_on ?? []) if (goalIds.has(d)) connected.add(d);
-          }
-        }
-        for (const n of items) {
-          if (n.id === rootId || connected.has(n.id)) continue;
-          addLink(visible, rootId, n.id, n.kind === "fact" ? "yields" : "derived_from");
-        }
+      for (const e of edges) links.push({ src: e.src, dst: e.dst, kind: e.edge });
+      for (const g of goals) for (const d of g.depends_on ?? []) links.push({ src: d, dst: g.id, kind: "depends_on" });
+      for (const f of findings) {
+        const tone = findingTone(f);
+        add("finding", { id: f.id, title: f.label, tone, boost: boostOf(f), glow: boostOf(f) > 1, find: f.refs?.url, log: [[ms(f.created_at), tone]] });
+        if (f.refs?.intent_id) links.push({ src: f.refs.intent_id, dst: f.id, kind: "yields" });
       }
-      // anchors inform the inspector, not the layout
-      void anchors;
-      return { items, links: [...linkSet.values()] };
+      return { items, links, kinds, target, center: root };
     }
-    const items: SimNode[] = [];
-    const seen = new Set<string>();
+    // an asset shows the worst thing found on it
+    const worst = new Map<string, { tone: Tone; boost: number; at: number }>();
+    for (const f of findings) {
+      const id = f.refs?.asset_id;
+      const tone = findingTone(f);
+      if (!id || tone === "open") continue;
+      const had = worst.get(id);
+      const sure = tone === "hit";
+      if (had && ((had.tone === "hit") !== sure ? had.tone === "hit" : had.boost >= boostOf(f))) continue;
+      worst.set(id, { tone, boost: boostOf(f), at: ms(f.created_at) });
+    }
+    const since = ms(task?.created_at); // older assets were known when the task began
+    const ids = new Set(coverage.map((r) => r.asset.id));
+    const roots = coverage.filter((r) => !r.asset.parent_id || !ids.has(r.asset.parent_id));
     for (const r of coverage) {
-      if (hidden[r.state] || hidden[r.asset.kind] || seen.has(r.asset.id)) continue;
-      seen.add(r.asset.id);
-      items.push({ id: r.asset.id, title: r.asset.value, kind: r.state });
-    }
-    const rank = (kind: string) => {
-      const i = COVERAGE_ORDER.indexOf(kind);
-      return i < 0 ? COVERAGE_ORDER.length : i;
-    };
-    items.sort((a, b) => rank(a.kind) - rank(b.kind));
-    const visible = new Set(items.map((n) => n.id));
-    for (const r of coverage) {
-      if (!r.asset.parent_id) continue;
-      addLink(visible, r.asset.parent_id, r.asset.id, "parent");
-    }
-    return { items, links: [...linkSet.values()] };
-  }, [mode, nodes, goals, edges, coverage, hidden, anchors]);
-
-  const layout = useMemo(
-    () => layoutGraph(graphData.items, graphData.links, canvasW),
-    [graphData, canvasW],
-  );
-  const layoutRef = useRef(layout);
-  layoutRef.current = layout;
-
-  // Redraw only when the data, width, selection, or theme changes. No
-  // animation loop and no force simulation means the graph stays still.
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth || canvasW;
-    const height = layout.height;
-    canvas.width = Math.max(1, Math.round(width * dpr));
-    canvas.height = Math.max(1, Math.round(height * dpr));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-    const styles = getComputedStyle(canvas);
-    const lineColor = styles.getPropertyValue("--line").trim() || "#333";
-    const textColor = styles.getPropertyValue("--text").trim() || "#e7e7e7";
-    const muted = styles.getPropertyValue("--muted").trim() || "#888";
-
-    // edges first, under the node circles
-    const selIdx = selected ? layout.nodes.findIndex((n) => n.id === selected.id) : -1;
-    for (const e of layout.edges) {
-      const color = resolvedEdgeColor(canvas, e.kind);
-      const incident = selIdx >= 0 && (e.srcIdx === selIdx || e.dstIdx === selIdx);
-      const alpha = selIdx >= 0 ? (incident ? 1 : 0.26) : 0.85;
-      const lw = incident ? 2.4 : 1.6;
-      const dstNode = layout.nodes[e.dstIdx];
-      const dstR = dstNode ? (NODE_RADIUS[dstNode.kind] ?? 6) : 6;
-      strokeRoutedEdge(ctx, e.points, color, lw, alpha, dstR);
-    }
-
-    // node circles
-    for (const node of layout.nodes) {
-      const r = NODE_RADIUS[node.kind] ?? 6;
-      const sel = selected?.id === node.id;
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, r + (sel ? 3 : 0), 0, Math.PI * 2);
-      ctx.fillStyle = resolvedColor(canvas, node.kind);
-      ctx.fill();
-      if (sel) {
-        ctx.strokeStyle = textColor;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      } else if (node.pinned) {
-        ctx.strokeStyle = lineColor;
-        ctx.lineWidth = 1;
-        ctx.stroke();
+      const bad = worst.get(r.asset.id);
+      const own = COVERAGE_TONE[r.state];
+      const start = Math.max(since, ms(r.asset.created_at));
+      const log: Array<[number, Tone]> = [[start, own]];
+      if (own !== "open" && ms(r.updated_at) > start) log.splice(0, 1, [start, "open"], [ms(r.updated_at), own]);
+      if (bad) {
+        const at = Math.max(start, bad.at);
+        log.splice(0, log.length, ...log.filter(([t]) => t < at), [at, bad.tone]);
       }
+      add(r.asset.kind, { id: r.asset.id, title: assetTitle(r.asset), find: r.asset.value, tone: bad?.tone ?? own, boost: bad?.boost, glow: (bad?.boost ?? 1) > 1, log });
+      if (r.asset.parent_id) links.push({ src: r.asset.parent_id, dst: r.asset.id, kind: "parent" });
     }
-    // labels
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
-    ctx.font = "10px ui-sans-serif, system-ui";
-    for (const node of layout.nodes) {
-      const r = NODE_RADIUS[node.kind] ?? 6;
-      const sel = selected?.id === node.id;
-      ctx.fillStyle = sel ? textColor : muted;
-      ctx.fillText(fitLabel(ctx, node.title, node.labelMax), node.x, node.y + r + 13);
-    }
-  }, [layout, selected, canvasW, themeTick]);
+    // One domain is the target itself; several get a cluster each around it.
+    const only = roots.length === 1 ? roots[0].asset : null;
+    return { items, links, kinds, target: only ? assetTitle(only) : target, center: only?.id };
+  }, [mode, nodes, goals, edges, coverage, findings, extra, running, tasks, taskId, loaded, viewKey]);
 
-  const pick = (ev: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = ev.clientX - rect.left;
-    const y = ev.clientY - rect.top;
-    let best: PlacedNode | null = null;
-    let bestD = 400;
-    for (const node of layoutRef.current.nodes) {
-      const d = (node.x - x) ** 2 + (node.y - y) ** 2;
-      if (d < bestD) {
-        bestD = d;
-        best = node;
-      }
-    }
-    if (!best) {
-      setSelected(null);
-      setTraces([]);
-      return;
-    }
-    if (mode === "exploration") {
-      const node = nodes.find((n) => n.id === best.id);
-      const goal = goals.find((g) => g.id === best.id);
-      const detail: Array<[string, string]> = [];
-      if (node) {
-        detail.push(["kind", node.kind], ["status", node.status || "-"], ["by", node.created_by || "-"], ["at", new Date(node.created_at).toLocaleString()]);
-        if (node.body) detail.push(["body", node.body]);
-        const anchored = anchors[node.id] ?? [];
-        if (anchored.length > 0) detail.push(["anchored assets", String(anchored.length)]);
-      } else if (goal) {
-        detail.push(["kind", "goal"], ["status", goal.status], ["at", new Date(goal.created_at).toLocaleString()]);
-      }
-      setSelected({ id: best.id, kind: "kind" in (node ?? {}) ? (node as GraphNode).kind : "goal", title: best.title, detail });
-      // acceptance: click an intent -> see its traces
-      if (node?.kind === "intent") {
-        api.taskTraces(taskId).then((r) => setTraces((r.traces ?? []).filter((t) => t.intent_id === node.id))).catch(() => setTraces([]));
-      } else {
-        setTraces([]);
-      }
-    } else {
-      const row = coverage.find((r) => r.asset.id === best.id);
-      if (!row) return;
-      const a: GraphAsset = row.asset;
-      setSelected({
-        id: a.id,
-        kind: row.state,
-        title: a.value,
-        detail: [
-          ["kind", a.kind],
-          ["coverage", row.state],
-          ["dedup key", a.dedup_key || "-"],
-          ["last intent", row.last_intent_id ? row.last_intent_id.slice(0, 8) : "-"],
-          ["updated", row.updated_at ? new Date(row.updated_at).toLocaleString() : "-"],
-        ],
-      });
-      setTraces([]);
-    }
+  const whole = useMemo(() => {
+    const states = new Map(coverage.map((r) => [r.asset.id, r.state as string]));
+    const shown = hideNodes(graph.items, graph.links, (n) =>
+      n.id !== graph.center && Boolean(hidden[(mode === "coverage" ? states.get(n.id) : graph.kinds.get(n.id)) ?? ""]));
+    return { ...shown, layout: layoutMap(shown.items, shown.links, graph.target, graph.center) };
+  }, [graph, hidden, mode, coverage]);
+
+  // Diving into a node makes it the sun of a universe of its own.
+  const inside = useMemo(() => {
+    const { nodes: all } = whole.layout;
+    const at = dive ? all.findIndex((n) => n.id === dive) : -1;
+    if (at <= 0 || !all.some((n) => n.up === at)) return null; // gone, hidden or empty: show everything
+    const keep = new Set([dive]);
+    const within = (i: number): boolean => i > 0 && (i === at || within(all[i].up));
+    all.forEach((n, i) => { if (within(i)) keep.add(n.id); });
+    return layoutMap(whole.items.filter((n) => keep.has(n.id)), whole.links, all[at].title, dive ?? undefined);
+  }, [whole, dive]);
+  const settled = inside ?? whole.layout;
+  const layout = useMemo(() => (time === null ? settled : atTime(settled, time)), [settled, time]);
+  const times = useMemo(() =>
+    [...new Set(settled.nodes.flatMap((n) => n.node?.log?.map(([t]) => t) ?? []))].filter((t) => t > 0).sort((a, b) => a - b), [settled]);
+
+  const openNode = (id: string) => {
+    const { nodes: all } = whole.layout;
+    const i = all.findIndex((n) => n.id === id);
+    if (i < 0) return;
+    if (i === 0 || id === dive) { setDive(null); return; }
+    // a leaf has nothing of its own to show, so open what it hangs from
+    const to = all.some((n) => n.up === i) ? i : all[i].up;
+    setDive(to > 0 ? all[to].id : null);
+    select(null); // a selection would dim what was just opened
   };
+
+  // Whatever is new or changed since the last look gets a ring.
+  const [pulses, setPulses] = useState<Map<string, number>>(new Map());
+  const before = useRef<{ key: string; tones: Map<string, Tone> } | null>(null);
+  const momentKey = `${viewKey}|${dive ?? ""}|${time === null ? "now" : "then"}|${loaded === viewKey}`;
+  useEffect(() => {
+    const shown = time === null ? graph.items.map((n): [string, Tone] => [n.id, n.tone])
+      : layout.nodes.flatMap((n): Array<[string, Tone]> => (n.node && !n.gone ? [[n.id, n.node.tone]] : []));
+    const was = before.current;
+    before.current = { key: momentKey, tones: new Map(shown) };
+    if (was?.key !== momentKey) return;
+    const now = performance.now();
+    const fresh = shown.filter(([id, tone]) => was.tones.get(id) !== tone).slice(0, 200);
+    if (fresh.length > 0) setPulses((old) => new Map([...[...old].filter(([, t]) => now - t < 2000), ...fresh.map(([id]): [string, number] => [id, now])]));
+  }, [graph, layout, time, momentKey]);
+
+  const selectedRef = useRef<string | null>(null);
+  const select = (id: string | null) => {
+    setSelected(id);
+    setTraces([]);
+    selectedRef.current = id;
+    // an intent also shows what its worker did
+    if (!id || graph.kinds.get(id) !== "intent") return;
+    api.taskTraces(taskId)
+      .then((r) => { if (selectedRef.current === id) setTraces((r.traces ?? []).filter((t) => t.intent_id === id)); })
+      .catch(() => { /* the node's own detail still stands */ });
+  };
+
+  const leave = () => { select(null); setDive(null); setTime(null); setReplaying(false); setPulses(new Map()); };
+
+  const here = layout.nodes.filter((n) => !n.gone);
+  // Search, and the round trip along the vulnerabilities, worst first.
+  const words = query.trim().toLowerCase();
+  const matches = words ? here.filter((n) => `${n.title} ${n.node?.title ?? ""} ${n.node?.find ?? ""}`.toLowerCase().includes(words)).map((n) => n.id) : [];
+  const flaws = here.filter((n) => n.tier > 0 && (n.node?.tone === "hit" || n.node?.tone === "maybe"))
+    .sort((a, b) => Number(b.node?.tone === "hit") - Number(a.node?.tone === "hit") || (b.node?.boost ?? 1) - (a.node?.boost ?? 1))
+    .map((n) => n.id);
+  const step = (list: string[], by: 1 | -1) => {
+    if (list.length === 0) return;
+    const at = selected ? list.indexOf(selected) : -1;
+    select(list[at < 0 ? (by > 0 ? 0 : list.length - 1) : (at + by + list.length) % list.length]);
+  };
+  const flawAt = selected ? flaws.indexOf(selected) : -1;
+  const way = flawAt >= 0 && selected ? routeTo(layout, selected).map((i) => layout.nodes[i]) : [];
+  const route = new Set(way.map((n) => n.id));
+  const focus = new Set<string>(words ? matches : []);
+  if (selected && here.some((n) => n.id === selected)) {
+    focus.add(selected);
+    for (const id of route) focus.add(id);
+    if (route.size === 0) for (const l of layout.lines) {
+      const [a, b] = [layout.nodes[l.from].id, layout.nodes[l.to].id];
+      if (a === selected) focus.add(b);
+      if (b === selected) focus.add(a);
+    }
+  }
+  // the same sets keep their identity, so the map only repaints on a change
+  const litKey = words || focus.size > 0 ? [...focus].join("\n") : null;
+  const lit = useMemo(() => (litKey === null ? null : new Set(litKey.split("\n"))), [litKey]);
+  const routeKey = [...route].join("\n");
+  const litRoute = useMemo(() => new Set(routeKey.split("\n")), [routeKey]);
+
+  const detail = ((): Detail | null => {
+    if (!selected) return null;
+    const when = (t?: string) => (t ? new Date(t).toLocaleString() : "-");
+    const row = mode === "coverage" ? coverage.find((r) => r.asset.id === selected) : undefined;
+    if (row) {
+      const on = findings.filter((f) => f.refs?.asset_id === selected);
+      return {
+        title: row.asset.value,
+        rows: [
+          ["kind", kindName(row.asset.kind)],
+          ["coverage", kindName(row.state)],
+          ...on.map((f): [string, string] => [[f.severity, f.verdict].filter(Boolean).join(" ") || "finding", f.label]),
+          ["dedup key", row.asset.dedup_key || "-"],
+          ["last intent", row.last_intent_id ? row.last_intent_id.slice(0, 8) : "-"],
+          ["updated", when(row.updated_at)],
+        ],
+      };
+    }
+    if (mode === "coverage") return null;
+    const f = findings.find((n) => n.id === selected);
+    if (f) {
+      const rows: Array<[string, string]> = [["kind", "vulnerability"], ["severity", f.severity || "-"], ["verdict", f.verdict || "-"], ["status", f.status || "-"]];
+      if (f.refs?.url) rows.push(["url", f.refs.url]);
+      if (f.detail) rows.push(["detail", f.detail]);
+      return { title: f.label, rows };
+    }
+    const goal = goals.find((g) => g.id === selected);
+    const node = nodes.find((n) => n.id === selected);
+    if (!goal && !node) return null;
+    const rows: Array<[string, string]> = [["kind", goal ? "goal" : node?.kind ?? "-"], ["status", goal?.status || node?.status || "-"]];
+    if (node?.created_by) rows.push(["by", node.created_by]);
+    rows.push(["at", when(node?.created_at ?? goal?.created_at)]);
+    const body = node?.body || goal?.body;
+    if (body) rows.push(["body", body]);
+    const anchored = anchors[selected] ?? [];
+    if (anchored.length > 0) rows.push(["anchored assets", String(anchored.length)]);
+    return { title: goal?.title ?? node?.title ?? "", rows };
+  })();
+  const shownIds = new Map(layout.nodes.map((n) => [n.id, n.title]));
+  const related = selected ? graph.links.flatMap((l) => {
+    const other = l.src === selected ? l.dst : l.dst === selected ? l.src : null;
+    if (!other || !shownIds.has(other)) return [];
+    const says = EDGE_LABELS[l.kind] ?? [l.kind, l.kind];
+    return [{ id: other, says: says[l.src === selected ? 0 : 1], title: shownIds.get(other) ?? other }];
+  }) : [];
+
+  // Evidence belongs to findings; an asset shows what was found on it.
+  const shownFindings = selected ? findings.filter((f) => (mode === "coverage" ? f.refs?.asset_id === selected : f.id === selected)) : [];
+  const assetURL = mode === "coverage" && shownFindings.length === 0
+    ? coverage.find((r) => r.asset.id === selected && r.state !== "out_of_scope" && /^https?:/i.test(r.asset.value))?.asset.value : undefined;
+  const about = (() => {
+    if (!selected) return "";
+    const kind = kindName(graph.kinds.get(selected) ?? "node");
+    const from = graph.kinds.get(selected) !== "intent" && graph.links.find((l) => l.dst === selected && graph.kinds.get(l.src) === "intent")?.src;
+    return `${kind} ${selected.replace(/^finding:/, "")}${from ? ` (from intent ${from})` : ""}`;
+  })();
+  const holds = selected !== null && selected !== dive && whole.layout.nodes.some((n) => n.up > 0 && whole.layout.nodes[n.up].id === selected);
+
+  const card = (id: string) => {
+    const n = layout.nodes.find((x) => x.id === id);
+    const f = findings.find((x) => x.id === id);
+    const kind = graph.kinds.get(id);
+    const tone = KEY[mode].find(([t]) => t === n?.node?.tone)?.[1];
+    return (
+      <>
+        <b>{n?.node?.find && mode === "coverage" ? n.node.find : n?.title}</b>
+        <span className="muted">{[n?.tier === 0 && !dive ? "target" : kind && kindName(kind), n?.tier !== 0 && tone, f?.severity].filter(Boolean).join(" · ")}</span>
+      </>
+    );
+  };
+
+  const [full, setFull] = useState(false);
+  // The map fills the window by itself and takes the whole screen where the
+  // browser allows that, so a refusal still leaves the large view.
+  const toggleFull = () => {
+    if (full && document.fullscreenElement) void document.exitFullscreen();
+    // the whole page, not just the map, so messages still show on top of it
+    if (!full) document.documentElement.requestFullscreen?.().catch(() => { /* refused */ });
+    setFull(!full);
+  };
+  useEffect(() => {
+    if (!full) return;
+    const onChange = () => { if (!document.fullscreenElement) setFull(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) setFull(false); };
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [full]);
 
   const header = (
     <header className="scr-head">
-      <h2>{mode === "exploration" ? "Exploration graph" : "Coverage"}</h2>
+      <h2>{mode === "exploration" ? "Exploration map" : "Coverage map"}</h2>
       <Help about="this view">
           {mode === "exploration"
-            ? "What the engine actually explored for this task - goals, worker intents, facts, findings and hints, wired by the planner's edges."
-            : "Every asset the company graph knows, colored by what this task did to it. Untested is the honest default."}
+            ? "What the engine actually explored for this task. The target is the sun; drag to fly around it. Each goal is a star system holding the intents, facts and vulnerabilities that came out of it. A system glows brighter as more of its work is done, a comet runs to what a worker is on right now, and a red line leads to each confirmed vulnerability, which burns brighter the more severe it is. Point at a star for its name; double-click to open its system."
+            : "Every asset the company graph knows, drawn by what this task did to it. Drag to fly around; double-click a host to open its system. A system glows brighter as more of it is tested. Assets start out as untested."}
         </Help>
     </header>
   );
@@ -783,11 +602,10 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
     <>
       {header}
       {error && <div className="panel err mono small" style={{ marginBottom: 14 }}>{error}</div>}
-      <div className="panel panel-pad" style={{ marginBottom: 16 }}>
-        <div className="form-2" style={{ alignItems: "end" }}>
-          <label className="set-card-label">
-            Task
-            <select value={taskId} onChange={(e) => { setPicked(e.target.value); setSelected(null); setTraces([]); }}>
+      <div className="panel gm-bar">
+          <label className="gm-task">
+            <span className="muted small">Task</span>
+            <select value={taskId} onChange={(e) => { setPicked(e.target.value); leave(); }}>
               {tasks.length === 0 && <option value="">no v2 tasks yet</option>}
               {tasks.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -796,95 +614,127 @@ export function GraphScreen(props: { onOpenAutonomous?: () => void }) {
               ))}
             </select>
           </label>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button className={`b${mode === "exploration" ? " active" : ""}`} onClick={() => setMode("exploration")}>Exploration</button>
-            <button className={`b${mode === "coverage" ? " active" : ""}`} onClick={() => setMode("coverage")}>Coverage</button>
+          <div className="gm-modes">
+            <button className={`b${mode === "exploration" ? " active" : ""}`} aria-pressed={mode === "exploration"} onClick={() => { setMode("exploration"); leave(); }}>Exploration</button>
+            <button className={`b${mode === "coverage" ? " active" : ""}`} aria-pressed={mode === "coverage"} onClick={() => { setMode("coverage"); leave(); }}>Coverage</button>
           </div>
-        </div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+        <div className="gm-filter">
           {legendKinds.map((k) => (
-            <button
-              key={k}
-              className="chip"
-              style={{ cursor: "pointer", opacity: hidden[k] ? 0.4 : 1, display: "inline-flex", alignItems: "center", gap: 6 }}
-              onClick={() => setHidden((h) => ({ ...h, [k]: !h[k] }))}
-              title="click to filter"
-            >
-              <span style={{ width: 8, height: 8, borderRadius: 8, background: colorFor(k), display: "inline-block" }} />
-              {k}
+            <button key={k} type="button" className={`chip${hidden[k] ? " off" : ""}`} aria-pressed={!hidden[k]} title={hidden[k] ? "Show on the map" : "Hide from the map"}
+              onClick={() => setHidden((h) => ({ ...h, [k]: !h[k] }))}>
+              {kindName(k)}
             </button>
           ))}
-          {mode === "coverage" && counts && (
-            <span className="muted small" style={{ marginLeft: "auto" }}>
-              {counts.tested} tested · {counts.untested} untested · {counts.out_of_scope} out of scope
-            </span>
-          )}
+          <span className="muted small gm-count">
+            {mode === "coverage"
+              ? counts && `${counts.tested} tested · ${counts.untested} untested · ${counts.out_of_scope} out of scope`
+              : goals.length > 0 && `${provedGoals} of ${goals.length} goals proved`}
+          </span>
         </div>
-        {layout.edges.length > 0 && (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginTop: 9, alignItems: "center" }}>
-            {Array.from(new Set(layout.edges.map((e) => e.kind))).map((k) => (
-              <span key={k} className="muted small" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <span
-                  aria-hidden="true"
-                  style={{ display: "inline-block", width: 18, height: 2, borderRadius: 1, background: edgeColorFor(k) }}
-                />
-                {EDGE_LABELS[k] ?? k.replace(/_/g, " ")}
-              </span>
-            ))}
-          </div>
-        )}
       </div>
 
-      <div className="graph-split">
-        <div className="panel" style={{ position: "relative" }}>
-          <div ref={wrapRef} style={{ position: "relative" }}>
-            <canvas
-              ref={canvasRef}
-              onClick={pick}
-              style={{ width: "100%", height: layout.height, display: "block", cursor: "pointer" }}
-              aria-label="graph canvas"
-            />
-            {tasks.length === 0 && (
-              <div className="empty-block" style={{ position: "absolute", inset: 0 }}>
-                <b>No campaign to map yet</b>
-                <p className="muted small">
-                  The graph draws itself from an autonomous task: its goal, each worker's intent,
-                  the facts it asserts, the findings it proves and the hints it leaves behind.
-                </p>
-                {props.onOpenAutonomous && (
-                  <button className="b" onClick={props.onOpenAutonomous}>Open Autonomous</button>
-                )}
+      <div className={`panel gm-host${full ? " full" : ""}`}>
+        <GraphMap key={`${viewKey}|${inside ? dive : ""}`} layout={layout} selected={selected} onSelect={select} onOpen={openNode}
+          legend={KEY[mode]} lit={lit} route={litRoute} pulses={pulses} spin={spin} card={card}
+          caption={`${graph.target || "Task"} · ${mode} map${inside ? ` · ${inside.nodes[0].title}` : ""} · ${new Date(time ?? Date.now()).toLocaleString()}`}
+          tools={<>
+            <button type="button" className={`b sm${replaying ? " active" : ""}`} aria-pressed={replaying} title="Watch how the run unfolded"
+              onClick={() => { setReplaying(!replaying); setTime(null); }}>Replay</button>
+            <button type="button" className={`b sm${spin ? " active" : ""}`} aria-pressed={spin} title="Turn slowly while nobody touches it" onClick={() => setSpin(!spin)}>Spin</button>
+            <button type="button" className={`b sm${full ? " active" : ""}`} onClick={toggleFull}>{full ? "Exit full screen" : "Full screen"}</button>
+          </>}
+          label={`${mode === "exploration" ? "Exploration" : "Coverage"} map of ${graph.target || "the task"}, ${here.length} nodes`} />
+        {tasks.length > 0 && (
+          <div className="gm-top">
+            <FindBox query={query} onQuery={setQuery} at={selected ? matches.indexOf(selected) : -1} found={matches.length} onStep={(by) => step(matches, by)} />
+            {flaws.length > 0 && (
+              <div className="gm-step" role="group" aria-label="Vulnerabilities">
+                <button type="button" className="b sm" aria-label="Previous vulnerability" onClick={() => step(flaws, -1)}>‹</button>
+                <span className="small" role="status">{flawAt >= 0 ? `Vulnerability ${flawAt + 1} of ${flaws.length}` : `${flaws.length} ${flaws.length === 1 ? "vulnerability" : "vulnerabilities"}`}</span>
+                <button type="button" className="b sm" aria-label="Next vulnerability" onClick={() => step(flaws, 1)}>›</button>
+              </div>
+            )}
+            {inside && (
+              <div className="gm-step">
+                <button type="button" className="b sm" onClick={() => setDive(null)}>← Whole universe</button>
+                <span className="small wrap-anywhere">{inside.nodes[0].title}</span>
               </div>
             )}
           </div>
-        </div>
-        <div className="panel panel-pad">
-          {selected ? (
-            <>
-              <h3 style={{ marginTop: 0 }}>{selected.title}</h3>
-              <dl className="small" style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "4px 12px" }}>
-                {selected.detail.map(([k, v]) => (
-                  <div key={k} style={{ display: "contents" }}>
-                    <dt className="muted">{k}</dt>
-                    <dd style={{ margin: 0, wordBreak: "break-word" }}>{v}</dd>
+        )}
+        {replaying && <ReplayBar times={times} time={time} onTime={setTime} onClose={() => { setReplaying(false); setTime(null); }} />}
+        {tasks.length > 0 && (
+          <ul className="gm-key" aria-label="Key">
+            {KEY[mode].map(([tone, name]) => <li key={tone}><i className={tone} aria-hidden="true" />{name}</li>)}
+          </ul>
+        )}
+        {tasks.length === 0 && (
+          <div className="empty-block gm-empty">
+            <b>No campaign to map yet</b>
+            <p className="muted small">
+              The map draws itself from an autonomous task: its goals, each worker's intents,
+              the facts they record and the vulnerabilities they find.
+            </p>
+            {props.onOpenAutonomous && (
+              <button className="b" onClick={props.onOpenAutonomous}>Open Autonomous</button>
+            )}
+          </div>
+        )}
+        {detail && (
+          <aside className="gm-info" aria-label="Selected node">
+            <div className="gm-info-top">
+              <h3>{detail.title}</h3>
+              <button type="button" className="b sm" aria-label="Close" onClick={() => select(null)}>×</button>
+            </div>
+            <dl className="small">
+              {detail.rows.map(([k, v], i) => (
+                <div key={i}>
+                  <dt className="muted">{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
+            {holds && selected && <button type="button" className="b sm" onClick={() => openNode(selected)}>Open on its own</button>}
+            {way.length > 1 && (
+              <section>
+                <h4>Attack path</h4>
+                <ol className="gm-way">
+                  {way.map((n) => (
+                    <li key={n.id}>{n.id === selected || n.tier === 0 ? n.title
+                      : <button type="button" className="gm-link" onClick={() => select(n.id)}>{n.title}</button>}</li>
+                  ))}
+                </ol>
+              </section>
+            )}
+            {shownFindings.map((f) => <Evidence key={f.id} finding={f} proofs={extra.proofs[f.id] ?? []} onRepeater={props.onSendToRepeater} />)}
+            {assetURL && props.onSendToRepeater && (
+              <button type="button" className="b sm" title="Opens it in the Repeater; nothing is sent until you press Send"
+                onClick={() => props.onSendToRepeater?.({ method: "GET", url: assetURL, headers: [], name: bareHost(assetURL) })}>Open URL in Repeater</button>
+            )}
+            {related.length > 0 && (
+              <>
+                <h4>Connected ({related.length})</h4>
+                {related.slice(0, 40).map((r, i) => (
+                  <button key={i} type="button" className="gm-link" onClick={() => select(r.id)}>
+                    <span className="muted">{r.says}</span> {r.title}
+                  </button>
+                ))}
+                {related.length > 40 && <p className="muted small">and {related.length - 40} more</p>}
+              </>
+            )}
+            {traces.length > 0 && (
+              <>
+                <h4>Traces ({traces.length})</h4>
+                {traces.slice(0, 12).map((t) => (
+                  <div key={t.id} className="mono small muted gm-trace">
+                    #{t.step} [{t.kind}{t.tool ? ` · ${t.tool}` : ""}] {typeof t.payload === "string" ? t.payload : JSON.stringify(t.payload ?? "")}
                   </div>
                 ))}
-              </dl>
-              {traces.length > 0 && (
-                <div style={{ marginTop: 12 }}>
-                  <h4>Traces ({traces.length})</h4>
-                  {traces.slice(0, 12).map((t) => (
-                    <div key={t.id} className="mono small muted" style={{ borderTop: "1px solid var(--line)", padding: "4px 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      #{t.step} [{t.kind}{t.tool ? ` · ${t.tool}` : ""}] {typeof t.payload === "string" ? t.payload : JSON.stringify(t.payload ?? "")}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="muted small">Click a node for its detail{mode === "exploration" ? " - intents also show their worker traces." : "."}</p>
-          )}
-        </div>
+              </>
+            )}
+            <HintBox key={selected} taskId={taskId} about={about} running={running} />
+          </aside>
+        )}
       </div>
       {todolist}
       {corpusPanel}

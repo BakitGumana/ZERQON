@@ -547,9 +547,9 @@ function authInit(init?: RequestInit): RequestInit {
   return merged;
 }
 
-// Mock preview (G5): the fixtures live in mock.ts; type-only import keeps
+// Mock preview (G5): the fixtures live in demodata.ts; type-only import keeps
 // the dependency cycle harmless.
-import { mockFor, mockMode } from "./mock";
+import { mockFor, mockMode } from "./demodata";
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   // The server's CSRF guard rejects every POST without an application/json
@@ -581,7 +581,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-// mockMode + mockFor live in mock.ts (fixtures for the G1-G4 read routes).
+// mockMode + mockFor live in demodata.ts (fixtures for the G1-G4 read routes).
 // They are lazy-required here so api.ts stays the single fetch seam.
 
 // reqText is req for text endpoints (markdown previews, deltas) that must
@@ -1773,6 +1773,13 @@ export const api = {
 
   // ---- graph views (G3) ----
   v2Tasks: () => req<{ tasks: V2TaskLite[] | null }>("/api/v2/tasks?limit=50").then((r) => r.tasks ?? []),
+  // an operator's note for a running campaign's planner; 409 when none runs
+  taskHint: (taskId: string, text: string) =>
+    req<{ status: string }>(`/api/v2/tasks/${taskId}/hint`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    }),
   graphExploration: (taskId: string) => req<GraphExploration>(`/api/v2/tasks/${taskId}/graph/exploration`),
   graphCoverage: (taskId: string) => req<GraphCoverage>(`/api/v2/tasks/${taskId}/graph/coverage`),
   taskSurface: (taskId: string) => req<SurfaceGraph>(`/api/v2/tasks/${taskId}/surface`),

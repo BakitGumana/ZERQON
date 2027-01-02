@@ -1415,7 +1415,7 @@ export default function App() {
         {screen === "llm" && <LLMScreen />}
         {screen === "lab" && <LabScreen />}
         {screen === "modeloutput" && <ModelStreamScreen />}
-        {screen === "coverage" && <GraphScreen onOpenAutonomous={() => setScreen("autonomous")} />}
+        {screen === "coverage" && <GraphScreen onOpenAutonomous={() => setScreen("autonomous")} onSendToRepeater={(seed) => { setRepSeed(seed); setScreen("repeater"); }} />}
         {screen === "surface" && <SurfaceScreen />}
         {screen === "chat" && (
           <ChatScreen
