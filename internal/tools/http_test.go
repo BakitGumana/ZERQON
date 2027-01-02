@@ -69,6 +69,85 @@ func TestHTTPPostBodyReachesServerAndIsCaptured(t *testing.T) {
 	}
 }
 
+// The autonomous screen's "Session cookie" holder rides a run as
+// Env.Session (CookieA/Bearer/Headers). This pins the mechanism that makes
+// that cookie reach the wire: the http tool every worker uses must stamp the
+// session onto an outgoing request that did not set its own, so an
+// authenticated campaign is actually authenticated.
+func TestHTTPSessionCredsRideTheRequest(t *testing.T) {
+	var gotCookie, gotAuth, gotCustom string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCookie = r.Header.Get("Cookie")
+		gotAuth = r.Header.Get("Authorization")
+		gotCustom = r.Header.Get("X-Role")
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+
+	env := &Env{
+		TaskID:  "task-1",
+		Traffic: traffic.NewMemoryStore(),
+		Session: &SessionCreds{
+			CookieA: "sid=abc123",
+			Bearer:  "tok-xyz",
+			Headers: map[string]string{"X-Role": "admin"},
+		},
+	}
+	args, _ := json.Marshal(httpArgs{Method: "GET", URL: srv.URL})
+	if _, err := NewHTTP().Run(context.Background(), env, json.RawMessage(args)); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if gotCookie != "sid=abc123" {
+		t.Fatalf("Cookie = %q, want the session cookie sid=abc123", gotCookie)
+	}
+	if gotAuth != "Bearer tok-xyz" {
+		t.Fatalf("Authorization = %q, want Bearer tok-xyz", gotAuth)
+	}
+	if gotCustom != "admin" {
+		t.Fatalf("X-Role = %q, want the session header admin", gotCustom)
+	}
+}
+
+// An empty holder must not stamp anything - an unauthenticated run stays
+// unauthenticated, no phantom Cookie header.
+func TestHTTPNoSessionSendsNoCookie(t *testing.T) {
+	var hadCookie bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, hadCookie = r.Header["Cookie"]
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+
+	env := &Env{TaskID: "task-1", Traffic: traffic.NewMemoryStore()}
+	args, _ := json.Marshal(httpArgs{Method: "GET", URL: srv.URL})
+	if _, err := NewHTTP().Run(context.Background(), env, json.RawMessage(args)); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if hadCookie {
+		t.Fatal("a run with no session must not send a Cookie header")
+	}
+}
+
+// An explicit per-request Cookie wins over the session holder (the model is
+// deliberately probing with its own credential).
+func TestHTTPExplicitCookieBeatsSession(t *testing.T) {
+	var gotCookie string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCookie = r.Header.Get("Cookie")
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+
+	env := &Env{TaskID: "task-1", Traffic: traffic.NewMemoryStore(), Session: &SessionCreds{CookieA: "sid=session"}}
+	args, _ := json.Marshal(httpArgs{Method: "GET", URL: srv.URL, Headers: map[string]string{"Cookie": "sid=explicit"}})
+	if _, err := NewHTTP().Run(context.Background(), env, json.RawMessage(args)); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if gotCookie != "sid=explicit" {
+		t.Fatalf("Cookie = %q, want the explicit sid=explicit to win", gotCookie)
+	}
+}
+
 // A GET (empty body) must keep working unchanged - the fix must not regress
 // the common no-body path.
 func TestHTTPGetStillCaptured(t *testing.T) {
