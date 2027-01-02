@@ -7,12 +7,16 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	nethttp "net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/BakitGumana/zerqon/internal/policy"
 )
@@ -122,6 +126,9 @@ func (f *Files) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	switch args.Op {
 	case "read":
 		data, err := os.ReadFile(target)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("files: read: %s does not exist; %s", args.Path, taskFilesHint(root))
+		}
 		if err != nil {
 			return nil, fmt.Errorf("files: read: %w", err)
 		}
@@ -152,6 +159,42 @@ func (f *Files) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result
 	default:
 		return nil, fmt.Errorf("files: unknown op %q", args.Op)
 	}
+}
+
+// taskFilesHint names a few files that do exist in the task directory, newest
+// first, so a guessed name is corrected in one step.
+func taskFilesHint(root string) string {
+	const maxNames = 10
+	type file struct {
+		name string
+		mod  time.Time
+	}
+	var found []file
+	entries, _ := os.ReadDir(root) // unreadable reads as empty: this is only a hint
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		name := e.Name()
+		if e.IsDir() {
+			name += "/"
+		}
+		found = append(found, file{name, info.ModTime()})
+	}
+	if len(found) == 0 {
+		return "the task directory is empty"
+	}
+	sort.SliceStable(found, func(i, j int) bool { return found[i].mod.After(found[j].mod) })
+	names := make([]string, 0, maxNames)
+	for _, f := range found[:min(len(found), maxNames)] {
+		names = append(names, f.name)
+	}
+	hint := "/task has: " + strings.Join(names, ", ")
+	if more := len(found) - len(names); more > 0 {
+		hint += fmt.Sprintf(" and %d more (use op=list)", more)
+	}
+	return hint
 }
 
 // resolveTaskFilePath maps the path shapes a model uses onto the host task

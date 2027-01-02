@@ -69,7 +69,7 @@ func (t *factTool) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Res
 	}
 	summary := strings.TrimSpace(a.Summary)
 	if len(summary) < 8 || len(summary) > 600 {
-		return nil, fmt.Errorf("record_fact: summary must be 8-600 chars of one factual observation")
+		return nil, fmt.Errorf("record_fact: summary must be 8-600 chars of one factual observation (got %d)", len(summary))
 	}
 	if len(a.EntityIDs) > 8 {
 		return nil, fmt.Errorf("record_fact: at most 8 entity_ids")
