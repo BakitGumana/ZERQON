@@ -67,18 +67,21 @@ func TestDropIntentRetractsPendingWork(t *testing.T) {
 		t.Fatal("worker never started the kept intent")
 	}
 	env.engine.wakePlanner()
+	// Wait for the drop itself, not for the intent's absence from the queue:
+	// the planner adds the two intents one at a time, so the kept pass can
+	// start before the other is queued, and "absent" would read as "dropped".
 	for {
-		pending, err := env.queue.Pending(context.Background(), env.task.ID)
+		nodes, err := env.store.ListNodes(context.Background(), env.task.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		retractLeft := false
-		for _, in := range pending {
-			if strings.Contains(in.Objective, "retract") {
-				retractLeft = true
+		dropped := false
+		for _, n := range nodes {
+			if strings.Contains(n.Title, "retract") && n.Status == "dropped" {
+				dropped = true
 			}
 		}
-		if !retractLeft {
+		if dropped {
 			break
 		}
 		select {
