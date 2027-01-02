@@ -78,7 +78,7 @@ func TestDNSEnumParseOutput(t *testing.T) {
 }
 
 func TestNaabuSweepBuild(t *testing.T) {
-	argv := build(t, NaabuSweep{}, `{"hosts":["10.0.0.5","app.example.com"]}`)
+	argv := build(t, NaabuSweep{}, `{"hosts":["10.0.0.5","10.0.1.0/24","10.0.0.6:8080","2001:db8::1"]}`)
 	joined := strings.Join(argv, " ")
 	// Connect scan is pinned: the worker has no raw sockets.
 	if !strings.Contains(joined, "naabu -silent -json -scan-type c") {
@@ -97,13 +97,22 @@ func TestNaabuSweepBuild(t *testing.T) {
 			t.Fatalf("full profile not wired: %v", argv)
 		}
 	}
+	// The worker's only route out is the proxy, which naabu must be told about.
+	if !strings.HasSuffix(joined, "${ALL_PROXY:+-proxy ${ALL_PROXY#*://}}") {
+		t.Fatalf("proxy not wired: %s", joined)
+	}
 	// Guards.
+	for _, h := range []string{"app.example.com", "app.example.com:443", "10.0.0.999", "localhost"} {
+		if _, err := (NaabuSweep{}).BuildCommand([]byte(`{"hosts":["10.0.0.5","` + h + `"]}`)); err == nil || !strings.Contains(err.Error(), "port_scan") {
+			t.Errorf("unresolvable host %s: err = %v, want a pointer to port_scan", h, err)
+		}
+	}
 	if _, err := (NaabuSweep{}).BuildCommand([]byte(`{"hosts":["a;b.com"]}`)); err == nil {
 		t.Fatal("metacharacter host accepted")
 	}
 	many := make([]string, 51)
 	for i := range many {
-		many[i] = "10.0.0." + string(rune('a'+i%26))
+		many[i] = "10.0.0.5"
 	}
 	raw, _ := json.Marshal(map[string]any{"hosts": many})
 	if _, err := (NaabuSweep{}).BuildCommand(raw); err == nil {

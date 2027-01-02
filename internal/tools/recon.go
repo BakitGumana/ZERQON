@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 )
@@ -233,7 +234,7 @@ func (NaabuSweep) Summary() string {
 	return "fast TCP-connect port sweep across many hosts (naabu): {\"hosts\":[\"10.0.0.0/24\"],\"profile\":\"fast|top1000|full\"} -> {host,ip,port}[] (connect scans only, cap 50 targets)"
 }
 func (NaabuSweep) Describe() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{"hosts":{"type":"array","items":{"type":"string"},"maxItems":50,"description":"hosts, IPs or CIDR ranges"},"profile":{"type":"string","enum":["fast","top1000","full"],"description":"fast = top 100 (default); top1000; full = all 65535 (slow)"}},"required":["hosts"]}`)
+	return json.RawMessage(`{"type":"object","properties":{"hosts":{"type":"array","items":{"type":"string"},"maxItems":50,"description":"IPs or CIDR ranges; for a hostname use port_scan"},"profile":{"type":"string","enum":["fast","top1000","full"],"description":"fast = top 100 (default); top1000; full = all 65535 (slow)"}},"required":["hosts"]}`)
 }
 func (NaabuSweep) Run(ctx context.Context, env *Env, raw json.RawMessage) (*Result, error) {
 	return nil, errSandboxOnly("naabu_sweep")
@@ -258,6 +259,9 @@ func (t NaabuSweep) BuildCommand(args json.RawMessage) ([]string, error) {
 		if err := ValidateArg("hosts", h); err != nil {
 			return nil, err
 		}
+		if !isIPTarget(h) {
+			return nil, fmt.Errorf("hosts: %q is not an IP or CIDR. The worker has no DNS, so naabu cannot resolve it: use port_scan, which reaches hostnames through the proxy, or pass the IP if you already know it", h)
+		}
 		clean = append(clean, h)
 	}
 	if len(clean) == 0 {
@@ -275,9 +279,25 @@ func (t NaabuSweep) BuildCommand(args json.RawMessage) ([]string, error) {
 	default: // fast
 		argv = append(argv, "-top-ports", "100")
 	}
-	script := "printf '%s\\n' " + strings.Join(clean, " ") + " | " + strings.Join(argv, " ")
+	// naabu ignores ALL_PROXY, which is the worker's only route out: without
+	// the flag every port looks closed and the exit code is still 0. naabu
+	// wants a bare host:port.
+	script := "printf '%s\\n' " + strings.Join(clean, " ") + " | " + strings.Join(argv, " ") +
+		" ${ALL_PROXY:+-proxy ${ALL_PROXY#*://}}"
 	return []string{"sh", "-c", script}, nil
 }
+
+// isIPTarget reports whether s is an IP, an IP:port or a CIDR range.
+func isIPTarget(s string) bool {
+	if _, _, err := net.ParseCIDR(s); err == nil {
+		return true
+	}
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		s = h
+	}
+	return net.ParseIP(s) != nil
+}
+
 func (NaabuSweep) ParseOutput(out []byte) ([]byte, error) {
 	return ClipShaped(CapJSONL(out, ShapedMaxLines)), nil
 }
