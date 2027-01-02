@@ -295,6 +295,9 @@ type Attempt struct {
 	Profile Profile
 	OK      bool
 	Err     string // failure reason when OK is false
+	// Token usage the provider reported for the reply; zero when OK is false.
+	PromptTokens     int64
+	CompletionTokens int64
 }
 
 // New builds the chain, ordered active-first then by priority (stable for
@@ -518,10 +521,11 @@ func (p *Pool) Complete(ctx context.Context, req *Request) (*Response, error) {
 			} else if len(req.Tools) > 0 && p.capability(prof) == capUnknown {
 				p.setCapability(prof, capNative)
 			}
-			p.attempted(prof, true, "")
+			p.attempted(Attempt{Profile: prof, OK: true,
+				PromptTokens: resp.PromptTokens, CompletionTokens: resp.CompletionTokens})
 			return resp, nil
 		}
-		p.attempted(prof, false, err.Error())
+		p.attempted(Attempt{Profile: prof, Err: err.Error()})
 		if isDialFailure(err) {
 			// The endpoint itself is down (Ollama not running, firewall):
 			// stop dialing it on every call for the cooldown window.
@@ -571,12 +575,12 @@ func sleepRetry(ctx context.Context, attempt int) error {
 
 // attempted reports one profile try to the telemetry hook and the log:
 // silent failover is why an operator cannot tell which model served.
-func (p *Pool) attempted(prof Profile, ok bool, errText string) {
+func (p *Pool) attempted(a Attempt) {
 	if p.OnAttempt != nil {
-		p.OnAttempt(Attempt{Profile: prof, OK: ok, Err: errText})
+		p.OnAttempt(a)
 	}
-	if !ok {
-		log.Printf("llmpool: profile %q (%s) failed, failing over: %s", prof.Name, prof.Model, errText)
+	if !a.OK {
+		log.Printf("llmpool: profile %q (%s) failed, failing over: %s", a.Profile.Name, a.Profile.Model, a.Err)
 	}
 }
 

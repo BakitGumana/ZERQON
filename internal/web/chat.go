@@ -452,7 +452,8 @@ func (s *Server) runChatTurn(ctx context.Context, deps *V2Deps, session *storage
 		defer usageMu.Unlock()
 		usageRows = append(usageRows, &storage.LLMUsageRow{
 			ProfileID: attempt.Profile.ID, Role: "chat",
-			Model: attempt.Profile.Model,
+			Model:    attempt.Profile.Model,
+			TokensIn: attempt.PromptTokens, TokensOut: attempt.CompletionTokens,
 		})
 	}
 	chatAgent := &agent.ChatAgent{

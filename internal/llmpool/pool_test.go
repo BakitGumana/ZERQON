@@ -28,9 +28,16 @@ func TestFailoverTriesNextProfile(t *testing.T) {
 		{Name: "primary", Format: FormatOpenAI, BaseURL: primary.URL, Model: "gpt-test", Priority: 1},
 		{Name: "secondary", Format: FormatOpenAI, BaseURL: secondary.URL, Model: "gpt-test", Priority: 2},
 	})
+	var attempts []Attempt
+	pool.OnAttempt = func(a Attempt) { attempts = append(attempts, a) }
 	resp, err := pool.Complete(context.Background(), &Request{System: "sys", Prompt: "hello"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The usage ledger is fed from the hook, so the hook must carry usage.
+	if len(attempts) != 2 || attempts[0].OK || attempts[0].PromptTokens != 0 ||
+		!attempts[1].OK || attempts[1].PromptTokens != 11 || attempts[1].CompletionTokens != 7 {
+		t.Fatalf("attempts = %+v", attempts)
 	}
 	if resp.Text != "fallback answer" || resp.Profile != "secondary" {
 		t.Fatalf("response = %+v", resp)
