@@ -104,7 +104,10 @@ type Store interface {
 // deliberately do NOT wake it (see AddTrace). Reads are pass-through.
 type Service struct {
 	store Store
-	wake  func(taskID string)
+	// wakeMu guards wake: a resumed campaign installs a new callback while
+	// the previous engine's background writers may still be notifying.
+	wakeMu sync.RWMutex
+	wake   func(taskID string)
 	// traceMu guards lastTrace so AddTrace stamps strictly increasing
 	// microsecond timestamps in call order: trace order is the timeline the
 	// console renders, and equal timestamps let the random UUID tie-break
@@ -119,11 +122,18 @@ func New(store Store) *Service { return &Service{store: store} }
 
 // SetWake installs the planner wake callback. nil disables notifications
 // (tests that drive the planner manually still work).
-func (s *Service) SetWake(fn func(taskID string)) { s.wake = fn }
+func (s *Service) SetWake(fn func(taskID string)) {
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	s.wake = fn
+}
 
 func (s *Service) notify(taskID string) {
-	if s.wake != nil {
-		s.wake(taskID)
+	s.wakeMu.RLock()
+	wake := s.wake
+	s.wakeMu.RUnlock()
+	if wake != nil { // called unlocked: the callback may write to the graph
+		wake(taskID)
 	}
 }
 
