@@ -15,6 +15,7 @@
 package browserfetch
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -133,6 +134,47 @@ type Session struct {
 	allocCancel context.CancelFunc
 	tabCtx      context.Context
 	tabCancel   context.CancelFunc
+	chromeOut   chromeLog // captured browser stdout/stderr, for boot diagnostics
+}
+
+// chromeLog is a bounded, concurrency-safe sink for the browser process's
+// combined stdout/stderr. chromedp copies the process output into it from a
+// goroutine, so Write must be safe against a concurrent read; we read it when
+// boot fails, where chromedp's own error (e.g. "chrome failed to start") is
+// empty of detail but Chrome has already printed the reason to stderr.
+type chromeLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *chromeLog) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Soft cap so a chatty browser cannot grow this without bound across a
+	// long-lived session.
+	if c.buf.Len() < 64<<10 {
+		c.buf.Write(p)
+	}
+	return len(p), nil
+}
+
+// tail returns the most recent captured output, trimmed and length-bounded so
+// it can be folded into a one-line error.
+func (c *chromeLog) tail() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := strings.TrimSpace(c.buf.String())
+	const max = 2000
+	if len(s) > max {
+		s = s[len(s)-max:]
+	}
+	return s
+}
+
+func (c *chromeLog) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.buf.Reset()
 }
 
 // NewSession prepares a persistent renderer; the browser launches lazily on
@@ -175,11 +217,18 @@ func (s *Session) ensureLocked() error {
 		s.started, s.booted, s.uaStripped = false, false, false
 	}
 	if !s.started {
+		// Fresh launch: clear any captured output from a prior boot so the
+		// buffer only holds this attempt's stderr if it fails.
+		s.chromeOut.reset()
 		opts := append(chromedp.DefaultExecAllocatorOptions[:],
 			chromedp.ExecPath(s.execPath),
 			chromedp.Flag("disable-blink-features", "AutomationControlled"),
 			chromedp.Flag("window-size", fmt.Sprintf("%d,%d", sessionViewportW, sessionViewportH)),
 			chromedp.WSURLReadTimeout(60*time.Second),
+			// Capture Chrome's stdout/stderr: the allocator's own boot error
+			// carries no detail, so without this a failed launch is
+			// undiagnosable.
+			chromedp.CombinedOutput(&s.chromeOut),
 		)
 		if vuln.NeedsNoSandbox() {
 			opts = append(opts, chromedp.Flag("no-sandbox", true))
@@ -199,10 +248,14 @@ func (s *Session) ensureLocked() error {
 	if !s.booted {
 		if _, berr := chromedp.Run(s.tabCtx, chromedp.Evaluate[int]("1")); berr != nil {
 			// Drop the dead allocator so a later call can retry from scratch.
+			out := s.chromeOut.tail()
 			s.tabCancel()
 			s.allocCancel()
 			s.started = false
 			s.booted = false
+			if out != "" {
+				return fmt.Errorf("browserfetch boot: %w; chrome output: %s", berr, out)
+			}
 			return fmt.Errorf("browserfetch boot: %w", berr)
 		}
 		if _, berr := chromedp.Run(s.tabCtx, chromedp.EmulateViewport(s.viewW, s.viewH)); berr != nil {
