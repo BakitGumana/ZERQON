@@ -124,15 +124,26 @@ func (s *Server) v2TrafficPrune(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"removed": n, "retention_days": days})
 }
 
-// v2RunActive reports whether any v2 campaign is queued or running.
+// v2RunActive reports whether any v2 campaign is queued or running - in this
+// process OR another one on the same database (a second console, a runner
+// split). The in-process job map catches the first; the cross-process run
+// lock (runlock.go) catches the rest. A census error fails CLOSED: deleting
+// all traffic under an unknown state could wipe a live campaign's unbound
+// exchanges, so an uncertain answer refuses the delete.
 func (s *Server) v2RunActive() bool {
 	jobs := s.v2RunState()
 	s.analysisMu.Lock()
-	defer s.analysisMu.Unlock()
 	for _, job := range jobs {
 		if job != nil && (job.State == "queued" || job.State == "running") {
+			s.analysisMu.Unlock()
 			return true
 		}
 	}
-	return false
+	s.analysisMu.Unlock()
+	held, err := s.anyRunLockHeld(context.Background())
+	if err != nil {
+		log.Printf("web: run-lock census failed, treating a campaign as active: %v", err)
+		return true
+	}
+	return held
 }

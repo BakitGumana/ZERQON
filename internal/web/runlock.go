@@ -28,6 +28,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 // runLockNamespace keeps this lock's key space distinct from any other
@@ -60,6 +61,36 @@ func (s *Server) tryLockRun(ctx context.Context, taskID string) (release func(),
 		delete(s.runLocks, taskID)
 		s.runLockMu.Unlock()
 	}, true, nil
+}
+
+// anyRunLockHeld reports whether any task's run lock is held, in this process
+// or another. It backs the "is a campaign running anywhere?" guard on the
+// destructive delete-all-traffic path, which the in-process job map alone
+// cannot answer across processes. On Postgres it reads pg_locks for this
+// namespace's two-int advisory locks (objsubid=1 is the two-int form; the
+// single-int form the knowledge store uses is objsubid=2, so it never shows
+// here). On the memory store there is no shared backend, so the caller's
+// in-process check is the whole truth and this returns false.
+//
+// In pg_locks a two-int advisory lock records classid = its first key (our
+// namespace) and objsubid = 2; the single-int form the knowledge store and
+// migrator use records objsubid = 1, so the namespace filter alone already
+// excludes them, and objsubid = 2 is a belt-and-braces guard.
+func (s *Server) anyRunLockHeld(ctx context.Context) (bool, error) {
+	db := s.runLockDB()
+	if db == nil {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var n int
+	if err := db.QueryRowContext(ctx,
+		`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objsubid = 2 AND granted`,
+		runLockNamespace,
+	).Scan(&n); err != nil {
+		return false, fmt.Errorf("run lock census: %w", err)
+	}
+	return n > 0, nil
 }
 
 // runLockDB is the engine's Postgres handle, or nil on the memory store.

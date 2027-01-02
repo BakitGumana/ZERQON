@@ -64,3 +64,26 @@ func TestRunLockAcrossProcesses(t *testing.T) {
 	}
 	relB()
 }
+
+// TestRunLockCensusSeesOtherProcess: anyRunLockHeld reports a lock held by a
+// different pool (another process), and stops reporting it once released.
+func TestRunLockCensusSeesOtherProcess(t *testing.T) {
+	ctx := context.Background()
+	a, b := pgServer(t), pgServer(t)
+	const id = "pg-census-task"
+
+	if held, err := b.anyRunLockHeld(ctx); err != nil || held {
+		t.Fatalf("census before any lock: held=%v err=%v", held, err)
+	}
+	rel, ok, err := a.tryLockRun(ctx, id)
+	if err != nil || !ok {
+		t.Fatalf("A lock: ok=%v err=%v", ok, err)
+	}
+	if held, err := b.anyRunLockHeld(ctx); err != nil || !held {
+		t.Fatalf("census while A holds a lock: held=%v err=%v", held, err)
+	}
+	rel()
+	if held, err := b.anyRunLockHeld(ctx); err != nil || held {
+		t.Fatalf("census after A released: held=%v err=%v", held, err)
+	}
+}
