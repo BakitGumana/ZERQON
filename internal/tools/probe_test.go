@@ -270,3 +270,39 @@ func TestBatchProbeSeveralPaths(t *testing.T) {
 		}
 	}
 }
+
+// A context is who it says it is: "anonymous" goes out without the run's
+// login, and the run's own accounts are asked for by name.
+func TestAuthMatrixSendsEachContextAsItself(t *testing.T) {
+	srv := newRecorder(t)
+	env := probeEnv()
+	env.Session = secretSession()
+	env.Session.CookieB = "sid=second"
+	env.SessionHosts = []string{"127.0.0.1"}
+	run := func(url, contexts string) error {
+		_, err := (&authMatrixTool{}).Run(context.Background(), env, json.RawMessage(`{"url":"`+url+`","contexts":[`+contexts+`]}`))
+		return err
+	}
+	if err := run(srv.URL, `{"name":"anonymous"},{"name":"main","session":"a"},{"name":"second","session":"b"},{"name":"mine","headers":{"Authorization":"own"}},{"name":"mixed","session":"a","headers":{"cookie":"x=1"}}`); err != nil {
+		t.Fatal(err)
+	}
+	want := [][3]string{{"", "", ""}, {"sid=secret", "Bearer secret", "secret"}, {"sid=second", "", ""}, {"", "own", ""}, {"x=1", "Bearer secret", "secret"}}
+	seen := srv.take()
+	if len(seen) != len(want) {
+		t.Fatalf("%d requests, want %d", len(seen), len(want))
+	}
+	for i, h := range seen {
+		if got := [3]string{h.Get("Cookie"), h.Get("Authorization"), h.Get("X-Api-Key")}; got != want[i] {
+			t.Errorf("context %d sent %v, want %v", i, got, want[i])
+		}
+	}
+	env.Session.CookieB = ""
+	for name, err := range map[string]error{
+		"missing second role": run(srv.URL, `{"name":"anonymous"},{"name":"second","session":"b"}`),
+		"foreign host":        run(asLocalhost(srv.URL), `{"name":"anonymous"},{"name":"main","session":"a"}`),
+	} {
+		if n := len(srv.take()); err == nil || n != 0 {
+			t.Errorf("%s: err=%v after %d request(s), want a refusal before any", name, err, n)
+		}
+	}
+}

@@ -72,6 +72,30 @@ func (e *Env) sessionHeaders(rawURL string) map[string]string {
 	return h
 }
 
+// identityHeaders returns the login for one named identity: "" is anonymous,
+// "a" the run's main session, "b" the second role's cookie.
+func (e *Env) identityHeaders(who, rawURL string) (map[string]string, error) {
+	if who == "" {
+		return map[string]string{}, nil
+	}
+	if who != "a" && who != "b" {
+		return nil, fmt.Errorf("session must be \"a\" or \"b\", not %q", who)
+	}
+	if !e.sessionAllowed(rawURL) {
+		return nil, fmt.Errorf("%s is not one of this run's target hosts, so the run's login is not sent there", hostOfURL(rawURL))
+	}
+	h := map[string]string{}
+	if who == "a" {
+		h = e.sessionHeaders(rawURL)
+	} else if e.Session != nil && strings.TrimSpace(e.Session.CookieB) != "" {
+		h["Cookie"] = e.Session.CookieB
+	}
+	if len(h) == 0 {
+		return nil, fmt.Errorf("this run has no session %q; the operator supplies it when starting the run", who)
+	}
+	return h, nil
+}
+
 // fillSession adds the session to req, never overriding a header the call set
 // itself (that is what makes A/B role diffing work).
 func (e *Env) fillSession(req *http.Request, explicit map[string]string) {

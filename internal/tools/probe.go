@@ -48,6 +48,23 @@ type probeMeasurement struct {
 // path to the http tool: both directions land in the traffic store, so any
 // conclusion the model draws can bind the exact exchange as proof.
 func probeSend(ctx context.Context, env *Env, client *http.Client, name, method, url string, headers map[string]string, body string) (*probeMeasurement, error) {
+	all := map[string]string{}
+	for k, v := range env.sessionHeaders(url) {
+		if !hasHeader(headers, k) {
+			all[k] = v
+		}
+	}
+	maps.Copy(all, headers)
+	m, err := probeSendAs(ctx, env, client, name, method, url, all, body)
+	if m != nil {
+		m.Note = env.sessionWithheld(url)
+	}
+	return m, err
+}
+
+// probeSendAs is probeSend with exactly the given headers: the run's session
+// is not added, so the request is who the caller says it is.
+func probeSendAs(ctx context.Context, env *Env, client *http.Client, name, method, url string, headers map[string]string, body string) (*probeMeasurement, error) {
 	if method == "" {
 		method = "GET"
 	}
@@ -62,12 +79,11 @@ func probeSend(ctx context.Context, env *Env, client *http.Client, name, method,
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	env.fillSession(req, headers)
 	client = requestClient(env, client, 60*time.Second, url, nil)
 	start := time.Now()
 	resp, err := client.Do(req)
 	elapsed := time.Since(start)
-	m := &probeMeasurement{Name: name, MS: elapsed.Milliseconds(), Note: env.sessionWithheld(url)}
+	m := &probeMeasurement{Name: name, MS: elapsed.Milliseconds()}
 	if err != nil {
 		m.Error = err.Error()
 		return m, nil // a refused/timed-out request is a measurement, not a tool failure
@@ -495,7 +511,8 @@ func (t *authMatrixTool) Describe() json.RawMessage {
         "type": "object",
         "properties": {
           "name":    {"type": "string", "description": "context label: anonymous / user-a / user-b / admin..."},
-          "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "the identity's headers (Cookie, Authorization...)"}
+          "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "the identity's headers (Cookie, Authorization...)"},
+          "session": {"type": "string", "enum": ["a", "b"], "description": "log this context in as the run's own account: a = the main session, b = the second role's cookie. Omit for an anonymous context: nothing is added"}
         },
         "required": ["name"]
       },
@@ -514,6 +531,7 @@ func (t *authMatrixTool) Run(ctx context.Context, env *Env, raw json.RawMessage)
 		Contexts []struct {
 			Name    string            `json:"name"`
 			Headers map[string]string `json:"headers"`
+			Session string            `json:"session"`
 		} `json:"contexts"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -525,15 +543,30 @@ func (t *authMatrixTool) Run(ctx context.Context, env *Env, raw json.RawMessage)
 	if len(a.Contexts) < 2 || len(a.Contexts) > 6 {
 		return nil, fmt.Errorf("auth_matrix: 2-6 contexts per call")
 	}
+	// Resolve every identity before sending anything: a context that cannot be
+	// what it claims would make the comparison lie.
+	for i, c := range a.Contexts {
+		login, err := env.identityHeaders(c.Session, a.URL)
+		if err != nil {
+			return nil, fmt.Errorf("auth_matrix: context %q: %w", c.Name, err)
+		}
+		for k, v := range c.Headers {
+			for have := range login {
+				if strings.EqualFold(have, k) {
+					delete(login, have)
+				}
+			}
+			login[k] = v
+		}
+		a.Contexts[i].Headers = login
+	}
 	var out []probeMeasurement
 	for i, c := range a.Contexts {
 		name := strings.TrimSpace(c.Name)
 		if name == "" {
 			name = fmt.Sprintf("context-%d", i)
 		}
-		// Anonymous context: suppress the run's session fill-in by passing
-		// explicit headers through probeSend's shared-header path only.
-		m, err := probeSend(ctx, env, t.Client, name, a.Method, a.URL, c.Headers, a.Body)
+		m, err := probeSendAs(ctx, env, t.Client, name, a.Method, a.URL, c.Headers, a.Body)
 		if err != nil {
 			return nil, fmt.Errorf("auth_matrix: %w", err)
 		}
