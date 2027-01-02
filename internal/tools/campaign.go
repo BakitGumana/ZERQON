@@ -14,6 +14,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -419,7 +420,7 @@ func (t *getNodeTool) Describe() json.RawMessage {
 	return json.RawMessage(`{
   "type": "object",
   "properties": {
-    "id": {"type": "string", "description": "the node id (ent_..., fin_..., ev_..., rel_...)"}
+    "id": {"type": "string", "description": "the node id (ent_..., find_..., ev_..., rel_..., hyp_..., att_...); the 8-char short id the case file renders is accepted"}
   },
   "required": ["id"]
 }`)
@@ -443,7 +444,22 @@ func (t *getNodeTool) Run(ctx context.Context, env *Env, raw json.RawMessage) (*
 	if err != nil {
 		return nil, fmt.Errorf("get_node: %w", err)
 	}
-	var node any = map[string]string{"error": "not found: " + id}
+	// Resolve the 8-char short id the case file renders to a full id. An
+	// ambiguous short id is reported with its candidates so the model can pick;
+	// a miss falls through to the "not found" render below.
+	if full, rerr := snap.ResolveNodeID(id); rerr == nil {
+		id = full
+	} else {
+		var amb *knowledge.AmbiguousIDError
+		if errors.As(rerr, &amb) {
+			out, _ := json.Marshal(map[string]any{"error": rerr.Error(), "candidates": amb.Matches})
+			return &Result{Summary: "node " + id + " ambiguous", Output: out}, nil
+		}
+	}
+	// node stays nil until a family matches, so every lookup below is reached
+	// (a non-nil initializer here was a latent bug: it made all but the first
+	// loop dead code).
+	var node any
 	for _, e := range snap.Entities {
 		if e.ID == id {
 			node = e
@@ -481,6 +497,17 @@ func (t *getNodeTool) Run(ctx context.Context, env *Env, raw json.RawMessage) (*
 				break
 			}
 		}
+	}
+	if node == nil {
+		for _, a := range snap.Attempts {
+			if a.ID == id {
+				node = a
+				break
+			}
+		}
+	}
+	if node == nil {
+		node = map[string]string{"error": "not found: " + id}
 	}
 	b, err := json.Marshal(node)
 	if err != nil {

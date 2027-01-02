@@ -14,23 +14,14 @@ import (
 	"github.com/BakitGumana/zerqon/internal/knowledge"
 )
 
-// resolveEvidence finds one evidence record by full id or the 8-char
-// prefix the case file renders. Only exact/prefixed matches count - a
-// miss is an honest miss, never a fuzzy substitution.
-func resolveEvidence(snap *knowledge.Snapshot, id string) (knowledge.Evidence, bool) {
-	for _, ev := range snap.Evidence {
-		if ev.ID == id {
-			return ev, true
-		}
+// inspectResolveErr turns a resolver error into the inspect view's own
+// message: a clean "<kind> not found" for an honest miss, or the ambiguous-id
+// error (with its candidate list) so the model can pick the full id.
+func inspectResolveErr(kind, query string, err error) error {
+	if errors.Is(err, knowledge.ErrIDNotFound) {
+		return fmt.Errorf("%s %s not found", kind, query)
 	}
-	if len(id) == 8 {
-		for _, ev := range snap.Evidence {
-			if len(ev.ID) > 8 && ev.ID[:8] == id {
-				return ev, true
-			}
-		}
-	}
-	return knowledge.Evidence{}, false
+	return err
 }
 
 func (e *Engine) inspectKnowledge(ctx context.Context, ks *knowledge.Service, campaignID string, req *InspectRequest) (string, error) {
@@ -57,13 +48,15 @@ func (e *Engine) inspectKnowledge(ctx context.Context, ks *knowledge.Service, ca
 	var b strings.Builder
 	fmt.Fprintf(&b, "campaign=%s seq=%d\n", campaignID, snap.Seq)
 
-	if id := strings.TrimSpace(req.AttemptID); id != "" {
-		found := false
+	if raw := strings.TrimSpace(req.AttemptID); raw != "" {
+		id, rerr := snap.ResolveAttemptID(raw)
+		if rerr != nil {
+			return "", inspectResolveErr("attempt", raw, rerr)
+		}
 		for _, a := range snap.Attempts {
 			if a.ID != id {
 				continue
 			}
-			found = true
 			fmt.Fprintf(&b, "ATTEMPT %s: objective=%s approach=%s state=%s result=%s valid=%t failure=%s\n",
 				a.ID, a.Objective, a.Approach, a.State, orDash(string(a.Result)), a.Valid, orDash(string(a.Failure)))
 			fmt.Fprintf(&b, "  signature=%s changed_because=%s summary=%s\n",
@@ -79,18 +72,22 @@ func (e *Engine) inspectKnowledge(ctx context.Context, ks *knowledge.Service, ca
 				fmt.Fprintf(&b, "  findings=%s\n", strings.Join(a.FindingIDs, ","))
 			}
 		}
-		if !found {
-			return "", fmt.Errorf("attempt %s not found", id)
-		}
 	}
 
 	// Evidence detail (Phase 2B): one immutable observation rendered with
 	// every recorded dimension. The case file pins summaries; this is the
 	// bounded full read the model requests when a summary is not enough.
-	if id := strings.TrimSpace(req.EvidenceID); id != "" {
-		ev, found := resolveEvidence(snap, id)
-		if !found {
-			return "", fmt.Errorf("evidence %s not found", id)
+	if raw := strings.TrimSpace(req.EvidenceID); raw != "" {
+		id, rerr := snap.ResolveEvidenceID(raw)
+		if rerr != nil {
+			return "", inspectResolveErr("evidence", raw, rerr)
+		}
+		var ev knowledge.Evidence
+		for _, e := range snap.Evidence {
+			if e.ID == id {
+				ev = e
+				break
+			}
 		}
 		fmt.Fprintf(&b, "EVIDENCE %s\n", ev.ID)
 		fmt.Fprintf(&b, "  kind=%s trust=%s source=%s\n", ev.Kind, ev.Trust, orDash(ev.Source))
@@ -161,17 +158,16 @@ func (e *Engine) inspectKnowledge(ctx context.Context, ks *knowledge.Service, ca
 		}
 	}
 
-	if id := strings.TrimSpace(req.EntityID); id != "" {
-		found := false
-		for _, ent := range snap.Entities {
-			if ent.ID != id {
-				continue
-			}
-			found = true
-			renderEntity(&b, &ent, snap, limit)
+	if raw := strings.TrimSpace(req.EntityID); raw != "" {
+		id, rerr := snap.ResolveEntityID(raw)
+		if rerr != nil {
+			return "", inspectResolveErr("entity", raw, rerr)
 		}
-		if !found {
-			return "", fmt.Errorf("entity %s not found", id)
+		for _, ent := range snap.Entities {
+			if ent.ID == id {
+				renderEntity(&b, &ent, snap, limit)
+				break
+			}
 		}
 	}
 

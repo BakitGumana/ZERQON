@@ -607,10 +607,19 @@ func (s *Service) addEvidenceLocked(st *State, campaignID string, in EvidenceInp
 	if in.HypothesisID != "" && st.Hypotheses[in.HypothesisID] == nil {
 		return nil, false, invalid("evidence hypothesis %s does not exist", in.HypothesisID)
 	}
-	for _, eid := range in.EntityIDs {
-		if st.Entities[eid] == nil {
-			return nil, false, invalid("evidence entity %s does not exist", eid)
+	if len(in.EntityIDs) > 0 {
+		// The model cites the 8-char short entity ids the case file renders;
+		// resolve each to its full id (exact-or-prefix) before linking. A new
+		// slice is built - the caller's backing array is never mutated.
+		resolved := make([]string, 0, len(in.EntityIDs))
+		for _, eid := range in.EntityIDs {
+			full, rerr := st.resolveEntityID(eid)
+			if rerr != nil {
+				return nil, false, invalid("evidence entity %s: %v", eid, rerr)
+			}
+			resolved = append(resolved, full)
 		}
+		in.EntityIDs = resolved
 	}
 	seq := st.next(now)
 	ev := &Evidence{ID: newID("ev"), CompanyID: st.CompanyID, CampaignID: campaignID,
